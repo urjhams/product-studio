@@ -1,0 +1,16 @@
+{
+  "description": "Prints a few lines at the start of a session in a Product Studio project: the state, the phase, and what is due. Silent everywhere else.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/product-studio/scripts/studio.py\" card",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,161 @@
+# Product Studio
+
+Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
+
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check.
+
+## The path
+
+| Skill | Use it when | It ends with |
+|---|---|---|
+| `product-studio` | starting, resuming, or asking what comes next | the project file and a pinned block in `AGENTS.md` |
+| `ideation-lab` | there is no locked idea yet | `lock.md`, a live demo script, a completion bar, a spike |
+| `team-forge` | an idea is locked and the work must be split | `TEAM.md`, contracts, agent roles, hooks |
+| `review-loop` | a task must be built, reviewed and landed | a merged pull request, or a stack that waits for you |
+| `graduate` | the event or the MVP is over | a verdict, ADRs, a stack evaluation, a two-week plan |
+
+Each skill runs alone and ends with a handoff document the next one reads. Nothing forces the whole path.
+
+What is different from "ask an agent to brainstorm and build":
+
+- **Ideas come from blind generators and a separate critic.** Each generator works through one lens and never sees the others' lists. The critic applies four hard gates and adds no idea. A script checks both.
+- **A field expert on demand.** Name the field, and the skill writes an agent with that profession's working life to research it and give a sourced verdict.
+- **The demo is the spec.** The lock is a live demo script and a completion bar for one hero flow. Slides are not the pitch.
+- **Your taste is a checkable bar.** A taste board of yes or no statements that a review lens holds every UI change against.
+- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve.
+- **Usage is a budget.** A plan profile caps how many agents run at once and which model tier each role gets. Nothing assumes the large plan.
+
+## Install
+
+### Claude Code
+
+```sh
+claude plugin marketplace add urjhams/product-studio
+claude plugin install product-studio@urjhams
+```
+
+The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. They also load on their own when a request matches. Update with `claude plugin update product-studio@urjhams`.
+
+Verified against Claude Code 2.1.332. Needs `python3`, `git` and, for pull requests, the GitHub CLI.
+
+### Codex, OpenCode and other hosts
+
+```sh
+git clone https://github.com/urjhams/product-studio
+python3 product-studio/scripts/install.py --target agents     # ~/.agents/skills, read by Codex and OpenCode
+```
+
+Other targets: `opencode`, `claude-code` (skills without the plugin), and `project` with `--destination <repo>/.agents/skills`. The five skills are installed side by side because they reach each other through `../<skill>/`.
+
+On these hosts the scripts still decide and still refuse. Hooks, agent teams, dynamic workflows and plugin agents are Claude Code only, so the rules they hold become advice. [host-capabilities.md](skills/product-studio/references/host-capabilities.md) lists every rule with what holds it on each host.
+
+## First use in a project
+
+Say what you are building, or run `/product-studio:product-studio`. It asks four things once, each with a guess:
+
+1. **State**: `event` (a deadline with judges) or `mvp` (a first version for real users).
+2. **Plan profile**: `max` or `pro`. Unknown means `pro`.
+3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
+4. **Design tool**: one that works in the session, or none.
+
+Then it writes `.product-studio/project.json` and offers, once, to pin about 25 lines in `AGENTS.md` so every later session knows the state, the budget and which skill to use. There is no switch to remember: `studio.py pin --remove` takes the block out.
+
+To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs/dry-run.md).
+
+## Project state
+
+The state says how much rigor a project carries. It is set before any brainstorming and can change later. A change makes one audit round due.
+
+| | `event` | `mvp` | `production` |
+|---|---|---|---|
+| For | a hackathon, a deadline with judges | a first version for real users | a product that will be maintained |
+| Merge policy | `stack_on_doubt` | `stack_on_doubt` | `ask` |
+| Review lenses | correctness, tests, security, scope, taste, demo impact | the same without demo impact | the same without demo impact |
+| Lint ratchet and hazard bans | off | off | on |
+| CI | not required | not required | required |
+| Pitch | live demo, no slides; a video only if required | live demo | none |
+
+An event does not carry production machinery. Light gates stay on in every state, because agents run them: they cost tokens, not your time.
+
+## Plan profile
+
+| | `max` | `pro` |
+|---|---|---|
+| Agents at once | 4 | 2 |
+| Idea generators | 4 lenses, in parallel | 2 lenses, one after the other |
+| Review lenses | one agent per lens, in parallel | two merged agents, one after the other |
+| Strong model | generators, critic, lead, taste lens | critic and taste lens only |
+| Stop fanning out at | 80% of the usage window | 60% |
+
+Every agent definition names a model and an effort. The tier is chosen before the brief is written: small for lookups, mid for building and review, strong only where judgment decides the result.
+
+## The loop
+
+```text
+task branch -> local gates (format, secrets, build and tests when the turn ends)
+            -> pull request into the integration branch
+            -> review lenses, each in a fresh context, each recording a verdict for the exact commit
+            -> fixer, at most two rounds
+            -> scripts/studio/land.py auto <pr>
+                 merge   every condition holds
+                 stack   a doubt: needs-human, the body says why and how to run it, next task
+                 hold    the policy does not merge on its own
+            -> scripts/studio/land.py summary     one message for you
+            -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
+```
+
+An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path touched, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
+
+Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
+
+## What a project gets
+
+```text
+.product-studio/project.json    state, compiled profile, budget, tools (written by one script)
+.product-studio/ideation/       track brief, idea lists, gate filter, lock, live demo, completion bar
+.product-studio/team.json       lanes, owned paths, the spike, the time allocation
+AGENTS.md                       the pinned block
+docs/agent/                     TEAM, CONTRACTS, BEHAVIORS, DECISIONS, handoff notes
+.claude/agents/                 lead, builders, eval, design-polish, researcher, lenses, fixer, experts
+.claude/hooks/studio/           the guards and gates
+.claude/settings.json           hooks, and narrow permission rules
+scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py
+```
+
+Every generated file is recorded with a checksum. The scaffold never overwrites a file it did not write, and an uninstall removes only what is unchanged.
+
+## Repository layout
+
+```text
+skills/<skill>/SKILL.md         the five skills
+skills/<skill>/references/      detail, loaded when a step needs it
+skills/<skill>/templates/       what a project gets: documents, agents, hooks, scripts, modules
+skills/<skill>/scripts/         deterministic work
+.claude-plugin/                 plugin and marketplace manifests for Claude Code
+.codex-plugin/                  the manifest for Codex
+hooks/hooks.json                the session hook
+scripts/install.py              install on other hosts
+scripts/validate_bundle.py      the bundle's own checks
+tests/                          unit tests for every script and hook
+evals/                          trigger cases and the scenario replay
+docs/research/                  what was verified before version 2 was written, with sources
+```
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests          # every script and hook
+python3 scripts/validate_bundle.py --report    # frontmatter, sizes, links, agents, modules
+claude plugin validate . --strict              # the official validator
+claude --plugin-dir .                          # load this checkout in one session
+```
+
+Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
+
+## Version 1
+
+Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
+
+## Licence
+
+MIT, as declared in the plugin manifest.

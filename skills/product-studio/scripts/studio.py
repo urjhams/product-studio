@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""Product Studio project state: the one writer of .product-studio/project.json.
+
+A project state (event, mvp, production) is a label until something reads it. This
+script compiles the state into a profile and the plan into a budget, and every skill, agent brief and hook reads
+those values instead of re-deciding them. `init` copies this file into the project
+as scripts/studio/studio.py, so a project keeps working without the plugin.
+
+No third-party imports.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import copy
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+VERSION = "product-studio/v2"
+STATE = Path(".product-studio/project.json")
+DECISIONS = Path("docs/agent/DECISIONS.md")
+FRICTION = Path(".product-studio/friction.jsonl")
+
+MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
+GUARDRAILS = ("off", "standard", "strict")
+
+# Held in every state. An override may add to these lists; nothing removes an entry.
+SAFETY_FLOOR = (
+    "secrets-out-of-repo", "no-install-without-asking", "no-force-push-to-shared-branches",
+    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
+)
+PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
+# A change under one of these never merges without a person: auth, payments, migrations,
+# CI, secrets, dependency manifests, infrastructure, and the gates themselves.
+SENSITIVE_PATHS = (
+    "**/auth/**", "**/*auth*.*", "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*",
+    "**/*purchase*.*", "**/*storekit*.*",
+    "**/migrations/**", "**/*migration*.*", "**/*.xcdatamodeld/**",
+    ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "fastlane/**",
+    "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
+    "Package.swift", "Package.resolved", "**/Podfile*", "**/package.json", "**/package-lock.json",
+    "**/pnpm-lock.yaml", "**/yarn.lock", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml",
+    "**/Cargo.lock", "**/go.mod", "**/go.sum", "**/Gemfile*", "**/build.gradle*", "**/project.pbxproj",
+    "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
+    "**/PrivacyInfo.xcprivacy",
+    ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
+)
+UI_PATHS = (
+    "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",
+    "**/*.storyboard", "**/*.xib", "**/*.xcassets/**",
+    "**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.css", "**/*.scss", "**/*.html",
+)
+
+
+def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
+            rubric: str, done_bar: tuple[str, ...], revisit_when: str) -> dict[str, Any]:
+    return {
+        "merge_policy": merge_policy,
+        "rubric": rubric,
+        "guardrails": guardrails,
+        "review": {"lenses": list(lenses), "fixer_rounds": 2},
+        "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
+                  "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
+                  "build_cmd": "", "test_cmd": "", "format_cmd": ""},
+        # Work lands on the integration branch. The default branch moves only when a person says so.
+        "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
+                  "integration_branch": "dev", "auto_to_default": False,
+                  "sensitive_paths": [], "ui_paths": list(UI_PATHS), "protected_branches": []},
+        "time_allocation": {"build": 60, "eval": 15, "demo": 25},
+        "pitch": {"default": "live-demo", "slides": "no", "video": video},
+        "research": "required",
+        "done_bar": list(done_bar),
+        "safety_floor": [],
+        "revisit_when": revisit_when,
+    }
+
+
+PRESETS: dict[str, dict[str, Any]] = {
+    "event": _preset(
+        merge_policy="stack_on_doubt", lenses=LENSES, ci_required=False, guardrails="off", video="only-if-required",
+        rubric="the event rubric, plus partner technology",
+        done_bar=(
+            "the hero flow passes the completion bar in every state",
+            "the live demo was rehearsed end to end by the evening of day 1 and passes the stranger test",
+            "the taste gate passed on the hero flow",
+            "fixtures are seeded, the demo runs with no network, and reset to demo state is one step",
+            "the fallback for the live part exists and was rehearsed",
+            "tracks were re-read on the morning and the evening of day 1",
+            "the default branch has the final work: the integration branch was promoted before submitting",
+            "the submission checklist is complete",
+        ),
+        revisit_when="the event is over",
+    ),
+    "mvp": _preset(
+        merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=False, guardrails="off", video="none",
+        rubric="the user and the first 10 customers",
+        done_bar=(
+            "the hero flow passes the completion bar in every state",
+            "the live demo passes the stranger test",
+            "the taste gate passed on the hero flow",
+            "the default branch has the version users get: the integration branch was promoted",
+        ),
+        revisit_when="a real user has passed the stranger test",
+    ),
+    "production": _preset(
+        merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none",
+        rubric="users who came back",
+        done_bar=(
+            "every change lands through review-loop",
+            "CI is green on the default branch",
+            "each architectural decision has an ADR",
+            "scripts/check.sh passes: lint, hazard bans, and a debt ratchet that only falls",
+        ),
+        revisit_when="never: this is where graduation ends",
+    ),
+}
+
+MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
+# Tier and effort per role. Strong only where judgment decides the result.
+_ROLES_MAX = {
+    "idea-diverger": ("strong", "medium"), "idea-critic": ("strong", "high"), "idea-completer": ("mid", "high"),
+    "domain-expert": ("mid", "high"), "lead": ("strong", "high"), "builder": ("mid", "medium"),
+    "eval": ("mid", "low"), "design-polish": ("mid", "medium"), "researcher": ("mid", "low"),
+    "lens-correctness": ("mid", "medium"), "lens-tests": ("mid", "medium"), "lens-security": ("mid", "high"),
+    "lens-scope": ("mid", "low"), "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"),
+    "fixer": ("mid", "medium"),
+}
+_ROLES_PRO = {
+    **_ROLES_MAX,
+    "idea-diverger": ("mid", "medium"), "idea-completer": ("mid", "medium"), "domain-expert": ("mid", "medium"),
+    "lead": ("mid", "high"), "eval": ("small", "low"), "researcher": ("small", "low"),
+    "lens-security": ("mid", "medium"), "fixer": ("mid", "low"),
+}
+PLANS: dict[str, dict[str, Any]] = {
+    "max": {
+        "workflows": "allowed", "agent_teams": "allowed-if-enabled", "concurrency": 4,
+        "divergers": 4, "diverger_run": "parallel",
+        "lens_groups": [["correctness"], ["tests"], ["security"], ["scope"]], "lens_run": "parallel",
+        "guard_pct": 80, "roles": _ROLES_MAX,
+    },
+    "pro": {
+        "workflows": "ask-first", "agent_teams": "no", "concurrency": 2,
+        "divergers": 2, "diverger_run": "sequential",
+        "lens_groups": [["correctness", "tests"], ["security", "scope"]], "lens_run": "sequential",
+        "guard_pct": 60, "roles": _ROLES_PRO,
+    },
+}
+
+# Commands a repeated block may be answered with an allow rule for. Read-only by construction.
+SAFE_PREFIXES = (
+    "git status", "git log", "git diff", "git show", "git rev-parse", "git ls-files", "git worktree list",
+    "git branch --show-current", "git fetch", "gh pr view", "gh pr diff", "gh pr list", "gh pr checks",
+    "gh repo view", "gh label list", "gh extension list", "gh issue view", "gh issue list",
+    "ls", "rg", "grep", "wc", "head", "tail", "claude --version", "claude mcp list", "claude plugin validate",
+    "python3 scripts/studio/studio.py show", "python3 scripts/studio/studio.py friction",
+)
+
+PIN_START = "<!-- product-studio:pin:start -->"
+PIN_END = "<!-- product-studio:pin:end -->"
+
+
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _union(floor: tuple[str, ...], extra: list[str]) -> list[str]:
+    return list(floor) + [item for item in extra if item not in floor]
+
+
+def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    """Nested dicts merge per key; scalars and lists replace."""
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    if name not in PRESETS:
+        raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
+    profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
+    merge = profile["merge"]
+    # Floors go back in after the override, so an override can add and never remove.
+    profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
+    merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
+    merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
+    if profile["merge_policy"] not in MERGE_POLICIES:
+        raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
+    unknown = [lens for lens in profile["review"]["lenses"] if lens not in LENSES]
+    if unknown:
+        raise ValueError(f"unknown review lens: {', '.join(unknown)}")
+    for key in ("max_diff_lines", "min_high_confidence"):
+        if not isinstance(merge[key], int) or isinstance(merge[key], bool) or merge[key] < 1:
+            raise ValueError(f"merge.{key} must be a positive integer")
+    if merge["method"] not in ("merge", "squash", "rebase"):
+        raise ValueError("merge.method must be merge, squash or rebase")
+    if profile["guardrails"] not in GUARDRAILS:
+        raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
+    if sum(profile["time_allocation"].values()) != 100:
+        raise ValueError("time_allocation must add up to 100")
+    # Stamped last so no override can forge either.
+    return {**profile, "version": VERSION, "state": name}
+
+
+def compile_budget(plan: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    if plan not in PLANS:
+        raise ValueError(f"unknown plan profile: {plan} (expected max or pro)")
+    over = copy.deepcopy(overrides or {})
+    models = {**MODELS, **over.pop("models", {})}
+    budget = _merge(copy.deepcopy(PLANS[plan]), over)
+    roles = {}
+    for role, (tier, effort) in budget["roles"].items():
+        if tier not in models or effort not in EFFORTS:
+            raise ValueError(f"invalid tier or effort for role {role}: {tier}, {effort}")
+        roles[role] = {"tier": tier, "model": models[tier], "effort": effort}
+    if not 1 <= int(budget["guard_pct"]) <= 100:
+        raise ValueError("guard_pct must be between 1 and 100")
+    return {"plan": plan, **budget, "models": models, "roles": roles}
+
+
+def research_block(provider: str) -> dict[str, str]:
+    """The built-in tool is the fallback whenever the project provider is not in the session."""
+    if provider in ("", "builtin", "default"):
+        return {"provider": "builtin", "tools": "WebSearch, WebFetch", "fallback": "builtin"}
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", provider):
+        raise ValueError(f"invalid research provider name: {provider}")
+    # The built-in tools stay on the list: an agent whose server is missing must still be able to search.
+    return {"provider": provider, "tools": f"mcp__{provider}__*, WebSearch, WebFetch", "fallback": "builtin"}
+
+
+def recompile(doc: dict[str, Any]) -> dict[str, Any]:
+    over = doc.setdefault("overrides", {})
+    doc["profile"] = compile_profile(doc["state"], over.get("profile"))
+    caps = doc["capabilities"]
+    caps["budget"] = compile_budget(caps["plan_profile"], over.get("budget"))
+    doc["project"]["updated_at"] = now()
+    return doc
+
+
+def new_project(name: str, state_name: str, plan: str, *, research: str = "builtin", design: str = "none") -> dict[str, Any]:
+    stamp = now()
+    doc = {
+        "version": VERSION,
+        "project": {"name": name, "created_at": stamp, "updated_at": stamp},
+        "state": state_name,
+        "audit": {"due": False, "reason": ""},
+        "overrides": {},
+        "profile": {},
+        "capabilities": {
+            "plan_profile": plan, "budget": {}, "research": research_block(research),
+            "design": {"tool": design}, "stacking": "chained", "tools": {}, "discovered_at": None,
+        },
+        "phase": {"current": "setup", "next": "ideation-lab"},
+        "pin": {"offered": False, "accepted": False},
+    }
+    return recompile(doc)
+
+
+def load(root: Path) -> dict[str, Any]:
+    path = root / STATE
+    if not path.is_file():
+        raise ValueError(f"no {STATE}: run `studio.py init` first")
+    doc = json.loads(path.read_text())
+    if doc.get("version") != VERSION:
+        raise ValueError(f"unsupported project file version: {doc.get('version')} (this script writes {VERSION})")
+    return doc
+
+
+def save(root: Path, doc: dict[str, Any]) -> None:
+    path = root / STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    ignore = path.parent / ".gitignore"
+    if not ignore.exists():
+        # The project file is shared; the friction log and the usage reading belong to one machine.
+        ignore.write_text("friction.jsonl\nusage.json\n")
+
+
+def card(root: Path) -> str:
+    """A few lines for the start of a session. Empty when this is not a studio project."""
+    try:
+        doc = load(root)
+    except (ValueError, OSError):
+        return ""
+    phase = doc.get("phase", {})
+    lines = [f"Product Studio project. State {doc['state']}, plan profile {doc['capabilities']['plan_profile']}, "
+             f"merge policy {doc['profile']['merge_policy']}. Phase: {phase.get('current') or 'not recorded'}"
+             + (f", next: {phase['next']}" if phase.get("next") else "") + "."]
+    if doc.get("audit", {}).get("due"):
+        lines.append(f"An audit round is due ({doc['audit']['reason']}). Run it with the graduate skill before other work.")
+    repeats = friction(root)
+    if repeats:
+        lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
+    behind, default, integration = unpromoted(root, doc)
+    if behind and doc["state"] == "event":
+        # Judges open the default branch. Work that only reached the integration branch is invisible to them.
+        lines.append(f"{default} is {behind} commit(s) behind {integration}. Before submitting, promote it: "
+                     "`scripts/studio/land.py promote`, then the builder approves.")
+    return "\n".join(lines)
+
+
+def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
+    """How many commits the integration branch holds that the default branch does not. Local refs only."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        try:
+            done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    integration = doc["profile"]["merge"]["integration_branch"]
+    default = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/") or "main"
+    count = git("rev-list", "--count", f"origin/{default}..origin/{integration}")
+    return (int(count) if count.isdigit() else 0), default, integration
+
+
+def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
+    # A command is text even when it parses as JSON: `true` is a shell command, not a boolean.
+    text_keys = key.endswith("_cmd") or key in ("state", "plan", "research", "design", "stacking")
+    try:
+        value = raw if text_keys else json.loads(raw)
+    except json.JSONDecodeError:
+        value = raw
+    caps = doc["capabilities"]
+    if key == "state":
+        if value != doc["state"]:
+            # A project changes state on purpose. One audit round follows, so the new
+            # bar is applied to what already exists and not only to what comes next.
+            doc["audit"] = {"due": True, "reason": f"state changed from {doc['state']} to {value} on {dt.date.today().isoformat()}"}
+        doc["state"] = value
+    elif key == "plan":
+        caps["plan_profile"] = value
+    elif key == "research":
+        caps["research"] = research_block(str(value))
+    elif key == "design":
+        caps["design"] = {"tool": str(value)}
+    elif key == "stacking":
+        if value not in ("chained", "gh-stack"):
+            raise ValueError("stacking must be chained or gh-stack")
+        caps["stacking"] = value
+    elif key.split(".")[0] in ("profile", "budget"):
+        node = doc.setdefault("overrides", {})
+        parts = key.split(".")
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+    else:
+        raise ValueError(f"cannot set {key}: use state, plan, research, design, stacking, profile.* or budget.*")
+    return recompile(doc)
+
+
+def lookup(doc: dict[str, Any], dotted: str) -> Any:
+    node: Any = doc
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise ValueError(f"no such field: {dotted}")
+        node = node[part]
+    return node
+
+
+# --- decision log -----------------------------------------------------------------
+
+def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersedes: str = "",
+           lanes: str = "", revisit: str = "") -> str:
+    """Append one entry. A decision is written once; a change is a new entry that supersedes."""
+    prefix = "A" if kind == "assumption" else "D"
+    path = root / DECISIONS
+    body = path.read_text() if path.is_file() else (
+        "# Decisions\n\nWritten once. A decision changes only through a new entry that supersedes it,\n"
+        "and only with new data. `A-###` entries are assumptions, each with the signal that would revisit it.\n"
+    )
+    numbers = [int(n) for n in re.findall(rf"^## {prefix}-(\d+)", body, re.MULTILINE)]
+    new_id = f"{prefix}-{max(numbers, default=0) + 1:03d}"
+    if supersedes:
+        found = re.search(rf"^## {re.escape(supersedes)} .*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
+        if not found:
+            raise ValueError(f"cannot supersede {supersedes}: no such entry")
+        # Only this entry's own status line: a lazy match across entries would rewrite the next one.
+        entry, count = re.subn(r"^- Status: active$", f"- Status: superseded by {new_id}", found.group(0), count=1, flags=re.MULTILINE)
+        if not count:
+            raise ValueError(f"cannot supersede {supersedes}: it is not active")
+        body = body[:found.start()] + entry + body[found.end():]
+    lines = [f"\n## {new_id} · {dt.date.today().isoformat()} · {text.strip()}", f"- Why: {why.strip() or 'not recorded'}"]
+    if supersedes:
+        lines.append(f"- Supersedes: {supersedes}")
+    if lanes:
+        lines.append(f"- Affected lanes: {lanes}")
+    if kind == "assumption":
+        lines.append(f"- Revisit when: {revisit.strip() or 'not recorded'}")
+    lines.append("- Status: active")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
+    return new_id
+
+
+# --- pinned block -----------------------------------------------------------------
+
+def render_pin(doc: dict[str, Any]) -> str:
+    profile, caps = doc["profile"], doc["capabilities"]
+    budget, research = caps["budget"], caps["research"]
+    if research["provider"] == "builtin":
+        search = "the built-in search and fetch tools."
+    else:
+        search = (f"`mcp__{research['provider']}__*` is this project's search tool. If it is not in the session, "
+                  "use the built-in search and say so.")
+    return "\n".join([
+        PIN_START,
+        "## Product Studio",
+        "",
+        "This project runs on Product Studio. State: `.product-studio/project.json`, written only by",
+        "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`.",
+        "",
+        f"- State **{doc['state']}**, merge policy `{profile['merge_policy']}`, guardrails `{profile['guardrails']}`, judged by {profile['rubric']}.",
+        f"- Plan profile **{budget['plan']}**: at most {budget['concurrency']} agents at once. At {budget['guard_pct']}% of the usage window, stop fanning out and report.",
+        f"- Search: {search}",
+        f"- Design tool: {caps['design']['tool']}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work, and whenever a general `design` skill is used.",
+        "- Agents: choose the model tier and the effort before writing the brief (`studio.py show capabilities.budget.roles`). Small for lookups, mid for building and review, strong only where judgment decides the result.",
+        "- A decision is written once (`studio.py decide`). It changes only with new data, as a new entry that supersedes the old one.",
+        "- Blocked twice by the same thing: stop working around it. Fix the cause with a rule, a hook or a setting (`studio.py friction`).",
+        "- Never install, download or add an MCP server without asking.",
+        f"- Never work on the default branch. Branch first; pull requests target `{profile['merge']['integration_branch']}` and land only through `scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.",
+        "- One command per call, absolute paths or `git -C`, no `cd a && b` chains. Quote any argument containing `?`, `*` or `[`.",
+        "",
+        "| Need | Skill |",
+        "|---|---|",
+        "| Where am I, what is next | `product-studio` |",
+        "| No locked idea yet | `ideation-lab` |",
+        "| Lanes, contracts, agent roles, hooks | `team-forge` |",
+        "| Deliver a task: review, merge or stack | `review-loop` |",
+        "| After the event or the MVP | `graduate` |",
+        PIN_END,
+    ])
+
+
+def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
+    """Write, refresh or remove the block in AGENTS.md. Text outside the markers is never touched."""
+    agents = root / "AGENTS.md"
+    text = agents.read_text() if agents.is_file() else ""
+    has = PIN_START in text and PIN_END in text
+    if has:
+        head, rest = text.split(PIN_START, 1)
+        tail = rest.split(PIN_END, 1)[1]
+        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc)) + tail
+    elif not remove:
+        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc) + "\n"
+    if text.strip():
+        agents.write_text(text.strip("\n") + "\n")
+    elif agents.is_file():
+        agents.unlink()
+    # Claude Code reads AGENTS.md on its own only when no CLAUDE.md exists beside it.
+    claude = root / "CLAUDE.md"
+    if not remove and claude.is_file() and "@AGENTS.md" not in claude.read_text():
+        claude.write_text("@AGENTS.md\n\n" + claude.read_text())
+    doc["pin"] = {"offered": True, "accepted": not remove}
+    return "removed" if remove else ("refreshed" if has else "written")
+
+
+# --- capability discovery ---------------------------------------------------------
+
+def discover(root: Path) -> dict[str, Any]:
+    """What a script can see. MCP servers connected to the session are the skill's to add."""
+    import subprocess
+    clis = {name: bool(shutil.which(name)) for name in
+            ("git", "gh", "python3", "node", "xcodebuild", "xcrun", "swiftlint", "swiftformat", "claude")}
+    extensions: list[str] = []
+    if clis["gh"]:
+        try:
+            out = subprocess.run(["gh", "extension", "list"], capture_output=True, text=True, timeout=20).stdout
+            extensions = sorted({line.split("\t")[1].strip() for line in out.splitlines() if "\t" in line})
+        except (OSError, subprocess.SubprocessError, IndexError):
+            extensions = []
+    servers: list[str] = []
+    mcp = root / ".mcp.json"
+    if mcp.is_file():
+        try:
+            servers = sorted(json.loads(mcp.read_text()).get("mcpServers", {}))
+        except (json.JSONDecodeError, AttributeError):
+            servers = []
+    return {"clis": clis, "gh_extensions": extensions, "project_mcp_servers": servers,
+            "stacking": "gh-stack" if any("gh-stack" in item for item in extensions) else "chained"}
+
+
+# --- friction ---------------------------------------------------------------------
+
+def friction(root: Path) -> list[dict[str, Any]]:
+    """Blocks that happened more than once, each with the kind of fix it deserves."""
+    path = root / FRICTION
+    counts: collections.Counter[tuple[str, str]] = collections.Counter()
+    reasons: dict[tuple[str, str], str] = {}
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        key = (str(item.get("tool", "?")), str(item.get("key", ""))[:80])
+        counts[key] += 1
+        reasons[key] = str(item.get("reason", ""))[:200]
+    report = []
+    for (tool, key), count in counts.most_common():
+        if count < 2:
+            continue
+        safe = tool == "Bash" and any(key == prefix or key.startswith(prefix + " ") for prefix in SAFE_PREFIXES)
+        fix = (f"allow rule candidate: Bash({key}:*)" if safe
+               else "decide once: fix the cause, add a rule or a hook, or keep being asked")
+        report.append({"tool": tool, "key": key, "count": count, "last_reason": reasons[(tool, key)], "fix": fix})
+    return report
+
+
+# --- command line -----------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Product Studio project state.")
+    parser.add_argument("--dir", type=Path, default=Path.cwd(), help="project root (default: current directory)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("init", help="create the state file and copy this script into the project")
+    p.add_argument("name")
+    p.add_argument("--state", required=True, choices=sorted(PRESETS), help="how much rigor the project carries")
+    p.add_argument("--plan", required=True, choices=sorted(PLANS))
+    p.add_argument("--research", default="builtin", help="builtin, or the name of an MCP search server")
+    p.add_argument("--design", default="none")
+    p.add_argument("--force", action="store_true", help="replace an existing state file")
+    p = sub.add_parser("show", help="print the state, or one field such as profile.merge_policy")
+    p.add_argument("field", nargs="?")
+    p = sub.add_parser("set", help="set state, plan, research, design, stacking, profile.* or budget.*")
+    p.add_argument("pairs", nargs="+", metavar="key=value")
+    p = sub.add_parser("phase", help="record the current phase and the next one")
+    p.add_argument("current")
+    p.add_argument("--next", default="")
+    p = sub.add_parser("decide", help="append a decision or an assumption to the decision log")
+    p.add_argument("text")
+    p.add_argument("--why", default="")
+    p.add_argument("--assumption", action="store_true")
+    p.add_argument("--supersedes", default="")
+    p.add_argument("--lanes", default="")
+    p.add_argument("--revisit", default="")
+    p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")
+    p.add_argument("--remove", action="store_true")
+    p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
+    p = sub.add_parser("discover", help="report the tools a script can see")
+    p.add_argument("--write", action="store_true")
+    sub.add_parser("friction", help="list blocks that happened more than once")
+    p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
+    p.add_argument("--done", action="store_true", help="record that the audit round was run")
+    sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
+    args = parser.parse_args(argv)
+    root = args.dir.resolve()
+    if args.command == "card":
+        # A session hook runs this in every project: it must stay silent and succeed when there is nothing to say.
+        text = card(root if (root / STATE).is_file() else Path(os.environ.get("CLAUDE_PROJECT_DIR") or root))
+        if text:
+            print(text)
+        return 0
+    try:
+        if args.command == "init":
+            if (root / STATE).exists() and not args.force:
+                raise ValueError(f"{STATE} exists: use `set` to change it, or --force to replace it")
+            doc = new_project(args.name, args.state, args.plan, research=args.research, design=args.design)
+            save(root, doc)
+            local = root / "scripts/studio/studio.py"
+            if Path(__file__).resolve() != local.resolve():
+                local.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(Path(__file__).resolve(), local)
+            print(f"created {STATE} (state {args.state}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            return 0
+        if args.command == "decide":
+            new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",
+                            supersedes=args.supersedes, lanes=args.lanes, revisit=args.revisit)
+            print(new_id)
+            return 0
+        if args.command == "friction":
+            print(json.dumps(friction(root), indent=2))
+            return 0
+        if args.command == "discover" and not args.write:
+            print(json.dumps(discover(root), indent=2))
+            return 0
+        doc = load(root)
+        if args.command == "show":
+            value = lookup(doc, args.field) if args.field else doc
+            print(value if isinstance(value, str) else json.dumps(value, indent=2))
+            return 0
+        if args.command == "set":
+            for pair in args.pairs:
+                if "=" not in pair:
+                    raise ValueError(f"expected key=value, got {pair}")
+                key, raw = pair.split("=", 1)
+                set_value(doc, key, raw)
+            if (root / ".product-studio/scaffold.json").is_file():
+                print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
+                      "for each installed module, and `studio.py pin` if the project is pinned.")
+        elif args.command == "audit":
+            if args.done:
+                doc["audit"] = {"due": False, "reason": ""}
+            print(json.dumps(doc.get("audit", {"due": False, "reason": ""})))
+        elif args.command == "phase":
+            doc["phase"] = {"current": args.current, "next": args.next}
+        elif args.command == "pin":
+            if args.decline:
+                doc["pin"] = {"offered": True, "accepted": False}
+                print("pin declined: recorded, it will not be offered again")
+            else:
+                print(f"pin {pin(root, doc, remove=args.remove)}: AGENTS.md")
+        elif args.command == "discover":
+            found = discover(root)
+            doc["capabilities"]["tools"] = found
+            doc["capabilities"]["stacking"] = found["stacking"]
+            doc["capabilities"]["discovered_at"] = now()
+            print(json.dumps(found, indent=2))
+        doc["project"]["updated_at"] = now()
+        save(root, doc)
+        return 0
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

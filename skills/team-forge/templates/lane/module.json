@@ -1,0 +1,28 @@
+{
+  "name": "lane",
+  "about": "One builder agent and one handoff note per lane. Run once per lane with --set LANE=, LANE_PATHS= and LANE_TEST_CMD=.",
+  "needs": [
+    "team"
+  ],
+  "files": [
+    {
+      "src": "../agents/builder.md",
+      "dst": ".claude/agents/builder-{{LANE}}.md"
+    },
+    {
+      "src": "../docs/handoff.md",
+      "dst": "docs/agent/handoff/{{LANE}}.md"
+    }
+  ],
+  "settings": [
+    {
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash({{LANE_TEST_CMD}})"
+          ]
+        }
+      }
+    }
+  ]
+}

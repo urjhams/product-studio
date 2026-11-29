@@ -1,0 +1,163 @@
+"""Table-driven tests for the merge decision. One row per rule in the policy."""
+from __future__ import annotations
+
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
+sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+import merge_policy  # noqa: E402
+import studio  # noqa: E402
+
+SHA = "a" * 40
+
+
+def verdict(lens, result="pass", confidence="high", findings=(), sha=SHA):
+    return {"lens": lens, "sha": sha, "verdict": result, "confidence": confidence, "findings": list(findings)}
+
+
+def finding(severity):
+    return {"severity": severity, "summary": f"a {severity} problem", "path": "App/Logic/Score.swift", "line": 3}
+
+
+CLEAN_VERDICTS = [verdict("correctness"), verdict("tests"), verdict("security"), verdict("scope")]
+
+
+def facts(**changes):
+    base = {
+        "pr": 7, "head": SHA, "draft": False, "labels": [],
+        "files": ["App/Logic/Score.swift", "Tests/ScoreTests.swift"], "additions": 80, "deletions": 20,
+        "checks": "green", "base_kind": "integration", "gates_intact": True, "verdicts": copy.deepcopy(CLEAN_VERDICTS),
+    }
+    base.update(changes)
+    return base
+
+
+def profile(state="mvp", **overrides):
+    return studio.compile_profile(state, overrides)
+
+
+UI = ["App/Views/HomeView.swift"]
+# name, facts, profile, decision, a word the reasons must contain
+TABLE = [
+    ("clean change on the integration branch", facts(), profile(), "merge", "every condition holds"),
+    # checks
+    ("a failing check is stacked, never merged", facts(checks="failing"), profile(), "stack", "check is failing"),
+    ("a failing check under auto_on_gates is held", facts(checks="failing"), profile(merge_policy="auto_on_gates"), "hold", "check is failing"),
+    ("running checks mean wait", facts(checks="pending"), profile(), "wait", "still running"),
+    ("no CI and no local test run", facts(checks="none"), profile(), "stack", "did not pass on this exact commit"),
+    ("no CI but the tests passed on this commit", facts(checks="none", local_verify=True), profile(), "merge", "every condition"),
+    # findings
+    ("an open medium finding", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("medium")])]), profile(), "stack", "medium severity or higher"),
+    ("a low finding does not stop a merge", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low")])]), profile(), "merge", "every condition"),
+    # size
+    ("a diff over the limit", facts(additions=300, deletions=101), profile(), "stack", "over the limit of 400"),
+    ("a diff exactly at the limit", facts(additions=300, deletions=100), profile(), "merge", "every condition"),
+    ("the limit comes from the project file", facts(additions=300, deletions=101), profile(merge={"max_diff_lines": 600}), "merge", "every condition"),
+    # sensitive paths, one per family
+    ("CI configuration", facts(files=[".github/workflows/ci.yml"]), profile(), "stack", "sensitive paths"),
+    ("auth", facts(files=["App/Auth/Login.swift"]), profile(), "stack", "sensitive paths"),
+    ("payments", facts(files=["App/Payments/Checkout.swift"]), profile(), "stack", "sensitive paths"),
+    ("migrations", facts(files=["db/migrations/001_init.sql"]), profile(), "stack", "sensitive paths"),
+    ("secrets", facts(files=[".env.local"]), profile(), "stack", "sensitive paths"),
+    ("a dependency manifest", facts(files=["Package.swift"]), profile(), "stack", "sensitive paths"),
+    ("infrastructure", facts(files=["infra/main.tf"]), profile(), "stack", "sensitive paths"),
+    ("the hooks themselves", facts(files=[".claude/hooks/studio/guard_git.py"]), profile(), "stack", "sensitive paths"),
+    ("the merge scripts themselves", facts(files=["scripts/studio/land.py"]), profile(), "stack", "sensitive paths"),
+    ("a project-specific sensitive path", facts(files=["vault/key.txt"]), profile(merge={"sensitive_paths": ["vault/**"]}), "stack", "sensitive paths"),
+    # confidence
+    ("one confident lens is not enough", facts(verdicts=[verdict("correctness"), verdict("tests", confidence="medium"), verdict("security", confidence="low"), verdict("scope", confidence="medium")]), profile(), "stack", "1 lens(es) report high confidence, 2 needed"),
+    ("two confident lenses are enough", facts(verdicts=[verdict("correctness"), verdict("tests"), verdict("security", confidence="medium"), verdict("scope", confidence="low")]), profile(), "merge", "every condition"),
+    # lenses and commits
+    ("a lens that did not report", facts(verdicts=CLEAN_VERDICTS[:3]), profile(), "stack", "no verdict on this commit from: scope"),
+    ("a verdict earned on another commit does not count", facts(verdicts=[verdict(lens, sha="b" * 40) for lens in ("correctness", "tests", "security", "scope")]), profile(), "stack", "no verdict on this commit"),
+    ("a failed lens", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high")]), profile(), "stack", "lens did not pass: scope"),
+    # taste
+    ("a UI change with no taste verdict", facts(files=UI), profile(), "stack", "taste"),
+    ("a UI change that fails the taste lens", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])]), profile(), "stack", "lens did not pass: taste"),
+    ("a UI change that passes the taste lens", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste")]), profile(), "merge", "every condition"),
+    ("a change with no UI needs no taste verdict", facts(), profile(), "merge", "every condition"),
+    # event state adds the demo-impact lens
+    ("event state without a demo-impact verdict", facts(), profile("event"), "stack", "demo-impact"),
+    ("event state with every lens", facts(verdicts=CLEAN_VERDICTS + [verdict("demo-impact")]), profile("event"), "merge", "every condition"),
+    # where it lands
+    ("the default branch moves only with a person", facts(base_kind="default"), profile(), "stack", "default branch"),
+    ("unless the project allows it", facts(base_kind="default"), profile(merge={"auto_to_default": True}), "merge", "every condition"),
+    ("on top of another open pull request", facts(base_kind="stacked"), profile(), "stack", "another open pull request"),
+    ("on an unknown base branch", facts(base_kind="other"), profile(), "stack", "neither the integration branch"),
+    ("gate files changed in this checkout", facts(gates_intact=False), profile(), "stack", "gate files"),
+    # people
+    ("needs-human is never merged automatically", facts(labels=["needs-human"]), profile(), "hold", "waits for a person"),
+    ("a person's label lands it and waives the doubts", facts(labels=["needs-human", "human-approved"], files=[".github/workflows/ci.yml"]), profile(), "merge", "a person approved"),
+    ("approval in the conversation does the same", facts(approved_by_person=True, base_kind="default", additions=900), profile(), "merge", "waived"),
+    ("approval does not get past a failing check", facts(approved_by_person=True, checks="failing"), profile(), "stack", "check is failing"),
+    ("approval does not get past untested code", facts(approved_by_person=True, checks="none"), profile(merge_policy="ask"), "hold", "exact commit"),
+    ("a draft is held", facts(draft=True), profile(), "hold", "draft"),
+    # the other policies
+    ("never", facts(), profile(merge_policy="never"), "hold", "person's call"),
+    ("ask holds a clean change for a person's go", facts(), profile(merge_policy="ask"), "hold", "when a person says so"),
+    ("ask lands it once a person approved", facts(approved_by_person=True), profile(merge_policy="ask"), "merge", "a person approved"),
+    ("ask holds a doubtful change", facts(additions=900), profile(merge_policy="ask"), "hold", "over the limit"),
+    ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
+    ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"], base_kind="default"), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
+    ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),
+]
+
+
+class MergePolicyTests(unittest.TestCase):
+    def test_table(self):
+        for name, given, rules, decision, word in TABLE:
+            with self.subTest(name):
+                result = merge_policy.decide(given, rules)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_the_answer_does_not_share_its_lists(self):
+        result = merge_policy.decide(facts(checks="failing"), profile())
+        result["reasons"].append("a note from the caller")
+        self.assertEqual(result["floor"], ["a check is failing"])
+
+    def test_an_unknown_policy_holds(self):
+        rules = profile()
+        rules["merge_policy"] = "whenever"
+        self.assertEqual(merge_policy.decide(facts(), rules)["decision"], "hold")
+
+    def test_the_decision_says_whether_the_change_is_ui(self):
+        self.assertTrue(merge_policy.decide(facts(files=UI), profile())["ui"])
+        self.assertFalse(merge_policy.decide(facts(), profile())["ui"])
+
+    def test_every_default_sensitive_pattern_is_reachable(self):
+        samples = {
+            "**/auth/**": "a/auth/x.swift", "**/*auth*.*": "a/OAuthClient.swift", "**/payment*/**": "a/payments/x.ts",
+            "**/*payment*.*": "PaymentSheet.swift", "**/billing/**": "billing/x.py", "**/*billing*.*": "a/billing_job.rb",
+            "**/*purchase*.*": "a/PurchaseFlow.kt", "**/*storekit*.*": "a/StoreKitManager.swift",
+            "**/migrations/**": "db/migrations/1.sql", "**/*migration*.*": "a/Migration001.swift",
+            "**/*.xcdatamodeld/**": "App/Model.xcdatamodeld/contents", ".github/**": ".github/workflows/ci.yml",
+            ".gitlab-ci.yml": ".gitlab-ci.yml", ".circleci/**": ".circleci/config.yml", "**/ci_scripts/**": "ci_scripts/ci_post_clone.sh",
+            "fastlane/**": "fastlane/Fastfile", "**/.env*": "web/.env.production", "**/*.pem": "certs/a.pem", "**/*.p8": "AuthKey.p8",
+            "**/*.p12": "a/dist.p12", "**/*.mobileprovision": "a/x.mobileprovision", "**/*secret*": "config/secrets.yml",
+            "**/*credential*": "a/credentials.json", "Package.swift": "Package.swift", "Package.resolved": "Package.resolved",
+            "**/Podfile*": "ios/Podfile.lock", "**/package.json": "web/package.json", "**/package-lock.json": "package-lock.json",
+            "**/pnpm-lock.yaml": "pnpm-lock.yaml", "**/yarn.lock": "web/yarn.lock", "**/requirements*.txt": "ml/requirements-dev.txt",
+            "**/pyproject.toml": "pyproject.toml", "**/Cargo.toml": "core/Cargo.toml", "**/Cargo.lock": "Cargo.lock",
+            "**/go.mod": "go.mod", "**/go.sum": "svc/go.sum", "**/Gemfile*": "Gemfile.lock", "**/build.gradle*": "app/build.gradle.kts",
+            "**/project.pbxproj": "App.xcodeproj/project.pbxproj", "**/Dockerfile*": "Dockerfile.dev", "**/docker-compose*": "docker-compose.yml",
+            "**/*.tf": "infra/main.tf", "**/infra/**": "infra/readme.md", "**/*.entitlements": "App/App.entitlements",
+            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", ".claude/**": ".claude/settings.json",
+            ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
+            ".product-studio/project.json": ".product-studio/project.json", "AGENTS.md": "AGENTS.md", "CLAUDE.md": "CLAUDE.md",
+        }
+        self.assertEqual(sorted(samples), sorted(studio.SENSITIVE_PATHS))
+        for pattern, path in samples.items():
+            self.assertTrue(merge_policy.glob_match(path, pattern), f"{pattern} should match {path}")
+
+    def test_ordinary_source_is_not_sensitive(self):
+        for path in ("App/Logic/Score.swift", "Tests/ScoreTests.swift", "README.md", "docs/agent/TEAM.md", "web/src/list.ts"):
+            self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [], path)
+
+
+if __name__ == "__main__":
+    unittest.main()

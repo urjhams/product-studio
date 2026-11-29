@@ -1,0 +1,47 @@
+{
+  "name": "budget",
+  "about": "Turns the budget guard from advice into a block. Replaces the project status line, so ask the builder first.",
+  "needs": [
+    "review-loop"
+  ],
+  "files": [
+    {
+      "src": "../hooks/budget_guard.py",
+      "dst": ".claude/hooks/studio/budget_guard.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "../hooks/usage_statusline.py",
+      "dst": ".claude/hooks/studio/usage_statusline.py",
+      "exec": true,
+      "fill": false
+    }
+  ],
+  "settings": [
+    {
+      "add": {
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Agent",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/budget_guard.py",
+                  "timeout": 10
+                }
+              ]
+            }
+          ]
+        },
+        "set": {
+          "statusLine": {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/usage_statusline.py"
+          }
+        }
+      }
+    }
+  ]
+}

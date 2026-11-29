@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Ideation artifacts for one project.
+
+  ideation.py start [--personal]   create .product-studio/ideation/ and the files a person fills
+  ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind
+  ideation.py expert ...           write .claude/agents/expert-<slug>.md, a field expert for this project
+  ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents
+
+The rules this script holds: a generator never sees another generator's ideas, the critic
+adds no idea of its own, every idea carries its problem, its 10-second demo sentence and a
+named visual layer, and a lock has no empty field. Standard library only. It reads
+.product-studio/project.json and never writes it.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
+IDEATION = Path(".product-studio/ideation")
+LOG = IDEATION / "run-log.jsonl"
+PROJECT = Path(".product-studio/project.json")
+JUDGED = ("gate-filter.md", "scorecard.md", "lock.md")  # what a generator must never be handed
+BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no generator wrote it
+REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
+LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
+FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
+UNSAFE = re.compile(r"[:#\"'{}\[\]|>&*!%@`\\]")
+
+
+def personal() -> Path:
+    return Path(os.environ.get("STUDIO_HOME") or Path.home() / ".product-studio")
+
+
+def project(root: Path) -> dict:
+    try:
+        loaded = json.loads((root / PROJECT).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def bank(root: Path, name: str) -> Path | None:
+    """A project copy wins over the personal one."""
+    local = root / (".product-studio" if name == "taste-board.md" else IDEATION) / name
+    for path in (local, personal() / name):
+        if path.is_file():
+            return path
+    return None
+
+
+def filled(path: Path | None) -> bool:
+    """True when a person wrote something: the file exists and differs from its template."""
+    if path is None:
+        return False
+    return path.read_text().strip() != (TEMPLATES / path.name).read_text().strip()
+
+
+# --- start ------------------------------------------------------------------------
+
+def start(root: Path, with_personal: bool) -> int:
+    (root / IDEATION / "ideas").mkdir(parents=True, exist_ok=True)
+    if with_personal:
+        personal().mkdir(parents=True, exist_ok=True)
+        for name in ("taste-board.md", "problem-bank.md"):
+            if not (personal() / name).exists():
+                shutil.copyfile(TEMPLATES / name, personal() / name)
+                print(f"created {personal() / name}")
+    wanted = ["track-brief.md"] + ([] if bank(root, "problem-bank.md") else ["problem-bank.md"])
+    for name in wanted:
+        target = root / IDEATION / name
+        if not target.exists():
+            shutil.copyfile(TEMPLATES / name, target)
+            print(f"created {IDEATION / name}")
+    for name, label in (("problem-bank.md", "problem bank"), ("taste-board.md", "taste board")):
+        path = bank(root, name)
+        state = "missing" if path is None else ("filled" if filled(path) else "EMPTY: ask the builder to fill it")
+        print(f"{label}: {path or 'none'} ({state})")
+    return 0
+
+
+# --- run log ----------------------------------------------------------------------
+
+def entries(root: Path) -> list[dict]:
+    path = root / LOG
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            found.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return found
+
+
+def inside(root: Path, path: str) -> str:
+    """The path as written from the project root, or the path itself when it lies outside."""
+    target = Path(path) if Path(path).is_absolute() else root / path
+    try:
+        return target.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
+def log(root: Path, args: argparse.Namespace) -> int:
+    inputs = [inside(root, item.strip()) for item in args.inputs.split(",") if item.strip()]
+    output = inside(root, args.output)
+    ideas = (IDEATION / "ideas").as_posix() + "/"
+    problem = ""
+    if args.agent == "idea-diverger":
+        seen = [item for item in inputs if item.startswith(ideas) or Path(item).name in JUDGED
+                or Path(item).name.startswith("ceiling-")]
+        if not args.lens:
+            problem = "a generator runs through one lens: give --lens"
+        elif seen:
+            problem = f"a generator is blind: take {', '.join(seen)} out of its inputs"
+        elif output != f"{ideas}{args.lens}.md":
+            problem = f"a generator's list is saved as {ideas}{args.lens}.md"
+    elif args.agent == "idea-critic":
+        lists = sorted(path.relative_to(root).as_posix() for path in (root / IDEATION / "ideas").glob("*.md"))
+        missing = [item for item in lists if item not in inputs]
+        if not lists:
+            problem = "the critic runs after the generators: no idea list exists yet"
+        elif missing:
+            problem = f"the critic reads every list: add {', '.join(missing)} to its inputs"
+        elif output.startswith(ideas):
+            problem = "the critic never writes an idea list"
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
+    (root / IDEATION).mkdir(parents=True, exist_ok=True)
+    entry = {"at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "agent": args.agent,
+             "lens": args.lens or "", "model": args.model, "effort": args.effort, "inputs": inputs, "output": output}
+    with (root / LOG).open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    print(f"logged {args.agent}{' (' + args.lens + ')' if args.lens else ''}: {args.model}, {args.effort} effort")
+    return 0
+
+
+# --- expert forge -----------------------------------------------------------------
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+
+
+def expert(root: Path, args: argparse.Namespace) -> int:
+    single = {"field": args.field, "role": args.role, "daily": args.daily, "measures": args.measures,
+              "distrusts": args.distrusts, **{f"question {n}": q for n, q in enumerate(args.question, 1)},
+              **{f"source {n}": s for n, s in enumerate(args.source, 1)}}
+    problems = [f"--{name.split()[0]} must be one line of text" for name, value in single.items()
+                if not value.strip() or "\n" in value]
+    # These two land in the frontmatter, where a colon or a quote changes what the file means.
+    problems += [f"--{name} uses a character that breaks the agent file: write it in plain words"
+                 for name in ("field", "role") if UNSAFE.search(single[name])]
+    if len(args.question) < 2:
+        problems.append("give at least two --question: what this expert must find out")
+    if not 1 <= args.years <= 50:
+        problems.append("--years is between 1 and 50")
+    slug = slugify(args.slug or args.role)
+    if not slug:
+        problems.append("--role needs letters or digits")
+    if problems:
+        for item in dict.fromkeys(problems):
+            print(f"error: {item}", file=sys.stderr)
+        return 2
+    caps = project(root).get("capabilities", {})
+    role = caps.get("budget", {}).get("roles", {}).get("domain-expert", {})
+    values = {
+        "SLUG": slug, "FIELD": args.field.strip(), "ROLE_TITLE": args.role.strip(), "YEARS": str(args.years),
+        "DAILY_WORK": args.daily.strip(), "MEASURES": args.measures.strip(), "DISTRUSTS": args.distrusts.strip(),
+        "QUESTIONS": "\n".join(f"{n}. {q.strip()}" for n, q in enumerate(args.question, 1)),
+        "SOURCES": "\n".join(f"- {s.strip()}" for s in args.source),
+        # With no project file, the small defaults: never assume the large plan.
+        "MODEL": role.get("model", "sonnet"), "EFFORT": role.get("effort", "medium"),
+        "RESEARCH_TOOLS": caps.get("research", {}).get("tools", "WebSearch, WebFetch"),
+    }
+    text = re.sub(r"\{\{([A-Z_]+)\}\}", lambda match: values[match.group(1)], (TEMPLATES / "expert-agent.md").read_text())
+    target = root / ".claude/agents" / f"expert-{slug}.md"
+    if target.exists() and not args.force:
+        print(f"error: {target.relative_to(root)} exists: reuse it, or pass --force to replace it", file=sys.stderr)
+        return 2
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    print(f"wrote {target.relative_to(root)} (model {values['MODEL']}, effort {values['EFFORT']})")
+    print(f"Spawn it as expert-{slug}. Claude Code picks a new agent file up within a few seconds. "
+          "On a host without agent files, give the file's body to a fresh context as its brief.")
+    return 0
+
+
+# --- check ------------------------------------------------------------------------
+
+def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
+    ideas: dict[str, dict] = {}
+    problems: list[str] = []
+    for path in sorted((root / IDEATION / "ideas").glob("*.md")):
+        body = re.split(r"^IDEAS\b.*$", path.read_text(), maxsplit=1, flags=re.MULTILINE)
+        rows = re.findall(r"^\s*(\d+)[.)]\s+(.+)$", body[1] if len(body) == 2 else "", re.MULTILINE)
+        if not rows:
+            problems.append(f"ideas/{path.name}: no numbered ideas under an IDEAS line")
+        for number, line in rows:
+            parts = [part.strip() for part in line.split(" | ")]
+            fields = {key.strip().lower(): value.strip() for key, _, value in (part.partition(":") for part in parts[1:])}
+            idea = {"text": parts[0], "problem": fields.get("problem", ""), "visual": fields.get("visual", ""),
+                    "domain": fields.get("domain", "").lower(),
+                    "demo": next((value for key, value in fields.items() if key.startswith("demo")), "")}
+            name = f"{path.stem}-{number}"
+            ideas[name] = idea
+            if path.stem == BUILDER:
+                continue  # the builder's own ideas are written as said; the critic's gates catch what is missing
+            for key, rule in (("problem", "names no row of the problem bank (L1)"), ("demo", "has no 10-second demo sentence (L2)"),
+                              ("visual", "names no library, asset or design tool for its visual layer (L3)")):
+                if not idea[key] or FIELD.fullmatch(idea[key]):
+                    problems.append(f"{name} {rule}")
+    return ideas, problems
+
+
+def table(text: str, heading: str) -> list[list[str]]:
+    section = re.search(rf"^## {re.escape(heading)}.*?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    rows = [line for line in (section.group(1).splitlines() if section else []) if line.lstrip().startswith("|")][2:]
+    cells = [[cell.strip().strip("`") for cell in row.strip().strip("|").split("|")] for row in rows]
+    return [row for row in cells if row and row[0] and not row[0].startswith("<")]
+
+
+def check(root: Path, lock: bool) -> int:
+    folder = root / IDEATION
+    ideas, problems = read_lists(root)
+    lenses = {name.rsplit("-", 1)[0] for name in ideas} - {BUILDER, REPAIRED}
+    if len(lenses) < 2:
+        problems.append("fewer than two generated idea lists: independent lists are the point of generating blind")
+    logged = entries(root)
+    for lens in sorted(lenses):
+        if not any(e["agent"] == "idea-diverger" and e["output"].endswith(f"ideas/{lens}.md") for e in logged):
+            problems.append(f"ideas/{lens}.md has no entry in the run log: log each generator before it runs")
+    finalists: list[str] = []
+    gate = folder / "gate-filter.md"
+    if not gate.is_file():
+        problems.append("no gate-filter.md: the critic has not judged the lists")
+    else:
+        if not any(e["agent"] == "idea-critic" for e in logged):
+            problems.append("gate-filter.md has no critic entry in the run log")
+        rows = table(gate.read_text(), "Hard gates")
+        judged = {row[0] for row in rows}
+        for name in sorted(judged - set(ideas)):
+            problems.append(f"gate-filter.md judges {name}, which no generator wrote: the critic adds no idea")
+        for name in sorted(set(ideas) - judged):
+            problems.append(f"{name} was never judged: every idea gets a row in the gate filter")
+        for row in rows:
+            gates, passed = [cell.lower() for cell in row[2:6]], row[-1].lower().startswith(("pass", "yes"))
+            if passed and not (len(gates) == 4 and all(cell.startswith("yes") for cell in gates)):
+                problems.append(f"gate-filter.md marks {row[0]} as a pass with a gate that is not a yes")
+            if passed:
+                finalists.append(row[0])
+        argued = {row[0] for row in table(gate.read_text(), "Finalists") if len(row) > 1 and row[1]}
+        for name in finalists:
+            if name not in argued:
+                problems.append(f"finalist {name} has no strongest reason to rank it low (L5)")
+    if lock:
+        locked = folder / "lock.md"
+        text = locked.read_text() if locked.is_file() else ""
+        chosen = re.search(r"^- Idea ID:\s*`?([a-z][a-z0-9-]*-\d+)`?\s*$", text, re.MULTILINE)
+        overruled = re.search(r"^- Overruled gate:\s*(.+)$", text, re.MULTILINE)
+        waived = bool(overruled) and not overruled.group(1).strip().lower().startswith(("none", "<"))
+        if text and not chosen:
+            problems.append("lock.md names no idea ID from the gate filter")
+        elif chosen and chosen.group(1) not in ideas:
+            problems.append(f"lock.md locks {chosen.group(1)}, which is in no idea list")
+        elif chosen and chosen.group(1) not in finalists and not waived:
+            problems.append(f"lock.md locks {chosen.group(1)}, which did not pass the gates: only the builder can overrule a gate, "
+                            "and the lock then names it under Overruled gate")
+        for name in LOCK_FILES:
+            path = folder / name
+            if not path.is_file():
+                problems.append(f"no {name}: a lock needs it")
+                continue
+            text = re.sub(r"<!--.*?-->", "", path.read_text(), flags=re.DOTALL)
+            empty = FIELD.findall(text)
+            if empty:
+                problems.append(f"{name} has {len(empty)} empty field(s), the first is {empty[0]}")
+            if name == "live-demo.md":
+                if len(set(re.findall(r"\bDS-(?!00)\d{2}\b", text))) < 3:
+                    problems.append("live-demo.md needs at least three steps (DS-01, DS-02, DS-03)")
+                if "DS-00" not in text:
+                    problems.append("live-demo.md has no reset step (DS-00)")
+            if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
+                problems.append("completion-bar.md lists fewer than eight states of the hero flow")
+        if not filled(bank(root, "taste-board.md")):
+            problems.append("the taste board is empty: the builder fills it before any visual work is scored")
+    for problem in problems:
+        print(f"ideation: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    domains = {idea["domain"] for idea in ideas.values() if idea["domain"]}
+    print(f"ideation ok: {len({name.rsplit('-', 1)[0] for name in ideas})} lists, {len(ideas)} ideas, "
+          f"{len(domains)} distinct domains, {len(finalists)} finalist(s)" + (", lock complete" if lock else ""))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dir", type=Path, default=Path.cwd(), help="project root (default: current directory)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("start")
+    p.add_argument("--personal", action="store_true", help="also create the personal taste board and problem bank if missing")
+    p = sub.add_parser("log")
+    p.add_argument("agent", help="idea-diverger, idea-critic, idea-completer or expert-<slug>")
+    p.add_argument("--lens", default="")
+    p.add_argument("--inputs", required=True, help="the files named in the agent's brief, separated by commas")
+    p.add_argument("--output", required=True, help="where its answer is saved")
+    p.add_argument("--model", required=True)
+    p.add_argument("--effort", required=True)
+    p = sub.add_parser("expert")
+    p.add_argument("--field", required=True)
+    p.add_argument("--role", required=True, help="a job title, never a real person's name")
+    p.add_argument("--years", type=int, default=12)
+    p.add_argument("--daily", required=True, help="what this person does all day")
+    p.add_argument("--measures", required=True, help="what they count as success")
+    p.add_argument("--distrusts", required=True, help="what they have learned not to believe")
+    p.add_argument("--question", action="append", default=[], help="repeat: what the expert must find out")
+    p.add_argument("--source", action="append", default=[], help="repeat: a kind of source this field trusts")
+    p.add_argument("--slug", default="")
+    p.add_argument("--force", action="store_true")
+    p = sub.add_parser("check")
+    p.add_argument("--lock", action="store_true")
+    args = parser.parse_args(argv)
+    root = args.dir.resolve()
+    if args.command == "start":
+        return start(root, args.personal)
+    if args.command == "log":
+        return log(root, args)
+    if args.command == "expert":
+        if not args.source:
+            args.source = ["primary sources first: standards, official guidance, published data"]
+        return expert(root, args)
+    return check(root, args.lock)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

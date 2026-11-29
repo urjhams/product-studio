@@ -96,6 +96,22 @@ class ScaffoldTests(unittest.TestCase):
         self.assertFalse((self.dest / ".claude/hooks").exists())
         self.assertFalse((self.dest / ".claude/settings.json").exists())
 
+    def test_a_settings_file_that_does_not_parse_is_never_overwritten(self):
+        path = self.dest / ".claude/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"model": "opus",}')
+        self.assertEqual(self.install("LANE=ui"), 2)
+        self.assertEqual(path.read_text(), '{"model": "opus",}')
+        self.assertFalse((self.dest / ".claude/agents").exists())
+
+    def test_a_placeholder_value_cannot_write_outside_the_project(self):
+        spec = json.loads((self.module / "module.json").read_text())
+        spec["files"].append({"src": "agent.md", "dst": "notes/{{LANE}}.md"})
+        (self.module / "module.json").write_text(json.dumps(spec))
+        self.assertEqual(self.install("LANE=../../escaped"), 2)
+        self.assertFalse((self.dest.parent / "escaped.md").exists())
+        self.assertFalse((self.dest / ".claude").exists())
+
     def test_a_module_can_refuse_a_project_it_is_not_for(self):
         spec = json.loads((self.module / "module.json").read_text())
         spec["requires"] = {"field": "profile.guardrails", "in": ["standard", "strict"], "message": "guardrails are off in this state"}

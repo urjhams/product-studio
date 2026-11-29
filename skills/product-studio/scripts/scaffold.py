@@ -156,12 +156,36 @@ def unmerge_settings(settings: dict[str, Any], added: dict[str, Any]) -> None:
             del settings[section]
 
 
+def settings_readable(dest: Path) -> bool:
+    """A settings file that does not parse is a person's file with a typo, not an empty one: never overwrite it."""
+    path = dest / SETTINGS
+    if not path.exists():
+        return True
+    try:
+        if isinstance(json.loads(path.read_text()), dict):
+            return True
+    except (OSError, ValueError):
+        pass
+    print(f"error: {SETTINGS} exists and is not a JSON object. Fix it first: nothing was changed.", file=sys.stderr)
+    return False
+
+
+def inside(dest: Path, relative: str) -> bool:
+    """True when the path stays inside the project, symlinks resolved. A placeholder value must not walk out of it."""
+    try:
+        return (dest / relative).resolve().is_relative_to(dest.resolve())
+    except OSError:
+        return False
+
+
 def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool = False, dry_run: bool = False) -> int:
     spec = read_json(module_dir / "module.json")
     if not spec:
         print(f"error: no module.json in {module_dir}", file=sys.stderr)
         return 2
     project = read_json(dest / PROJECT_FILE)
+    if spec.get("settings") and not settings_readable(dest):
+        return 2
     refusal = spec.get("requires")
     if refusal and not applies(refusal, project) and not force:
         print(f"error: module {spec['name']} is not for this project: {refusal.get('message', refusal)}", file=sys.stderr)
@@ -185,6 +209,9 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
         if missing:
             unfilled[entry["dst"]] = sorted(set(missing))
             continue
+        if not inside(dest, relative):
+            print(f"error: {relative} is outside the project: a placeholder value must not contain a path", file=sys.stderr)
+            return 2
         source, target = module_dir / entry["src"], dest / relative
         if not source.is_file():
             print(f"error: module {spec['name']} lists a missing file: {entry['src']}", file=sys.stderr)
@@ -294,8 +321,13 @@ def uninstall(dest: Path, name: str) -> int:
     if dependents:
         print(f"error: {', '.join(dependents)} build(s) on {name}: uninstall that first", file=sys.stderr)
         return 2
+    if record.get("settings") and not settings_readable(dest):
+        return 2
     for relative, digest in record["files"].items():
         target = dest / relative
+        if not inside(dest, relative):
+            print(f"kept (outside the project, not ours to remove): {relative}")
+            continue
         if not target.is_file():
             continue
         if sha(target) == digest:

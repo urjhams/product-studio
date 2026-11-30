@@ -28,7 +28,8 @@ sys.dont_write_bytecode = True  # a __pycache__ beside this script would make th
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merge_policy  # noqa: E402
 
-GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json")
+GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json", ".product-studio/project.json")
+PROJECT_FILE = ".product-studio/project.json"
 FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -->"
 EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12}
@@ -55,9 +56,44 @@ def root() -> Path:
 
 def load_project() -> dict[str, Any]:
     try:
-        return json.loads((root() / ".product-studio/project.json").read_text())
+        return json.loads((root() / PROJECT_FILE).read_text())
     except (OSError, json.JSONDecodeError):
         raise SystemExit("error: no readable .product-studio/project.json: the merge policy has nothing to read")
+
+
+def base_project(base: str) -> dict[str, Any] | None:
+    """The policy a decision uses: the base branch's copy, which this branch's agent cannot edit."""
+    shown = run("git", "show", f"origin/{base}:{PROJECT_FILE}", check=False)
+    if shown.returncode != 0:
+        return None
+    try:
+        return json.loads(shown.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"error: {PROJECT_FILE} on {base} is not valid JSON: fix it on {base}, the merge policy is read from there")
+
+
+def store() -> Path:
+    return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio"
+
+
+def stacked_head(number: Any) -> str | None:
+    """The commit this pull request was stacked at, from the store verdict.py also uses."""
+    try:
+        return json.loads((store() / "stacked" / f"{number}.json").read_text()).get("head")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+
+
+def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
+    """GitHub lists at most 100 files and only the new path of a rename, so ask git too and count what is missing."""
+    paths = {item["path"] for item in info.get("files", [])}
+    head = info["headRefOid"]
+    git("fetch", "--quiet", "origin", info["headRefName"], check=False)
+    if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0:
+        diff = run("git", "diff", "--name-only", "-z", "--no-renames", f"origin/{base}...{head}", "--", check=False)
+        if diff.returncode == 0:
+            paths |= {path for path in diff.stdout.split("\0") if path}
+    return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
 
 
 def checks_state(rollup: list[dict[str, Any]]) -> str:
@@ -102,18 +138,22 @@ def base_kind(base: str, merge: dict[str, Any]) -> str:
     return "stacked" if below else "other"
 
 
-def gather(pr: str, project: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     info = gh_json("pr", "view", pr, "--json",
-                   "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,additions,deletions,statusCheckRollup")
+                   "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
     if info.get("state") != "OPEN":
         raise SystemExit(f"error: pull request {pr} is {str(info.get('state')).lower()}, not open")
-    profile = project["profile"]
     head, base = info["headRefOid"], info["baseRefName"]
+    git("fetch", "--quiet", "origin", base, check=False)
+    project = base_project(base)
+    profile = (project or local)["profile"]
+    files, files_missing = changed_files(info, base)
     notes: list[str] = []
     facts: dict[str, Any] = {
         "pr": info["number"], "head": head, "draft": info.get("isDraft", False),
         "labels": [label["name"] for label in info.get("labels", [])],
-        "files": [item["path"] for item in info.get("files", [])],
+        "files": files, "files_missing": files_missing, "policy_from_base": project is not None,
+        "stacked_head": stacked_head(info["number"]),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": checks_state(info.get("statusCheckRollup") or []),
         "base_kind": base_kind(base, profile.get("merge", {})),
@@ -122,11 +162,10 @@ def gather(pr: str, project: dict[str, Any]) -> tuple[dict[str, Any], dict[str, 
         facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
         if note:
             notes.append(note)
-    folder = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/verdicts" / head
+    folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-    git("fetch", "--quiet", "origin", base, check=False)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
-    return info, facts, notes
+    return info, facts, notes, project or local
 
 
 def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], gates: dict[str, Any]) -> str:
@@ -138,7 +177,8 @@ def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, A
         lines += ["", "**Gap against the taste board**"] + (gaps or ["- no taste verdict on this commit"])
     lines += ["", "**Check it out and run it**", "```sh", f"gh pr checkout {info['number']}"]
     lines += [command for command in (gates.get("build_cmd"), gates.get("test_cmd")) if command]
-    lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved`.", BLOCK_END]
+    lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved` "
+              "(the label counts only while the head is still this commit).", BLOCK_END]
     return "\n".join(lines)
 
 
@@ -154,27 +194,51 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
         handle.write(body)
     run("gh", "pr", "edit", number, "--add-label", merge_policy.NEEDS_HUMAN, "--body-file", handle.name)
     Path(handle.name).unlink(missing_ok=True)
+    record = store() / "stacked" / f"{number}.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"]}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
     print(f"next task: branch from {integration} if it is independent, or from {info['headRefName']} "
           f"with --base {info['headRefName']} if it builds on this one")
 
 
+def retarget(dependents: list[dict[str, Any]], base: str) -> bool:
+    """Move each pull request above this one onto the merged base; True when every one moved."""
+    moved = True
+    for item in dependents:
+        done = run("gh", "pr", "edit", str(item["number"]), "--base", base, check=False)
+        if done.returncode == 0:
+            print(f"retargeted #{item['number']} to {base}")
+        else:
+            moved = False
+            print(f"error: could not retarget #{item['number']} to {base}: {(done.stderr or done.stdout).strip()}. "
+                  f"Run: gh pr edit {item['number']} --base {base}")
+    return moved
+
+
 def merge(info: dict[str, Any], rules: dict[str, Any]) -> None:
-    number, method = str(info["number"]), rules.get("method", "merge")
-    dependents = gh_json("pr", "list", "--base", info["headRefName"], "--state", "open", "--json", "number")
-    args = ["gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"]]
-    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev")}
-    if info["headRefName"] not in shared:
-        args.append("--delete-branch")  # a task branch is done; a shared branch outlives its promotion
-    run(*args)
+    number, method, branch, base = str(info["number"]), rules.get("method", "merge"), info["headRefName"], info["baseRefName"]
+    dependents = gh_json("pr", "list", "--base", branch, "--state", "open", "--json", "number")
+    # Deleting a branch closes the pull requests based on it, so the branch goes only after they moved.
+    run("gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"])
     print(f"merged #{number} ({method})")
-    if dependents:
-        # GitHub retargets a pull request whose base branch was deleted after a merge.
-        print("retargeted by GitHub: " + ", ".join(f"#{item['number']}" for item in dependents))
+    moved = retarget(dependents, base)
+    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev")}
+    if branch in shared:
+        return  # a shared branch outlives its promotion
+    if not moved:
+        print(f"kept branch {branch}: a pull request based on it was not retargeted, and deleting it would close that one. "
+              f"Retarget it, then run: git push origin --delete {branch}")
+        return
+    done = run("git", "push", "origin", "--delete", branch, check=False)
+    if done.returncode == 0:
+        print(f"deleted branch {branch}")
+    else:
+        print(f"could not delete branch {branch}: {done.stderr.strip()}. The merge is done: delete it by hand with: git push origin --delete {branch}")
 
 
 def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> int:
-    info, facts, notes = gather(pr, project)
+    info, facts, notes, project = gather(pr, project)
     if approved:
         facts["approved_by_person"] = True
     result = merge_policy.decide(facts, project["profile"])

@@ -14,13 +14,14 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | The state compiles to a profile; the plan to a budget | enforced | enforced |
 | Decisions are appended once and superseded, never edited | enforced by `studio.py decide` | enforced |
 | Agent definitions in this bundle carry `model` and `effort`, no `temperature` | enforced by `scripts/validate_bundle.py` | enforced |
-| The merge decision (every condition of the policy) | enforced by `merge_policy.py` | enforced, if the agent runs `land.py` |
+| The merge decision (every condition of the policy) | enforced by `merge_policy.py`; policy and test command are read from the base branch | enforced, if the agent runs `land.py` |
 | Only a review lens records a verdict; nothing writes the verdict store | ci-enforced: `guard_merge` hook | advisory |
 | The integration branch is promoted to the default branch only with a person's approval | enforced by `merge_policy.py` | enforced, if the agent runs `land.py` |
 | The first lines of a session: state, phase, what is due | ci-enforced: the plugin's session hook | advisory: the agent runs `studio.py show` |
 | A generator's brief holds no other list; the critic adds no idea; a lock has no empty field | enforced by `ideation.py` | enforced |
-| `land.py` is the only way to merge | ci-enforced: `guard_merge` hook and deny rules | advisory |
-| No work on a shared branch, no destructive git | ci-enforced: `guard_git` hook | advisory |
+| `land.py` is the only way to merge | ci-enforced against the direct routes: `guard_merge` hook and deny rules | advisory |
+| A person's approval is a prompt the agent cannot skip | ci-enforced: an ask rule on `land.py approved`, which prompts in auto mode too | advisory |
+| No work on a shared branch, no destructive git | ci-enforced against the direct routes: `guard_git` hook | advisory |
 | No secret written to a tracked file | ci-enforced: `guard_secrets` hook | advisory |
 | Tests pass before a turn ends | ci-enforced: `verify_on_stop` hook | advisory |
 | Format after an edit | ci-enforced: `format` hook | advisory |

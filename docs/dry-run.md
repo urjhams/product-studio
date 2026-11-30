@@ -60,7 +60,7 @@ Type:
 
 Look for: `.product-studio/team.json`, `docs/agent/TEAM.md` and `CONTRACTS.md`, agents in `.claude/agents/` with a model and an effort each, hooks in `.claude/settings.json`, and the line `team plan ok: 2 lanes, spike pending`.
 
-Commit what was generated on a branch and push it. The guard will stop you if you try on `main`: that is the branch-first rule working.
+Commit the generated files on a branch, open a pull request into `dev`, and approve it when asked (`land.py approved <n>`). Until that lands, every pull request is stacked, because the policy is read from the base branch. The guard will stop you if you commit on `main`: that is the branch-first rule working.
 
 ## 4. Deliver one task (4 minutes)
 
@@ -71,7 +71,7 @@ Type:
 Look for:
 
 - A task branch, a pull request into `dev`, and two review agents, each recording two verdicts.
-- `scripts/studio/land.py auto <n>` and its answer. A small clean change merges into `dev`. Anything that touches `.claude/`, a dependency manifest or CI is stacked instead, with the reason in the pull request body.
+- `scripts/studio/land.py auto <n>` and its answer. A small clean change merges into `dev`, once the first pull request has landed. Anything that touches `.claude/`, a dependency manifest or CI is stacked instead, with the reason in the pull request body.
 - `scripts/studio/land.py summary`: one message with what waits for you.
 
 Then try the two things only you can do:

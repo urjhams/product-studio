@@ -1,13 +1,22 @@
 """The bundle passes its own checks, and the installer for other hosts puts five skills side by side."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
+import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import install  # noqa: E402
 SKILLS = ["graduate", "ideation-lab", "product-studio", "review-loop", "team-forge"]
 
 
@@ -31,6 +40,114 @@ class BundleTests(unittest.TestCase):
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
+
+
+class ValidatorFailureTests(unittest.TestCase):
+    """Break one thing in a copy of the parts the validator reads, and it must exit 1 naming the problem."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.copy = Path(self.tmp.name)
+        for part in ("skills", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+            shutil.copytree(ROOT / part, self.copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+    def validate(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
+
+    def assert_fails(self, word: str) -> None:
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(word, done.stderr)
+
+    def rewrite(self, relative: str, change) -> None:
+        path = self.copy / relative
+        path.write_text(change(path.read_text()))
+
+    def agent(self) -> str:
+        return sorted(path.relative_to(self.copy).as_posix() for path in (self.copy / "skills").glob("*/agents/*.md"))[0]
+
+    def edit_json(self, relative: str, change) -> None:
+        path = self.copy / relative
+        spec = json.loads(path.read_text())
+        change(spec)
+        path.write_text(json.dumps(spec))
+
+    def test_the_untouched_copy_passes(self):
+        done = self.validate()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_agent_with_a_temperature_fails(self):
+        self.rewrite(self.agent(), lambda text: text.replace("\n---\n", "\ntemperature: 0.7\n---\n", 1))
+        self.assert_fails("temperature is not a frontmatter field")
+
+    def test_an_agent_without_an_effort_fails(self):
+        self.rewrite(self.agent(), lambda text: re.sub(r"^effort: .*\n", "", text, flags=re.MULTILINE))
+        self.assert_fails("no effort")
+
+    def test_an_empty_frontmatter_value_is_reported_as_empty(self):
+        self.rewrite(self.agent(), lambda text: re.sub(r"^model: .*$", "model: ", text, count=1, flags=re.MULTILINE))
+        self.assert_fails("the value of model is empty")
+
+    def test_a_description_with_a_colon_and_a_space_fails(self):
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text.replace("description: ", "description: Note: ", 1))
+        self.assert_fails("would be read differently by a YAML parser")
+
+    def test_a_named_reference_that_does_not_exist_fails(self):
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\nSee `references/no-such-file.md`.\n")
+        self.assert_fails("names references/no-such-file.md, which does not exist")
+
+    def test_manifests_with_different_versions_fail(self):
+        self.edit_json(".codex-plugin/plugin.json", lambda spec: spec.update(version="9.9.9"))
+        self.assert_fails("the manifests disagree on the version")
+
+    def test_a_module_that_lists_a_missing_file_fails(self):
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].append({"src": "no-such-file.txt", "dst": "x.txt"}))
+        self.assert_fails("lists no-such-file.txt, which does not exist")
+
+    def test_a_module_that_pre_approves_a_merge_fails(self):
+        rule = "Bash(scripts/studio/land.py approved:*)"
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"].append({"add": {"permissions": {"allow": [rule]}}}))
+        self.assert_fails(f"allow rule {rule} would pre-approve a merge")
+
+
+class EvalRunnerTests(unittest.TestCase):
+    def runner(self):
+        spec = importlib.util.spec_from_file_location("eval_run", ROOT / "evals/run.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_an_eval_that_writes_no_result_is_a_failure(self):
+        runner = self.runner()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(runner, "RESULTS", Path(tmp)), \
+                mock.patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = runner.plugin_eval("empty", ceiling=1)
+        self.assertEqual(code, 1)
+        self.assertIn("no result at", out.getvalue())
+
+    def test_loop_is_in_the_usage_and_has_no_unreachable_parser(self):
+        runner = self.runner()
+        self.assertIn("run.py loop", runner.__doc__)
+        self.assertNotIn('sub.add_parser("loop"', (ROOT / "evals/run.py").read_text())
+
+
+class LocalGhTests(unittest.TestCase):
+    def test_the_stand_in_never_talks_to_a_remote_that_is_not_a_local_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            for url in ("https://github.com/example/example.git", "git@github.com:example/example.git", "file:///nowhere", ""):
+                subprocess.run(["git", "remote", "remove", "origin"], cwd=repo, capture_output=True)
+                if url:
+                    subprocess.run(["git", "remote", "add", "origin", url], cwd=repo, check=True)
+                for action in ("create", "list", "view 1", "merge 1", "checkout 1"):
+                    with self.subTest(url=url, action=action):
+                        done = subprocess.run([sys.executable, str(ROOT / "evals/loop/gh"), "pr", *action.split()], cwd=repo, text=True,
+                                              capture_output=True, env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"})
+                        self.assertEqual(done.returncode, 1)
+                        self.assertIn("local dry runs only", done.stderr)
 
 
 class InstallTests(unittest.TestCase):
@@ -63,6 +180,23 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in self.destination.iterdir()), ["graduate"])
         self.install("--uninstall")
         self.assertEqual((self.destination / "graduate/SKILL.md").read_text(), "someone else's skill\n")
+
+    def test_a_failure_in_the_middle_leaves_nothing_behind(self):
+        real, calls = shutil.copytree, []
+
+        def fail_on_the_third(*args, **kwargs):
+            calls.append(args[0])
+            if len(calls) == 3:
+                raise OSError("disk full")
+            return real(*args, **kwargs)
+
+        out = io.StringIO()
+        with mock.patch.object(install.shutil, "copytree", fail_on_the_third), contextlib.redirect_stdout(out):
+            code = install.main(["--target", "project", "--destination", str(self.destination)])
+        self.assertEqual(code, 2)
+        self.assertIn("disk full", out.getvalue())
+        self.assertEqual(list(self.destination.iterdir()), [])
+        self.assertEqual(self.install().returncode, 0, "a second run is not blocked by the failed one")
 
     def test_a_copy_is_removed_again(self):
         self.install()

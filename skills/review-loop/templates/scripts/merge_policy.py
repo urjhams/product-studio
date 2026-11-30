@@ -54,6 +54,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         floor.append("no CI check exists and the tests did not pass on this exact commit")
 
     doubt: list[str] = []
+    if not required:
+        doubt.append("the profile requires no review lens, so nothing would review this change")
+    if not facts.get("policy_from_base", True):
+        doubt.append("the base branch has no .product-studio/project.json, so the policy comes from this checkout, which the agent can edit")
+    if not facts.get("gates_intact", True):
+        doubt.append("the gate files in this checkout differ from the base branch")
+    if facts.get("files_missing", 0):
+        doubt.append(f"the file list is incomplete: {facts['files_missing']} changed file(s) are not listed, so a sensitive path could hide")
     missing = [lens for lens in required if lens not in verdicts]
     failed = [lens for lens in required if verdicts.get(lens, {}).get("verdict") == "fail"]
     findings = [(lens, item) for lens, verdict in verdicts.items() for item in verdict.get("findings", [])
@@ -85,8 +93,6 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
             doubt.append("its base is another open pull request, so it lands with that one")
         elif base == "other":
             doubt.append("its base is neither the integration branch nor the default branch")
-        if not facts.get("gates_intact", True):
-            doubt.append("the gate files in this checkout differ from the base branch")
 
     def answer(decision: str, reasons: list[str]) -> dict[str, Any]:
         # Copies: a caller that adds a note to the reasons must not change the floor or the doubts.
@@ -99,10 +105,15 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", ["merge_policy is never: merging is a person's call"])
     if checks == "pending" and not floor:
         return answer("wait", ["checks are still running"])
+    # The label counts only on the commit that was stacked: a later push is a new change to look at.
+    label_bound = HUMAN_APPROVED in labels and bool(facts.get("head")) and facts.get("stacked_head") == facts.get("head")
+    if HUMAN_APPROVED in labels and not label_bound and not facts.get("approved_by_person"):
+        return answer("hold", [f"labelled {HUMAN_APPROVED}, but the pull request changed after it was stacked (or was never stacked here): "
+                               f"a person must look again, then run scripts/studio/land.py approved {facts.get('pr', '<pr>')}"] + floor)
     if floor:
         # stack_on_doubt keeps moving: the pull request is parked for a person, not abandoned.
         return answer("stack" if policy == "stack_on_doubt" and not facts.get("draft") else "hold", floor)
-    if HUMAN_APPROVED in labels or facts.get("approved_by_person"):
+    if label_bound or facts.get("approved_by_person"):
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
     if NEEDS_HUMAN in labels:
         return answer("hold", ["labelled needs-human: it waits for a person"] + doubt)

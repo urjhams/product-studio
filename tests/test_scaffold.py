@@ -96,12 +96,73 @@ class ScaffoldTests(unittest.TestCase):
         self.assertFalse((self.dest / ".claude/hooks").exists())
         self.assertFalse((self.dest / ".claude/settings.json").exists())
 
+    def test_a_settings_file_that_does_not_parse_is_never_overwritten(self):
+        path = self.dest / ".claude/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"model": "opus",}')
+        self.assertEqual(self.install("LANE=ui"), 2)
+        self.assertEqual(path.read_text(), '{"model": "opus",}')
+        self.assertFalse((self.dest / ".claude/agents").exists())
+
+    def test_a_placeholder_value_cannot_write_outside_the_project(self):
+        spec = json.loads((self.module / "module.json").read_text())
+        spec["files"].append({"src": "agent.md", "dst": "notes/{{LANE}}.md"})
+        (self.module / "module.json").write_text(json.dumps(spec))
+        self.assertEqual(self.install("LANE=../../escaped"), 2)
+        self.assertFalse((self.dest.parent / "escaped.md").exists())
+        self.assertFalse((self.dest / ".claude").exists())
+
+    def test_a_value_with_a_line_break_is_refused_when_a_placeholder_uses_it(self):
+        self.assertEqual(self.install("LANE=ui\nmodel: opus"), 2)
+        self.assertFalse((self.dest / ".claude").exists())
+        project = json.loads((self.dest / ".product-studio/project.json").read_text())
+        project["capabilities"]["budget"]["roles"]["builder"]["model"] = "sonnet\ntools: Bash"
+        (self.dest / ".product-studio/project.json").write_text(json.dumps(project))
+        self.assertEqual(self.install("LANE=ui"), 2)
+        self.assertFalse((self.dest / ".claude").exists())
+
+    def test_a_value_with_a_line_break_that_no_placeholder_uses_does_not_matter(self):
+        self.assertEqual(self.install("LANE=ui", "UNUSED=a\nb"), 0)
+
     def test_a_module_can_refuse_a_project_it_is_not_for(self):
         spec = json.loads((self.module / "module.json").read_text())
         spec["requires"] = {"field": "profile.guardrails", "in": ["standard", "strict"], "message": "guardrails are off in this state"}
         (self.module / "module.json").write_text(json.dumps(spec))
         self.assertEqual(self.install("LANE=ui"), 2)
         self.assertEqual(self.install("LANE=ui", force=True), 0)
+
+    def test_a_dry_run_through_main_writes_nothing(self):
+        before = sorted(p.relative_to(self.dest) for p in self.dest.rglob("*"))
+        code = scaffold.main(["--dest", str(self.dest), "--module", str(self.module), "--set", "LANE=ui", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(p.relative_to(self.dest) for p in self.dest.rglob("*")), before)
+
+    def test_a_settings_entry_two_modules_add_goes_with_the_second_uninstall(self):
+        other = self.module.parent / "other"
+        other.mkdir()
+        (other / "module.json").write_text(json.dumps({
+            "name": "other",
+            "settings": [{"add": {"permissions": {"deny": ["Bash(gh pr merge:*)"]}, "hooks": {"PreToolUse": [GROUP]},
+                                  "env": {"X": "1"}, "set": {"statusLine": {"type": "command"}}}}],
+        }))
+        self.install("LANE=ui")
+        self.assertEqual(scaffold.install(self.dest, other, {}), 0)
+        self.assertEqual(scaffold.uninstall(self.dest, "demo"), 0)
+        settings = json.loads((self.dest / ".claude/settings.json").read_text())
+        self.assertEqual(settings["permissions"], {"deny": ["Bash(gh pr merge:*)"]})
+        self.assertEqual(settings["hooks"], {"PreToolUse": [GROUP]})
+        self.assertEqual(scaffold.uninstall(self.dest, "other"), 0)
+        self.assertFalse((self.dest / ".claude/settings.json").exists())
+
+    def test_a_number_in_the_project_file_fills_without_an_error(self):
+        path = self.dest / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"]["integration_branch"] = 2024
+        doc["profile"]["gates"]["test_cmd"] = 7
+        path.write_text(json.dumps(doc))
+        (self.module / "agent.md").write_text("{{INTEGRATION_BRANCH}} {{TEST_CMD}} {{LANE}}\n")
+        self.assertEqual(self.install("LANE=ui"), 0)
+        self.assertEqual((self.dest / ".claude/agents/builder.md").read_text(), "2024 7 ui\n")
 
 
 if __name__ == "__main__":

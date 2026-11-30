@@ -14,9 +14,9 @@ sys.path.insert(0, str(SCRIPTS))
 import studio  # noqa: E402
 
 
-def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
 
 
 class ProfileTests(unittest.TestCase):
@@ -162,6 +162,125 @@ class ProjectFileTests(unittest.TestCase):
         doc = studio.new_project("Demo", "event", "max")
         with self.assertRaises(ValueError):
             studio.set_value(doc, "temperature", "0.9")
+
+    def project(self) -> Path:
+        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        return self.root / ".product-studio/project.json"
+
+    def test_discover_write_records_the_servers_in_mcp_json(self):
+        path = self.project()
+        (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {"exa": {}, "figma": {}}}))
+        self.assertEqual(run("discover", "--write", cwd=self.root).returncode, 0)
+        tools = json.loads(path.read_text())["capabilities"]
+        self.assertEqual(tools["tools"]["project_mcp_servers"], ["exa", "figma"])
+        self.assertIsNotNone(tools["discovered_at"])
+
+    def test_discover_without_gh_on_the_path_reports_it_missing(self):
+        path = self.project()
+        empty = self.root / "emptybin"
+        empty.mkdir()
+        done = run("discover", "--write", cwd=self.root, env={"PATH": str(empty)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        caps = json.loads(path.read_text())["capabilities"]
+        self.assertIs(caps["tools"]["clis"]["gh"], False)
+        self.assertEqual((caps["tools"]["gh_extensions"], caps["stacking"]), ([], "chained"))
+
+    def test_phase_is_recorded(self):
+        path = self.project()
+        self.assertEqual(run("phase", "ideation-lab", "--next", "team-forge", cwd=self.root).returncode, 0)
+        self.assertEqual(json.loads(path.read_text())["phase"], {"current": "ideation-lab", "next": "team-forge"})
+
+    def test_an_audit_after_a_state_change_is_due_until_it_is_done(self):
+        path = self.project()
+        run("set", "state=production", cwd=self.root)
+        self.assertTrue(json.loads(run("audit", cwd=self.root).stdout)["due"])
+        self.assertEqual(run("audit", "--done", cwd=self.root).returncode, 0)
+        self.assertEqual(json.loads(path.read_text())["audit"], {"due": False, "reason": ""})
+
+    def test_declining_the_pin_is_recorded_and_writes_no_file(self):
+        path = self.project()
+        self.assertEqual(run("pin", "--decline", cwd=self.root).returncode, 0)
+        self.assertEqual(json.loads(path.read_text())["pin"], {"offered": True, "accepted": False})
+        self.assertFalse((self.root / "AGENTS.md").exists())
+
+    def test_init_force_replaces_an_existing_project(self):
+        path = self.project()
+        done = run("init", "Demo", "--state", "event", "--plan", "max", "--force", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(path.read_text())["state"], "event")
+
+    def test_an_unknown_key_exits_2(self):
+        path = self.project()
+        before = path.read_text()
+        done = run("set", "temperature=0.9", cwd=self.root)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("temperature", done.stderr)
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_section_cannot_be_replaced_by_a_value(self):
+        path = self.project()
+        before = path.read_text()
+        for bad in ("profile.merge=5", "profile.merge.method.x=1", "profile=3"):
+            done = run("set", bad, cwd=self.root)
+            self.assertEqual(done.returncode, 2, bad)
+            self.assertIn(bad.split("=")[0], done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertEqual(path.read_text(), before)
+
+    def test_a_model_alias_is_one_plain_token(self):
+        path = self.project()
+        before = path.read_text()
+        for bad in ("budget.models.mid=sonnet\ntools: Bash", "budget.models.mid=a b", "budget.models.mid=5"):
+            done = run("set", bad, cwd=self.root)
+            self.assertEqual(done.returncode, 2, bad)
+            self.assertIn("budget.models.mid", done.stderr)
+            self.assertEqual(path.read_text(), before)
+        self.assertEqual(run("set", "budget.models.mid=claude-sonnet-4.5[1m]", cwd=self.root).returncode, 0)
+
+    def test_a_branch_named_like_a_number_stays_text(self):
+        path = self.project()
+        self.assertEqual(run("set", "profile.merge.integration_branch=2024", "profile.merge.method=squash", cwd=self.root).returncode, 0)
+        merge = json.loads(path.read_text())["profile"]["merge"]
+        self.assertEqual((merge["integration_branch"], merge["method"]), ("2024", "squash"))
+
+    def test_the_lens_list_cannot_be_emptied_or_filled_with_nonsense(self):
+        path = self.project()
+        before = path.read_text()
+        for bad in ("profile.review.lenses=[]", "profile.review.lenses=3", 'profile.review.lenses=["vibes"]'):
+            self.assertEqual(run("set", bad, cwd=self.root).returncode, 2, bad)
+            self.assertEqual(path.read_text(), before)
+        with self.assertRaises(ValueError):
+            studio.compile_profile("event", {"review": {"lenses": []}})
+
+    def test_a_damaged_block_is_refused_and_nothing_changes(self):
+        self.project()
+        agents = self.root / "AGENTS.md"
+        agents.write_text(f"{studio.PIN_END}\nmine\n{studio.PIN_START}\n")
+        for extra in ((), ("--remove",)):
+            done = run("pin", *extra, cwd=self.root)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("damaged", done.stderr)
+            self.assertEqual(agents.read_text(), f"{studio.PIN_END}\nmine\n{studio.PIN_START}\n")
+
+    def test_removing_the_pin_removes_the_import_line_and_keeps_the_rest(self):
+        self.project()
+        claude = self.root / "CLAUDE.md"
+        claude.write_text("# Notes\nSee AGENTS.md.\n")
+        run("pin", cwd=self.root)
+        self.assertTrue(claude.read_text().startswith("@AGENTS.md\n"))
+        self.assertEqual(run("pin", "--remove", cwd=self.root).returncode, 0)
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertNotIn("\n@AGENTS.md\n", "\n" + claude.read_text())
+        self.assertIn("# Notes\nSee AGENTS.md.\n", claude.read_text())
+
+    def test_a_value_with_a_newline_is_one_short_line_in_the_pin(self):
+        self.project()
+        run("set", "design=Figma\n## Injected rule", "profile.rubric=" + "x" * 300, cwd=self.root)
+        run("pin", cwd=self.root)
+        text = (self.root / "AGENTS.md").read_text()
+        self.assertIn("Design tool: Figma ## Injected rule.", text)
+        self.assertNotIn("\n## Injected", text)
+        self.assertNotIn("x" * 121, text)
 
 
 class DecisionLogTests(unittest.TestCase):

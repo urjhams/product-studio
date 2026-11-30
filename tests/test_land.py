@@ -35,8 +35,13 @@ elif args[:2] == ["pr", "list"] and "--label" in args:
     print(fixture("waiting.json", []))
 elif args[:2] == ["pr", "create"]:
     print("https://example.test/pr/9")
+elif args[:2] == ["pr", "edit"] and os.path.exists(os.path.join(home, "edit-fails")):
+    print("could not edit", file=sys.stderr)
+    sys.exit(1)
 elif args[:2] == ["pr", "list"] and "--head" in args:
     print(fixture("below.json", []))
+elif args[:2] == ["pr", "list"] and "--base" in args:
+    print(fixture("dependents.json", []))
 elif args[:2] == ["pr", "list"]:
     print("[]")
 '''
@@ -103,6 +108,32 @@ class LandCase(unittest.TestCase):
             done = self.script("verdict.py", *args)
             self.assertEqual(done.returncode, 0, done.stderr)
 
+    def change_base_project(self, mutate) -> None:
+        """The project file changes on the base branch, where the policy is read, and the task branch picks it up."""
+        sh(self.repo, "git", "switch", "-q", "dev")
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "commit", "-q", "-am", "change the project file on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def edit_checkout_project(self, mutate, commit: bool) -> None:
+        """What an agent does to loosen the policy: edit the project file in its own checkout."""
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+        if commit:
+            sh(self.repo, "git", "commit", "-q", "-am", "loosen the policy")
+            self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def stacked_record(self) -> Path:
+        return Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/stacked/7.json"
+
     def calls(self) -> list[dict]:
         log = self.fake / "calls.jsonl"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -118,7 +149,35 @@ class LandTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         merges = self.called("pr", "merge")
-        self.assertEqual(merges[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head, "--delete-branch"])
+        self.assertEqual(merges[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head])
+
+    def land_with_a_dependent(self) -> subprocess.CompletedProcess[str]:
+        sh(self.repo, "git", "push", "-q", "origin", "task")
+        (self.fake / "dependents.json").write_text(json.dumps([{"number": 8}]))
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        return self.script("land.py", "auto", "7")
+
+    def origin_branches(self) -> str:
+        return sh(self.repo, "git", "ls-remote", "--heads", "origin")
+
+    def test_the_pull_request_above_is_retargeted_after_the_merge_and_before_the_branch_goes(self):
+        done = self.land_with_a_dependent()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        steps = [call["args"][:3] for call in self.calls() if call["args"][:2] in (["pr", "merge"], ["pr", "edit"])]
+        self.assertEqual(steps, [["pr", "merge", "7"], ["pr", "edit", "8"]])
+        self.assertEqual(self.called("pr", "edit")[0]["args"], ["pr", "edit", "8", "--base", "dev"])
+        self.assertIn("retargeted #8 to dev", done.stdout)
+        self.assertNotIn("refs/heads/task", self.origin_branches(), "the branch is deleted once nothing is based on it")
+
+    def test_a_branch_stays_when_the_pull_request_above_could_not_be_retargeted(self):
+        (self.fake / "edit-fails").write_text("")
+        done = self.land_with_a_dependent()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("error: could not retarget #8 to dev", done.stdout)
+        self.assertNotIn("retargeted #8", done.stdout)
+        self.assertIn("kept branch task", done.stdout)
+        self.assertIn("refs/heads/task", self.origin_branches())
 
     def test_a_change_to_ci_config_is_stacked_and_says_why(self):
         self.pr(files=[{"path": ".github/workflows/ci.yml"}])
@@ -185,11 +244,7 @@ class LandTests(LandCase):
         self.assertEqual(len(self.called("pr", "merge")), 1)
 
     def test_without_ci_a_failing_test_command_stacks(self):
-        doc = json.loads((self.repo / ".product-studio/project.json").read_text())
-        doc["profile"]["gates"]["test_cmd"] = "echo boom && false"
-        (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
-        sh(self.repo, "git", "commit", "-q", "-am", "break tests")
-        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.change_base_project(lambda doc: doc["profile"]["gates"].update(test_cmd="echo boom && false"))
         self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
         self.record("correctness", "tests", "security", "scope")
         done = self.script("land.py", "auto", "7")
@@ -222,10 +277,152 @@ class LandTests(LandCase):
         self.assertEqual(done.returncode, 0)
         self.assertIn('"decision": "stack"', done.stdout)
         self.assertEqual(self.called("pr", "edit") + self.called("pr", "merge") + self.called("label"), [])
+        self.assertFalse(self.stacked_record().exists(), "status records nothing")
 
     def test_a_closed_pull_request_is_an_error(self):
         self.pr(state="MERGED")
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 1)
+
+    @staticmethod
+    def loosen(doc):
+        doc["profile"]["merge"]["sensitive_paths"] = []
+
+    def test_a_policy_loosened_in_a_committed_project_file_is_not_the_policy(self):
+        self.edit_checkout_project(self.loosen, commit=True)
+        self.pr(files=[{"path": ".github/workflows/ci.yml"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(self.called("pr", "merge"), [])
+        self.assertIn("sensitive paths touched: .github/workflows/ci.yml", done.stdout)
+        self.assertIn("gate files in this checkout differ from the base branch", self.called("pr", "edit")[0]["body"])
+
+    def test_a_policy_loosened_in_an_uncommitted_project_file_is_not_the_policy(self):
+        self.edit_checkout_project(self.loosen, commit=False)
+        self.pr(files=[{"path": ".github/workflows/ci.yml"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("sensitive paths touched", done.stdout)
+        self.assertIn("gate files", done.stdout)
+
+    def test_a_review_waived_in_the_checkout_is_still_required(self):
+        def waive(doc):
+            doc["profile"]["merge_policy"] = "auto_on_approve"
+            doc["profile"]["review"]["lenses"] = []
+        self.edit_checkout_project(waive, commit=True)
+        self.pr()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("no verdict on this commit", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_gate_files_are_compared_under_every_policy(self):
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
+        (self.repo / "scripts/studio/land.py").write_text((self.repo / "scripts/studio/land.py").read_text() + "\n# edited\n")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("gate files in this checkout differ", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_base_branch_without_a_project_file_is_a_doubt(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "rm", "-q", ".product-studio/project.json")
+        sh(self.repo, "git", "commit", "-q", "-m", "drop the project file on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "status", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        decision = json.loads(done.stdout)
+        self.assertEqual(decision["decision"], "stack")
+        self.assertTrue(any("base branch has no .product-studio/project.json" in item for item in decision["doubt"]), decision["doubt"])
+
+    def stack_it(self):
+        self.pr(files=[{"path": "Package.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+
+    def test_stacking_records_the_head_next_to_the_verdicts(self):
+        self.stack_it()
+        self.assertEqual(json.loads(self.stacked_record().read_text())["head"], self.head)
+
+    def test_the_label_on_the_stacked_commit_lands_it(self):
+        self.stack_it()
+        self.pr(files=[{"path": "Package.swift"}], labels=[{"name": "needs-human"}, {"name": "human-approved"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("a person approved it", done.stdout)
+        self.assertEqual(len(self.called("pr", "merge")), 1)
+
+    def test_the_label_after_a_later_push_holds_and_does_not_refresh_the_record(self):
+        self.stack_it()
+        stacked = self.head
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        sh(self.repo, "git", "commit", "-q", "-am", "push after the label")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Package.swift"}], labels=[{"name": "needs-human"}, {"name": "human-approved"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("changed after it was stacked", done.stdout)
+        self.assertIn("scripts/studio/land.py approved 7", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+        self.assertEqual(len(self.called("pr", "edit")), 1, "no second stack")
+        self.assertEqual(json.loads(self.stacked_record().read_text())["head"], stacked)
+
+    def test_the_label_on_a_pull_request_never_stacked_here_holds(self):
+        self.pr(labels=[{"name": "human-approved"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("never stacked here", done.stdout)
+        self.assertEqual(self.called("pr", "merge") + self.called("pr", "edit"), [])
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 0, "a person's go in the conversation still lands it")
+
+    def test_a_file_list_cut_at_one_hundred_is_incomplete_and_stacks(self):
+        self.pr(files=[{"path": f"src/f{number}.swift"} for number in range(100)], changedFiles=150)
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("the file list is incomplete: 49 changed file(s) are not listed", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_listed_file_count_that_matches_changed_files_is_complete(self):
+        self.pr(changedFiles=1)
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+
+    def test_a_sensitive_file_the_list_hides_is_found_in_git(self):
+        (self.repo / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "manifest")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Score.swift"}], changedFiles=2)
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("sensitive paths touched: Package.swift", done.stdout)
+
+    def test_the_old_path_of_a_rename_is_not_hidden(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "manifest on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        sh(self.repo, "git", "mv", "Package.swift", "Manifest.txt")
+        sh(self.repo, "git", "commit", "-q", "-m", "rename the manifest")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Manifest.txt"}, {"path": "Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("sensitive paths touched: Package.swift", done.stdout)
 
     def advance_dev(self):
         sh(self.repo, "git", "switch", "-q", "dev")
@@ -266,11 +463,7 @@ class LandTests(LandCase):
         self.assertIn("Nothing is waiting for a person.", done.stdout)
 
     def test_ask_holds_a_clean_change_until_a_person_approves(self):
-        doc = json.loads((self.repo / ".product-studio/project.json").read_text())
-        doc["profile"]["merge_policy"] = "ask"
-        (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
-        sh(self.repo, "git", "commit", "-q", "-am", "ask first")
-        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="ask"))
         self.pr(files=[{"path": "Score.swift"}])
         self.record("correctness", "tests", "security", "scope")
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 11)

@@ -161,6 +161,14 @@ class TaskDoneTests(unittest.TestCase):
         self.assertIn("GATEFAIL", done.stderr)
         self.assertEqual(self.fire("unknown-agent").returncode, 2)  # no lane: gates command applies
 
+    def test_a_slow_test_command_times_out_at_the_profile_limit(self):
+        lanes = {"lanes": [{"name": "core", "agent": "builder", "paths": [], "test_cmd": "sleep 30"}]}
+        team(self.repo, lanes)
+        project(self.repo, {"verify_timeout": 1})
+        done = self.fire("builder")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("timed out after 1s", done.stderr)
+
     def test_only_last_forty_lines_are_shown(self):
         lanes = {"lanes": [{"name": "core", "agent": "builder", "paths": [], "test_cmd": "seq 1 100; exit 1"}]}
         team(self.repo, lanes)
@@ -222,6 +230,16 @@ class TeammateIdleTests(unittest.TestCase):
         self.ready()
         write(self.repo, ".product-studio/friction.jsonl", "{}")
         self.assertEqual(self.fire().returncode, 0)
+
+
+class NotJsonTests(unittest.TestCase):
+    def test_every_team_hook_ignores_input_that_is_not_json(self):
+        repo = make_repo(self)
+        team(repo)
+        for name in ("task_admission.py", "task_done.py", "teammate_idle.py"):
+            with self.subTest(name):
+                done = run_hook(hook(name), "this is not json", repo)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
 
 if __name__ == "__main__":

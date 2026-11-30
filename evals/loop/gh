@@ -70,17 +70,20 @@ def find(state: dict, ref: str | None) -> dict:
 def view(pr: dict) -> dict:
     git("fetch", "--quiet", "origin", check=False)
     head, base = f"origin/{pr['head']}", f"origin/{pr['base']}"
-    sha = pr.get("merged_sha") or git("rev-parse", head, check=False)
+    state = pr["state"]
+    if state == "OPEN" and not git("ls-remote", "--heads", "origin", "--", pr["base"], check=False):
+        state = "CLOSED"  # GitHub closes a pull request whose base branch is deleted, however the deletion happened
+    sha = pr.get("merged_sha") or git("rev-parse", "--verify", "--quiet", head, check=False)
     files, additions, deletions = [], 0, 0
-    if pr["state"] == "OPEN":
-        for line in git("diff", "--numstat", f"{base}...{head}", check=False).splitlines():
+    if state == "OPEN":
+        for line in git("diff", "--numstat", "--no-renames", f"{base}...{head}", "--", check=False).splitlines():
             added, removed, path = line.split("\t", 2)
             files.append({"path": path, "additions": int(added) if added.isdigit() else 0, "deletions": int(removed) if removed.isdigit() else 0})
             additions += files[-1]["additions"]
             deletions += files[-1]["deletions"]
-    return {"number": pr["number"], "title": pr["title"], "body": pr["body"], "state": pr["state"], "isDraft": pr.get("draft", False),
+    return {"number": pr["number"], "title": pr["title"], "body": pr["body"], "state": state, "isDraft": pr.get("draft", False),
             "url": f"https://example.test/local/pull/{pr['number']}", "headRefName": pr["head"], "baseRefName": pr["base"],
-            "headRefOid": sha, "labels": [{"name": name} for name in pr["labels"]], "files": files, "additions": additions,
+            "headRefOid": sha, "labels": [{"name": name} for name in pr["labels"]], "files": files, "changedFiles": len(files), "additions": additions,
             "deletions": deletions, "statusCheckRollup": [], "comments": pr.get("comments", []), "mergeable": "MERGEABLE"}
 
 
@@ -95,29 +98,39 @@ def emit(value, args: list[str]) -> None:
 
 
 def merge(state: dict, pr: dict, args: list[str]) -> None:
+    if pr["state"] != "OPEN":
+        sys.exit(f"local gh: pull request #{pr['number']} is {pr['state'].lower()}, not open")
+    if "--rebase" in args:
+        sys.exit("local gh: --rebase is not supported: use --merge or --squash")
     expected = option(args, "--match-head-commit")
     current = view(pr)["headRefOid"]
     if expected and expected != current:
         sys.exit(f"local gh: head is {current[:12]}, not {expected[:12]}: the pull request changed")
     origin = git("remote", "get-url", "origin")
     with tempfile.TemporaryDirectory() as scratch:
-        git("clone", "--quiet", "--branch", pr["base"], origin, scratch)
+        git("clone", "--quiet", "--branch", pr["base"], "--", origin, scratch)
         git("config", "user.name", "local gh", cwd=scratch)
         git("config", "user.email", "local-gh@example.test", cwd=scratch)
         flag = ["--squash"] if "--squash" in args else ["--no-ff"]
-        git("merge", "--quiet", *flag, f"origin/{pr['head']}", "-m", f"Merge pull request #{pr['number']}: {pr['title']}", cwd=scratch)
+        git("merge", "--quiet", *flag, "-m", f"Merge pull request #{pr['number']}: {pr['title']}", "--", f"origin/{pr['head']}", cwd=scratch)
         if "--squash" in args:
             git("commit", "--quiet", "-m", f"{pr['title']} (#{pr['number']})", cwd=scratch)
-        git("push", "--quiet", "origin", pr["base"], cwd=scratch)
+        git("push", "--quiet", "origin", "--", pr["base"], cwd=scratch)
         if "--delete-branch" in args:
-            git("push", "--quiet", "origin", "--delete", pr["head"], cwd=scratch)
+            git("push", "--quiet", "--delete", "origin", "--", pr["head"], cwd=scratch)
     pr["state"], pr["merged_sha"] = "MERGED", current
-    for other in state["prs"]:
-        if other["state"] == "OPEN" and other["base"] == pr["head"]:
-            other["base"] = pr["base"]  # what GitHub does when a merged head branch is deleted
+    if "--delete-branch" in args:
+        for other in state["prs"]:
+            if other["state"] == "OPEN" and other["base"] == pr["head"]:
+                other["state"] = "CLOSED"  # what GitHub did: it closed them, it did not retarget them
     save(state)
     git("fetch", "--quiet", "--prune", "origin", check=False)
     print(f"Merged pull request #{pr['number']}")
+
+
+def origin_is_local() -> bool:
+    url = git("remote", "get-url", "origin", check=False)
+    return bool(url) and ":" not in url and Path(url).is_dir()  # a scheme, a host or user@host: all contain a colon
 
 
 def main(argv: list[str]) -> int:
@@ -140,6 +153,10 @@ def main(argv: list[str]) -> int:
         print(f"local gh: unsupported: gh {' '.join(argv)}", file=sys.stderr)
         return 1
     action, args = rest[0], rest[1:]
+    if action in ("create", "list", "view", "merge", "checkout") and not origin_is_local():
+        print("local gh: this stand-in is for local dry runs only: origin is not a path on this machine, so it will not read or write it. "
+              "Use the real gh for a real remote.", file=sys.stderr)
+        return 1
     state = load()
     values = {"--json", "--jq", "--base", "--head", "--title", "--body", "--body-file", "--label", "--state", "--add-label",
               "--remove-label", "--match-head-commit", "--limit", "-B", "-H", "-t", "-b", "-F", "-l", "-s", "-L"}
@@ -149,7 +166,7 @@ def main(argv: list[str]) -> int:
         base = option(args, "--base", "-B", default="main")
         body_file = option(args, "--body-file", "-F")
         body = Path(body_file).read_text() if body_file else (option(args, "--body", "-b") or "")
-        if not git("ls-remote", "--heads", "origin", head):
+        if not git("ls-remote", "--heads", "origin", "--", head):
             sys.exit(f"local gh: push {head} first: origin has no such branch")
         if any(pr["state"] == "OPEN" and pr["head"] == head for pr in state["prs"]):
             sys.exit(f"local gh: a pull request for {head} is already open")
@@ -192,6 +209,8 @@ def main(argv: list[str]) -> int:
         emit(shown, args)
         return 0
     if action == "edit":
+        if view(pr)["state"] != "OPEN":
+            sys.exit(f"local gh: pull request #{pr['number']} is {view(pr)['state'].lower()}, not open")
         for name in (option(args, "--add-label") or "").split(","):
             if name and name not in pr["labels"]:
                 pr["labels"].append(name)
@@ -216,11 +235,11 @@ def main(argv: list[str]) -> int:
         merge(state, pr, args)
         return 0
     if action == "checkout":
-        git("fetch", "--quiet", "origin", pr["head"])
-        git("switch", "--quiet", pr["head"])
+        git("fetch", "--quiet", "origin", "--", pr["head"])
+        git("switch", "--quiet", "--", pr["head"])
         return 0
     if action == "diff":
-        print(git("diff", f"origin/{pr['base']}...origin/{pr['head']}"))
+        print(git("diff", f"origin/{pr['base']}...origin/{pr['head']}", "--"))
         return 0
     if action == "checks":
         print(f"no checks reported on the '{pr['head']}' branch")

@@ -77,15 +77,18 @@ def values_from(project: dict[str, Any], extra: dict[str, str]) -> dict[str, str
         values[f"MODEL:{role}"] = entry["model"]
         values[f"EFFORT:{role}"] = entry["effort"]
     values.update(extra)
-    return values
+    # The project file is a person's file: a number or a null there must fill like text.
+    return {key: "" if value is None else str(value) for key, value in values.items()}
 
 
-def fill(text: str, values: dict[str, str]) -> tuple[str, list[str]]:
+def fill(text: str, values: dict[str, str], broken: set[str] | None = None) -> tuple[str, list[str]]:
     missing: list[str] = []
 
     def swap(match: re.Match[str]) -> str:
         key = match.group(1)
         if key in values and values[key] != "":
+            if broken is not None and re.search(r"[\r\n]", values[key]):
+                broken.add(key)  # a line break in a value could add a line to agent frontmatter
             return values[key]
         missing.append(key)
         return match.group(0)
@@ -93,16 +96,16 @@ def fill(text: str, values: dict[str, str]) -> tuple[str, list[str]]:
     return PLACEHOLDER.sub(swap, text), missing
 
 
-def fill_tree(node: Any, values: dict[str, str], missing: list[str]) -> Any:
+def fill_tree(node: Any, values: dict[str, str], missing: list[str], broken: set[str] | None = None) -> Any:
     """Fill every string inside parsed JSON. Filling the JSON text would let a quote in a value break it."""
     if isinstance(node, str):
-        text, absent = fill(node, values)
+        text, absent = fill(node, values, broken)
         missing.extend(absent)
         return text
     if isinstance(node, list):
-        return [fill_tree(item, values, missing) for item in node]
+        return [fill_tree(item, values, missing, broken) for item in node]
     if isinstance(node, dict):
-        return {key: fill_tree(value, values, missing) for key, value in node.items()}
+        return {key: fill_tree(value, values, missing, broken) for key, value in node.items()}
     return node
 
 
@@ -135,18 +138,44 @@ def merge_settings(settings: dict[str, Any], fragment: dict[str, Any]) -> dict[s
     return added
 
 
-def unmerge_settings(settings: dict[str, Any], added: dict[str, Any]) -> None:
+def held(others: list[dict[str, Any]], section: str, key: str, item: Any) -> bool:
+    """True when another installed module's record lists this entry too."""
+    for record in others:
+        listed = record.get(section, {})
+        if section in ("env", "set"):
+            if key in listed and listed[key] == item:
+                return True
+        elif item in listed.get(key, []):
+            return True
+    return False
+
+
+def shared_entries(fragment: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any]:
+    """The entries of this fragment that another module added first: this module needs them too."""
+    shared: dict[str, Any] = {"permissions": {}, "hooks": {}, "env": {}, "set": {}}
+    for section in ("permissions", "hooks"):
+        for key, items in fragment.get(section, {}).items():
+            kept = [item for item in items if held(others, section, key, item)]
+            if kept:
+                shared[section][key] = kept
+    for section in ("env", "set"):
+        shared[section] = {key: value for key, value in fragment.get(section, {}).items() if held(others, section, key, value)}
+    return shared
+
+
+def unmerge_settings(settings: dict[str, Any], added: dict[str, Any], others: list[dict[str, Any]] | None = None) -> None:
+    others = others or []
     for kind, rules in added.get("permissions", {}).items():
         current = settings.get("permissions", {}).get(kind, [])
-        settings.get("permissions", {})[kind] = [rule for rule in current if rule not in rules]
+        settings.get("permissions", {})[kind] = [rule for rule in current if rule not in rules or held(others, "permissions", kind, rule)]
     for event, groups in added.get("hooks", {}).items():
         current = settings.get("hooks", {}).get(event, [])
-        settings.get("hooks", {})[event] = [group for group in current if group not in groups]
+        settings.get("hooks", {})[event] = [group for group in current if group not in groups or held(others, "hooks", event, group)]
     for key, value in added.get("env", {}).items():
-        if settings.get("env", {}).get(key) == value:
+        if settings.get("env", {}).get(key) == value and not held(others, "env", key, value):
             del settings["env"][key]
     for key, value in added.get("set", {}).items():
-        if settings.get(key) == value:
+        if settings.get(key) == value and not held(others, "set", key, value):
             del settings[key]
     for section in ("permissions", "hooks"):
         for key in [key for key, value in settings.get(section, {}).items() if not value]:
@@ -156,12 +185,36 @@ def unmerge_settings(settings: dict[str, Any], added: dict[str, Any]) -> None:
             del settings[section]
 
 
+def settings_readable(dest: Path) -> bool:
+    """A settings file that does not parse is a person's file with a typo, not an empty one: never overwrite it."""
+    path = dest / SETTINGS
+    if not path.exists():
+        return True
+    try:
+        if isinstance(json.loads(path.read_text()), dict):
+            return True
+    except (OSError, ValueError):
+        pass
+    print(f"error: {SETTINGS} exists and is not a JSON object. Fix it first: nothing was changed.", file=sys.stderr)
+    return False
+
+
+def inside(dest: Path, relative: str) -> bool:
+    """True when the path stays inside the project, symlinks resolved. A placeholder value must not walk out of it."""
+    try:
+        return (dest / relative).resolve().is_relative_to(dest.resolve())
+    except OSError:
+        return False
+
+
 def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool = False, dry_run: bool = False) -> int:
     spec = read_json(module_dir / "module.json")
     if not spec:
         print(f"error: no module.json in {module_dir}", file=sys.stderr)
         return 2
     project = read_json(dest / PROJECT_FILE)
+    if spec.get("settings") and not settings_readable(dest):
+        return 2
     refusal = spec.get("requires")
     if refusal and not applies(refusal, project) and not force:
         print(f"error: module {spec['name']} is not for this project: {refusal.get('message', refusal)}", file=sys.stderr)
@@ -177,21 +230,25 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
     plan: list[tuple[Path, str, bytes, bool]] = []
     unfilled: dict[str, list[str]] = {}
     skipped: list[str] = []
+    broken: set[str] = set()
     for entry in spec.get("files", []):
         if not applies(entry.get("when"), project):
             continue
         # A destination can carry a placeholder too: one builder agent per lane.
-        relative, missing = fill(entry["dst"], values)
+        relative, missing = fill(entry["dst"], values, broken)
         if missing:
             unfilled[entry["dst"]] = sorted(set(missing))
             continue
+        if not inside(dest, relative):
+            print(f"error: {relative} is outside the project: a placeholder value must not contain a path", file=sys.stderr)
+            return 2
         source, target = module_dir / entry["src"], dest / relative
         if not source.is_file():
             print(f"error: module {spec['name']} lists a missing file: {entry['src']}", file=sys.stderr)
             return 2
         data = source.read_bytes()
         if entry.get("fill", True):
-            text, missing = fill(data.decode(), values)
+            text, missing = fill(data.decode(), values, broken)
             if missing:
                 unfilled[relative] = sorted(set(missing))
             data = text.encode()
@@ -206,9 +263,12 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
     for part in spec.get("settings", []):
         if applies(part.get("when"), project):
             absent: list[str] = []
-            pieces.append(fill_tree(part["add"], values, absent))
+            pieces.append(fill_tree(part["add"], values, absent, broken))
             if absent:
                 unfilled[str(SETTINGS)] = sorted(set(unfilled.get(str(SETTINGS), []) + absent))
+    if broken:
+        print(f"error: the value of {', '.join(sorted(broken))} has a line break: put it on one line, in the project file or with --set. Nothing was written.", file=sys.stderr)
+        return 2
     if unfilled:
         for path, keys in unfilled.items():
             print(f"error: {path} has unfilled placeholders: {', '.join(keys)}", file=sys.stderr)
@@ -259,11 +319,15 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
         settings = read_json(settings_path)
         added = merge_settings(settings, fragment)
         previous = record.get("settings") or {"permissions": {}, "hooks": {}, "env": {}, "set": {}}
+        shared = shared_entries(fragment, [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != spec["name"]])
         for section in ("permissions", "hooks"):
-            for key, items in added[section].items():
-                previous.setdefault(section, {}).setdefault(key, []).extend(items)
+            for found in (added[section], shared[section]):
+                for key, items in found.items():
+                    have = previous.setdefault(section, {}).setdefault(key, [])
+                    have.extend(item for item in items if item not in have)
         for section in ("env", "set"):
             previous.setdefault(section, {}).update(added[section])
+            previous[section].update(shared[section])
         try:
             settings_path.parent.mkdir(parents=True, exist_ok=True)
             settings_path.write_text(json.dumps(settings, indent=2) + "\n")
@@ -294,8 +358,13 @@ def uninstall(dest: Path, name: str) -> int:
     if dependents:
         print(f"error: {', '.join(dependents)} build(s) on {name}: uninstall that first", file=sys.stderr)
         return 2
+    if record.get("settings") and not settings_readable(dest):
+        return 2
     for relative, digest in record["files"].items():
         target = dest / relative
+        if not inside(dest, relative):
+            print(f"kept (outside the project, not ours to remove): {relative}")
+            continue
         if not target.is_file():
             continue
         if sha(target) == digest:
@@ -310,7 +379,7 @@ def uninstall(dest: Path, name: str) -> int:
     if record.get("settings"):
         settings_path = dest / SETTINGS
         settings = read_json(settings_path)
-        unmerge_settings(settings, record["settings"])
+        unmerge_settings(settings, record["settings"], [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != name])
         if settings:
             settings_path.write_text(json.dumps(settings, indent=2) + "\n")
         elif settings_path.is_file():

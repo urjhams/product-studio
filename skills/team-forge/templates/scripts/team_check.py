@@ -12,6 +12,7 @@ named with a pass rule and at most two lanes; the time allocation adds up to 100
 when present, is a list of globs (they add to the profile's spine paths, spec P0-2);
 each slice (spec P1-8) is one behaviour with a check, 10 to 40 minutes long, owned by a lane, at most 10 under
 one feature, with one active slice per builder agent.
+  Outside an event, a task row in docs/agent/FACTORY.md with an empty answer fails ("not wired", spec P1-17).
   team_check.py --stacked lane=n   also fail a lane that already holds 5 stacked pull requests (the count is
                                    passed in, never fetched)
 Standard library only.
@@ -24,6 +25,9 @@ import sys
 from pathlib import Path
 
 TEAM, PROJECT, TEAM_DOC = ".product-studio/team.json", ".product-studio/project.json", "docs/agent/TEAM.md"
+FACTORY_DOC = "docs/agent/FACTORY.md"
+FACTORY_TASKS = ("implement", "review", "triage", "retro", "lesson")
+FACTORY_QUESTIONS = ("trigger", "reads and writes", "triggers next", "builder re-enters", "stops two runs doing the same work")
 MECHANISMS = ("inline", "subagent", "agent-team", "workflow", "session", "person")
 SPIKE_STATES = ("pending", "passed", "failed")
 SLICE_MIN, SLICE_MAX, SLICES_PER_FEATURE, STACK_CAP = 10, 40, 10, 5
@@ -67,6 +71,25 @@ def doc_lanes(text: str) -> set[str] | None:
     names = {row.split("|")[1].strip().strip("`").lower() for row in rows}
     names = {name for name in names if name and not name.startswith("<")}
     return names or None
+
+
+def factory_problems(text: str) -> list[str]:
+    """Answers: a task nobody wired runs twice, or waits for a person (spec 4.8). Each task row of FACTORY.md needs all five answers."""
+    section = re.search(r"^## Tasks\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    rows = [line for line in section.group(1).splitlines() if line.startswith("|")][2:] if section else []
+    problems: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        task = cells[0].strip("`").lower()
+        seen.add(task)
+        for question, answer in zip(FACTORY_QUESTIONS, cells[1:] + [""] * len(FACTORY_QUESTIONS)):
+            if not answer or answer.startswith("<"):
+                problems.append(f"{FACTORY_DOC}: task {task} is not wired: no answer to \"{question}\"")
+    for task in FACTORY_TASKS:
+        if task not in seen:
+            problems.append(f"{FACTORY_DOC}: task {task} has no row")
+    return problems
 
 
 def check_slices(team: dict, lanes: list[dict], stacked: dict[str, int]) -> list[str]:
@@ -210,6 +233,11 @@ def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str],
     if listed is not None and listed != set(names):
         problems.append(f"{TEAM_DOC} lists lanes {sorted(listed)}, the plan has {sorted(names)}")
     problems += check_slices(team, lanes, stacked or {})
+    if read(root / PROJECT).get("state") != "event":  # an event project does not need the factory document
+        try:
+            problems += factory_problems((root / FACTORY_DOC).read_text())
+        except OSError:
+            pass
     return problems, team
 
 

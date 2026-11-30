@@ -54,7 +54,7 @@ What reaches the builder is a brief, never raw output. Each item has four parts.
 
 `ask` refuses a question with no proof or no answers. It prints the brief: Decision, Recommend, Proof, If yes and If no. `land.py summary` and the stack message print the same shape. When `GLOSSARY.md` exists, a capitalised term it does not hold prints a note; the note never fails.
 
-In a prototype or production, the builder may answer on the pull request or issue instead. `land.py inbox` reads the newest builder comment on each `needs-human` item (the agent marks its own comments with `<!-- studio:agent -->`). A plain yes prints `land.py approved <n>`, which only the person runs; a hedge is not an approval, so ask once more with yes or no as a comment; a change request becomes a fix task. It never merges on a comment and never waits.
+In a prototype or production, the builder may answer on the pull request or issue instead. `land.py inbox` reads the newest builder comment (owner, member or collaborator only; others are listed and ignored) on each `needs-human` item (the agent marks its own comments with `<!-- studio:agent -->`). A plain yes prints `land.py approved <n>`, which only the person runs; a hedge is not an approval, so ask once more with yes or no as a comment; a change request becomes a fix task. It never merges on a comment and never waits.
 
 ## Answers
 

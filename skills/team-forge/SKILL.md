@@ -168,5 +168,6 @@ The full text is in `references/protocols.md`. The short form:
 | `references/mechanisms.md` | before choosing a mechanism |
 | `references/roles.md` | slicing, spawning an agent, an agent that is stuck, or people on the team |
 | `references/protocols.md` | writing the checkpoints, and whenever a decision or a contract changes |
+| `references/decision-map.md` | large unclear work, before any code. In production, also fill `docs/agent/FACTORY.md`: all five answers for each task |
 | `../product-studio/references/plan-profile.md` | before spawning anything |
 | `../review-loop/SKILL.md` | how a task is delivered once the lanes exist |

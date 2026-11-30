@@ -152,3 +152,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says a brief that uses a capitalised term the glossary does not hold prints a note, but not which capitals count.
 - **Chosen for now:** a run of capitalised words that does not start a sentence and is not a glossary term (case-insensitive, whole phrase). Product and file names (GitHub, Xcode) also print a note; it never fails. `studio.py ask` and `land.py` print it the same way.
 - **Settling act:** the builder reads the first brief with a note they did not want and says whether a stop list is needed.
+
+## Q-025 What counts as a brief, and whether a missing FACTORY.md fails (2026-11-30, layer 22)
+
+- **Question:** the slice says an item moved to `ready-for-human` must carry the four parts, but not where they are read, and says `team_check.py` fails an empty answer, not a missing file.
+- **Chosen for now:** the four parts are read from the pull request or issue body, in the shape `land.py` prints: `Decision:`, `Recommend:`, `Proof:`, and `If yes:` with `If no:` or `Options:`; a value of `n/a` counts as missing. Only `land.py ready-for-human <n>` is refused; a label added by hand in GitHub is not caught. A missing FACTORY.md does not fail, and an event project is never checked; a cell that starts with `<` counts as empty.
+- **Settling act:** the builder reads the first production `ready-for-human` item and says whether the brief may live in a comment, and whether a missing FACTORY.md should fail.

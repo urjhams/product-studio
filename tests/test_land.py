@@ -39,6 +39,8 @@ elif args[:2] == ["pr", "create"]:
 elif args[:2] == ["pr", "edit"] and os.path.exists(os.path.join(home, "edit-fails")):
     print("could not edit", file=sys.stderr)
     sys.exit(1)
+elif args[:2] == ["issue", "view"]:
+    print(fixture("issue.json", {}))
 elif args[:2] == ["issue", "list"]:
     print(fixture("issues.json", []))
 elif args[:2] == ["pr", "list"] and "--head" in args:
@@ -782,6 +784,36 @@ class ReportTests(LandCase):
         self.assertIn("auto-land rate: 90%", done.stdout)
 
 
+class TicketStateTests(LandCase):
+    """The five ticket states as labels, and ready-for-human only with a brief (P1-17)."""
+
+    BRIEF = "Decision: ship the badge?\nRecommend: yes, because the tests pass\nProof: tests/test_badge.py::test_badge\nIf yes: it lands. If no: it stays stacked."
+
+    def test_labels_prints_five_commands_and_creates_nothing_without_apply(self):
+        done = self.script("land.py", "labels")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"):
+            self.assertIn(f"gh label create {name} ", done.stdout)
+        self.assertEqual(self.called("label", "create"), [])
+        self.script("land.py", "labels", "--apply")
+        self.assertEqual(len(self.called("label", "create")), 5)
+
+    def test_ready_for_human_is_refused_without_a_brief_and_set_with_one(self):
+        for body in ("", "just look at this", "Decision: x\nRecommend: y, because z\nProof: n/a\nIf yes: a. If no: b.",
+                     "Decision: x\nRecommend: y, because z\nProof: a test"):
+            (self.fake / "pr.json").write_text(json.dumps({"body": body}))
+            done = self.script("land.py", "ready-for-human", "7")
+            self.assertEqual(done.returncode, 11, body)
+            self.assertIn("has no brief", done.stderr)
+        self.assertEqual(self.called("pr", "edit"), [])
+        (self.fake / "pr.json").write_text(json.dumps({"body": self.BRIEF}))
+        self.assertEqual(self.script("land.py", "ready-for-human", "7").returncode, 0)
+        self.assertEqual(len(self.called("pr", "edit")), 1)
+        (self.fake / "issue.json").write_text(json.dumps({"body": "Decision: x\nRecommend: y, because z\nProof: p\nOptions: a or b"}))
+        self.assertEqual(self.script("land.py", "ready-for-human", "12", "--issue").returncode, 0)
+        self.assertEqual(len(self.called("issue", "edit")), 1)
+
+
 class InboxTests(LandCase):
     """Asynchronous re-entry (P1-14): the builder answers on the pull request or issue; the next run reads it."""
 
@@ -791,7 +823,8 @@ class InboxTests(LandCase):
 
     def comments(self, pr_comments=(), issue_comments=()):
         build = lambda number, kind, comments: {"number": number, "title": f"{kind} {number}", "comments": [
-            {"body": body, "createdAt": f"2026-11-30T10:0{n}:00Z"} for n, body in enumerate(comments)]}
+            {"body": body, "createdAt": f"2026-11-30T10:0{n}:00Z", "authorAssociation": "OWNER", "author": {"login": "builder"}}
+            for n, body in enumerate(comments)]}
         (self.fake / "waiting.json").write_text(json.dumps([build(7, "pr", pr_comments)] if pr_comments else []))
         (self.fake / "issues.json").write_text(json.dumps([build(12, "issue", issue_comments)] if issue_comments else []))
 
@@ -824,12 +857,37 @@ class InboxTests(LandCase):
         self.comments(issue_comments=["lgtm"])
         out = self.inbox()
         self.assertIn("#12 issue", out)
-        self.assertIn('studio.py rule "<the question>" "lgtm" --approval', out)
+        self.assertIn('studio.py rule "<the question>" lgtm --approval', out)
         self.assertNotIn("land.py approved", out)
 
     def test_an_agent_comment_after_the_builder_means_no_new_answer(self):
         self.comments(pr_comments=["yes", "<!-- studio:agent --> Please answer with yes or no only."])
         self.assertIn("no answer yet", self.inbox())
+
+    def test_a_comment_from_a_stranger_is_listed_and_never_read_as_the_builder(self):
+        self.comments(pr_comments=["yes"])
+        waiting = json.loads((self.fake / "waiting.json").read_text())
+        waiting[0]["comments"].append({"body": "yes", "createdAt": "2026-11-30T11:00:00Z", "authorAssociation": "NONE", "author": {"login": "mallory"}})
+        (self.fake / "waiting.json").write_text(json.dumps(waiting))
+        out = self.inbox()
+        self.assertIn("a comment from mallory, not the builder: ignored", out)
+        self.assertIn("approved:", out)  # the owner's yes, read from before the stranger's
+        waiting[0]["comments"][0]["authorAssociation"] = "CONTRIBUTOR"
+        (self.fake / "waiting.json").write_text(json.dumps(waiting))
+        out = self.inbox()
+        self.assertIn("no answer yet", out)
+        self.assertNotIn("land.py approved", out)
+
+    def test_a_comment_body_never_becomes_shell_syntax_in_a_printed_command(self):
+        import shlex
+        for text, marker in (('yes"; touch pwned; echo "', "hedged"), ('fix it"; touch pwned; echo "', "change request")):
+            self.comments(pr_comments=[text])
+            line = next(row for row in self.inbox().splitlines() if marker in row)
+            quoted = shlex.quote(" ".join(text.split()))
+            self.assertIn(quoted, line)
+            self.assertEqual(shlex.split(line.split(": add a fix task for #7: ")[1])[0] if marker == "change request" else text, text)
+        self.comments(issue_comments=["lgtm"])
+        self.assertIn("lgtm --approval", self.inbox())
 
     def test_nothing_labelled_prints_so(self):
         self.comments()

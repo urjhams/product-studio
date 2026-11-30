@@ -10,6 +10,17 @@
       "dst": "docs/agent/TEAM.md"
     },
     {
+      "src": "docs/FACTORY.md",
+      "dst": "docs/agent/FACTORY.md",
+      "fill": false,
+      "when": {
+        "field": "state",
+        "in": [
+          "production"
+        ]
+      }
+    },
+    {
       "src": "docs/CONTRACTS.md",
       "dst": "docs/agent/CONTRACTS.md",
       "fill": false

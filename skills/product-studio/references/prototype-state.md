@@ -64,7 +64,7 @@ The secret deny rules hold from the first day. The Bash sandbox waits for real u
 
 ## Overnight runs
 
-Research, ideation follow-ups and leaf lanes may run unattended overnight, as in the event state. Nothing waits in a session: a slice lands through `land.py commit` or is refused with its reason, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it.
+Research, ideation follow-ups and leaf lanes may run unattended overnight, as in the event state. Nothing waits in a session: a slice lands through `land.py commit` or is refused, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it. Answer on a pull request: `land.py inbox`.
 
 ## What is off
 

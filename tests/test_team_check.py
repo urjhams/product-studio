@@ -237,6 +237,48 @@ class TeamCheckTests(unittest.TestCase):
     def test_a_missing_plan_is_a_problem_not_a_traceback(self):
         self.assertEqual(self.run_main()[0], 1)
 
+class FactoryDocTests(unittest.TestCase):
+    """FACTORY.md: a task row with an empty answer is not wired (P1-17). An event project does not need the file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / ".product-studio").mkdir()
+
+    TEMPLATE = ROOT / "skills/team-forge/templates/docs/FACTORY.md"
+
+    def run_with(self, state: str, text: str | None) -> list[str]:
+        doc = studio.new_project("Demo", state, "max")
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        (self.root / ".product-studio/team.json").write_text(json.dumps(PLAN))
+        if text is not None:
+            (self.root / "docs/agent").mkdir(parents=True, exist_ok=True)
+            (self.root / "docs/agent/FACTORY.md").write_text(text)
+        return team_check.check(self.root)[0]
+
+    def test_the_template_passes_and_an_empty_answer_fails_in_prototype_and_production(self):
+        text = self.TEMPLATE.read_text()
+        broken = text.replace("| a comment on the issue |", "|  |", 1)
+        self.assertNotEqual(text, broken)
+        for state in ("prototype", "production"):
+            with self.subTest(state):
+                self.assertEqual(self.run_with(state, text), [])
+                found = self.run_with(state, broken)
+                self.assertTrue(any("task triage is not wired" in item and "builder re-enters" in item for item in found), found)
+
+    def test_a_missing_task_row_fails_and_an_event_project_is_not_checked(self):
+        text = self.TEMPLATE.read_text()
+        short = "\n".join(line for line in text.splitlines() if not line.startswith("| lesson "))
+        self.assertTrue(any("task lesson has no row" in item for item in self.run_with("production", short)))
+        self.assertEqual(self.run_with("event", short), [])
+        self.assertEqual(self.run_with("event", text.replace("| a comment on the issue |", "|  |")), [])
+
+    def test_the_template_marks_the_runner_rows_for_verification_and_the_linux_claim_stays_unverified(self):
+        text = self.TEMPLATE.read_text()
+        self.assertEqual(text.count("Verify for the installed version"), 4)
+        self.assertIn("not verified", text)
+
 
 if __name__ == "__main__":
     unittest.main()

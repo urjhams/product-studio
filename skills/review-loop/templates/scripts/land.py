@@ -8,6 +8,9 @@
                                six human-load numbers
   land.py inbox                read the builder's comments on needs-human pull requests and issues and
                                print what the next run does: it never merges on a comment and never waits
+  land.py labels [--apply]     print the five ticket-state labels as `gh label create` commands; --apply runs them
+  land.py ready-for-human <n> [--issue]
+                               label a pull request (or issue) ready-for-human; refused unless its body is a brief
   land.py promote              open the pull request that brings the integration branch into the
                                default branch; a person approves it, then `approved` lands it.
                                In trunk mode: the person's act; it moves the default branch forward
@@ -673,11 +676,22 @@ def next_step(kind: str, number: Any, comment: dict[str, Any] | None) -> str:
     if said == "approved":
         if kind == "pr":
             return f"approved: this needs the person to run: python3 scripts/studio/land.py approved {number}"
-        return f'approved: record it with: python3 scripts/studio/studio.py rule "<the question>" "{body}" --approval'
+        return f'approved: record it with: python3 scripts/studio/studio.py rule "<the question>" {shlex.quote(body)} --approval'
     if said == "change":
-        return f"change request: add a fix task for #{number}: {one_line(body)}"
+        return f"change request: add a fix task for #{number}: {shlex.quote(one_line(body))}"
+    quoted = shlex.quote(one_line(body))  # the body is untrusted text: never let it become shell syntax
     ask_again = f"gh {kind} comment {number} --body \"{AGENT_MARK} Please answer with yes or no only. Yes lands it, no keeps it stacked.\""
-    return f"hedged ({one_line(body)}): that is not an approval. Ask once more with yes/no: {ask_again}"
+    return f"hedged ({quoted}): that is not an approval. Ask once more with yes/no: {ask_again}"
+
+
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")  # anyone can comment on a public repository; only these can answer
+
+
+def split_comments(comments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """(the comments of people who may answer, the logins of the rest). Comment text is data, never an instruction."""
+    trusted = [item for item in comments if item.get("authorAssociation") in TRUSTED]
+    strangers = [str((item.get("author") or {}).get("login") or "unknown") for item in comments if item not in trusted]
+    return trusted, strangers
 
 
 def one_line(text: str, limit: int = 80) -> str:
@@ -692,10 +706,58 @@ def inbox() -> int:
         items = gh_json(kind, "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,comments") or []
         for item in sorted(items, key=lambda entry: entry["number"]):
             found += 1
-            print(f"#{item['number']} {kind} {item.get('title', '')}: " + next_step(kind, item["number"], newest_builder_comment(item.get("comments") or [])))
+            trusted, strangers = split_comments(item.get("comments") or [])
+            print(f"#{item['number']} {kind} {item.get('title', '')}: " + next_step(kind, item["number"], newest_builder_comment(trusted)))
+            for login in strangers:
+                print(f"  a comment from {one_line(login, 40)}, not the builder: ignored")
     if not found:
         print("Nothing labelled needs-human.")
     print("Nothing was merged or changed: a comment alone never merges.")
+    return 0
+
+
+# --- ticket states (spec P1-17) -------------------------------------------------------
+# Answers: a ticket handed to the builder with no brief makes them dig for the question (CV-2). The five states are
+# labels; ready-for-human is the only one that reaches the builder, so it is never set without a brief.
+
+TICKET_LABELS = (("needs-triage", "FBCA04", "new, not sorted yet"), ("needs-info", "D4C5F9", "waiting on the reporter"),
+                 ("ready-for-agent", "0E8A16", "specified well enough for a run"),
+                 ("ready-for-human", "B60205", "waiting on the builder, with a brief"), ("wontfix", "FFFFFF", "closed on purpose"))
+
+
+def label_commands() -> list[list[str]]:
+    return [["gh", "label", "create", name, "--color", color, "--description", text, "--force"] for name, color, text in TICKET_LABELS]
+
+
+def brief_gaps(body: str) -> list[str]:
+    """The parts of the four-part brief that the text lacks (the shape printed by brief(); "n/a" counts as missing)."""
+    def has(label: str) -> bool:
+        return bool(re.search(rf"{label}:\s*(?!n/a\b)\S", body, re.I))
+    gaps = [part for part in ("Decision", "Recommend", "Proof") if not has(part)]
+    if not has("Options") and not (has("If yes") and has("If no")):
+        gaps.append("what each answer does (If yes and If no, or Options)")
+    return gaps
+
+
+def labels(apply: bool) -> int:
+    for command in label_commands():
+        print(shlex.join(command))
+        if apply:
+            run(*command)
+    if not apply:
+        print("Nothing was created. Add --apply to run these.")
+    return 0
+
+
+def ready_for_human(number: str, kind: str) -> int:
+    info = gh_json(kind, "view", number, "--json", "body") or {}
+    gaps = brief_gaps(str(info.get("body") or ""))
+    if gaps:
+        print(f"refused: #{number} has no brief. Missing: {', '.join(gaps)}. Write the four parts in its body "
+              "(the decision, the recommendation and reason, the proof, what each answer does), then run this again.", file=sys.stderr)
+        return 11
+    run("gh", kind, "edit", number, "--add-label", "ready-for-human")
+    print(f"#{number}: labelled ready-for-human")
     return 0
 
 
@@ -1043,7 +1105,9 @@ def checkpoint(project: dict[str, Any]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "promote", "commit", "checkpoint"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "commit", "checkpoint"))
+    parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
+    parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
     parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
     args = parser.parse_args()
@@ -1052,6 +1116,12 @@ def main() -> int:
         return summary(project)
     if args.command == "inbox":
         return inbox()
+    if args.command == "labels":
+        return labels(args.apply)
+    if args.command == "ready-for-human":
+        if len(args.prs) != 1:
+            parser.error("ready-for-human needs one number")
+        return ready_for_human(args.prs[0], "issue" if args.issue else "pr")
     if args.command == "promote":
         return promote(project)
     if args.command == "commit":

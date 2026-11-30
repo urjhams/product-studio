@@ -110,6 +110,13 @@ class InstallTests(ModuleCase):
                                  input=json.dumps({"cwd": str(dest), "tool_name": "Bash", "tool_input": {"command": "gh pr merge 3"}}))
         self.assertEqual(blocked.returncode, 2)
 
+    def test_the_factory_document_is_installed_in_production_only(self):
+        for state, expected in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state):
+                dest = self.project(state)
+                self.everything(dest)
+                self.assertEqual((dest / "docs/agent/FACTORY.md").is_file(), expected)
+
     def test_the_team_document_carries_the_budget(self):
         for plan, cap, guard in (("max", "4", "80"), ("pro", "2", "60")):
             dest = self.project("event", plan)

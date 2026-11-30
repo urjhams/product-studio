@@ -24,6 +24,10 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 
+## Factory
+
+`docs/agent/FACTORY.md` (from team-forge) holds the five answers for each task (implement, review, triage, retro, lesson) and the runner map; `team_check.py` fails a task row with an empty answer. Tickets move by five labels (`land.py labels` prints the create commands, `--apply` runs them). `ready-for-human` is the only state that reaches the builder and always carries a brief: `land.py ready-for-human <n>` refuses without one. An event has no factory file; a prototype uses only overnight runs and `land.py inbox`.
+
 ## Spine, taste and leaf
 
 `merge_policy.py` computes the class from the diff, which `land.py` reads with git; no label an agent sets changes it. A **spine** change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`), adds, edits, deletes or skips a `BH-` tagged test, or touches a spine path: the irreversible classes, such as a schema, a migration, a cache format, auth and permissions, payments, a public API (`studio.py show profile.merge.spine_paths`; `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the list, nothing removes from it). A **taste** change touches UI and no spine. Every other change is a **leaf**. The rules and the tag convention: `../../review-loop/references/merge-policy.md`.

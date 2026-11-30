@@ -12,7 +12,7 @@ An agent treats the codebase as its source of truth. Every anti-pattern, dead br
 
 | Level | Default for | What is installed |
 |---|---|---|
-| `off` | `event`, `mvp` | Nothing. No linter, no ban list, no size cap. |
+| `off` | `event`, `prototype` | Nothing. No linter, no ban list, no size cap. |
 | `standard` | `production` | Lint with hazard bans, an empty or baselined debt ratchet, an `AGENTS.md` cap of 100 lines, a golden-reference pointer, lint in CI. |
 | `strict` | by override only | Standard plus tighter size and complexity limits, property-based tests on pure logic, state-machine tests on critical flows, a command-query-separation review axis. |
 

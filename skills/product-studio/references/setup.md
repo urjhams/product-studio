@@ -23,7 +23,7 @@ A server that is configured but fails to connect is recorded as failing. It is n
 Ask once, numbered, each with your guess. Skip a question the user already answered.
 
 ```text
-1. State: 1) event (a deadline with judges)  2) mvp (a first version for real users)   Guess: <...>
+1. State: 1) event (a deadline with judges)  2) prototype (a quick proof of concept for real users; "an MVP" means this)   Guess: <...>
 2. Plan profile: 1) max  2) pro   Guess: pro unless you tell me otherwise
 3. Search tool for this project: 1) built-in search (default)  2) <server found>  3) another one (name it)
 4. Design tool: 1) <tool found>  2) <tool found>  3) none
@@ -46,7 +46,7 @@ How the choice is enforced: the `guard_search` hook blocks the built-in search w
 ## 3. Write and record
 
 ```sh
-python3 scripts/studio.py --dir <project> init "<name>" --state <event|mvp> --plan <max|pro> --research <builtin|server> --design <tool>
+python3 scripts/studio.py --dir <project> init "<name>" --state <event|prototype> --plan <max|pro> --research <builtin|server> --design <tool>
 python3 scripts/studio/studio.py discover --write
 python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, search <tool>, design <tool>" --why "<the user's answers, in their words>"
 ```

@@ -11,7 +11,7 @@ This file filters ideas through four hard gates with no scores, so only ideas th
 |---|---|---|---|---|---|---|
 | <lens>-<n> | <idea> | <yes/no, and the bank row> | <yes/no, and what breaks without the track's requirement> | <yes/no, and the screen> | <yes/no, and the risky part> | <yes only with four yeses> |
 
-An idea that fails one gate is out. Gates are not averaged. In the mvp state, N2 reads: the first 10 customers need it.
+An idea that fails one gate is out. Gates are not averaged. In the prototype state, N2 reads: the testers need it to answer the validation question.
 These four are the only gates. A submission requirement, such as a minimum number of partner technologies or a video, is planned in the leverage map and weighed in the scorecard.
 
 ## Required fields

@@ -9,8 +9,11 @@ This file records the one decision that ends ideation and starts the build.
 - Idea in one sentence: <sentence>
 - Idea ID: <its ID in the gate filter, such as user-pain-2>
 - Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>
-- Project state: <event | mvp | production>
-- Track: <track, or "first 10 customers" in the mvp state>
+- Project state: <event | prototype | production>
+- Track: <track, or "the validation question" in the prototype state>
+<!-- Prototype state: add two more lines here, both required by `ideation.py check --lock`:
+- Validation question: the one question real users will answer, and who the testers are
+- Kill metric: the number that ends the prototype, with its target -->
 
 ## Why this one
 

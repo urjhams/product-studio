@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Product Studio project state: the one writer of .product-studio/project.json.
 
-A project state (event, mvp, production) is a label until something reads it. This
+A project state (event, prototype, production) is a label until something reads it. This
 script compiles the state into a profile and the plan into a budget, and every skill, agent brief and hook reads
 those values instead of re-deciding them. `init` copies this file into the project
 as scripts/studio/studio.py, so a project keeps working without the plugin.
@@ -30,7 +30,9 @@ FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
-LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
+# Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
+STATE_ALIASES = {"mvp": "prototype"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
@@ -88,7 +90,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
 
 PRESETS: dict[str, dict[str, Any]] = {
     "event": _preset(
-        merge_policy="stack_on_doubt", lenses=LENSES, ci_required=False, guardrails="off", video="only-if-required",
+        merge_policy="stack_on_doubt", lenses=LENSES[:6], ci_required=False, guardrails="off", video="only-if-required",
         rubric="the event rubric, plus partner technology",
         done_bar=(
             "the hero flow passes the completion bar in every state",
@@ -101,17 +103,6 @@ PRESETS: dict[str, dict[str, Any]] = {
             "the submission checklist is complete",
         ),
         revisit_when="the event is over",
-    ),
-    "mvp": _preset(
-        merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=False, guardrails="off", video="none",
-        rubric="the user and the first 10 customers",
-        done_bar=(
-            "the hero flow passes the completion bar in every state",
-            "the live demo passes the stranger test",
-            "the taste gate passed on the hero flow",
-            "the default branch has the version users get: the integration branch was promoted",
-        ),
-        revisit_when="a real user has passed the stranger test",
     ),
     "production": _preset(
         merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none",
@@ -126,6 +117,24 @@ PRESETS: dict[str, dict[str, Any]] = {
     ),
 }
 
+# A prototype starts as an event: one question, a short timebox, no CI. It differs only where its goal does.
+PRESETS["prototype"] = {
+    **copy.deepcopy(PRESETS["event"]),
+    "rubric": "the validation question and its kill metric",
+    "done_bar": [
+        "the hero flow passes the completion bar in every state",
+        "the validation evidence is written down: the kill metric, measured with the testers, against its target",
+        "the live demo passes the stranger test",
+        "the taste gate passed on the hero flow",
+        "the default branch has the version testers get: the integration branch was promoted",
+    ],
+    "timebox_days": 14,
+    "revisit_when": "the validation question is answered",
+}
+PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2}
+# A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
+PRESETS["prototype"]["pitch"]["video"] = "none"
+
 MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 # Tier and effort per role. Strong only where judgment decides the result.
 _ROLES_MAX = {
@@ -134,6 +143,7 @@ _ROLES_MAX = {
     "eval": ("mid", "low"), "design-polish": ("mid", "medium"), "researcher": ("mid", "low"),
     "lens-correctness": ("mid", "medium"), "lens-tests": ("mid", "medium"), "lens-security": ("mid", "high"),
     "lens-scope": ("mid", "low"), "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"),
+    "lens-validation-impact": ("mid", "low"),
     "fixer": ("mid", "medium"),
 }
 _ROLES_PRO = {
@@ -195,6 +205,7 @@ def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
 
 
 def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    name = STATE_ALIASES.get(name, name)
     if name not in PRESETS:
         raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
     profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
@@ -260,6 +271,7 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def new_project(name: str, state_name: str, plan: str, *, research: str = "builtin", design: str = "none") -> dict[str, Any]:
+    state_name = STATE_ALIASES.get(state_name, state_name)
     stamp = now()
     doc = {
         "version": VERSION,
@@ -285,6 +297,10 @@ def load(root: Path) -> dict[str, Any]:
     doc = json.loads(path.read_text())
     if doc.get("version") != VERSION:
         raise ValueError(f"unsupported project file version: {doc.get('version')} (this script writes {VERSION})")
+    if doc.get("state") in STATE_ALIASES:
+        # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
+        doc["state"] = STATE_ALIASES[doc["state"]]
+        recompile(doc)
     return doc
 
 
@@ -351,6 +367,7 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
     if key.startswith("budget.models.") and not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._\[\]-]+", value)):
         raise ValueError(f"cannot set {key}: a model alias is letters, digits and . _ [ ] - only, on one line")
     if key == "state":
+        value = STATE_ALIASES.get(value, value)
         if value != doc["state"]:
             # A project changes state on purpose. One audit round follows, so the new
             # bar is applied to what already exists and not only to what comes next.
@@ -531,7 +548,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "| No locked idea yet | `ideation-lab` |",
         "| Lanes, contracts, agent roles, hooks | `team-forge` |",
         "| Deliver a task: review, merge or stack | `review-loop` |",
-        "| After the event or the MVP | `graduate` |",
+        "| After the event or the prototype | `graduate` |",
         PIN_END,
     ])
 
@@ -623,7 +640,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("init", help="create the state file and copy this script into the project")
     p.add_argument("name")
-    p.add_argument("--state", required=True, choices=sorted(PRESETS), help="how much rigor the project carries")
+    p.add_argument("--state", required=True, choices=sorted(PRESETS) + sorted(STATE_ALIASES),
+                   help="how much rigor the project carries (mvp is the old name of prototype)")
     p.add_argument("--plan", required=True, choices=sorted(PLANS))
     p.add_argument("--research", default="builtin", help="builtin, or the name of an MCP search server")
     p.add_argument("--design", default="none")
@@ -682,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
             if Path(__file__).resolve() != local.resolve():
                 local.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(Path(__file__).resolve(), local)
-            print(f"created {STATE} (state {args.state}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            print(f"created {STATE} (state {doc['state']}, plan {args.plan}); project copy at scripts/studio/studio.py")
             return 0
         if args.command == "decide":
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",

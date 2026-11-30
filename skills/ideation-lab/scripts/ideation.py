@@ -38,6 +38,7 @@ BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no genera
 SEAL = "seal"  # the run-log agent name of the entry that sealed ideas/builder.md
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
+PROTOTYPE = ("prototype", "mvp")  # the state ids that ask for a validation question; mvp is the old name
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
 TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__\*")  # the wildcard form only: one named tool is not what the writer produces
 MODEL = re.compile(r"[A-Za-z0-9._\[\]-]+")
@@ -348,6 +349,12 @@ def check(root: Path, lock: bool) -> int:
         elif chosen and chosen.group(1) not in finalists and not waived:
             problems.append(f"lock.md locks {chosen.group(1)}, which did not pass the gates: only the builder can overrule a gate, "
                             "and the lock then names it under Overruled gate")
+        if text and project(root).get("state") in PROTOTYPE:
+            for label in ("Validation question", "Kill metric"):
+                found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
+                value = found.group(1).strip() if found else ""
+                if not value or value.startswith("<") or value.lower() in EMPTY_WORDS:
+                    problems.append(f"lock.md has no {label.lower()}: a prototype is locked with one")
         for name in LOCK_FILES:
             path = folder / name
             if not path.is_file():

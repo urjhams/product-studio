@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 SEVERITIES = ("low", "medium", "high", "critical")
 
 

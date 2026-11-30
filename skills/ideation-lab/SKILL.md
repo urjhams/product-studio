@@ -11,8 +11,8 @@ Paths that start with `references/`, `scripts/`, `templates/` or `agents/` are i
 
 ## Before the first step
 
-1. **The project state comes first.** Run `python3 scripts/studio/studio.py show state`. If there is no project file, set the project up before any brainstorming: ask the state, the plan profile, the search tool and the design tool in one message (`../product-studio/references/setup.md`), then run `python3 ../product-studio/scripts/studio.py --dir . init "<name>" --state <event|mvp> --plan <max|pro>`. The state decides the rubric, the timeboxes and what the lock must contain.
-2. **Read the state's reference**: `../product-studio/references/event-state.md` or `mvp-state.md`.
+1. **The project state comes first.** Run `python3 scripts/studio/studio.py show state`. If there is no project file, set the project up before any brainstorming: ask the state, the plan profile, the search tool and the design tool in one message (`../product-studio/references/setup.md`), then run `python3 ../product-studio/scripts/studio.py --dir . init "<name>" --state <event|prototype> --plan <max|pro>`. The state decides the rubric, the timeboxes and what the lock must contain.
+2. **Read the state's reference**: `../product-studio/references/event-state.md` or `prototype-state.md`.
 3. **Discover tools again.** Check which search, fetch, browser and design tools this session has, against `studio.py show capabilities.research` and `capabilities.design`. Research is required in this skill: track documents, the rubric, partner documentation, libraries and design tools, each with a source and its access date. A tool that is not in the session is not used and not reported as used: take the fallback and say so.
 4. **Read the budget**: `studio.py show capabilities.budget`. It gives the number of generators (`divergers`), whether they run in parallel (`diverger_run`), the concurrency cap and the model and effort per role.
 5. **Start the folder**: `python3 scripts/ideation.py start`. It creates `.product-studio/ideation/` and reports whether the problem bank and the taste board exist and are filled.
@@ -24,7 +24,7 @@ Paths that start with `references/`, `scripts/`, `templates/` or `agents/` are i
 - **N3. Visible in 10 seconds.** A stranger sees the value on the screen in ten seconds. If success is a non-event (nothing bad happened), design a visible proxy for it: a before and after split screen, a risk timeline, a counter.
 - **N4. Ceiling first, then a vertical slice.** Picture the best version, then cut one flow that looks shipped. One finished flow beats three half-done ones.
 - **N5. Build the core, borrow the rest.** Every component is labelled build or borrow: a library, an SDK, an API, a design tool, a template.
-- **N6. Score against the real rubric,** plus partner technology bonuses. In the `mvp` state the rubric is the user and the first 10 customers.
+- **N6. Score against the real rubric,** plus partner technology bonuses. In the `prototype` state the rubric is the validation question and its kill metric, with the testers named.
 - **N7. The demo is the spec.** The live demo script is written at lock, and the build is planned backward from it.
 - **N8. The product is the presentation.** The default pitch is the builder talking while running the real product, with no slides. A video, if the event requires one, is a recording of that live demo with voice, not a slide show.
 
@@ -81,7 +81,7 @@ Each step has a timebox. At an event the whole run takes about two hours. When a
 
 **0. Prep.**
 - *Problem bank.* Ask the builder for lived moments, one question at a time ("When did you last lose time, money or patience to something?"). Write their words into `templates/problem-bank.md`. Never add a row of your own (L1).
-- *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, past winners, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `mvp` state the tracks table becomes "the user and the first 10 customers".
+- *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, past winners, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `prototype` state the tracks table becomes "The validation question": the question, the testers and the kill metric. `ideation.py check --lock` fails a lock without a validation question and a kill metric.
 - *Past winners.* Send one researcher the brief in `references/past-winners.md`: winners of earlier editions from the same organizer, the previous winner of each side challenge you compete in (it reads their repository), and the pattern of what wins. The answer fills the "Past winners" section of the track brief.
 - *Library bank.* `references/library-bank.md` is the starting list. Verify any entry before relying on it, and look up partner technology with sources.
 - *Taste board* and *field expert*: see their sections below.
@@ -125,11 +125,12 @@ The taste board is the builder's quality bar, written so it can be checked: thre
 
 ## States
 
-| | `event` | `mvp` |
+| | `event` | `prototype` |
 |---|---|---|
 | Steps | all, driven by the deadline | the same |
-| Rubric (N6) | the event rubric, plus partner technology | the user and the first 10 customers |
-| N2 reads | the track requires it | the first 10 customers need it |
+| Rubric (N6) | the event rubric, plus partner technology | the validation question and its kill metric |
+| N2 reads | the track requires it | the testers need it to answer the validation question |
+| Lock | the idea, the spike, the demo | also the validation question, the testers and the kill metric |
 | Pitch | live demo, no slides; `video-recording.md` only if required | `live-demo.md` only, no video |
 | Track re-checks (L8) | morning and evening of day 1 | none |
 

@@ -71,8 +71,9 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | `scope` | is it as small as the task allows | always |
 | `taste` | do the before and after screenshots meet the taste board and the completion bar | pull requests that touch UI |
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
+| `validation-impact` | does the change serve the validation question and its kill metric | `prototype` state |
 
-- **Which agents.** Read `studio.py show capabilities.budget.lens_groups` and `lens_run`. A group of one lens runs `lens-<name>`. A group of two runs the merged agent `lens-<a>-<b>`, which reads the diff once and records two verdicts. `max`: one agent per lens, in parallel. `pro`: two merged agents, one after the other. The taste lens and the demo-impact lens run as their own agents when they apply.
+- **Which agents.** Read `studio.py show capabilities.budget.lens_groups` and `lens_run`. A group of one lens runs `lens-<name>`. A group of two runs the merged agent `lens-<a>-<b>`, which reads the diff once and records two verdicts. `max`: one agent per lens, in parallel. `pro`: two merged agents, one after the other. The taste, demo-impact and validation-impact lenses run as their own agents when they apply. Run only the lenses in `profile.review.lenses`: a prototype has no `tests` or `scope` lens, so skip that half of a merged agent.
 - **The brief.** The pull request number, its base branch, its head commit, and for the taste lens the screenshot paths. Nothing about how the code was written, and no opinion of yours.
 - **Model and effort** come from the generated agent files, which were filled from the plan profile. Do not raise them for one run.
 - **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings <file>`. A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
@@ -92,7 +93,7 @@ Checklists, severities and false positives per lens: `references/lenses.md`.
 | `auto_on_gates` | merges only when every condition below holds; otherwise holds |
 | `stack_on_doubt` | merges when every condition holds; otherwise stacks, and the session moves on |
 
-`event` and `mvp` default to `stack_on_doubt`. `production` defaults to `ask`.
+`event` and `prototype` default to `stack_on_doubt`. `production` defaults to `ask`.
 
 Every condition must hold for an automatic merge:
 

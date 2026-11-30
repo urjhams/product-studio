@@ -67,7 +67,8 @@ class LandCase(unittest.TestCase):
         sh(base, "git", "clone", "-q", str(origin), str(self.repo))
         sh(self.repo, "git", "config", "user.email", "t@example.com")
         sh(self.repo, "git", "config", "user.name", "T")
-        doc = studio.new_project("Demo", "mvp", "max")
+        doc = studio.new_project("Demo", "prototype", "max")
+        studio.set_value(doc, "profile.review.lenses", json.dumps(list(studio.LENSES[:5])))  # these tests clear the five base lenses
         studio.set_value(doc, "profile.gates.test_cmd", "true")
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))

@@ -91,6 +91,10 @@
       "dst": ".claude/agents/lens-demo-impact.md"
     },
     {
+      "src": "agents/lens-validation-impact.md",
+      "dst": ".claude/agents/lens-validation-impact.md"
+    },
+    {
       "src": "agents/lens-correctness-tests.md",
       "dst": ".claude/agents/lens-correctness-tests.md"
     },

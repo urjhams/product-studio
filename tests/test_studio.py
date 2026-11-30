@@ -21,7 +21,7 @@ def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.
 
 class ProfileTests(unittest.TestCase):
     def test_every_state_compiles_and_is_stamped(self):
-        for name in ("event", "mvp", "production"):
+        for name in ("event", "prototype", "production"):
             profile = studio.compile_profile(name)
             self.assertEqual((profile["version"], profile["state"]), (studio.VERSION, name))
             self.assertIn(profile["merge_policy"], studio.MERGE_POLICIES)
@@ -29,23 +29,67 @@ class ProfileTests(unittest.TestCase):
 
     def test_an_event_is_not_asked_for_production_guardrails(self):
         self.assertEqual(studio.compile_profile("event")["guardrails"], "off")
-        self.assertEqual(studio.compile_profile("mvp")["guardrails"], "off")
+        self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
     def test_event_and_mvp_stack_on_doubt_and_production_asks(self):
         self.assertEqual(studio.compile_profile("event")["merge_policy"], "stack_on_doubt")
-        self.assertEqual(studio.compile_profile("mvp")["merge_policy"], "stack_on_doubt")
+        self.assertEqual(studio.compile_profile("prototype")["merge_policy"], "stack_on_doubt")
         self.assertEqual(studio.compile_profile("production")["merge_policy"], "ask")
 
     def test_demo_impact_is_an_event_lens_only(self):
         self.assertIn("demo-impact", studio.compile_profile("event")["review"]["lenses"])
-        self.assertNotIn("demo-impact", studio.compile_profile("mvp")["review"]["lenses"])
+        self.assertNotIn("demo-impact", studio.compile_profile("prototype")["review"]["lenses"])
+        self.assertNotIn("validation-impact", studio.compile_profile("event")["review"]["lenses"])
+
+    def test_a_prototype_starts_from_the_event_and_differs_where_its_goal_does(self):
+        event, proto = studio.compile_profile("event"), studio.compile_profile("prototype")
+        self.assertEqual(proto["review"]["lenses"], ["validation-impact", "correctness", "security", "taste"])
+        self.assertEqual((proto["timebox_days"], proto["gates"]["ci_required"], proto["guardrails"]), (14, False, "off"))
+        self.assertEqual(proto["rubric"], "the validation question and its kill metric")
+        self.assertEqual(proto["revisit_when"], "the validation question is answered")
+        self.assertTrue(any("validation evidence" in item for item in proto["done_bar"]))
+        self.assertNotIn("timebox_days", event)
+        for key in ("merge_policy", "merge", "research", "time_allocation"):
+            self.assertEqual(proto[key], event[key], key)
+        self.assertIn("lens-validation-impact", studio.compile_budget("pro")["roles"])
+
+    def test_mvp_is_read_as_prototype_everywhere_and_written_nowhere(self):
+        self.assertEqual(studio.compile_profile("mvp"), studio.compile_profile("prototype"))
+        self.assertEqual(studio.new_project("Demo", "mvp", "pro")["state"], "prototype")
+        doc = studio.new_project("Demo", "event", "pro")
+        studio.set_value(doc, "state", "mvp")
+        self.assertEqual((doc["state"], doc["profile"]["state"]), ("prototype", "prototype"))
+
+    def test_a_version_2_project_file_with_mvp_loads_as_prototype_and_saves_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = studio.new_project("Old", "event", "pro")
+            old["state"] = "mvp"
+            old["profile"] = {**studio.PRESETS["event"], "version": studio.VERSION, "state": "mvp"}
+            studio.save(root, old)
+            loaded = studio.load(root)
+            self.assertEqual((loaded["state"], loaded["profile"]["state"]), ("prototype", "prototype"))
+            self.assertEqual(loaded["profile"]["timebox_days"], 14)
+            studio.save(root, loaded)
+            self.assertEqual(json.loads((root / studio.STATE).read_text())["state"], "prototype")
+
+    def test_init_accepts_mvp_and_writes_prototype(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=Path(tmp))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads((Path(tmp) / studio.STATE).read_text())["state"], "prototype")
+
+    def test_a_prototype_requires_no_ci(self):
+        profile = studio.compile_profile("prototype")
+        self.assertFalse(profile["gates"]["ci_required"])
+        self.assertTrue(studio.compile_profile("production")["gates"]["ci_required"])
 
     def test_video_is_never_the_default_pitch(self):
         for name in studio.PRESETS:
             pitch = studio.compile_profile(name)["pitch"]
             self.assertEqual((pitch["default"], pitch["slides"]), ("live-demo", "no"))
-        self.assertEqual(studio.compile_profile("mvp")["pitch"]["video"], "none")
+        self.assertEqual(studio.compile_profile("prototype")["pitch"]["video"], "none")
 
     def test_an_override_adds_to_a_floor_and_never_removes_from_it(self):
         profile = studio.compile_profile("event", {"safety_floor": [], "merge": {"sensitive_paths": ["**/vault/**"], "protected_branches": []}})
@@ -55,7 +99,7 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("main", profile["merge"]["protected_branches"])
 
     def test_the_gates_themselves_are_sensitive_paths(self):
-        paths = studio.compile_profile("mvp")["merge"]["sensitive_paths"]
+        paths = studio.compile_profile("prototype")["merge"]["sensitive_paths"]
         for pattern in (".claude/**", "scripts/studio/**", ".product-studio/project.json"):
             self.assertIn(pattern, paths)
 
@@ -115,22 +159,22 @@ class ProjectFileTests(unittest.TestCase):
         doc = json.loads((self.root / ".product-studio/project.json").read_text())
         self.assertEqual((doc["state"], doc["capabilities"]["plan_profile"]), ("event", "max"))
         self.assertTrue((self.root / "scripts/studio/studio.py").is_file())
-        again = run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        again = run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
         self.assertEqual(again.returncode, 2)
         self.assertIn("exists", again.stderr)
 
     def test_show_prints_one_field(self):
-        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
         self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "stack_on_doubt")
         self.assertEqual(run("show", "capabilities.budget.divergers", cwd=self.root).stdout.strip(), "2")
         self.assertEqual(run("show", "no.such.field", cwd=self.root).returncode, 2)
 
     def test_changing_the_state_makes_one_audit_round_due(self):
-        doc = studio.new_project("Demo", "mvp", "max")
+        doc = studio.new_project("Demo", "prototype", "max")
         self.assertFalse(doc["audit"]["due"])
         studio.set_value(doc, "state", "production")
         self.assertTrue(doc["audit"]["due"])
-        self.assertIn("mvp to production", doc["audit"]["reason"])
+        self.assertIn("prototype to production", doc["audit"]["reason"])
         self.assertEqual(doc["profile"]["guardrails"], "standard")
 
     def test_overrides_survive_a_state_or_plan_change(self):
@@ -138,7 +182,7 @@ class ProjectFileTests(unittest.TestCase):
         studio.set_value(doc, "profile.merge.max_diff_lines", "600")
         studio.set_value(doc, "profile.gates.test_cmd", "swift test")
         studio.set_value(doc, "plan", "pro")
-        studio.set_value(doc, "state", "mvp")
+        studio.set_value(doc, "state", "prototype")
         self.assertEqual(doc["profile"]["merge"]["max_diff_lines"], 600)
         self.assertEqual(doc["profile"]["gates"]["test_cmd"], "swift test")
         self.assertEqual(doc["capabilities"]["budget"]["plan"], "pro")
@@ -164,7 +208,7 @@ class ProjectFileTests(unittest.TestCase):
             studio.set_value(doc, "temperature", "0.9")
 
     def project(self) -> Path:
-        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
         return self.root / ".product-studio/project.json"
 
     def test_discover_write_records_the_servers_in_mcp_json(self):
@@ -376,12 +420,12 @@ class PinTests(unittest.TestCase):
     def test_refreshing_replaces_the_block_and_keeps_what_a_person_wrote(self):
         (self.root / "AGENTS.md").write_text("# My rules\n\nUse tabs.\n")
         self.assertEqual(studio.pin(self.root, self.doc), "written")
-        studio.set_value(self.doc, "state", "mvp")
+        studio.set_value(self.doc, "state", "prototype")
         self.assertEqual(studio.pin(self.root, self.doc), "refreshed")
         text = (self.root / "AGENTS.md").read_text()
         self.assertEqual(text.count(studio.PIN_START), 1)
         self.assertIn("Use tabs.", text)
-        self.assertIn("State **mvp**", text)
+        self.assertIn("State **prototype**", text)
         self.assertEqual(studio.pin(self.root, self.doc, remove=True), "removed")
         self.assertEqual((self.root / "AGENTS.md").read_text(), "# My rules\n\nUse tabs.\n")
 

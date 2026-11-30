@@ -48,7 +48,7 @@ class ModuleCase(unittest.TestCase):
 
 class InstallTests(ModuleCase):
     def test_every_state_and_plan_installs_with_nothing_unfilled(self):
-        for state in ("event", "mvp", "production"):
+        for state in ("event", "prototype", "production"):
             for plan in ("max", "pro"):
                 with self.subTest(state=state, plan=plan):
                     dest = self.project(state, plan)
@@ -63,7 +63,7 @@ class InstallTests(ModuleCase):
         agents = sorted((dest / ".claude/agents").glob("*.md"))
         self.assertEqual(sorted(path.stem for path in agents), [
             "builder-core", "design-polish", "eval", "fixer", "lead", "lens-correctness", "lens-correctness-tests",
-            "lens-demo-impact", "lens-scope", "lens-security", "lens-security-scope", "lens-taste", "lens-tests", "researcher"])
+            "lens-demo-impact", "lens-scope", "lens-security", "lens-security-scope", "lens-taste", "lens-tests", "lens-validation-impact", "researcher"])
         for path in agents:
             with self.subTest(path.name):
                 head = dict(line.split(": ", 1) for line in path.read_text().split("---")[1].strip().splitlines())
@@ -110,8 +110,17 @@ class InstallTests(ModuleCase):
             self.assertIn(f"Budget guard at {guard}%", text)
             self.assertTrue((dest / "docs/agent/handoff/core.md").is_file())
 
+    def test_a_prototype_installs_its_lens_and_no_verifier_no_revert_check_and_no_ci(self):
+        dest = self.project("prototype")
+        self.everything(dest)
+        self.assertTrue((dest / ".claude/agents/lens-validation-impact.md").is_file())
+        installed = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() and ".git/" not in p.as_posix()]
+        for path in installed:
+            self.assertNotRegex(path, r"verifier|revert|mutation|^\.github/", path)
+        self.assertIn("--lens validation-impact", (dest / ".claude/agents/lens-validation-impact.md").read_text())
+
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
-        for state, expected in (("event", True), ("mvp", True), ("production", False)):
+        for state, expected in (("event", True), ("prototype", True), ("production", False)):
             dest = self.project(state)
             self.install(dest, REVIEW)
             settings = json.loads((dest / ".claude/settings.json").read_text())

@@ -28,7 +28,8 @@ class LocalLoopTests(unittest.TestCase):
         self.sh(base, "git", "clone", "-q", str(self.origin), str(self.repo))
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "T")
-        doc = studio.new_project("Loop", "mvp", "max")
+        doc = studio.new_project("Loop", "prototype", "max")
+        studio.set_value(doc, "profile.review.lenses", json.dumps(list(studio.LENSES[:5])))  # these tests clear the five base lenses
         studio.set_value(doc, "profile.gates.test_cmd", "python3 -c 'import calc'")
         studio.save(self.repo, doc)
         (self.repo / "scripts/studio").mkdir(parents=True)

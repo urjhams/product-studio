@@ -49,6 +49,8 @@ Fix the rule before reading the code, so the code cannot argue for itself.
 | **Cut** | one part is worth keeping, the product is not | the part, named, with who would use it |
 | **Stop** | no confirmed problem, or no path worth two more weeks | the missing evidence, stated plainly |
 
+**From a prototype**, the verdict cites the validation evidence: the validation question and the kill metric written at lock, what the testers did, and the number against the target. Continue means start production. Redirect, Cut and Stop read as above. The evidence has to exist before the verdict does: a prototype with no measurement gets a measurement first, not a verdict. What production keeps is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. The architecture review in step 4 decides which code, if any, is kept.
+
 Give your verdict with the three facts that drove it, and let the builder decide. Record it: `studio.py decide "Verdict: <verdict>" --why "<the three facts>"`. On **Stop**, write the report's first two sections and end there.
 
 ## 4. Architecture review
@@ -71,7 +73,7 @@ Follow `references/stack-evaluation.md`. Write the criteria and the decision rul
 
 ## 8. Changing state, and the audit round
 
-Moving to `production` is a decision, not a default. A project that continues as a prototype stays in `mvp`.
+Moving to `production` is a decision, not a default. A project that continues as a prototype stays in `prototype`.
 
 1. `python3 scripts/studio/studio.py set state=production`, then `studio.py decide "State: production" --why "<verdict and evidence>"`. The merge policy becomes `ask`, CI becomes required, guardrails become `standard`, and one audit round becomes due.
 2. Run the scaffold again for every installed module, so the agents, the hooks and the permissions follow the new profile (`../review-loop/SKILL.md`, Install).

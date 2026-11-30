@@ -36,7 +36,10 @@ def facts(**changes):
     return base
 
 
-def profile(state="mvp", **overrides):
+def profile(state="", **overrides):
+    # The default is the five base lenses; a state brings its own list.
+    if not state:
+        return studio.compile_profile("event", {"review": {"lenses": list(studio.LENSES[:5])}, **overrides})
     return studio.compile_profile(state, overrides)
 
 
@@ -89,6 +92,9 @@ TABLE = [
     # event state adds the demo-impact lens
     ("event state without a demo-impact verdict", facts(), profile("event"), "stack", "demo-impact"),
     ("event state with every lens", facts(verdicts=CLEAN_VERDICTS + [verdict("demo-impact")]), profile("event"), "merge", "every condition"),
+    # prototype state requires the validation-impact lens, not the demo-impact lens
+    ("prototype state without a validation-impact verdict", facts(verdicts=CLEAN_VERDICTS), profile("prototype"), "stack", "validation-impact"),
+    ("prototype state with its lenses", facts(verdicts=[verdict(lens) for lens in ("validation-impact", "correctness", "security")]), profile("prototype"), "merge", "every condition"),
     # where it lands
     ("the default branch moves only with a person", facts(base_kind="default"), profile(), "stack", "default branch"),
     ("unless the project allows it", facts(base_kind="default"), profile(merge={"auto_to_default": True}), "merge", "every condition"),

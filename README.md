@@ -53,7 +53,7 @@ On these hosts the scripts still decide and still refuse. Hooks, agent teams, dy
 
 Say what you are building, or run `/product-studio:product-studio`. It asks four things once, each with a guess:
 
-1. **State**: `event` (a deadline with judges) or `mvp` (a first version for real users).
+1. **State**: `event` (a deadline with judges) or `prototype` (a quick proof of concept to validate with real users; people also call it an MVP, and `mvp` still works as a name).
 2. **Plan profile**: `max` or `pro`. Unknown means `pro`.
 3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
 4. **Design tool**: one that works in the session, or none.
@@ -66,14 +66,17 @@ To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs
 
 The state says how much rigor a project carries. It is set before any brainstorming and can change later. A change makes one audit round due.
 
-| | `event` | `mvp` | `production` |
+| | `event` | `prototype` | `production` |
 |---|---|---|---|
-| For | a hackathon, a deadline with judges | a first version for real users | a product that will be maintained |
+| For | a hackathon, a deadline with judges | a proof of concept that answers one validation question with real users | a product that will be maintained |
+| Done question | did the demo land? | the validation question and its kill metric | release health and user metrics |
+| Timebox | the event deadline | 14 days | none |
 | Merge policy | `stack_on_doubt` | `stack_on_doubt` | `ask` |
-| Review lenses | correctness, tests, security, scope, taste, demo impact | the same without demo impact | the same without demo impact |
+| Review lenses | correctness, tests, security, scope, taste, demo impact | validation impact, correctness, security, taste | correctness, tests, security, scope, taste |
 | Lint ratchet and hazard bans | off | off | on |
 | CI | not required | not required | required |
-| Pitch | live demo, no slides; a video only if required | live demo | none |
+| Pitch | live demo, no slides; a video only if required | live walk-through, no video | none |
+| Exit | `graduate` | `graduate` with the validation evidence: Continue, Redirect, Cut or Stop | none |
 
 An event does not carry production machinery. Light gates stay on in every state, because agents run them: they cost tokens, not your time.
 

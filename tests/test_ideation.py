@@ -308,6 +308,41 @@ class CheckTests(IdeationCase):
         self.assertIn("lock complete", done.stdout)
 
 
+class PrototypeLockTests(IdeationCase):
+    """In the prototype state a lock also needs the validation question and the kill metric."""
+    lock_with = CheckTests.lock_with
+    problems = CheckTests.problems
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "prototype", "pro")))
+        self.two_lists_and_a_verdict()
+
+    def test_a_lock_without_a_validation_question_or_a_kill_metric_fails(self):
+        self.lock_with("- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none")
+        found = self.problems("--lock")
+        self.assertIn("lock.md has no validation question", found)
+        self.assertIn("lock.md has no kill metric", found)
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: <question>\n- Kill metric: none")
+        found = self.problems("--lock")
+        self.assertIn("no validation question", found)
+        self.assertIn("no kill metric", found)
+
+    def test_a_lock_with_both_passes_and_an_event_lock_needs_neither(self):
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "event", "pro")))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+
+    def test_the_old_name_is_held_to_the_same_rule(self):
+        doc = studio.new_project("Demo", "prototype", "pro")
+        doc["state"] = "mvp"
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertIn("no kill metric", self.problems("--lock"))
+
+
 class ExpertTests(IdeationCase):
     ARGS = ["--field", "emergency medicine", "--role", "Triage nurse", "--years", "12",
             "--daily", "sorts arriving patients by urgency under time pressure",

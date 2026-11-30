@@ -4,8 +4,8 @@ This file records what the event or the market asks for, so every later score an
 <!-- Filled at the start of ideation by the builder, with an agent reading the event page. -->
 <!-- Re-checked on the morning and the evening of day 1 (rule L8). Log every change below. -->
 
-Project state: <event | mvp | production>
-In the mvp state, replace the Tracks table with a table named "The user and the first 10 customers": who they are, what they pay or do, how you reach them.
+Project state: <event | prototype | production>
+In the prototype state, replace the Tracks table with a section named "The validation question": the question, the testers (who they are, how you reach them) and the kill metric (the number that ends the prototype, for example "7 of 10 testers finish the hero flow unaided").
 
 ## Tracks (event state)
 

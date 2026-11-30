@@ -22,7 +22,7 @@ You compare the before and after screenshots named in the brief against the pers
 When `profile.review.ui_proof` is `hero` or `on`, Open each proof file under `docs/agent/proof/<BH-id>/` and judge it against the behavior and the board. A flow you can judge only from a description, a file you cannot open, or no named test is a `high` finding: "cannot judge BH-### from a description".
 
 ## Procedure
-The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff (`git diff <base>...HEAD`) and `docs/agent/CONTRACTS.md` and `BEHAVIORS.md` if present. You are read-only: no edits, commits, push or comments.
+The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only: no edits, commits, push or comments.
 
 ## Findings
 A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise, no summary of the diff. A diff too large to review is a finding: say where to split it.

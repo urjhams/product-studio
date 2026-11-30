@@ -21,6 +21,11 @@
       }
     },
     {
+      "src": "docs/CODING_STANDARDS.md",
+      "dst": "docs/agent/CODING_STANDARDS.md",
+      "fill": false
+    },
+    {
       "src": "docs/CONTRACTS.md",
       "dst": "docs/agent/CONTRACTS.md",
       "fill": false

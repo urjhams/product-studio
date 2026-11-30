@@ -33,7 +33,7 @@ FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
 RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
-IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "learning/")  # machine-local files; learning/ holds the builder's own answers
+IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
@@ -140,8 +140,10 @@ UI_PATHS = (
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
             mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "recommended",
-            spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off") -> dict[str, Any]:
+            spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off", retro: str = "graduate") -> dict[str, Any]:
     return {
+        # Retro (spec P1-20): `graduate` is one retro, at graduate; `sampled` is about 1 session in 5, friction first.
+        "retro": retro,
         # The growth loop (spec P1-15): lesson offers and explain-back prompts in the report. One setting switches it off.
         "learning": learning,
         # CONSTRAINTS.md (spec P1-13): none (no file), floor (the defaults, no question), interview (four questions).
@@ -195,7 +197,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
         leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
-        constraints="interview", learning="on",
+        constraints="interview", learning="on", retro="sampled",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -442,7 +444,8 @@ def load(root: Path) -> dict[str, Any]:
         doc["state"] = STATE_ALIASES[doc["state"]]
         recompile(doc)
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
-          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]):
+          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
+          or "retro" not in doc["profile"]):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -579,6 +582,116 @@ def risky_licences(root: Path) -> list[str]:
     return [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
 
 
+# --- dated memory and the retro ---------------------------------------------------
+# P1-20, spec 4.9 and 4.6. Answers: a note that says "currently" is a claim with no date, and the next session cannot tell
+# whether it still holds (matt chief-of-staff, "write history, not the present"). A change is a new dated entry that
+# marks the old one superseded. The retro runs on about 1 session in 5 and makes one change at most.
+
+NOTES = Path("docs/agent/notes")
+RETRO = Path(".product-studio/retro.json")  # the session counter and the changes made: one machine's, git-ignored
+RETRO_EVERY = 5
+RETRO_CHANGES = ("add", "move", "remove")  # a mechanism added, prose moved into a check, or a mechanism removed
+RETRO_LOOKS = "navigation, missing checks, standards, instruction-file bloat, tool economy, information access"
+NOW_WORD = re.compile(r"\bcurrently\b", re.IGNORECASE)
+
+
+def refuse_now_words(*texts: str) -> None:
+    """An entry in docs/agent/ is history: it carries a date and a commit, never the word "currently"."""
+    if any(NOW_WORD.search(text or "") for text in texts):
+        raise ValueError('"currently" is not written into docs/agent/: an entry is true at a date and a commit, '
+                         "so say what was true then, or write a new entry that supersedes the old one")
+
+
+def add_note(root: Path, title: str, text: str, *, supersedes: str = "") -> str:
+    """One wiki-style note in docs/agent/notes/, with its date and the commit it was true at. A change is a new note."""
+    title, text = one_line(title, 120), text.strip()
+    if not title or not text:
+        raise ValueError("a note needs a title and its text")
+    refuse_now_words(title, text)
+    folder = root / NOTES
+    numbers = [int(m.group(1)) for path in folder.glob("N-*.md") if (m := re.match(r"N-(\d+)", path.name))]
+    new_id = f"N-{max(numbers, default=0) + 1:03d}"
+    if supersedes:
+        old = folder / f"{supersedes}.md"
+        body = old.read_text() if old.is_file() else ""
+        changed, count = re.subn(r"^- Status: active$", f"- Status: superseded by {new_id}", body, count=1, flags=re.MULTILINE)
+        if not count:
+            raise ValueError(f"cannot supersede {supersedes}: " + ("it is not active" if body else "no such note"))
+        old.write_text(changed)
+    lines = [f"# {new_id} · {dt.date.today().isoformat()} · {title}", f"- Commit: {_commit(root) or 'none'}"]
+    if supersedes:
+        lines.append(f"- Supersedes: {supersedes}")
+    lines += ["- Status: active", "", text, ""]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{new_id}.md").write_text("\n".join(lines))
+    return new_id
+
+
+def _retro_state(root: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((root / RETRO).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _retro_write(root: Path, found: dict[str, Any]) -> None:
+    (root / RETRO).parent.mkdir(parents=True, exist_ok=True)
+    (root / RETRO).write_text(json.dumps(found, indent=2) + "\n")
+
+
+def retro_due(root: Path, doc: dict[str, Any]) -> str:
+    """Count one session and say whether this one carries the retro. One retro per window of five sessions: the first
+    session that follows logged friction, or else the fifth. Event and prototype have one retro, at graduate."""
+    if doc["profile"].get("retro") != "sampled":
+        return "one retro, at graduate"
+    found = _retro_state(root)
+    sessions = int(found.get("sessions", 0)) + 1
+    path = root / FRICTION
+    logged = len(path.read_text().splitlines()) if path.is_file() else 0
+    fresh = logged > int(found.get("friction_seen", 0))  # friction logged since the last session counted
+    window = (sessions - 1) // RETRO_EVERY
+    due = found.get("window_due") != window and (fresh or sessions % RETRO_EVERY == 0)
+    found.update(sessions=sessions, friction_seen=logged)
+    if due:
+        found["window_due"] = window
+    _retro_write(root, found)
+    if not due:
+        return "no retro this session"
+    return (f"Retro due (checkpoint {window + 1}" + (", friction came first" if fresh else "") + "). Read friction.jsonl "
+            "(studio.py friction), the human-load numbers (studio.py metrics) and the gate history (studio.py runs). "
+            f"Look at: {RETRO_LOOKS}. Make one change at most: add a mechanism, move prose into a check, or remove "
+            "one. Record it with studio.py decide, citing the failure it answers, then studio.py retro --done <D- id> --change <add|move|remove>.")
+
+
+def retro_done(root: Path, doc: dict[str, Any], decision: str, change: str) -> str:
+    """Record the retro's one change: an active D- that cites its failure. A second change in the same checkpoint is refused."""
+    decision, change = decision.strip(), change.strip().lower()
+    if change not in RETRO_CHANGES:
+        raise ValueError(f"--change is one of {', '.join(RETRO_CHANGES)}")
+    path = root / DECISIONS
+    found = re.search(rf"^## {re.escape(decision)} .*?(?=^## |\Z)", path.read_text() if path.is_file() else "", re.MULTILINE | re.DOTALL)
+    if not decision.startswith("D-") or not found:
+        raise ValueError(f"{decision or 'no id'} is not a D- entry in {DECISIONS}: record the change with studio.py decide first")
+    if "- Status: active" not in found.group(0) or re.search(r"^- Why: (not recorded)?$", found.group(0), re.MULTILINE):
+        raise ValueError(f"{decision} must be active and say, in --why, the failure it answers")
+    state = _retro_state(root)
+    if doc["profile"].get("retro") == "sampled":
+        window = (int(state.get("sessions", 0)) - 1) // RETRO_EVERY
+        if state.get("window_due") != window:
+            raise ValueError("no retro is open in this checkpoint: studio.py retro --due says when one is")
+        checkpoint = f"window-{window + 1}"
+    else:
+        checkpoint = "graduate"
+    changes = state.get("changes", [])
+    if any(item.get("checkpoint") == checkpoint for item in changes):
+        raise ValueError(f"one change per checkpoint: {checkpoint} already has one ({next(i['decision'] for i in changes if i.get('checkpoint') == checkpoint)})")
+    changes.append({"checkpoint": checkpoint, "decision": decision, "change": change, "date": dt.date.today().isoformat(),
+                    "commit": _commit(root) or "none"})
+    _retro_write(root, {**state, "changes": changes})
+    return f"retro change recorded for {checkpoint}: {change} ({decision}). No second change in this checkpoint."
+
+
 def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersedes: str = "",
            lanes: str = "", revisit: str = "") -> str:
     """Append one entry. A decision is written once; a change is a new entry that supersedes."""
@@ -590,6 +703,7 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     )
     numbers = [int(n) for n in re.findall(rf"^## {prefix}-(\d+)", body, re.MULTILINE)]
     new_id = f"{prefix}-{max(numbers, default=0) + 1:03d}"
+    refuse_now_words(text, why, lanes, revisit)
     if supersedes:
         found = re.search(rf"^## {re.escape(supersedes)} .*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
         if not found:
@@ -606,6 +720,7 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
         lines.append(f"- Affected lanes: {lanes}")
     if kind == "assumption":
         lines.append(f"- Revisit when: {revisit.strip() or 'not recorded'}")
+    lines.append(f"- Commit: {_commit(root) or 'none'}")  # what the entry was true at (spec 4.9)
     lines.append("- Status: active")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
@@ -638,6 +753,7 @@ def park(root: Path, question: str, settle: str, blocks: str) -> str:
     """Append one open Q-. It needs the act that would settle it and the one lane or slice it blocks, named so that
     task_admission.py can match it: an id, or a lane of the team plan."""
     question, settle, blocks = one_line(question, 300), one_line(settle, 300), one_line(blocks, 80)
+    refuse_now_words(question, settle)
     if not question or not settle or not blocks:
         raise ValueError("a parked question needs the question, --settle (the act that would settle it) and --blocks (a lane or slice)")
     lanes = team_lanes(root)
@@ -665,6 +781,7 @@ def close_park(root: Path, qid: str, answer: str) -> None:
         raise ValueError(f"no such question: {qid}")
     if not answer.strip():
         raise ValueError("closing a question needs --answer, the ruling word for word")
+    refuse_now_words(answer)
     entry, count = re.subn(r"^- Status: open$", f"- Status: closed\n- Answer: {one_line(answer, 400)}", found.group(0), count=1, flags=re.MULTILINE)
     if not count:
         raise ValueError(f"{qid} is already closed")
@@ -862,7 +979,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "## Product Studio",
         "",
         "This project runs on Product Studio. State: `.product-studio/project.json`, written only by",
-        "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`.",
+        "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`. Standards: `docs/agent/CODING_STANDARDS.md`.",
         "",
         f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
         f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% of the usage window, stop fanning out and report.",
@@ -1627,6 +1744,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=("show", "off", "on", "forget", "decline", "report"))
     p.add_argument("target", nargs="?", default="", help="forget: the event number; decline: the concept")
     p.add_argument("--explain", default="", help="report: the number of the spine question to offer an explain-back on")
+    p = sub.add_parser("note", help="add a dated note to docs/agent/notes/, or supersede an old one")
+    p.add_argument("title")
+    p.add_argument("text")
+    p.add_argument("--supersedes", default="", help="the id of the note this one replaces (N-###)")
+    p = sub.add_parser("retro", help="--due: is this session the retro; --done <D- id>: record its one change")
+    p.add_argument("--due", action="store_true")
+    p.add_argument("--done", default="", metavar="D-ID")
+    p.add_argument("--change", default="", help="with --done: add, move (prose into a check) or remove")
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
@@ -1695,6 +1820,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("Queued: no interrupt class, so it waits for the next report (land.py summary). Keep working.")
             return 0
+        if args.command == "note":
+            print(add_note(root, args.title, args.text, supersedes=args.supersedes))
+            return 0
         if args.command == "park":
             if args.close:
                 close_park(root, args.close, args.answer)
@@ -1753,6 +1881,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "show":
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))
+            return 0
+        if args.command == "retro":
+            if args.done:
+                print(retro_done(root, doc, args.done, args.change))
+            elif args.due:
+                print(retro_due(root, doc))
+            else:
+                raise ValueError("retro needs --due or --done <D- id>")
             return 0
         if args.command == "signal":
             if doc["profile"]["learning"] != "on":

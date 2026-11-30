@@ -27,6 +27,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 | Trust ramp | leaf landings are audited after the fact, 1 in 5 per task type, 1 in 10 after 20 clean ones; `studio.py trust --escaped <pr> --type <t>` resets a type and prints the check to write (a `D-`). The report lists samples as proof, never as blockers |
+| Retro (`profile.retro`) | `sampled`: `studio.py retro --due` at session start; about 1 session in 5, friction first; one change per checkpoint (`friction.md`, The retro) |
 | Release gate | `land.py promote` refuses without a filled `docs/agent/release.md`; `land.py release --stage <n> --crash-free <x>` prints advance, hold or rollback as one brief |
 | Growth loop (`profile.learning`) | `on`: at most one lesson offer and one explain-back per report (`references/growth-loop.md`); `studio.py learning off` stops it |
 

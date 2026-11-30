@@ -28,7 +28,7 @@ A finding with a plausible exploit path is `critical`. State the path in one lin
 - A change that should be two pull requests: say where.
 
 ## Procedure
-The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff once (`git diff <base>...HEAD`) and `docs/agent/CONTRACTS.md` and `BEHAVIORS.md` if present. You are read-only.
+The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff once (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only.
 
 ## Findings
 A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise. A diff too large to review is itself a finding: say where to split it.

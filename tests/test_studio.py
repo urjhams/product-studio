@@ -1220,5 +1220,119 @@ class TrustTests(unittest.TestCase):
         self.assertIn("audit sample: #5 slice 5", self.cli("trust", "--brief").stdout)
 
 
+
+class RetroAndMemoryTests(unittest.TestCase):
+    """P1-20: a retro on about 1 session in 5, one change per checkpoint, dated entries that never say "currently"."""
+
+    def project(self, state: str = "production") -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        return root
+
+    def friction(self, root: Path) -> None:
+        with (root / studio.FRICTION).open("a") as handle:
+            handle.write(json.dumps({"tool": "Bash", "key": "ls", "reason": "prompt"}) + "\n")
+
+    def due(self, root: Path) -> bool:
+        done = run("retro", "--due", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.startswith("Retro due")
+
+    def test_one_session_in_five_without_friction(self):
+        root = self.project()
+        self.assertEqual([self.due(root) for _ in range(10)], [False] * 4 + [True] + [False] * 4 + [True])
+
+    def test_a_session_that_logged_friction_goes_first_and_only_once_per_window(self):
+        root = self.project()
+        self.assertFalse(self.due(root))
+        self.friction(root)
+        self.assertTrue(self.due(root), "the session after friction goes first")
+        self.friction(root)
+        self.assertEqual([self.due(root) for _ in range(3)], [False] * 3, "one retro per window of five")
+        self.assertFalse(self.due(root))
+        self.assertFalse(self.due(root), "the window rolled over: no friction since, so the fifth session is next")
+        self.assertEqual([self.due(root) for _ in range(3)], [False, False, True])
+
+    def test_event_and_prototype_have_one_retro_at_graduate_and_no_counter(self):
+        for state in ("event", "prototype"):
+            root = self.project(state)
+            self.friction(root)
+            self.assertEqual(run("retro", "--due", cwd=root).stdout.strip(), "one retro, at graduate")
+            self.assertFalse((root / studio.RETRO).exists(), state)
+        self.assertEqual({s: studio.compile_profile(s)["retro"] for s in studio.PRESETS},
+                         {"event": "graduate", "prototype": "graduate", "production": "sampled"})
+        doc = json.loads((root / studio.STATE).read_text())
+        del doc["profile"]["retro"]  # a file written before this layer
+        (root / studio.STATE).write_text(json.dumps(doc))
+        self.assertEqual(studio.load(root)["profile"]["retro"], "graduate")
+
+    def test_done_records_one_change_per_checkpoint(self):
+        root = self.project()
+        first = run("retro", "--done", "D-001", "--change", "add", cwd=root)
+        self.assertNotEqual(first.returncode, 0, "no D- entry yet")
+        run("decide", "Add a hook for X", "--why", "blocked 3 times: the same prompt", cwd=root)
+        run("decide", "Remove the Y rule", "--why", "", cwd=root)
+        self.assertIn("no retro is open", run("retro", "--done", "D-001", "--change", "add", cwd=root).stderr)
+        for _ in range(5):
+            self.due(root)
+        self.assertIn("add, move, remove", run("retro", "--done", "D-001", "--change", "tweak", cwd=root).stderr)
+        self.assertIn("failure it answers", run("retro", "--done", "D-002", "--change", "remove", cwd=root).stderr)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "add", cwd=root).returncode, 0)
+        again = run("retro", "--done", "D-001", "--change", "move", cwd=root)
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("one change per checkpoint", again.stderr)
+        for _ in range(5):
+            self.due(root)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "move", cwd=root).returncode, 0, "the next window is a new checkpoint")
+
+    def test_graduate_has_one_checkpoint(self):
+        root = self.project("event")
+        run("decide", "Move the rule into a hook", "--why", "broken twice", cwd=root)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "move", cwd=root).returncode, 0)
+        self.assertIn("graduate already has one", run("retro", "--done", "D-001", "--change", "add", cwd=root).stderr)
+
+    def test_entries_carry_a_date_and_a_commit_and_a_change_supersedes(self):
+        root = self.project()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], cwd=root, check=True)
+        short = studio._commit(root)
+        self.assertTrue(short)
+        run("decide", "Use SQLite", "--why", "one file", cwd=root)
+        run("decide", "Use Postgres", "--why", "two writers", "--supersedes", "D-001", cwd=root)
+        body = (root / studio.DECISIONS).read_text()
+        self.assertEqual(body.count(f"- Commit: {short}"), 2)
+        self.assertIn(dt.date.today().isoformat(), body)
+        self.assertIn("- Status: superseded by D-002", body)
+        run("note", "Storage layout", "The cache lives in one folder.", cwd=root)
+        second = run("note", "Storage layout", "The cache moved to two folders.", "--supersedes", "N-001", cwd=root)
+        self.assertEqual(second.stdout.strip(), "N-002")
+        old, new = ((root / studio.NOTES / f"N-00{n}.md").read_text() for n in (1, 2))
+        self.assertIn("- Status: superseded by N-002", old)
+        self.assertIn(f"- Commit: {short}", new)
+        self.assertIn("- Supersedes: N-001", new)
+        self.assertIn(dt.date.today().isoformat(), new)
+        self.assertNotEqual(run("note", "x", "y", "--supersedes", "N-001", cwd=root).returncode, 0, "N-001 is no longer active")
+
+    def test_the_word_currently_is_refused_in_what_the_script_writes(self):
+        root = self.project()
+        for args in (("decide", "The cache is currently local", "--why", "x"), ("decide", "Use X", "--why", "Currently slow"),
+                     ("note", "Layout", "It is currently flat."), ("park", "Is it currently safe?", "--settle", "test", "--blocks", "BH-001")):
+            done = run(*args, cwd=root)
+            self.assertEqual(done.returncode, 2, args)
+            self.assertIn('"currently"', done.stderr)
+        self.assertFalse((root / studio.DECISIONS).exists())
+        self.assertFalse((root / studio.NOTES).exists())
+
+    def test_the_pin_points_at_the_standards_and_the_lenses_read_them(self):
+        pin = studio.render_pin(studio.new_project("Demo", "production", "pro"))
+        self.assertIn("docs/agent/CODING_STANDARDS.md", pin)
+        for lens in (ROOT / "skills/review-loop/templates/agents").glob("lens-*.md"):
+            self.assertEqual("CODING_STANDARDS.md" in lens.read_text(), lens.name != "lens-doubt.md", lens.name)
+        module = json.loads((ROOT / "skills/team-forge/templates/module.json").read_text())
+        self.assertIn("docs/agent/CODING_STANDARDS.md", [f["dst"] for f in module["files"]])
+        self.assertIn("never followed", (ROOT / "skills/product-studio/references/house-rules.md").read_text())
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,7 +66,7 @@ class CardTests(unittest.TestCase):
 
     def test_the_machine_local_files_are_ignored_by_git(self):
         self.studio("init", "Demo", "--state", "mvp", "--plan", "pro")
-        self.assertEqual((self.root / ".product-studio/.gitignore").read_text(), "friction.jsonl\nusage.json\nruns.jsonl\nlearning/\n")
+        self.assertEqual((self.root / ".product-studio/.gitignore").read_text(), "friction.jsonl\nusage.json\nruns.jsonl\nretro.json\nlearning/\n")
 
     def test_an_event_is_told_when_the_default_branch_is_behind(self):
         origin = self.base / "origin.git"

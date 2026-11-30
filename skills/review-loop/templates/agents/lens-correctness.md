@@ -25,7 +25,7 @@ The brief gives the pull request number, its base branch and its head commit.
 
 ## Procedure
 1. Run `git rev-parse HEAD`. If it differs from the brief's head commit, stop and say so.
-2. Read the diff with `git diff <base>...HEAD`. Also read `docs/agent/CONTRACTS.md` and `docs/agent/BEHAVIORS.md` when they exist.
+2. Read the diff with `git diff <base>...HEAD`. Also read `docs/agent/CONTRACTS.md`, `BEHAVIORS.md` and `CODING_STANDARDS.md` when they exist. A broken standard is a finding.
 3. Read-only: no edits, commits, pushes or pull request comments.
 
 ## Findings

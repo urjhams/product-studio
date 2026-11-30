@@ -1113,6 +1113,20 @@ class GrowthLoopTests(unittest.TestCase):
     def report(self, explain: str = "") -> list[str]:
         return studio.learning_report(self.root, studio.load(self.root), explain=explain, today=self.TODAY)
 
+    def test_teach_back_is_asked_only_for_a_marked_concept_and_recorded_with_its_signal(self):
+        said = "it makes the numbers smaller, so the model fits"
+        bad = run("learning", "record", "quantization", "--said", said, "--rating", "right", cwd=self.root)
+        self.assertNotEqual(bad.returncode, 0)  # unmarked: nothing is asked, nothing recorded
+        self.assertEqual(run("learning", "mark", "Quantization", cwd=self.root).returncode, 0)
+        self.assertEqual(studio.marked(self.root), ["quantization"])
+        done = run("learning", "record", "quantization", "--said", said, "--rating", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        records = list((self.root / studio.RECORDS).glob("*-quantization.md"))
+        self.assertEqual(len(records), 1)
+        self.assertIn(said, records[0].read_text())
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["explain-off"])
+        self.assertNotEqual(run("learning", "record", "quantization", "--said", " ", "--rating", "right", cwd=self.root).returncode, 0)
+
     def test_the_weights_and_thresholds_are_the_spec_table(self):
         self.assertEqual(studio.SIGNAL_WEIGHTS, {"wait-what": 1, "explain-off": 2, "you-decide": 1, "reversed": 2,
                                                  "explain-right": -2, "override": -3})

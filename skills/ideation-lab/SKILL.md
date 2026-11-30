@@ -87,11 +87,11 @@ If fewer than two ideas pass, no gate is lowered: rerun the lens the critic name
 
 **3. Ceiling.** One completer per finalist, at most three, inside the concurrency cap. Its brief: the finalist's rows from the gate filter, the critic's objection, the expert's verdict if there is one, the track brief, the library bank, `templates/ceiling-sheet.md` and `templates/leverage-map.md`. Save its answer as `ceiling-<id>.md`.
 
-**4. Leverage map.** Go through each finalist's map with the builder. Every component is build or borrow. A borrowed part names a concrete library or tool with its licence and setup time, or says "not verified". Mark the riskiest assumption and write the spike and its pass rule before anything runs.
+**4. Leverage map.** Walk each finalist's map together. Every component is build or borrow. A borrowed part names a concrete library or tool with its licence and setup time, or says "not verified". Mark the riskiest assumption; write the spike and its pass rule before anything runs.
 
-**5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the case against each finalist from the critic, do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one, with your reason, and let the builder pick. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
+**5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the critic's case against each finalist; do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one with your reason; the builder picks. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
 
-**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief says a video is required. Decide the open lock choices in a grill round too (the spike's pass rule, the time allocation, a side challenge). Then run `python3 scripts/ideation.py check --lock`, and `python3 scripts/ideation.py attribution` to write `docs/ATTRIBUTION.md` from the leverage map (it fails on a borrowed row with no licence class). It fails on a missing document, an empty field, a demo script without a reset step, an empty taste board, or a taste-board reference row with no "what we take", tokens or date.
+**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief requires a video. Decide the open lock choices (spike pass rule, time allocation, side challenge) in a grill round too. Then run `python3 scripts/ideation.py check --lock`, and `python3 scripts/ideation.py attribution` to write `docs/ATTRIBUTION.md` from the leverage map (it fails on a borrowed row with no licence class). It fails on a missing document, an empty field, a demo script without a reset step, an empty taste board, or a taste-board row with no "what we take", tokens or date.
 
 ## The field expert
 
@@ -118,7 +118,7 @@ The taste board is the builder's quality bar, written as yes or no statements a 
 
 In prep, one question at a time, with numbered choices and your guess. The builder answers with a number.
 
-The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Facts are your job: look them up, and ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like.
+The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-loop reference).
 
 ## Handoff
 

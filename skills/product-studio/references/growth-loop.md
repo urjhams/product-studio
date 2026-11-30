@@ -8,6 +8,10 @@ The teaching principles come from Matt Pocock's `teach` skill (MIT licence; in h
 
 `profile.learning` is `off` in an event and `on` in a prototype and in production. `graduate` turns it on when the state changes. The builder switches it off with `python3 scripts/studio/studio.py learning off` (back with `learning on`). While it is off, nothing is logged and the report offers nothing. While it is on but `.product-studio/learning/signals.jsonl` holds no event, the report offers nothing either.
 
+## Teach-back on a marked concept
+
+Off by default. `studio.py learning mark <concept>` marks a concept the builder wants to learn (`.product-studio/learning/marked.txt`). After a grill round that touched a marked concept, ask once for a teach-back in the builder's own words. Ask nothing for an unmarked concept. Rate it `right` or `off`, then run `studio.py learning record <concept> --said "<verbatim>" --rating right|off`. That writes `docs/learning/records/<date>-<concept>.md` and, while the loop is on, the matching `explain-right` or `explain-off` signal.
+
 ## The pieces
 
 | Piece | What the agent does | When | Budget for the builder |

@@ -1261,6 +1261,56 @@ def learning_show(root: Path, doc: dict[str, Any], today: dt.date | None = None)
     return "\n".join(lines)
 
 
+# P2-16. Answers: a builder who wants to learn one concept should be asked to say it back once a round has touched it, and
+# only that concept (grilling's learning mode). Off by default: no mark, no question.
+MARKED = Path(".product-studio/learning/marked.txt")  # one concept per line; git-ignored with the rest of learning/
+RATINGS = {"right": "explain-right", "off": "explain-off"}
+
+
+def _tag(concept: str) -> str:
+    return re.sub(r"\s+", " ", concept).strip().lower()
+
+
+def marked(root: Path) -> list[str]:
+    path = root / MARKED
+    return [line for line in path.read_text().splitlines() if line] if path.is_file() else []
+
+
+def mark_concept(root: Path, concept: str) -> str:
+    concept = _tag(concept)
+    if not concept:
+        raise ValueError("mark needs the concept")
+    if concept not in marked(root):
+        path = root / MARKED
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(concept + "\n")
+    return concept
+
+
+def record_teach_back(root: Path, doc: dict[str, Any], concept: str, said: str, rating: str) -> Path:
+    """Write the dated record, then the signal (only while the growth loop is on)."""
+    concept = _tag(concept)
+    if concept not in marked(root):
+        raise ValueError(f"{concept or 'that concept'} is not marked: nothing is asked for it. `studio.py learning mark <concept>` first")
+    if rating not in RATINGS:
+        raise ValueError("--rating is right or off")
+    if not said.strip():
+        raise ValueError("--said needs the builder's own words, verbatim")
+    slug = re.sub(r"[^a-z0-9]+", "-", concept).strip("-") or "concept"
+    path = root / RECORDS / f"{dt.date.today().isoformat()}-{slug}.md"
+    number = 1
+    while path.exists():  # a second teach-back the same day keeps the first
+        number += 1
+        path = path.with_name(f"{dt.date.today().isoformat()}-{slug}-{number}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {dt.date.today().isoformat()} {concept}\n\n- **The builder's explanation:** \"{said.strip()}\"\n"
+                    f"- **Rated:** {rating} (logged with `studio.py signal {RATINGS[rating]}`)\n")
+    if doc["profile"].get("learning") == "on":
+        log_signal(root, RATINGS[rating], concept, "teach-back")
+    return path
+
+
 def forget_signal(root: Path, number: int) -> dict[str, Any]:
     path = root / SIGNALS
     events = signals(root)
@@ -1995,8 +2045,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--concept", required=True, help="a short tag, for example quantization")
     p.add_argument("--decision", default="", help="the D- id or question the event belongs to")
     p = sub.add_parser("learning", help="the growth loop: show, off, on, forget <n>, decline <concept>; report is what land.py prints")
-    p.add_argument("action", choices=("show", "off", "on", "forget", "decline", "report"))
-    p.add_argument("target", nargs="?", default="", help="forget: the event number; decline: the concept")
+    p.add_argument("action", choices=("show", "off", "on", "forget", "decline", "report", "mark", "record"))
+    p.add_argument("target", nargs="?", default="", help="forget: the event number; decline, mark, record: the concept")
+    p.add_argument("--said", default="", help="record: the builder's teach-back, verbatim")
+    p.add_argument("--rating", default="", help="record: right or off")
     p.add_argument("--explain", default="", help="report: the number of the spine question to offer an explain-back on")
     p = sub.add_parser("note", help="add a dated note to docs/agent/notes/, or supersede an old one")
     p.add_argument("title")
@@ -2170,6 +2222,10 @@ def main(argv: list[str] | None = None) -> int:
                 lines = learning_report(root, doc, explain=args.explain)
                 if lines:
                     print("\n".join(lines))
+            elif args.action == "mark":
+                print(f"marked: {mark_concept(root, args.target)}. After a grill round that touches it, ask for one teach-back")
+            elif args.action == "record":
+                print(f"recorded: {record_teach_back(root, doc, args.target, args.said, args.rating)}")
             elif args.action == "forget":
                 if not args.target.isdigit():
                     raise ValueError("forget needs the event number from `studio.py learning show`")

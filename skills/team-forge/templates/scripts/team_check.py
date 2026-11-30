@@ -9,7 +9,11 @@ files; each owned path is one exact file or a whole directory (dir/**), so owner
 decided by reading, not by running; each lane's mechanism is one the plan profile allows;
 a design-polish lane starts at hour 0, or the plan says why there is no UI; the spike is
 named with a pass rule and at most two lanes; the time allocation adds up to 100; spine_paths,
-when present, is a list of globs (they add to the profile's spine paths, spec P0-2).
+when present, is a list of globs (they add to the profile's spine paths, spec P0-2);
+each slice (spec P1-8) is one behaviour with a check, 10 to 40 minutes long, owned by a lane, at most 10 under
+one feature, with one active slice per builder agent.
+  team_check.py --stacked lane=n   also fail a lane that already holds 5 stacked pull requests (the count is
+                                   passed in, never fetched)
 Standard library only.
 """
 from __future__ import annotations
@@ -22,6 +26,7 @@ from pathlib import Path
 TEAM, PROJECT, TEAM_DOC = ".product-studio/team.json", ".product-studio/project.json", "docs/agent/TEAM.md"
 MECHANISMS = ("inline", "subagent", "agent-team", "workflow", "session", "person")
 SPIKE_STATES = ("pending", "passed", "failed")
+SLICE_MIN, SLICE_MAX, SLICES_PER_FEATURE, STACK_CAP = 10, 40, 10, 5
 
 
 def read(path: Path) -> dict:
@@ -64,7 +69,64 @@ def doc_lanes(text: str) -> set[str] | None:
     return names or None
 
 
-def check(root: Path) -> tuple[list[str], dict]:
+def check_slices(team: dict, lanes: list[dict], stacked: dict[str, int]) -> list[str]:
+    """The slicing and WIP rules of spec 4.2. Answers: slices with no check, slices too big to review, and two
+    agents' work piling up on one builder or one lane."""
+    raw = team.get("slices", [])
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        return [f"{TEAM}: slices must be a list of objects, one per slice"]
+    problems: list[str] = []
+    lane_agent = {str(lane.get("name")): str(lane.get("agent") or lane.get("name")) for lane in lanes}
+    ids = [str(item.get("id") or "").strip() for item in raw]
+    seen: set[str] = set()
+    per_feature: dict[str, int] = {}
+    active: dict[str, list[str]] = {}
+    for item, sid in zip(raw, ids):
+        if not sid:
+            problems.append("a slice has no id")
+        elif sid in seen:
+            problems.append(f"slice {sid} is listed twice")
+        seen.add(sid)
+        if not str(item.get("behaviour") or "").strip():
+            problems.append(f"slice {sid}: write the behaviour in one sentence")
+        if not str(item.get("check") or "").strip():
+            problems.append(f"slice {sid} has no check")
+        minutes = item.get("est_min")
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not SLICE_MIN <= minutes <= SLICE_MAX:
+            problems.append(f"slice {sid}: est_min must be {SLICE_MIN} to {SLICE_MAX} minutes of agent time, split a bigger slice")
+        owner = str(item.get("owner") or "")
+        if owner not in lane_agent:
+            problems.append(f"slice {sid}: owner {owner!r} is not a lane")
+        deps = item.get("depends_on") or []
+        if not isinstance(deps, list) or any(dep not in ids for dep in deps):
+            problems.append(f"slice {sid}: depends_on must list ids of other slices")
+        feature = str(item.get("feature") or "")
+        per_feature[feature] = per_feature.get(feature, 0) + 1
+        if item.get("status") == "active" and owner in lane_agent:
+            active.setdefault(lane_agent[owner], []).append(sid)
+    for feature, count in per_feature.items():
+        if count > SLICES_PER_FEATURE:
+            problems.append(f"feature {feature or '(none)'} has {count} slices, the most is {SLICES_PER_FEATURE}: it is two features")
+    for agent, sids in active.items():
+        if len(sids) > 1:
+            problems.append(f"builder agent {agent} has {len(sids)} active slices ({', '.join(sids)}): one at a time")
+    for lane, count in stacked.items():
+        if lane not in lane_agent:
+            problems.append(f"--stacked names {lane!r}, which is no lane")
+        elif count >= STACK_CAP:
+            problems.append(f"lane {lane} has {count} stacked pull requests, the cap is {STACK_CAP}: stop and report to the lead")
+    return problems
+
+
+def slice_warnings(team: dict) -> list[str]:
+    """The riskiest unknown goes first. A warning, because a plan can have no unknown left."""
+    raw = [item for item in team.get("slices", []) if isinstance(item, dict)] if isinstance(team.get("slices"), list) else []
+    if raw and not raw[0].get("riskiest") and any(item.get("riskiest") for item in raw):
+        return [f"the first slice is {raw[0].get('id')}, not the one marked riskiest: the riskiest unknown goes first"]
+    return []
+
+
+def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str], dict]:
     team = read(root / TEAM)
     if not team:
         return [f"no readable {TEAM}: write the lanes there first"], {}
@@ -147,17 +209,31 @@ def check(root: Path) -> tuple[list[str], dict]:
         listed = None
     if listed is not None and listed != set(names):
         problems.append(f"{TEAM_DOC} lists lanes {sorted(listed)}, the plan has {sorted(names)}")
+    problems += check_slices(team, lanes, stacked or {})
     return problems, team
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     fan_out = "--fan-out" in args
-    unknown = [arg for arg in args if arg != "--fan-out"]
+    stacked: dict[str, int] = {}
+    unknown = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        value = args[index + 1] if arg == "--stacked" and index + 1 < len(args) else ""
+        if arg == "--stacked" and re.fullmatch(r"[a-z0-9][a-z0-9-]*=\d+", value):
+            stacked[value.split("=")[0]] = int(value.split("=")[1])
+            index += 1
+        elif arg != "--fan-out":
+            unknown.append(arg)
+        index += 1
     if unknown:
         print(__doc__)
         return 2
-    problems, team = check(Path.cwd())
+    problems, team = check(Path.cwd(), stacked)
+    for warning in slice_warnings(team):
+        print(f"team plan: warning: {warning}", file=sys.stderr)
     for problem in problems:
         print(f"team plan: {problem}", file=sys.stderr)
     if problems:

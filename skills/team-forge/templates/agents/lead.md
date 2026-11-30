@@ -18,6 +18,8 @@ You are the lead. Read `docs/agent/TEAM.md`, `docs/agent/CONTRACTS.md` and `docs
 - Record every decision with `python3 scripts/studio/studio.py decide`.
 - When a decision supersedes another, broadcast it at the next checkpoint with the affected lanes.
 - Never write code inside a lane's owned paths. Send the change to the lane's builder.
+- Slice before fan-out and keep `slices` in `.product-studio/team.json` current. Roles, the escalation ladder, slicing limits and human teams: `references/roles.md` in the team-forge skill.
+- Every spawned agent gets the context pack, as pointers: the pinned block in `AGENTS.md`; its lane brief in `.claude/agents/`; the contracts it touches in `docs/agent/CONTRACTS.md`; the `D-` entries its slice cites in `docs/agent/DECISIONS.md`; the open `Q-` items in its lane in `docs/agent/OPEN_QUESTIONS.md`.
 - Stop fanning out at the budget guard. Finish inline and report.
 
 ## Output

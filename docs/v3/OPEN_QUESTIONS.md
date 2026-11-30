@@ -128,3 +128,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says "every id in every tracked source file" and names the form `(D-012)`, but not whether prose is scanned, or whether an id with other punctuation counts.
 - **Chosen for now:** every tracked file except `.md` files (prose and the registers themselves) and binary files. Only a single id in parentheses is read: `(D-012)`, `(A-002)`, `(BH-004)`, `(Q-003)`; `BH-004` in a test name or comment without parentheses is not. A `D-` or `A-` resolves to a `## <id>` heading in `DECISIONS.md`, a `BH-` in `BEHAVIORS.md`, a `Q-` in `OPEN_QUESTIONS.md`, all under `docs/agent/`. A superseded or closed entry still resolves.
 - **Settling act:** the builder reads the first production run where the check fails and says whether markdown files, lists such as `(D-001, D-002)`, or closed entries should be treated differently.
+
+## Q-021 Who keeps the slice fields current (2026-11-30, layer 19)
+
+- **Question:** the slice names `gate_failures`, `status`, `feature` and `riskiest` but not who writes them, how a task names its slice, or whether a lane at the stacked cap fails or warns.
+- **Chosen for now:** the lead edits them in `team.json`. A task cites a slice by its `id` as a whole word. A lane with 5 or more stacked pull requests fails the check. Active slices are counted per builder agent (the owner lane's `agent`, else its name).
+- **Settling act:** the builder reads the first production run with slices and says whether `land.py` or `studio.py run` should count gate failures itself.

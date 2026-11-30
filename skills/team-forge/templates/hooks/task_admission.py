@@ -8,6 +8,10 @@ An A- never blocks. This check runs with or without a team file. `Blocks:` is ma
 lane or cites a path the lane owns. Answers: a blocked lane was admitted with no team file, and `Blocks: slice BH-001`
 did not stop a task citing BH-001 (review of P0, F8).
 
+Also refuses a task that cites a slice in team.json with gate_failures of 3 or more: that slice failed the same gate
+three times, so it goes back to Decide to attack the premise, not the code (spec P1-8). It answers a fixer looping on a
+slice whose premise is wrong.
+
 Enforces (exit 2) that the task subject plus description cites (a) an anchor: a behavior BH-###,
 a demo step DS-##, or contract:<name> naming a "## " heading in docs/agent/CONTRACTS.md, and
 (b) a path owned by a lane in .product-studio/team.json. With no team file, only the parked check runs.
@@ -78,6 +82,15 @@ def parked(text: str, team: dict, root) -> str:
     return ""
 
 
+def exhausted(text: str, team: dict) -> str:
+    """The first cited slice that failed its gate 3 times or more."""
+    for item in team.get("slices", []) if isinstance(team.get("slices"), list) else []:
+        failures = item.get("gate_failures") if isinstance(item, dict) else None
+        if isinstance(failures, int) and not isinstance(failures, bool) and failures >= 3 and said(str(item.get("id") or ""), text):
+            return f"Slice {item['id']} failed its gate {failures} times: back to Decide: attack the premise, not the code."
+    return ""
+
+
 def main() -> None:
     data = read_input()
     root = project_root(data)
@@ -89,6 +102,11 @@ def main() -> None:
               event="task_admission")
         return
     if not team:
+        return
+    reason = exhausted(text, team)
+    if reason:
+        block(f"Task not admitted. {reason}", root=root, tool="TaskCreated", key=str(data.get("task_subject") or "")[:40],
+              event="task_admission")
         return
     missing = []
     if not (ID_ANCHOR.search(text) or contract_anchor(text, root)):

@@ -134,6 +134,18 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertIn("Q-001 blocks ui", done.stderr)
         self.assertIn("run the A/B on the home screen", done.stderr)
 
+    def test_a_slice_that_failed_its_gate_three_times_goes_back_to_decide(self):
+        slices = [{"id": "s-ask", "gate_failures": 3}, {"id": "s-ask-more", "gate_failures": 0}, {"id": "s-hist", "gate_failures": 2}]
+        team(self.repo, {**LANES, "slices": slices})
+        done = self.fire("BH-012 slice s-ask: edit Sources/core/api.py")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("back to Decide: attack the premise", done.stderr)
+        for text in ("BH-012 s-hist edit Sources/core/api.py", "BH-012 s-ask-more edit Sources/core/api.py",
+                     "BH-012 edit Sources/core/api.py"):
+            self.assertEqual(self.fire(text).returncode, 0, text)
+        team(self.repo, {**LANES, "slices": ["x", {"id": "s-ask", "gate_failures": "3"}]})
+        self.assertEqual(self.fire("BH-012 s-ask edit Sources/core/api.py").returncode, 0)
+
     def test_an_open_q_blocks_a_named_slice_only(self):
         team(self.repo)
         self.park(blocks="slice-7")

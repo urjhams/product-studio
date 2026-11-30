@@ -158,3 +158,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says an item moved to `ready-for-human` must carry the four parts, but not where they are read, and says `team_check.py` fails an empty answer, not a missing file.
 - **Chosen for now:** the four parts are read from the pull request or issue body, in the shape `land.py` prints: `Decision:`, `Recommend:`, `Proof:`, and `If yes:` with `If no:` or `Options:`; a value of `n/a` counts as missing. Only `land.py ready-for-human <n>` is refused; a label added by hand in GitHub is not caught. A missing FACTORY.md does not fail, and an event project is never checked; a cell that starts with `<` counts as empty.
 - **Settling act:** the builder reads the first production `ready-for-human` item and says whether the brief may live in a comment, and whether a missing FACTORY.md should fail.
+
+## Q-026 Where the doubt pass is switched on, and how the lens reads the doc (2026-11-30, layer 23)
+
+- **Question:** the slice adds `review.sources` and says `lens-doubt` is production only, but names no field that installs and switches on the doubt pass, and the correctness lens has no way to read a doc.
+- **Chosen for now:** a second profile field, `review.doubt` (`off | spine`, production `spine`), installs `lens-doubt.md` and tells the lead to spawn it. The correctness lenses get the `WebFetch` tool, and read the cited or official doc only when `review.sources` is `required`. "Spine" at plan time is the classifier's rule applied to the paths the plan names; there is no diff yet, so the lead judges it.
+- **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.

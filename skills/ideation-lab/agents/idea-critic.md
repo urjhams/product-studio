@@ -35,6 +35,7 @@ Return the gate filter template your brief names, filled, and nothing else.
 
 - An idea's ID is its list and number: the third idea in `ideas/user-pain.md` is `user-pain-3`. Every idea gets exactly one row in the first table; no ID comes from outside the lists.
 - A gate cell starts with `yes` or `no`, then the evidence. Pass is `yes` only with four yeses.
-- A non-event with no visible proxy reads `no, non-event: needs a visible proxy`, then what stays invisible.- One Finalists row per passing idea. Leave "Answer from the builder" as `none`.
+- A non-event with no visible proxy reads `no, non-event: needs a visible proxy`, then what stays invisible.
+- One Finalists row per passing idea. Leave "Answer from the builder" as `none`.
 
 If fewer than two ideas pass, do not lower a gate. Say under Diversity which gate killed most ideas, and list the near misses: ideas with exactly one no, the gate, and what a yes would need.

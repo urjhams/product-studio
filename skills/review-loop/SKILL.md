@@ -22,7 +22,7 @@ python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile
 |---|---|
 | `scripts/studio/land.py`, `merge_policy.py`, `verdict.py` | the one way to merge, the decision as a pure function, and the verdict record |
 | `.claude/hooks/studio/` | `guard_git`, `guard_merge`, `guard_secrets`, `guard_search`, `format`, `verify_on_stop`, `friction_log` |
-| `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, the `fixer`, and the `verifier` when `profile.review.verifier` is not `off` |
+| `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, the `fixer`, the `verifier` when `profile.review.verifier` is not `off`, and `lens-doubt` (a plan-time agent, not a lens) when `profile.review.doubt` is `spine` |
 | `.claude/settings.json` | the hooks, a deny rule for `gh pr merge`, deny rules for reading and editing secret files (`.env`, keys, keychains), the Bash sandbox and its network allowlist where the state applies it (`profile.isolation`), allow rules for the project's own read-only scripts, one allow rule for `scripts/studio/land.py auto` when the merge policy merges on its own, and in trunk mode allow rules for `land.py commit` and `land.py checkpoint` and an ask rule for `land.py promote` |
 | `docs/agent/pr-body.md` | the pull request body |
 

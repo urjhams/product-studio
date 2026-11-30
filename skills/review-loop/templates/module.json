@@ -137,6 +137,16 @@
       }
     },
     {
+      "src": "agents/lens-doubt.md",
+      "dst": ".claude/agents/lens-doubt.md",
+      "when": {
+        "field": "profile.review.doubt",
+        "in": [
+          "spine"
+        ]
+      }
+    },
+    {
       "src": "agents/fixer.md",
       "dst": ".claude/agents/fixer.md"
     },

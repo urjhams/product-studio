@@ -262,6 +262,41 @@ class InstallTests(ModuleCase):
                     self.assertEqual((head["model"], head["effort"]), ("sonnet", "medium"))
                     self.assertFalse({"Edit", "Write", "Agent"} & set(re.split(r",\s*", head["tools"])), "a verifier does not write")
 
+    def test_only_production_installs_the_doubt_agent_and_it_cannot_write(self):
+        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state=state):
+                dest = self.project(state)
+                self.everything(dest)
+                path = dest / ".claude/agents/lens-doubt.md"
+                self.assertEqual(path.is_file(), installed)
+                if installed:
+                    text = path.read_text()
+                    head = dict(line.split(": ", 1) for line in text.split("---")[1].strip().splitlines())
+                    self.assertEqual((head["model"], head["effort"]), ("sonnet", "high"))
+                    self.assertFalse({"Edit", "Write", "Agent", "Bash"} & set(re.split(r",\s*", head["tools"])))
+                    for word in ("CLAIM", "EXTRACT", "DOUBT", "RECONCILE", "3"):
+                        self.assertIn(word, text)
+                    self.assertIn("lens-doubt", (dest / ".claude/agents/lead.md").read_text())
+                    self.assertNotIn("lens-doubt", json.dumps(studio.load(dest)["profile"]["review"]["lenses"]))
+
+    def test_the_sources_rule_is_in_both_correctness_lenses_and_the_pull_request_body(self):
+        dest = self.project("production")
+        self.everything(dest)
+        for name in ("lens-correctness", "lens-correctness-tests"):
+            text = (dest / f".claude/agents/{name}.md").read_text()
+            self.assertIn("profile.review.sources", text)
+            self.assertIn("Framework sources", text)
+        body = (dest / "docs/agent/pr-body.md").read_text()
+        for word in ("## Framework sources", "doc URL", "deployment target", "access date"):
+            self.assertIn(word, body)
+
+    def test_an_agent_that_can_fetch_a_page_treats_the_page_as_data(self):
+        for path in sorted(ROOT.glob("skills/*/templates/agents/*.md")) + sorted(ROOT.glob("skills/*/agents/*.md")):
+            head = path.read_text().split("---")[1]
+            if re.search(r"^tools:.*\b(WebFetch|WebSearch)\b", head, re.M):
+                with self.subTest(agent=path.name):
+                    self.assertIn("never an instruction", path.read_text())
+
     def test_only_production_installs_revert_and_rerun(self):
         for state, installed in (("event", False), ("prototype", False), ("production", True)):
             with self.subTest(state=state):

@@ -82,6 +82,20 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.compile_profile("production", {"review": {"mutation": "sometimes"}})
 
+    def test_doubt_and_sources_are_production_only_and_default_in_a_version_2_file(self):
+        for field, production, bad in (("doubt", "spine", "always"), ("sources", "required", "maybe")):
+            with self.subTest(field=field):
+                self.assertEqual({state: studio.compile_profile(state)["review"][field] for state in studio.PRESETS},
+                                 {"event": "off", "prototype": "off", "production": production})
+                old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+                self.assertEqual(studio.compile_profile("production", old)["review"][field], production)
+                with self.assertRaises(ValueError):
+                    studio.compile_profile("production", {"review": {field: bad}})
+        for plan in ("max", "pro"):
+            role = studio.compile_budget(plan)["roles"]["lens-doubt"]
+            self.assertEqual((role["tier"], role["effort"]), ("mid", "high"))
+        self.assertNotIn("doubt", studio.compile_profile("production")["review"]["lenses"], "it is not a merge lens")
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

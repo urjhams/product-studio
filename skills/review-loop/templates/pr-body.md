@@ -9,6 +9,9 @@
 ## How it was verified
 <Commands run and their result, one per line.>
 
+## Framework sources
+<Delete this section if the change has no framework-specific code (SwiftUI, App Intents, StoreKit and the like). One line each: doc URL, version of the deployment target the doc covers, access date.>
+
 ## Risk
 <What could break, and how to undo it.>
 

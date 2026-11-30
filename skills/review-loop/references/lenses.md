@@ -55,6 +55,13 @@ One fresh read-only agent per finding of medium severity or higher, in productio
 - Leaf: only a confirmed finding counts toward the decision `fix`. A lens whose findings are all refuted no longer fails. A finding with no result gives `wait`. The taste lens is not verified: taste is the builder's to judge.
 - Spine: the result is attached to the finding as advice in the message to the person. It filters nothing.
 
+## The doubt pass and framework sources
+
+Both are production only (spec P1-18).
+
+- **Doubt pass** (`profile.review.doubt` is `spine`). `lens-doubt` is a plan-time agent, not a merge lens, and is not in `review.lenses`. Failure it answers: a plan for a change `git revert` cannot undo is built on its author's reasoning alone. The team-forge lead spawns it before a slice the classifier would call spine is built: read-only, fresh context, biased to disprove. It runs CLAIM, EXTRACT, DOUBT, RECONCILE and stops after 3 cycles. Mechanical work gets none. The surviving objections go into the slice brief under "Doubt", never to the builder.
+- **Framework sources** (`profile.review.sources` is `required`). Failure it answers: a framework pattern written from memory that the docs for the deployment target's version contradict. The pull request body has a "Framework sources" section: doc URL, deployment target version, access date. The correctness lens fails framework-specific code (SwiftUI, App Intents, StoreKit) whose pattern the cited or official doc contradicts (`high`), and reports an uncited framework pattern as `medium`.
+
 ## Rules every lens follows
 
 - Read-only in the repository, and no comments on the pull request.

@@ -3,14 +3,16 @@
 
 Blocked: committing on a shared branch (branch first), a force push or a delete
 aimed at a shared branch, any remote branch delete, pushing another branch straight onto a shared branch (a merge that skips
-the pull request), `reset --hard` on a shared branch, moving a shared branch by
-force, and force-deleting a local branch. Everything else passes untouched.
+the pull request), pushing a shared branch to a commit the remote does not have, `reset --hard` and
+`rebase` on a shared branch, moving a shared branch by force, and force-deleting a local branch. Everything else passes untouched.
 """
 from __future__ import annotations
 
 import re
 
-from _common import block, command_key, git, profile, project_root, read_input, segments
+from pathlib import Path
+
+from _common import block, command_key, git, hook_cwd, named, profile, project_root, read_input, segments
 
 DEFAULT_PROTECTED = ["main", "master", "dev", "develop"]
 VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
@@ -25,12 +27,15 @@ def protected_branches(root) -> set[str]:
     return names
 
 
-def split_git(words: list[str]) -> tuple[str, list[str]]:
-    """The subcommand and its arguments, past git's own options."""
+def split_git(words: list[str], cwd: Path) -> tuple[str, list[str], Path]:
+    """The subcommand, its arguments, and the checkout git acts on (`-C` moves it), past git's own options."""
+    where = cwd
     index = 1
     while index < len(words) and words[index].startswith("-"):
+        if words[index] == "-C" and index + 1 < len(words):
+            where = where / words[index + 1]
         index += 2 if words[index] in VALUE_OPTIONS else 1
-    return (words[index], words[index + 1:]) if index < len(words) else ("", [])
+    return (words[index], words[index + 1:], where) if index < len(words) else ("", [], where)
 
 
 def check_push(args: list[str], root, shared: set[str]) -> str:
@@ -64,11 +69,21 @@ def check_push(args: list[str], root, shared: set[str]) -> str:
             return f"a force push to {target} rewrites history other work is built on"
         if target in shared and source not in ("", target) and not (source == "HEAD" and current == target):
             return f"pushing {source} straight to {target} is a merge that skips the pull request: use scripts/studio/land.py"
+        if target in shared:
+            remote = plain[0] if plain else git(root, "config", f"branch.{current}.remote") or "origin"
+            if remote in git(root, "remote").split():
+                tracked = git(root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{target}").split()
+            else:
+                # A URL or a path names no remote, so any remote-tracking copy of the branch stands in for it.
+                tracked = git(root, "for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{target}").split()
+            if tracked and git(root, "rev-parse", "--verify", "-q", f"{source}^{{commit}}") not in tracked:
+                return (f"a shared branch on the remote moves only through scripts/studio/land.py, and local {target} is not "
+                        f"the commit {remote} has: branch first (git switch -c <task-branch>), open a pull request, then land it")
     return ""
 
 
-def check(words: list[str], root, shared: set[str], gates: dict) -> str:
-    sub, args = split_git(words)
+def check(words: list[str], cwd: Path, shared: set[str], gates: dict) -> str:
+    sub, args, root = split_git(words, cwd)
     current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if sub == "push":
         return check_push(args, root, shared)
@@ -79,6 +94,8 @@ def check(words: list[str], root, shared: set[str], gates: dict) -> str:
                     "then open a pull request and land it with scripts/studio/land.py")
     if sub == "reset" and "--hard" in args and current in shared:
         return f"reset --hard on {current} throws away work on a shared branch"
+    if sub == "rebase" and current in shared:
+        return f"rebasing {current} rewrites a shared branch: branch first (git switch -c <task-branch>) and rebase that"
     if sub == "branch":
         names = [arg for arg in args if not arg.startswith("-")]
         if any(arg in ("-D", "--delete", "-d") or re.fullmatch(r"-[a-zA-Z]*[dD][a-zA-Z]*", arg) for arg in args):
@@ -113,10 +130,12 @@ def main() -> None:
             block("Blocked: this command has unbalanced quotes and looks like destructive git. Run it as one plain command.",
                   root=root, tool="Bash", key=command_key(command))
         return
+    cwd = hook_cwd(data)
     for words in parsed:
-        if "git" not in words:
+        start = next((index for index, word in enumerate(words) if named(word, "git")), None)
+        if start is None:
             continue
-        reason = check(words[words.index("git"):], root, shared, gates)
+        reason = check(words[start:], cwd, shared, gates)
         if reason:
             block(f"Blocked by the git guard: {reason}.", root=root, tool="Bash", key=command_key(" ".join(words)))
 

@@ -37,9 +37,13 @@ def git(root: Path, *args: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def hook_cwd(data: dict[str, Any]) -> Path:
+    return Path(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+
+
 def project_root(data: dict[str, Any]) -> Path:
     """The checkout Claude is working in. In a worktree that is `cwd`, not CLAUDE_PROJECT_DIR."""
-    start = Path(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+    start = hook_cwd(data)
     top = git(start, "rev-parse", "--show-toplevel")
     return Path(top) if top else start
 
@@ -91,6 +95,11 @@ WRAPPERS = {"env", "command", "sudo", "nohup", "time", "exec", "builtin", "nice"
 SHELLS = {"sh", "bash", "zsh", "dash", "eval"}
 
 
+def named(word: str, name: str) -> bool:
+    """True when the word is that program, however it is spelled: `gh`, `/opt/homebrew/bin/gh`."""
+    return os.path.basename(word) == name
+
+
 def segments(command: str) -> list[list[str]] | None:
     """Split a shell line into simple commands, each a list of words.
 
@@ -99,7 +108,7 @@ def segments(command: str) -> list[list[str]] | None:
     too. Returns None when the quotes do not balance: the caller then matches the raw
     text, because over-blocking is the safe direction for a guard.
     """
-    lexer = shlex.shlex(command.replace("`", " ; "), posix=True, punctuation_chars="();&|<>")
+    lexer = shlex.shlex(command.replace("`", " ; ").replace("\n", " ; "), posix=True, punctuation_chars="();&|<>")
     lexer.whitespace_split = True
     try:
         words = list(lexer)
@@ -118,7 +127,7 @@ def segments(command: str) -> list[list[str]] | None:
     for words in found:
         index = 0
         while index < len(words) and (re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[index])
-                                      or words[index] in WRAPPERS or words[index].startswith("-")):
+                                      or os.path.basename(words[index]) in WRAPPERS or words[index].startswith("-")):
             index += 1
         simple = words[index:]
         if not simple:
@@ -126,7 +135,7 @@ def segments(command: str) -> list[list[str]] | None:
         cleaned.append(simple)
         for word in simple[1:]:
             # A string handed to a shell runs, and so does a command substitution inside quotes.
-            inner = [word] if simple[0] in SHELLS and " " in word else re.findall(r"\$\(([^()]*)\)", word)
+            inner = [word] if os.path.basename(simple[0]) in SHELLS and " " in word else re.findall(r"\$\(([^()]*)\)", word)
             for text in inner:
                 cleaned.extend(segments(text) or [text.split()])
     return cleaned

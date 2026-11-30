@@ -1,0 +1,52 @@
+{
+  "name": "guardrails-swift",
+  "about": "Lint with hazard bans and a debt ratchet for a Swift project. Installed by the graduate skill in the production state.",
+  "requires": {
+    "field": "profile.guardrails",
+    "in": [
+      "standard",
+      "strict"
+    ],
+    "message": "guardrails are off in this state; they come with the production state"
+  },
+  "files": [
+    {
+      "src": "check.sh",
+      "dst": "scripts/check.sh",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "swiftlint.standard.yml",
+      "dst": ".swiftlint.yml",
+      "fill": false,
+      "when": {
+        "field": "profile.guardrails",
+        "in": [
+          "standard"
+        ]
+      }
+    },
+    {
+      "src": "swiftlint.strict.yml",
+      "dst": ".swiftlint.yml",
+      "fill": false,
+      "when": {
+        "field": "profile.guardrails",
+        "in": [
+          "strict"
+        ]
+      }
+    },
+    {
+      "src": "swiftlint.ratchet",
+      "dst": ".swiftlint.ratchet",
+      "fill": false
+    },
+    {
+      "src": "../ANTI-SLOP.md",
+      "dst": "docs/agent/ANTI-SLOP.md",
+      "fill": false
+    }
+  ]
+}

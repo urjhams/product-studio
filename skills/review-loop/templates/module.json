@@ -29,6 +29,52 @@
       "answers": "seen here: the independent review of P0 read .env and ~/.ssh past this hook eight ways; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015"
     },
     {
+      "src": "hooks/guard_paid_run.py",
+      "dst": ".claude/hooks/studio/guard_paid_run.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7",
+      "when": {
+        "field": "profile.budget.paid_guard",
+        "in": [
+          true
+        ]
+      }
+    },
+    {
+      "src": "hooks/guard_private_paths.py",
+      "dst": ".claude/hooks/studio/guard_private_paths.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15",
+      "when": {
+        "any": [
+          {
+            "field": "profile.isolation.private_guard",
+            "in": [
+              "always"
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "profile.isolation.private_guard",
+                "in": [
+                  "on_real_user_data"
+                ]
+              },
+              {
+                "field": "profile.isolation.real_user_data",
+                "in": [
+                  true
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "src": "hooks/guard_search.py",
       "dst": ".claude/hooks/studio/guard_search.py",
       "exec": true,
@@ -375,6 +421,82 @@
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/audit_model.py",
                   "timeout": 30
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "paid script guard",
+      "answers": "seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7",
+      "when": {
+        "field": "profile.budget.paid_guard",
+        "in": [
+          true
+        ]
+      },
+      "add": {
+        "permissions": {
+          "deny": [
+          "Write(.product-studio/paid-ok)",
+          "Edit(.product-studio/paid-ok)"
+        ]
+        },
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_paid_run.py"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "private data path guard",
+      "answers": "seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15",
+      "when": {
+        "any": [
+          {
+            "field": "profile.isolation.private_guard",
+            "in": [
+              "always"
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "profile.isolation.private_guard",
+                "in": [
+                  "on_real_user_data"
+                ]
+              },
+              {
+                "field": "profile.isolation.real_user_data",
+                "in": [
+                  true
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "add": {
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Read|Grep|Glob|Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_private_paths.py"
                 }
               ]
             }

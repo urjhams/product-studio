@@ -269,7 +269,8 @@ class IsolationTests(unittest.TestCase):
         for state, sandbox in (("event", "recommended"), ("prototype", "on_real_user_data"), ("production", "required")):
             with self.subTest(state=state):
                 isolation = studio.compile_profile(state)["isolation"]
-                self.assertEqual(isolation, {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(studio.ALLOWED_DOMAINS)})
+                self.assertEqual(isolation, {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(studio.ALLOWED_DOMAINS),
+                                             "private_guard": {"event": "prose", "prototype": "on_real_user_data", "production": "always"}[state]})
         self.assertEqual(studio.ALLOWED_DOMAINS, ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com"))
 
     def test_the_builder_sets_real_user_data_and_adds_a_domain(self):
@@ -1437,6 +1438,87 @@ class RetroAndMemoryTests(unittest.TestCase):
         module = json.loads((ROOT / "skills/team-forge/templates/module.json").read_text())
         self.assertIn("docs/agent/CODING_STANDARDS.md", [f["dst"] for f in module["files"]])
         self.assertIn("never followed", (ROOT / "skills/product-studio/references/house-rules.md").read_text())
+
+class PaidAndPrivateTests(unittest.TestCase):
+    """Spec P2-15: the ledger and its cap, the private paths in the profile, and the gate on tests."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def project(self, state: str = "event") -> None:
+        studio.save(self.root, studio.new_project("Demo", state, "pro"))
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *args], capture_output=True, text=True)
+
+    def test_the_defaults_are_ask_every_time_and_no_private_path(self):
+        for state in ("event", "prototype", "production"):
+            profile = studio.compile_profile(state)
+            self.assertEqual((profile["budget"]["paid_cap_usd"], profile["merge"]["private_paths"]), (0, []))
+        self.assertEqual([studio.compile_profile(s)["budget"]["paid_guard"] for s in ("event", "prototype", "production")], [False, False, True])
+
+    def test_a_version_two_file_without_the_new_fields_loads_with_the_defaults(self):
+        self.project()
+        path = self.root / studio.STATE
+        doc = json.loads(path.read_text())
+        for gone in (("budget",), ("merge", "private_paths"), ("isolation", "private_guard")):
+            node = doc["profile"]
+            for part in gone[:-1]:
+                node = node[part]
+            del node[gone[-1]]
+        path.write_text(json.dumps(doc))
+        loaded = studio.load(self.root)["profile"]
+        self.assertEqual((loaded["budget"]["paid_cap_usd"], loaded["merge"]["private_paths"], loaded["isolation"]["private_guard"]), (0, [], "prose"))
+
+    def test_the_bad_values_are_refused(self):
+        self.project()
+        for key, value in (("profile.budget.paid_cap_usd", "-1"), ("profile.budget.paid_cap_usd", '"ten"'),
+                           ("profile.merge.private_paths", '"data"'), ("profile.isolation.private_guard", '"sometimes"')):
+            with self.subTest(key=key, value=value):
+                self.assertEqual(self.cli("set", f"{key}={value}").returncode, 2)
+
+    def test_with_a_cap_of_zero_every_spend_is_a_money_question_and_nothing_is_written(self):
+        self.project()
+        done = self.cli("spend", "0.40", "embedding run")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("--interrupt money", done.stderr)
+        self.assertFalse((self.root / studio.LEDGER).exists())
+
+    def test_the_ledger_sums_and_the_cap_stops_the_call_that_would_pass_it(self):
+        self.project("prototype")
+        self.assertEqual(self.cli("set", "profile.budget.paid_cap_usd=5").returncode, 0)
+        for usd, code in (("2", 0), ("2.5", 0), ("0.5", 0), ("0.01", 3)):
+            with self.subTest(usd=usd):
+                self.assertEqual(self.cli("spend", usd, "image | run").returncode, code)
+        rows = [line for line in (self.root / studio.LEDGER).read_text().splitlines() if line.startswith("| 20")]
+        self.assertEqual(len(rows), 3)
+        self.assertAlmostEqual(studio.ledger_total(self.root), 5.0)
+        self.assertIn("| 5.00 |", rows[-1])
+        self.assertEqual(self.cli("spend", "0", "x").returncode, 2)
+        self.assertEqual(self.cli("spend", "1", " ").returncode, 2)
+
+    def test_a_test_that_names_a_private_path_fails_the_gate_in_production_only(self):
+        paths = '["data/users/**", "exports/*.csv"]'
+        for state, expected in (("production", 1), ("prototype", 0), ("event", 0)):
+            with self.subTest(state=state):
+                self.project(state)
+                self.assertEqual(self.cli("set", f"profile.merge.private_paths={paths}").returncode, 0)
+                (self.root / "tests").mkdir(exist_ok=True)
+                (self.root / "tests/test_a.py").write_text("open('data/users/anna.json')\n")
+                (self.root / "src").mkdir(exist_ok=True)
+                (self.root / "src/loader.py").write_text("open('data/users/anna.json')\n")
+                self.assertEqual(self.cli("private-check").returncode, expected)
+        self.project("production")
+        self.cli("set", f"profile.merge.private_paths={paths}")
+        (self.root / "tests/test_a.py").write_text("open('tests/fixtures/anna.json')\n")
+        self.assertEqual(self.cli("private-check").returncode, 0)
+        (self.root / "tests/test_a.py").write_text("read('exports/day1.csv')\n")
+        done = self.cli("private-check")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("tests/test_a.py", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -392,7 +392,8 @@ class IsolationTests(ModuleCase):
                 self.assertEqual(self.install(dest, REVIEW)[0], 0)
                 deny = self.settings(dest)["permissions"]["deny"]
                 for tool in ("Read", "Edit"):
-                    self.assertEqual([rule for rule in deny if rule.startswith(f"{tool}(")], [f"{tool}({rule})" for rule in self.RULES])
+                    extra = [".product-studio/paid-ok"] if state == "production" and tool == "Edit" else []  # the paid-run marker
+                    self.assertEqual([rule for rule in deny if rule.startswith(f"{tool}(")], [f"{tool}({rule})" for rule in (*self.RULES, *extra)])
 
     def test_a_read_of_env_an_app_store_key_and_an_ssh_key_is_denied_by_the_rules_and_by_the_hook(self):
         dest = self.project("event")
@@ -495,6 +496,92 @@ class IsolationTests(ModuleCase):
                 if expected:
                     self.assertIn("requires the Bash sandbox", text)
                     self.assertFalse((dest / ".claude").exists(), "nothing is written")
+
+
+class PaidAndPrivateTests(ModuleCase):
+    """Spec P2-15: the paid-script guard and the private data guard, installed and run as a project gets them."""
+
+    def prepare(self, state: str, **sets: str) -> Path:
+        dest = self.project(state)
+        doc = studio.load(dest)
+        for key, value in sets.items():
+            studio.set_value(doc, key.replace("__", "."), value)
+        studio.save(dest, doc)
+        self.assertEqual(self.install(dest, REVIEW)[0], 0)
+        return dest
+
+    def hook(self, dest: Path, script: str, tool: str, tool_input: dict) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(dest), "tool_input": tool_input}
+        return subprocess.run([sys.executable, str(dest / ".claude/hooks/studio" / script)], input=json.dumps(payload), capture_output=True,
+                              text=True, env=env, cwd=dest)
+
+    def test_only_production_installs_the_paid_guard_and_it_asks_before_the_marker_is_written(self):
+        for state, expected in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state):
+                dest = self.prepare(state)
+                self.assertEqual((dest / ".claude/hooks/studio/guard_paid_run.py").exists(), expected)
+                settings = json.loads((dest / ".claude/settings.json").read_text())
+                deny = settings["permissions"].get("deny", [])
+                self.assertEqual("Write(.product-studio/paid-ok)" in deny and "Edit(.product-studio/paid-ok)" in deny, expected)
+                self.assertNotIn("Write(.product-studio/paid-ok)", settings["permissions"].get("ask", []))
+
+    def test_a_labelled_script_is_denied_until_the_marker_names_it(self):
+        dest = self.prepare("production")
+        (dest / "scripts").mkdir(exist_ok=True)
+        (dest / "scripts/embed.py").write_text("#!/usr/bin/env python3\n# studio:paid 4.50\nprint('x')\n")
+        (dest / "scripts/free.py").write_text("print('x')\n")
+        for command, code in (("python3 scripts/embed.py --all", 2), ("bash -c 'python3 scripts/embed.py'", 2), ("./scripts/embed.py", 2),
+                              ("python3 scripts/free.py", 0), ("echo scripts/embed.py", 2), ("git log", 0)):
+            with self.subTest(command=command):
+                done = self.hook(dest, "guard_paid_run.py", "Bash", {"command": command})
+                self.assertEqual(done.returncode, code, done.stderr)
+                if code == 2:
+                    self.assertIn("--interrupt money", done.stderr)
+        marker = dest / ".product-studio/paid-ok"
+        marker.write_text("# cleared by the builder\nscripts/embed.py  # one run\n")
+        for command in ("python3 scripts/embed.py", "python3 ./scripts/embed.py"):
+            self.assertEqual(self.hook(dest, "guard_paid_run.py", "Bash", {"command": command}).returncode, 0, command)
+        self.assertFalse(self.hook(dest, "guard_paid_run.py", "Bash", {"command": "python3 scripts/free.py"}).stderr)
+
+    def test_a_bash_command_cannot_write_the_marker(self):
+        dest = self.prepare("production")
+        for command in ("echo scripts/train.py >> .product-studio/paid-ok", "echo scripts/train.py | tee .product-studio/paid-ok",
+                        "cp x ./.product-studio/paid-ok", "python3 -c \"open('.product-studio/paid-ok','w')\"", "cd .product-studio && echo a>paid-ok"):
+            with self.subTest(command=command):
+                done = self.hook(dest, "guard_paid_run.py", "Bash", {"command": command})
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn("--interrupt money", done.stderr)
+                self.assertIn("outside the session", done.stderr)
+
+    def test_the_private_guard_follows_the_state_and_real_user_data(self):
+        paths = json.dumps(["data/users/**", "exports/*.csv"])
+        for state, real, expected in (("event", True, False), ("prototype", False, False), ("prototype", True, True), ("production", False, True)):
+            with self.subTest(state=state, real=real):
+                dest = self.prepare(state, profile__merge__private_paths=paths, profile__isolation__real_user_data=json.dumps(real))
+                self.assertEqual((dest / ".claude/hooks/studio/guard_private_paths.py").exists(), expected)
+
+    def test_the_private_guard_blocks_the_tools_that_name_a_private_path(self):
+        dest = self.prepare("production", profile__merge__private_paths=json.dumps(["data/users/**", "exports/*.csv"]))
+        for tool, tool_input, code in (
+                ("Read", {"file_path": str(dest / "data/users/a.json")}, 2), ("Read", {"file_path": str(dest / "src/a.py")}, 0),
+                ("Grep", {"pattern": "name", "path": "data/users"}, 2), ("Glob", {"pattern": "data/users/*.json"}, 2),
+                ("Bash", {"command": "cat data/users/a.json"}, 2), ("Bash", {"command": "python3 -c \"open('exports/day.csv')\""}, 2),
+                ("Bash", {"command": "ls data"}, 0), ("Bash", {"command": "cat exports/notes.txt"}, 0), ("Bash", {"command": "git status"}, 0)):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                done = self.hook(dest, "guard_private_paths.py", tool, tool_input)
+                self.assertEqual(done.returncode, code, done.stderr)
+                if code == 2:
+                    self.assertIn("private_paths", done.stderr)
+
+    def test_with_no_private_path_listed_the_guard_allows_everything(self):
+        dest = self.prepare("production")
+        self.assertEqual(self.hook(dest, "guard_private_paths.py", "Bash", {"command": "cat data/users/a.json"}).returncode, 0)
+
+    def test_every_new_hook_names_its_failure(self):
+        answers = {f["dst"]: f.get("answers") for f in json.loads((REVIEW / "module.json").read_text())["files"]}
+        for name in ("guard_paid_run.py", "guard_private_paths.py"):
+            self.assertTrue(answers[f".claude/hooks/studio/{name}"], name)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ DECISIONS = Path("docs/agent/DECISIONS.md")
 OPEN_QUESTIONS = Path("docs/agent/OPEN_QUESTIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
+LEDGER = Path("docs/agent/budget_ledger.md")  # paid calls the builder allowed, one row each (spec P2-15)
 RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
 RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
 IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "audited.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
@@ -130,6 +131,7 @@ ALLOWED_DOMAINS = ("github.com", "api.github.com", "developer.apple.com", "appst
 # recommended: written in the references, not in the settings. on_real_user_data: on once
 # profile.isolation.real_user_data is true. required: on, and the scaffold stops when it cannot start.
 SANDBOX_MODES = ("recommended", "on_real_user_data", "required")
+PRIVATE_GUARDS = ("prose", "on_real_user_data", "always")
 DOMAIN = re.compile(r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 UI_PATHS = (
     "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",
@@ -163,10 +165,14 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
-                  "sensitive_paths": [], "spine_paths": list(spine_paths), "ui_paths": list(UI_PATHS), "protected_branches": []},
+                  "sensitive_paths": [], "private_paths": [], "spine_paths": list(spine_paths), "ui_paths": list(UI_PATHS), "protected_branches": []},
         # The isolation floor (spec P0-6). The secret deny rules hold in every state; this decides the Bash sandbox.
         # real_user_data is the builder's to set; a new domain in the allowlist is the builder's to add.
-        "isolation": {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(ALLOWED_DOMAINS)},
+        # private_guard: prose (a rule in the references), on_real_user_data (the hook, once real_user_data is true), always.
+        "isolation": {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(ALLOWED_DOMAINS), "private_guard": "prose"},
+        # Paid calls (spec P2-15). paid_cap_usd 0 means every spend is asked. paid_guard: the production hook that
+        # denies a script labelled `# studio:paid <usd>` without the marker the builder wrote.
+        "budget": {"paid_cap_usd": 0, "paid_guard": False},
         "time_allocation": {"build": 60, "eval": 15, "demo": 25},
         "pitch": {"default": "live-demo", "slides": "no", "video": video},
         "research": "required",
@@ -235,6 +241,9 @@ PRESETS["prototype"]["constraints"] = "floor"
 PRESETS["prototype"]["learning"] = "on"
 # A prototype collects real user data at some point: from then on the sandbox and the allowlist hold.
 PRESETS["prototype"]["isolation"]["sandbox"] = "on_real_user_data"
+PRESETS["prototype"]["isolation"]["private_guard"] = "on_real_user_data"
+PRESETS["production"]["isolation"]["private_guard"] = "always"
+PRESETS["production"]["budget"]["paid_guard"] = True
 
 MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 # Tier and effort per role. Strong only where judgment decides the result.
@@ -351,6 +360,14 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     if profile["guardrails"] not in GUARDRAILS:
         raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
     check_isolation(profile["isolation"])
+    paid = profile["budget"]
+    if not isinstance(paid["paid_cap_usd"], (int, float)) or isinstance(paid["paid_cap_usd"], bool) or paid["paid_cap_usd"] < 0:
+        raise ValueError("budget.paid_cap_usd must be a number of US dollars, 0 or more")
+    if not isinstance(paid["paid_guard"], bool):
+        raise ValueError("budget.paid_guard must be true or false")
+    private = merge["private_paths"]
+    if not isinstance(private, list) or not all(isinstance(p, str) and p.strip() for p in private):
+        raise ValueError("merge.private_paths must be a list of path patterns such as data/users/**")
     if profile["constraints"] not in CONSTRAINT_MODES:
         raise ValueError(f"invalid constraints: {profile['constraints']} (expected one of {', '.join(CONSTRAINT_MODES)})")
     if profile["learning"] not in LEARNING_MODES:
@@ -368,6 +385,8 @@ def check_isolation(isolation: dict[str, Any]) -> None:
         raise ValueError(f"invalid isolation.sandbox: {isolation.get('sandbox')} (expected one of {', '.join(SANDBOX_MODES)})")
     if not isinstance(isolation.get("real_user_data"), bool):
         raise ValueError("isolation.real_user_data must be true or false")
+    if isolation.get("private_guard") not in PRIVATE_GUARDS:
+        raise ValueError(f"invalid isolation.private_guard: {isolation.get('private_guard')} (expected one of {', '.join(PRIVATE_GUARDS)})")
     domains = isolation.get("allowed_domains")
     # A bare * would open the network to every host: the allowlist names hosts, with *. for subdomains at most.
     bad = [d for d in domains if not (isinstance(d, str) and DOMAIN.fullmatch(d))] if isinstance(domains, list) else [domains]
@@ -446,7 +465,8 @@ def load(root: Path) -> dict[str, Any]:
         recompile(doc)
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
           or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
-          or "retro" not in doc["profile"]):
+          or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
+          or "private_guard" not in doc["profile"]["isolation"]):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -1251,6 +1271,68 @@ def forget_signal(root: Path, number: int) -> dict[str, Any]:
     return gone
 
 
+# --- paid calls and private data (spec P2-15) ---------------------------------------
+
+TEST_FILE = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
+                       r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec)\.\w+)$")
+LEDGER_ROW = re.compile(r"^\|\s*\d{4}-\d\d-\d\d\S*\s*\|\s*([0-9]+(?:\.[0-9]+)?)\s*\|")
+
+
+def ledger_total(root: Path) -> float:
+    path = root / LEDGER
+    lines = path.read_text().splitlines() if path.is_file() else []
+    return sum(float(m.group(1)) for m in map(LEDGER_ROW.match, lines) if m)
+
+
+def spend(root: Path, doc: dict[str, Any], usd: float, what: str) -> tuple[bool, str]:
+    """Record one paid call, or refuse it. The cap is the sum the builder allowed; 0 means ask every time.
+    A refused call is not written, so the ledger holds only money that was allowed."""
+    if not usd > 0 or usd == float("inf"):
+        raise ValueError("spend needs an amount above 0 in US dollars")
+    if not what.strip():
+        raise ValueError("spend needs a note on what the money buys")
+    cap, before = float(doc["profile"]["budget"]["paid_cap_usd"]), ledger_total(root)
+    after = before + usd
+    if after > cap:
+        return False, (f"over the paid cap: {before:.2f} spent and {usd:.2f} more is {after:.2f} against a cap of {cap:.2f} USD "
+                       f"(profile.budget.paid_cap_usd). This is a `money` interrupt: ask the builder with "
+                       f"`studio.py ask \"<question>\" --interrupt money`; a yes that raises the cap is theirs to set.")
+    path = root / LEDGER
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file():
+        path.write_text("# Budget ledger\n\nPaid calls the builder allowed. `studio.py spend` adds a row; the sum is checked against `profile.budget.paid_cap_usd`.\n\n"
+                        "| Date | USD | What | Running total |\n|---|---|---|---|\n")
+    with path.open("a") as handle:
+        handle.write(f"| {dt.date.today().isoformat()} | {usd:.2f} | {one_line(what).replace('|', '/')} | {after:.2f} |\n")
+    return True, f"recorded {usd:.2f} USD; {after:.2f} of {cap:.2f} used"
+
+
+def private_pattern(glob: str) -> re.Pattern[str]:
+    """A path pattern as a search over text, so a test that spells the path out is found."""
+    body = re.escape(glob.strip().removeprefix("./")).replace(r"\*\*/", r"(?:[^\s\"']*/)?").replace(r"\*\*", r"[^\s\"']*").replace(r"\*", r"[^/\s\"']*")
+    return re.compile(body)
+
+
+def private_in_tests(root: Path, profile: dict[str, Any]) -> list[str]:
+    """Production: a test file that names a private data path. The data is real, and a test must use fixtures."""
+    if profile["isolation"]["private_guard"] != "always":
+        return []
+    patterns = [private_pattern(p) for p in profile["merge"]["private_paths"]]
+    found: list[str] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".product-studio", ".venv")]
+        for name in files:
+            rel = (Path(folder) / name).relative_to(root).as_posix()
+            if not TEST_FILE.search(rel):
+                continue
+            try:
+                text = (root / rel).read_text(errors="ignore")
+            except OSError:
+                continue
+            found += [f"{rel}: names {m.group(0)}" for pat in patterns for m in [pat.search(text)] if m]
+    return sorted(found)
+
+
 # --- constraints ------------------------------------------------------------------
 # P1-13: the quality bar as numbers, decided once, enforced by checks. Answers: "an agent writes more in an afternoon
 # than you will read that week" (addy constraint-driven-development): a bar nobody checks is a wish.
@@ -1897,6 +1979,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("audit-instructions", help="after a model change, queue one brief listing each mechanism and its last failure; removes nothing")
     p.add_argument("--from", dest="from_model", default="", help="the old model id (the PostModelSwitch hook gives it)")
     p.add_argument("--to", dest="to_model", default="", help="the new model id")
+    p = sub.add_parser("spend", help="record a paid call in docs/agent/budget_ledger.md; exits 3 over profile.budget.paid_cap_usd (a money interrupt)")
+    p.add_argument("usd", type=float)
+    p.add_argument("what")
+    sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
@@ -2095,6 +2181,15 @@ def main(argv: list[str] | None = None) -> int:
                 log_signal(root, "declined", args.target)
                 print(f"declined: {args.target.strip()}. Declined twice, it is not offered for {SILENCE_DAYS} days")
             return 0
+        if args.command == "spend":
+            ok, message = spend(root, doc, args.usd, args.what)
+            print(message, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 3
+        if args.command == "private-check":
+            hits = private_in_tests(root, doc["profile"])
+            if hits:
+                print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
+            return 1 if hits else 0
         if args.command == "licences":
             mode, risky = doc["profile"]["licences"], risky_licences(root)
             if mode == "silent" or not risky:

@@ -71,7 +71,10 @@ def main() -> None:
     timeout = int(gates.get("verify_timeout") or 600)
     citations = f"{shlex.quote(sys.executable)} scripts/studio/citation_check.py"
     check = citations if gates.get("citations") == "all" and (root / "scripts/studio/citation_check.py").is_file() else ""
-    for command in (check, str(gates.get("build_cmd") or "").strip(), test_cmd):
+    # Production: a test that reads a private data path fails the gate (spec P2-15).
+    private = f"{shlex.quote(sys.executable)} scripts/studio/studio.py private-check"
+    guard = (profile(root).get("isolation") or {}).get("private_guard") == "always" and (root / "scripts/studio/studio.py").is_file()
+    for command in (check, private if guard else "", str(gates.get("build_cmd") or "").strip(), test_cmd):
         if not command:
             continue
         ok, out = run(command, root, timeout)

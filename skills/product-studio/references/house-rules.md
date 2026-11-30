@@ -27,6 +27,12 @@ Secrets and irreversible actions are held by deny rules and the sandbox, not by 
 - A new domain in the allowlist is the builder's. Nothing in code stops an agent from running `studio.py set profile.isolation.allowed_domains=...`, so never run it: ask with `studio.py ask "<question>" --interrupt irreversible`, and the builder runs it.
 - Keys reach scripts as environment variables, injected by the runner or a proxy, never as files an agent can read. The builder keeps them in a git-ignored file such as `.env` and loads it into the environment of the process that needs it (a shell profile, the CI secret store, a launch configuration). A script reads `os.environ["API_KEY"]` and fails with a clear message when it is missing; it never opens the file, and an agent never prints, copies or commits a key.
 
+## Paid calls and private data
+
+- A call that costs money goes through `python3 scripts/studio/studio.py spend <usd> "<what>"` before it runs. It adds a row to `docs/agent/budget_ledger.md` and checks the sum against `profile.budget.paid_cap_usd`. The default is 0: every spend is asked. Over the cap it exits 3 and writes nothing; ask with `studio.py ask "<question>" --interrupt money`. Only the builder raises the cap (`studio.py set profile.budget.paid_cap_usd=<n>`); never run that yourself.
+- Production labels each paid script `# studio:paid <usd>` in its first lines. `guard_paid_run` denies a Bash command that runs it unless `.product-studio/paid-ok` names the script. The builder writes that file, never an agent.
+- Private data: `profile.merge.private_paths` lists the patterns that hold real user data (default none). An event keeps this as a rule: do not read them. A prototype turns the guard on when `profile.isolation.real_user_data` is true (`guard_private_paths`, after the review-loop scaffold runs again); before that it is the same rule. Production always has the guard, and `studio.py private-check` fails the gate when a test file names one of those paths: tests use fixtures.
+
 ## Decisions
 
 - Everything the agent decides goes into `docs/agent/DECISIONS.md` with `studio.py decide`. One entry, written once.

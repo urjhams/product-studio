@@ -26,6 +26,7 @@ from typing import Any
 VERSION = "product-studio/v2"
 STATE = Path(".product-studio/project.json")
 DECISIONS = Path("docs/agent/DECISIONS.md")
+OPEN_QUESTIONS = Path("docs/agent/OPEN_QUESTIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 
@@ -507,6 +508,47 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     return new_id
 
 
+# --- parking ----------------------------------------------------------------------
+# P0-4: an unknown that stops one branch becomes a Q- with the act that would settle it; everything else goes on.
+# Answers: a missing decision stopped whole sessions (Diaphana parked it and kept the other lanes moving).
+# An A- (assumption) never blocks. task_admission.py and land.py summary read this file with the same pattern.
+
+PARK_HEAD = ("# Open questions\n\nEach `Q-###` blocks only the lane or slice it names; a task for it is refused until the question is closed.\n"
+             "Close one with `studio.py park --close Q-### --answer \"<text>\"`. An assumption is an `A-` in DECISIONS.md and never blocks.\n")
+
+
+def park(root: Path, question: str, settle: str, blocks: str) -> str:
+    """Append one open Q-. It needs the act that would settle it and the one lane or slice it blocks."""
+    question, settle, blocks = one_line(question, 300), one_line(settle, 300), one_line(blocks, 80)
+    if not question or not settle or not blocks:
+        raise ValueError("a parked question needs the question, --settle (the act that would settle it) and --blocks (a lane or slice)")
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else PARK_HEAD
+    numbers = [int(n) for n in re.findall(r"^## Q-(\d+)", body, re.MULTILINE)]
+    new_id = f"Q-{max(numbers, default=0) + 1:03d}"
+    lines = [f"\n## {new_id} · {dt.date.today().isoformat()} · {question}", f"- Blocks: {blocks}", f"- Settled by: {settle}",
+             f"- Commit: {_commit(root) or 'none'}", "- Status: open"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
+    return new_id
+
+
+def close_park(root: Path, qid: str, answer: str) -> None:
+    """Close an open Q- and store the ruling word for word, so it is never asked again."""
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else ""
+    found = re.search(rf"^## {re.escape(qid)} · .*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
+    if not found:
+        raise ValueError(f"no such question: {qid}")
+    if not answer.strip():
+        raise ValueError("closing a question needs --answer, the ruling word for word")
+    entry, count = re.subn(r"^- Status: open$", f"- Status: closed\n- Answer: {one_line(answer, 400)}", found.group(0), count=1, flags=re.MULTILINE)
+    if not count:
+        raise ValueError(f"{qid} is already closed")
+    path.write_text(body[:found.start()] + entry + body[found.end():])
+    rule(root, one_line(re.match(rf"## {re.escape(qid)} · [^·]+· (.*)", found.group(0)).group(1), 300), answer)
+
+
 # --- glossary ---------------------------------------------------------------------
 # P1-16: the project's own words. The file appears at the first resolved term, never before.
 
@@ -808,6 +850,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--proof", default="", help="a link to the test, screenshot pair, number or diff")
     p.add_argument("--yes", default="", help="what happens on a yes")
     p.add_argument("--no", default="", help="what happens on a no")
+    p = sub.add_parser("park", help="park an open question that blocks one lane or slice, or close one with --close")
+    p.add_argument("question", nargs="?")
+    p.add_argument("--settle", default="", help="the act that would settle it (required)")
+    p.add_argument("--blocks", default="", help="the lane or slice that stops until it is answered (required)")
+    p.add_argument("--close", default="", metavar="Q-NNN", help="close this question")
+    p.add_argument("--answer", default="", help="the ruling, word for word (with --close)")
     p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")
     p.add_argument("--remove", action="store_true")
     p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
@@ -883,6 +931,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Interrupt ({args.interrupt}): stop and put this to the builder now.")
             else:
                 print("Queued: no interrupt class, so it waits for the next report (land.py summary). Keep working.")
+            return 0
+        if args.command == "park":
+            if args.close:
+                close_park(root, args.close, args.answer)
+                print(f"closed {args.close}: the answer is stored as a ruling")
+            else:
+                print(park(root, args.question or "", args.settle, args.blocks))
             return 0
         if args.command == "term":
             if args.list:

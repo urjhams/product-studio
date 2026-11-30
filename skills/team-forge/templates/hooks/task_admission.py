@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """TaskCreated: admit a team task only when it is anchored and owned.
 
+Also refuses (exit 2) a task whose lane or slice is blocked by an open Q- in docs/agent/OPEN_QUESTIONS.md, and
+names the act that would settle it. It answers a missing decision stopping every lane: a Q- stops only its branch.
+An A- never blocks.
+
 Enforces (exit 2) that the task subject plus description cites (a) an anchor: a behavior BH-###,
 a demo step DS-##, or contract:<name> naming a "## " heading in docs/agent/CONTRACTS.md, and
 (b) a path owned by a lane in .product-studio/team.json. No team file means no-op.
@@ -34,6 +38,34 @@ def cited_paths(text: str) -> list[str]:
     return [t.removeprefix("./") for t in tokens if ("/" in t or re.search(r"\.[A-Za-z0-9]+$", t)) and not t.lower().startswith("contract:")]
 
 
+def open_questions(root) -> list[tuple[str, str, str]]:
+    """(id, blocks, settling act) for each open Q-. Same file format as studio.py park."""
+    try:
+        body = (root / "docs/agent/OPEN_QUESTIONS.md").read_text()
+    except OSError:
+        return []
+    found = []
+    for entry in re.split(r"^(?=## Q-\d+ )", body, flags=re.MULTILINE):
+        head = re.match(r"## (Q-\d+) ", entry)
+        blocks = re.search(r"^- Blocks: (.+)$", entry, re.MULTILINE)
+        settle = re.search(r"^- Settled by: (.+)$", entry, re.MULTILINE)
+        if head and blocks and re.search(r"^- Status: open$", entry, re.MULTILINE):
+            found.append((head.group(1), blocks.group(1).strip(), settle.group(1).strip() if settle else "not recorded"))
+    return found
+
+
+def parked(text: str, team: dict, root) -> str:
+    """The first open Q- whose lane owns a cited path, or whose lane or slice name the task text says."""
+    paths = cited_paths(text)
+    for qid, blocks, settle in open_questions(root):
+        lane = next((l for l in team.get("lanes", []) if norm(str(l.get("name", ""))) == norm(blocks)), None)
+        owns = lane and any(matches_any(p, lane.get("paths", [])) for p in paths)
+        named = re.search(rf"(?<![\w-]){re.escape(blocks)}(?![\w-])", text, re.IGNORECASE)
+        if owns or named:
+            return f"{qid} blocks {blocks}. Settle it first: {settle}. Then close it with studio.py park --close {qid} --answer \"...\"."
+    return ""
+
+
 def main() -> None:
     data = read_input()
     root = project_root(data)
@@ -41,6 +73,11 @@ def main() -> None:
     if not team:
         return
     text = f"{data.get('task_subject') or ''}\n{data.get('task_description') or ''}"
+    reason = parked(text, team, root)
+    if reason:
+        block(f"Task not admitted. {reason}", root=root, tool="TaskCreated", key=str(data.get("task_subject") or "")[:40],
+              event="task_admission")
+        return
     missing = []
     if not (ID_ANCHOR.search(text) or contract_anchor(text, root)):
         missing.append("an anchor (a behavior BH-###, a demo step DS-##, or contract:<name> from docs/agent/CONTRACTS.md)")

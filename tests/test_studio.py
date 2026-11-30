@@ -461,6 +461,41 @@ class DecisionLogTests(unittest.TestCase):
         self.assertIn("- Revisit when: a judge asks what is real", (self.root / "docs/agent/DECISIONS.md").read_text())
 
 
+class ParkTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_park_appends_numbered_open_entries_with_the_settling_act(self):
+        self.assertEqual(studio.park(self.root, "Which provider?", "builder picks", "billing"), "Q-001")
+        self.assertEqual(studio.park(self.root, "Dark mode?", "run the A/B", "ui"), "Q-002")
+        text = (self.root / "docs/agent/OPEN_QUESTIONS.md").read_text()
+        self.assertIn("- Blocks: billing", text)
+        self.assertIn("- Settled by: run the A/B", text)
+        self.assertEqual(text.count("- Status: open"), 2)
+
+    def test_settle_and_blocks_are_required(self):
+        for args in (("Q?", "", "ui"), ("Q?", "act", ""), ("", "act", "ui")):
+            with self.assertRaises(ValueError):
+                studio.park(self.root, *args)
+
+    def test_close_stores_the_ruling_and_closes_once(self):
+        studio.park(self.root, "Which provider?", "builder picks", "billing")
+        studio.close_park(self.root, "Q-001", "Stripe")
+        text = (self.root / "docs/agent/OPEN_QUESTIONS.md").read_text()
+        self.assertIn("- Status: closed\n- Answer: Stripe", text)
+        self.assertEqual(studio.find_ruling(self.root, "Which provider?")["answer"], "Stripe")
+        with self.assertRaises(ValueError):
+            studio.close_park(self.root, "Q-001", "PayPal")
+        with self.assertRaises(ValueError):
+            studio.close_park(self.root, "Q-009", "x")
+
+    def test_an_assumption_does_not_touch_the_open_questions(self):
+        studio.decide(self.root, "Fixtures are fine", "no rule", kind="assumption", revisit="a judge asks")
+        self.assertFalse((self.root / "docs/agent/OPEN_QUESTIONS.md").exists())
+
+
 class RulingTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

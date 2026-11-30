@@ -121,6 +121,37 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual(self.fire("CONTRACT:AUTH-SESSION. App/Views/Login.swift").returncode, 0)
         self.assertEqual(self.fire("contract:billing App/Views/Login.swift").returncode, 2)
 
+    def park(self, qid="Q-001", blocks="ui", status="open"):
+        write(self.repo, "docs/agent/OPEN_QUESTIONS.md",
+              f"# Open questions\n\n## {qid} · 2026-11-30 · Dark mode?\n- Blocks: {blocks}\n"
+              f"- Settled by: run the A/B on the home screen\n- Commit: abc\n- Status: {status}\n")
+
+    def test_an_open_q_blocks_its_lane_and_names_the_settling_act(self):
+        team(self.repo)
+        self.park()
+        done = self.fire("BH-012 polish App/Views/Home.swift")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("Q-001 blocks ui", done.stderr)
+        self.assertIn("run the A/B on the home screen", done.stderr)
+
+    def test_an_open_q_blocks_a_named_slice_only(self):
+        team(self.repo)
+        self.park(blocks="slice-7")
+        self.assertEqual(self.fire("BH-012 slice-7 edit Sources/core/api.py").returncode, 2)
+        self.assertEqual(self.fire("BH-012 slice-70 edit Sources/core/api.py").returncode, 0)
+
+    def test_other_lanes_and_closed_questions_go_on(self):
+        team(self.repo)
+        self.park()
+        self.assertEqual(self.fire("BH-001 edit Sources/core/api.py").returncode, 0)
+        self.park(status="closed")
+        self.assertEqual(self.fire("BH-012 polish App/Views/Home.swift").returncode, 0)
+
+    def test_an_assumption_never_blocks(self):
+        team(self.repo)
+        write(self.repo, "docs/agent/DECISIONS.md", "# Decisions\n\n## A-001 · 2026-11-30 · ui is fine\n- Why: x\n- Revisit when: y\n- Status: active\n")
+        self.assertEqual(self.fire("BH-012 polish App/Views/Home.swift").returncode, 0)
+
 
 class TaskDoneTests(unittest.TestCase):
     def setUp(self):

@@ -563,6 +563,15 @@ class ReportTests(LandCase):
         self.assertIn("oldest stacked PR: n/a", done.stdout)
         self.assertIn("open Q- items: 0", done.stdout)
 
+    def test_the_report_lists_every_open_parked_question_with_its_settling_act(self):
+        self.studio("park", "Which payment provider?", "--settle", "builder picks one in the report", "--blocks", "billing")
+        self.studio("park", "Dark mode?", "--settle", "run the A/B", "--blocks", "ui")
+        self.studio("park", "--close", "Q-002", "--answer", "yes")
+        done = self.script("land.py", "summary")
+        self.assertIn("Q-001 Which payment provider? (blocks billing). Settle by: builder picks one in the report", done.stdout)
+        self.assertNotIn("Q-002", done.stdout)
+        self.assertIn("open Q- items: 1", done.stdout)
+
     def test_the_report_shows_at_most_three_briefs_with_both_answers(self):
         for number in range(5):
             self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", f"reason {number}", "--proof", "p.png",

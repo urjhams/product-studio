@@ -35,6 +35,10 @@ Stop the builder between reports for one of four reasons, and no other:
 
 `studio.py ask "<question>" --recommend "<what>" --why "<reason>" --interrupt <class>` stops the builder now. Without `--interrupt` the same command queues the question in `.product-studio/questions.jsonl` and says it waits for the next report. A question already ruled, or already queued, is refused: never ask it again.
 
+## Parking
+
+A decision you cannot make and the builder has not made stops one branch, not the session. `studio.py park "<question>" --settle "<the act that would settle it>" --blocks <lane|slice>` appends a `Q-###` to `docs/agent/OPEN_QUESTIONS.md`, with the date and commit. Both flags are required. Task admission refuses a task for a blocked lane or slice and names the settling act; every other lane goes on. The report lists each open `Q-` with its settling act. `studio.py park --close Q-### --answer "<text>"` closes it and stores the ruling word for word. An `A-` in the decision log is an assumption and never blocks.
+
 ## Push right
 
 Defer every checkpoint as far as it will go. Do all the work that does not need the builder first, so they are asked once, late, with everything prepared.

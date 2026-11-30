@@ -438,6 +438,19 @@ def human_load(waiting: list[dict[str, Any]], asked: list[dict[str, Any]], open_
             f"open Q- items: {len(open_questions)}"]
 
 
+def parked_questions() -> list[dict[str, str]]:
+    """Open Q- entries from docs/agent/OPEN_QUESTIONS.md (written by studio.py park): id, blocks, settling act."""
+    path = root() / "docs/agent/OPEN_QUESTIONS.md"
+    body = path.read_text() if path.is_file() else ""
+    found = []
+    for entry in re.split(r"^(?=## Q-\d+ )", body, flags=re.MULTILINE):
+        head = re.match(r"## (Q-\d+) · [^·]+· (.*)", entry)
+        if head and re.search(r"^- Status: open$", entry, re.MULTILINE):
+            field = lambda name: (re.search(rf"^- {name}: (.+)$", entry, re.MULTILINE) or [None, "not recorded"])[1]
+            found.append({"id": head.group(1), "question": head.group(2), "blocks": field("Blocks"), "settle": field("Settled by")})
+    return found
+
+
 def summary(project: dict[str, Any]) -> int:
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open",
                       "--json", "number,title,url,headRefName,baseRefName,createdAt")
@@ -483,7 +496,12 @@ def summary(project: dict[str, Any]) -> int:
         print(f"Questions ({len(shown)} of {len(open_questions) + len(spine_questions)}; the rest wait for the next report):")
         for number, item in enumerate(shown, 1):
             print("\n".join(brief(item, number)))
-    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions, rulings, marker)) + ".")
+    parked = parked_questions()
+    if parked:
+        print(f"Parked ({len(parked)}; each blocks only its own lane or slice):")
+        for item in parked:
+            print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
+    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions + parked, rulings, marker)) + ".")
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
             handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")

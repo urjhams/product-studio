@@ -36,6 +36,8 @@ STATE_ALIASES = {"mvp": "prototype"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
+LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC or research-only asset (spec P2-14)
+ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 
 # Held in every state. An override may add to these lists; nothing removes an entry.
 SAFETY_FLOOR = (
@@ -66,9 +68,10 @@ UI_PATHS = (
 
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
-            rubric: str, done_bar: tuple[str, ...], revisit_when: str) -> dict[str, Any]:
+            rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent") -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
+        "licences": licences,
         "rubric": rubric,
         "guardrails": guardrails,
         "review": {"lenses": list(lenses), "fixer_rounds": 2},
@@ -105,7 +108,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         revisit_when="the event is over",
     ),
     "production": _preset(
-        merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none",
+        merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -134,6 +137,7 @@ PRESETS["prototype"] = {
 PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
+PRESETS["prototype"]["licences"] = "flag"
 
 MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 # Tier and effort per role. Strong only where judgment decides the result.
@@ -229,6 +233,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("merge.method must be merge, squash or rebase")
     if profile["guardrails"] not in GUARDRAILS:
         raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
+    if profile["licences"] not in LICENCES:
+        raise ValueError(f"invalid licences: {profile['licences']} (expected one of {', '.join(LICENCES)})")
     if sum(profile["time_allocation"].values()) != 100:
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
@@ -420,6 +426,14 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 
 # --- decision log -----------------------------------------------------------------
+
+def risky_licences(root: Path) -> list[str]:
+    """The assets in docs/ATTRIBUTION.md whose class is NC or research-only. No file, no assets."""
+    path = root / ATTRIBUTION
+    lines = path.read_text().splitlines() if path.is_file() else []
+    cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
+    return [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
+
 
 def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersedes: str = "",
            lanes: str = "", revisit: str = "") -> str:
@@ -714,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--supersede", action="store_true", help="replace the definition of a term that already has one")
     p.add_argument("--list", action="store_true", help="print the terms")
     sub.add_parser("friction", help="list blocks that happened more than once")
+    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
@@ -785,6 +800,12 @@ def main(argv: list[str] | None = None) -> int:
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))
             return 0
+        if args.command == "licences":
+            mode, risky = doc["profile"]["licences"], risky_licences(root)
+            if mode == "silent" or not risky:
+                return 0
+            print(f"licences: {len(risky)} asset(s) cannot ship in a product: " + "; ".join(risky), file=sys.stderr if mode == "block" else sys.stdout)
+            return 1 if mode == "block" else 0
         if args.command == "set":
             for pair in args.pairs:
                 if "=" not in pair:

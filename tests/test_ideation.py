@@ -87,6 +87,54 @@ class IdeationCase(unittest.TestCase):
         self.write(".product-studio/ideation/gate-filter.md", GATES)
 
 
+MAP = """# Leverage map
+
+## Components
+
+| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |
+|---|---|---|---|---|---|---|---|---|---|
+| Trail renderer | build | none | n/a | | | | 4 h | yes | low |
+| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med |
+| Map tiles | borrow | MapKit | Apple terms | {klass} | https://example.org/maps | unchanged | 10 min | no | low |
+
+## Notes
+"""
+
+
+class AttributionTests(IdeationCase):
+    def lock(self, klass: str = "attribution") -> None:
+        self.write(".product-studio/ideation/lock.md", "# Lock\n")
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass=klass))
+
+    def test_it_writes_the_borrowed_rows_with_their_class(self):
+        self.lock()
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (self.root / "docs/ATTRIBUTION.md").read_text()
+        self.assertIn("| Knee atlas (SPL Atlas) | NC | CC BY-NC | https://example.org/atlas | cropped |", text)
+        self.assertIn("| Map tiles (MapKit) | attribution |", text)
+        self.assertNotIn("Trail renderer", text)
+
+    def test_writing_it_twice_gives_the_same_file(self):
+        self.lock()
+        self.run_script("attribution")
+        first = (self.root / "docs/ATTRIBUTION.md").read_text()
+        self.run_script("attribution")
+        self.assertEqual((self.root / "docs/ATTRIBUTION.md").read_text(), first)
+
+    def test_a_borrowed_row_without_a_known_class_fails_and_writes_nothing(self):
+        for klass in ("", "free", "<permissive/attribution/NC/research-only>"):
+            self.lock(klass)
+            done = self.run_script("attribution")
+            self.assertEqual(done.returncode, 1, klass)
+            self.assertIn("row Map tiles has no licence class", done.stderr)
+            self.assertFalse((self.root / "docs/ATTRIBUTION.md").exists())
+
+    def test_it_needs_a_locked_map(self):
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass="permissive"))
+        self.assertEqual(self.run_script("attribution").returncode, 2)
+
+
 class StartTests(IdeationCase):
     def test_start_creates_the_folder_and_reports_the_banks(self):
         done = self.run_script("start")

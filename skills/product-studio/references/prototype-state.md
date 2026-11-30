@@ -56,6 +56,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
+- Licence check: `studio.py licences` prints a flag for an `NC` or `research-only` asset and exits 0. `graduate` to `production` needs it gone.
 - CI: not required. The local gate is the gate.
 - Release process: none. No verifier agent and no revert-and-rerun check.
 

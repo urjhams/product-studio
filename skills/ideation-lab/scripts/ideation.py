@@ -6,6 +6,7 @@
   ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind or runs before the seal
   ideation.py expert ...           write .claude/agents/expert-<slug>.md, a field expert for this project
   ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents
+  ideation.py attribution          write docs/ATTRIBUTION.md from the locked leverage map (P2-14)
 
 The rules this script holds: a generator never sees another generator's ideas, the critic
 adds no idea of its own, every idea carries its problem, its 10-second demo sentence and a
@@ -296,6 +297,49 @@ def table(text: str, heading: str) -> list[list[str]]:
 
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only")
+ATTRIBUTION = Path("docs/ATTRIBUTION.md")
+COMPONENT_COLUMNS = 10  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk
+
+
+def attribution_rows(text: str) -> tuple[list[list[str]], list[str]]:
+    """The borrowed rows of a leverage map as [asset, class, licence, source, changed], and what is wrong with them."""
+    rows, problems = [], []
+    for row in table(text, "Components"):
+        if row[1].lower() != "borrow":
+            continue  # a built component has no outside licence
+        row = row + [""] * (COMPONENT_COLUMNS - len(row))
+        asset, tool, licence, klass, source, changed = row[0], row[2], row[3], row[4], row[5], row[6]
+        match = next((c for c in LICENCE_CLASSES if c.lower() == klass.lower()), "")
+        if not match:
+            problems.append(f"leverage map row {asset} has no licence class: write one of {', '.join(LICENCE_CLASSES)}")
+        for label, value in (("source", source), ("what was changed", changed)):
+            if not value or FIELD.fullmatch(value):
+                problems.append(f"leverage map row {asset} has no {label}: write it, or \"not verified\" / \"unchanged\"")
+        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed])
+    return rows, problems
+
+
+def attribution(root: Path) -> int:
+    """Write docs/ATTRIBUTION.md from the locked leverage map. The same map gives the same file."""
+    folder = root / IDEATION
+    if not (folder / "lock.md").is_file() or not (folder / "leverage-map.md").is_file():
+        print("error: no locked leverage map: lock the idea first, then run attribution", file=sys.stderr)
+        return 2
+    rows, problems = attribution_rows(re.sub(r"<!--.*?-->", "", (folder / "leverage-map.md").read_text(), flags=re.DOTALL))
+    if problems:
+        for problem in problems:
+            print(f"ideation: {problem}", file=sys.stderr)
+        return 1
+    head = ("# Attribution\n\nEvery borrowed asset, with its licence class. Written by `ideation.py attribution` from the locked "
+            "leverage map: change the map, then write this file again. `studio.py licences` reads it.\n\n## Assets\n\n"
+            "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n")
+    body = "".join("| " + " | ".join(cell.replace("|", "/") for cell in row) + " |\n" for row in rows)
+    target = root / ATTRIBUTION
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(head + (body or "\nNo borrowed asset.\n"))
+    print(f"wrote {ATTRIBUTION}: {len(rows)} borrowed asset(s)")
+    return 0
 
 
 def reference_problems(text: str) -> list[str]:
@@ -432,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("check")
     p.add_argument("--lock", action="store_true")
+    sub.add_parser("attribution", help="write docs/ATTRIBUTION.md from the locked leverage map")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
     if args.command == "start":
@@ -444,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.source:
             args.source = ["primary sources first: standards, official guidance, published data"]
         return expert(root, args)
+    if args.command == "attribution":
+        return attribution(root)
     return check(root, args.lock)
 
 

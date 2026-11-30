@@ -74,6 +74,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Merge policy | `stack_on_doubt` | `stack_on_doubt` | `ask` |
 | Review lenses | correctness, tests, security, scope, taste, demo impact | validation impact, correctness, security, taste | correctness, tests, security, scope, taste |
 | Lint ratchet and hazard bans | off | off | on |
+| Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
 | CI | not required | not required | required |
 | Pitch | live demo, no slides; a video only if required | live walk-through, no video | none |
 | Exit | `graduate` | `graduate` with the validation evidence: Continue, Redirect, Cut or Stop | none |

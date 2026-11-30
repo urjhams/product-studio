@@ -6,12 +6,13 @@ This file labels every component build or borrow, so build time goes only to the
 
 ## Components
 
-| Component | Build or borrow | Library or tool | Licence | Setup time | Works offline | Risk |
-|---|---|---|---|---|---|---|
-| <component> | <build/borrow> | <name, or "none"> | <licence or "not verified"> | <minutes or hours> | <yes/no> | <low/med/high> |
+| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |
+|---|---|---|---|---|---|---|---|---|---|
+| <component> | <build/borrow> | <name, or "none"> | <licence or "not verified"> | <permissive/attribution/NC/research-only> | <url or path, or "not verified"> | <what we changed, or "unchanged"> | <minutes or hours> | <yes/no> | <low/med/high> |
 
 - Build only what makes the idea different. Everything else is borrowed.
 - Every row needs a build or borrow label. A blank label blocks lock.
+- Every borrowed row needs a licence class: `permissive`, `attribution`, `NC` (non-commercial) or `research-only`. `ideation.py attribution` writes `docs/ATTRIBUTION.md` from these rows and fails on a borrowed row with no class, source or "what was changed". Answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
 
 ## Riskiest assumption
 

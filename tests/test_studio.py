@@ -19,6 +19,39 @@ def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.
                           capture_output=True, text=True, env=env)
 
 
+class LicenceTests(unittest.TestCase):
+    ROWS = "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n"
+
+    def project(self, state: str, *rows: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        if rows:
+            (root / "docs").mkdir()
+            (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
+        return root
+
+    def test_each_state_has_its_own_reaction_to_an_nc_asset(self):
+        nc = "| Atlas | NC | CC BY-NC | x | cropped |\n"
+        for state, code, where in (("event", 0, ""), ("prototype", 0, "stdout"), ("production", 1, "stderr")):
+            done = run("licences", cwd=self.project(state, nc))
+            self.assertEqual(done.returncode, code, state)
+            self.assertEqual("Atlas" in getattr(done, where, ""), bool(where), state)
+            if state == "event":
+                self.assertEqual((done.stdout, done.stderr), ("", ""))
+
+    def test_research_only_blocks_and_open_classes_pass(self):
+        self.assertEqual(run("licences", cwd=self.project("production", "| Weights | research-only | x | y | none |\n")).returncode, 1)
+        self.assertEqual(run("licences", cwd=self.project("production", "| Tiles | attribution | x | y | none |\n", "| Lib | permissive | x | y | none |\n")).returncode, 0)
+        self.assertEqual(run("licences", cwd=self.project("production")).returncode, 0)
+
+    def test_the_presets_set_the_licence_reaction(self):
+        profile = studio.compile_profile("mvp")
+        self.assertEqual(profile["licences"], "flag")
+        self.assertEqual(studio.compile_profile("production")["licences"], "block")
+
+
 class ProfileTests(unittest.TestCase):
     def test_every_state_compiles_and_is_stamped(self):
         for name in ("event", "prototype", "production"):

@@ -51,6 +51,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
+- Licence check: `studio.py licences` is silent. An `NC` or `research-only` asset is allowed and recorded in `docs/ATTRIBUTION.md`.
 - CI: not required.
 - Release process: none.
 

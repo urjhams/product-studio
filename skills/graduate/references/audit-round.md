@@ -38,6 +38,10 @@ A stack with no template gets the written rules and nothing else; add its templa
 
 Record existing violations per rule in a committed file. A count may fall, never rise, and a fall must be recorded so it cannot come back. A stale entry fails loudly. This works with any linter. Ceiling: moving a violation to another file keeps the count, so review still reads the diff. `--baseline` is the only command that may raise a count; `--update` only tightens.
 
+## Licences
+
+Before the round closes, run `python3 scripts/studio/studio.py licences`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset: replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+
 ## Close the round
 
 When the baseline is committed and CI runs `scripts/check.sh`, run:

@@ -83,7 +83,8 @@ Moving to `production` is a decision, not a default. A project that continues as
    scripts/check.sh --baseline
    ```
    The module refuses while guardrails are `off`. Only a Swift template exists so far: another stack gets the written rules, and its template is added after a real repository has run it. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
-4. Close the round: `python3 scripts/studio/studio.py audit --done`.
+4. Run `python3 scripts/studio/studio.py licences` (`references/audit-round.md`, Licences). It must exit 0 in `production`.
+5. Close the round: `python3 scripts/studio/studio.py audit --done`.
 
 The audit round is the same when a project moves between any two states: apply the new state's bar once to what already exists, record each accepted gap as a `D-###`, then close it.
 

@@ -13,6 +13,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Merge policy | `ask` |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
+| Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
 
 Unchanged in every state: work happens on a task branch, never on the default branch; pull requests target the integration branch (`dev` by default); the default branch moves only when a person approves.
 

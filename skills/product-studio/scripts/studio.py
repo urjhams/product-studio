@@ -33,7 +33,7 @@ FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
 RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
-IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
+IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "audited.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
@@ -1399,6 +1399,78 @@ def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
     return found[-last:] if last else found
 
 
+# --- instruction audit on model change ---------------------------------------------
+
+AUDITED = Path(".product-studio/audited.json")  # model pairs already audited: a second call for the same change prints nothing
+MANIFEST = Path(".product-studio/scaffold.json")
+
+
+def model_changes(root: Path) -> list[tuple[str, str, str]]:
+    """(from, to, day the old model began) for each role whose last two runs name different model ids."""
+    found: list[tuple[str, str, str]] = []
+    trace = runs(root)
+    roles = sorted({role for item in trace for role in (item.get("models") or {})})
+    for role in roles:
+        seen = [(str(item.get("time", "")), str(item["models"][role])) for item in trace if role in (item.get("models") or {})]
+        if len(seen) < 2 or seen[-1][1] == seen[-2][1]:
+            continue
+        index = len(seen) - 2
+        while index > 0 and seen[index - 1][1] == seen[-2][1]:
+            index -= 1
+        found.append((seen[-2][1], seen[-1][1], seen[index][0][:10]))
+    return found
+
+
+def failure_days(root: Path, stem: str) -> str:
+    """The last day a failure of this mechanism was recorded: a friction line its hook wrote, or a failed or parked run
+    that names it. Empty when none."""
+    days = [str(item.get("ts", ""))[:10] for item in _jsonl(root / FRICTION) if item.get("hook") == stem]
+    days += [str(item.get("time", ""))[:10] for item in runs(root)
+             if item.get("outcome") in ("failed", "parked") and stem in json.dumps(item)]
+    return max(days, default="")
+
+
+def audit_instructions(root: Path, *, from_model: str = "", to_model: str = "") -> str:
+    """On a new model pair, queue one brief: every installed mechanism, its answers, the last day its failure occurred,
+    and those to propose for removal. Removes nothing. A pair audited before prints nothing (P1-22)."""
+    if bool(from_model) != bool(to_model):
+        raise ValueError("--from and --to go together")
+    if from_model:  # the hook knows no role: the old model began at its first run in the trace, if it has one
+        days = [str(item.get("time", ""))[:10] for item in runs(root) if from_model in (item.get("models") or {}).values()]
+        changes = [(from_model, to_model, days[0] if days else "")] if from_model != to_model else []
+    else:
+        changes = model_changes(root)
+    marker = root / AUDITED
+    done = json.loads(marker.read_text()) if marker.is_file() else []
+    fresh: list[tuple[str, str, str]] = []
+    for old, new, since in changes:
+        if f"{old}->{new}" not in done and all(f"{old}->{new}" != f"{a}->{b}" for a, b, _ in fresh):
+            fresh.append((old, new, since))
+    if not fresh:
+        return ""
+    since = min((day for _, _, day in fresh if day), default="")
+    modules = (json.loads((root / MANIFEST).read_text()) if (root / MANIFEST).is_file() else {}).get("modules", {})
+    lines, propose = [], []
+    for module, record in sorted(modules.items()):
+        for key, answers in sorted((record.get("answers") or {}).items()):
+            stem = Path(key).stem
+            last = failure_days(root, stem)
+            lines.append(f"- {key} ({module}): {answers}. Last failure: {last or 'never recorded'}")
+            if not last or (since and last < since):
+                propose.append(key)
+    pairs = "; ".join(f"{old} to {new}" for old, new, _ in fresh)
+    proof = "\n".join(lines) or "No installed mechanism records an answers field."
+    proof += "\nPropose removal: " + (", ".join(propose) if propose else "none")
+    item = enqueue(root, f"Instruction audit: the model changed ({pairs}). Which instructions, hooks and lenses go?",
+                   f"Remove at most one of the {len(propose)} proposed, at the next retro" if propose else "Keep all",
+                   "a harness assumption goes stale as models improve, and a mechanism whose failure has not recurred adds cost for nothing",
+                   proof=proof, on_yes="the lead names each removal as a retro change, one per checkpoint; this audit removes nothing",
+                   on_no="every mechanism stays until the next model change")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps(done + [f"{old}->{new}" for old, new, _ in fresh]) + "\n")
+    return brief_text(item, root)
+
+
 # --- human-load metrics -----------------------------------------------------------
 
 LEAF_LAND_TARGET = 60  # percent; at or under this on leaf slices is below target (spec 3.4)
@@ -1729,6 +1801,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true", help="init: replace an existing file")
     p.add_argument("--json", action="store_true", help="check: print the results as JSON")
     sub.add_parser("friction", help="list blocks that happened more than once")
+    p = sub.add_parser("audit-instructions", help="after a model change, queue one brief listing each mechanism and its last failure; removes nothing")
+    p.add_argument("--from", dest="from_model", default="", help="the old model id (the PostModelSwitch hook gives it)")
+    p.add_argument("--to", dest="to_model", default="", help="the new model id")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
@@ -1859,6 +1934,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))
+            return 0
+        if args.command == "audit-instructions":
+            text = audit_instructions(root, from_model=args.from_model, to_model=args.to_model)
+            if text:
+                print(text)
             return 0
         if args.command == "constraints":
             mode = load(root)["profile"]["constraints"]

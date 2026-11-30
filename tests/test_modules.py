@@ -331,6 +331,35 @@ class InstallTests(ModuleCase):
         self.assertIn("LANE", text)
 
 
+class InstructionAuditHookTests(ModuleCase):
+    """P1-22: production wires PostModelSwitch; other states do not; the hook queues one brief per model pair."""
+
+    def test_only_production_installs_the_hook_and_the_manifest_keeps_its_answers(self):
+        for state, expected in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state):
+                dest = self.project(state)
+                self.install(dest, REVIEW)
+                settings = json.loads((dest / ".claude/settings.json").read_text())
+                self.assertEqual("PostModelSwitch" in settings.get("hooks", {}), expected)
+                self.assertEqual((dest / ".claude/hooks/studio/audit_model.py").exists(), expected)
+                answers = json.loads((dest / ".product-studio/scaffold.json").read_text())["modules"]["review-loop"]["answers"]
+                self.assertEqual(".claude/hooks/studio/audit_model.py" in answers, expected)
+                self.assertIn(".claude/hooks/studio/guard_git.py", answers)
+
+    def test_the_hook_queues_one_brief_for_a_model_pair_and_nothing_for_a_repeat(self):
+        dest = self.project("production")
+        self.install(dest, REVIEW)
+        (dest / "scripts/studio").mkdir(parents=True, exist_ok=True)
+        (dest / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())
+        payload = json.dumps({"cwd": str(dest), "from_model": "claude-a", "to_model": "claude-b"})
+        outs = [subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/audit_model.py")], input=payload, capture_output=True,
+                               text=True) for _ in range(2)]
+        self.assertEqual([done.returncode for done in outs], [0, 0])
+        self.assertIn("guard_git.py", outs[0].stdout)
+        self.assertEqual(outs[1].stdout, "")
+        self.assertEqual(len(studio.queued(dest)), 1)
+
+
 class IsolationTests(ModuleCase):
     """Spec P0-6, eval item 10: the secret deny rules in every state, the guard on Bash, the sandbox by state.
 

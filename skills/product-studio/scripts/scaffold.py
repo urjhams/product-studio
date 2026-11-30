@@ -320,6 +320,13 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
               "same command in their own terminal. What was written is on record, so a second run only adds the rest.", file=sys.stderr)
         return 2
 
+    if not dry_run:
+        # What each installed mechanism answers, so the instruction audit (studio.py audit-instructions) can list it.
+        answers = {relative: entry["answers"] for entry in spec.get("files", []) if entry.get("answers") and applies(entry.get("when"), project)
+                   for relative in [fill(entry["dst"], values, set())[0]]}
+        answers.update({f"settings: {part['name']}": part["answers"] for part in spec.get("settings", [])
+                        if part.get("answers") and part.get("name") and applies(part.get("when"), project)})
+        record.setdefault("answers", {}).update(answers)
     for target, relative, data, executable in plan:
         if dry_run:
             print(f"would write: {relative}")

@@ -183,6 +183,7 @@ A rule lives in the cheapest layer that can hold it, and a mechanism that answer
 | hook format.py (review-loop) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
 | hook verify_on_stop.py (review-loop) | hook (deterministic check) | seen elsewhere: Diaphana won with a free local gate and no CI or review hook, so the gate must run where the work ends; 2026-11-30; spec section 0 (Diaphana, D-004, D-007) |
 | hook friction_log.py (review-loop) | hook (deterministic check) | seen here: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known |
+| hook audit_model.py (review-loop) | hook (deterministic check) | seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22 |
 | agent lens-correctness.md (review-loop) | agent (model review) | seen here: nine pull requests reviewed by lenses, none would have merged on its own; ten real defects found, among them a settings file that did not parse being overwritten; 2026-11-29; docs/research/2026-11-eval-results.md |
 | agent lens-tests.md (review-loop) | agent (model review) | seen here: the tests lens failed pull requests #9, #11 and #14; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
 | agent lens-security.md (review-loop) | agent (model review) | seen here: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
@@ -196,6 +197,7 @@ A rule lives in the cheapest layer that can hold it, and a mechanism that answer
 | agent lens-doubt.md (review-loop) | agent (model review) | seen elsewhere: a plan for a change git revert cannot undo is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18) |
 | agent fixer.md (review-loop) | agent (model review) | seen here: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
 | rule secret and merge deny, ask and allow rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6 |
+| rule instruction audit on model change (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22 |
 | rule bash sandbox (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
 | rule auto-land allow rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
 | rule trunk-mode land rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
@@ -212,9 +214,9 @@ A rule lives in the cheapest layer that can hold it, and a mechanism that answer
 | hook teammate_idle.py (team) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
 | rule team check allow rule (team) | settings rule (permission, sandbox, flag) | none observed; review for removal after 2026-12-07 |
 
-Seen here: 20. Seen elsewhere: 12. None observed: 10.
+Seen here: 20. Seen elsewhere: 14. None observed: 10.
 
-Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (22 of 42):
+Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (24 of 44):
 
 - lint swiftlint.standard.yml (guardrails-swift)
 - lint swiftlint.strict.yml (guardrails-swift)
@@ -226,10 +228,12 @@ Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (2
 - hook guard_search.py (review-loop)
 - hook format.py (review-loop)
 - hook verify_on_stop.py (review-loop)
+- hook audit_model.py (review-loop)
 - agent lens-scope.md (review-loop)
 - agent lens-validation-impact.md (review-loop)
 - agent verifier.md (review-loop)
 - agent lens-doubt.md (review-loop)
+- rule instruction audit on model change (review-loop)
 - agent builder.md (lane)
 - rule lane test command allow rule (lane)
 - agent lead.md (team)

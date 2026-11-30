@@ -831,6 +831,56 @@ class RunTraceTests(unittest.TestCase):
         self.assertIn("runs.jsonl", ignore.read_text().splitlines())
 
 
+class InstructionAuditTests(unittest.TestCase):
+    """Spec test 12: a changed model id produces exactly one audit brief; the same change twice is still one."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        state = self.root / ".product-studio"
+        state.mkdir()
+        (state / "scaffold.json").write_text(json.dumps({"modules": {"review-loop": {"answers": {
+            ".claude/hooks/studio/guard_git.py": "seen here: a shared branch was pushed plainly; 2026-11-29; friction.md",
+            ".claude/hooks/studio/format.py": "none observed; review for removal after 2026-12-07"}}}}))
+
+    def trace(self, *rows: tuple[str, str]) -> None:
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            for time, model in rows:
+                handle.write(json.dumps({"time": time, "task": "t", "models": {"builder": model}}) + "\n")
+
+    def test_a_changed_model_id_queues_exactly_one_brief_and_a_repeat_adds_none(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        first = studio.audit_instructions(self.root)
+        self.assertIn("guard_git.py", first)
+        self.assertIn("never recorded", first)
+        self.assertEqual(len(studio.queued(self.root)), 1)
+        self.assertEqual(studio.audit_instructions(self.root), "", "the same pair prints nothing")
+        self.assertEqual(studio.audit_instructions(self.root, from_model="sonnet-4", to_model="sonnet-5"), "", "the hook for the same pair too")
+        self.assertEqual(len(studio.queued(self.root)), 1)
+
+    def test_the_same_model_twice_is_no_change(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-5"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        self.assertEqual(studio.audit_instructions(self.root), "")
+        self.assertEqual(studio.queued(self.root), [])
+
+    def test_only_a_failure_older_than_the_previous_model_is_proposed_for_removal(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        (self.root / ".product-studio/friction.jsonl").write_text(
+            json.dumps({"ts": "2026-10-15T09:00:00+00:00", "hook": "guard_git", "reason": "x"}) + "\n")
+        brief = studio.audit_instructions(self.root)
+        self.assertIn("Last failure: 2026-10-15", brief)
+        self.assertIn("Propose removal: .claude/hooks/studio/format.py", brief, "a failure inside the previous model's time recurred")
+        self.assertNotIn("Propose removal: .claude/hooks/studio/format.py, ", brief)
+
+    def test_the_command_takes_from_and_to_and_removes_nothing(self):
+        for _ in range(2):
+            done = run("audit-instructions", "--from", "a", "--to", "b", cwd=self.root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(studio.queued(self.root)), 1)
+        self.assertTrue((self.root / ".product-studio/scaffold.json").is_file())
+
+
 class MetricsTests(unittest.TestCase):
     """Human-load metrics (spec P1-9), on synthetic logs: the one place the six numbers are computed."""
 

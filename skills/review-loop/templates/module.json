@@ -57,6 +57,19 @@
       "answers": "seen here: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known"
     },
     {
+      "src": "hooks/audit_model.py",
+      "dst": ".claude/hooks/studio/audit_model.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
+      "when": {
+        "field": "profile.retro",
+        "in": [
+          "sampled"
+        ]
+      }
+    },
+    {
       "src": "scripts/merge_policy.py",
       "dst": "scripts/studio/merge_policy.py",
       "fill": false
@@ -337,6 +350,31 @@
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
                   "timeout": 10
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "instruction audit on model change",
+      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
+      "when": {
+        "field": "profile.retro",
+        "in": [
+          "sampled"
+        ]
+      },
+      "add": {
+        "hooks": {
+          "PostModelSwitch": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/audit_model.py",
+                  "timeout": 30
                 }
               ]
             }

@@ -15,6 +15,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Verifier (`review.verifier`) | `medium`: one fresh read-only agent per finding of medium severity or higher; a leaf finding reaches the fixer only when confirmed, and on spine the result is advice |
 | Spine change (an intent file, a `BH-` tagged test, an irreversible class) | stacked, one finding per message, the lens verdicts as advice, plus the revert-and-rerun status; `unpinned` asks the builder |
 | Revert-and-rerun (`review.mutation`) | `required`: `scripts/studio/mutation_check.py` runs on every spine change |
+| Citation check (`gates.citations`) | `all`: `scripts/studio/citation_check.py` fails the gate on a `(D-###)`, `(A-###)`, `(BH-###)` or `(Q-###)` in a tracked file that `docs/agent/DECISIONS.md`, `BEHAVIORS.md` or `OPEN_QUESTIONS.md` does not hold; the message names the file and the id (`studio.py decide ...`, or fix the id) |
 | Pull request for | every slice |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |

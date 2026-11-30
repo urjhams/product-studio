@@ -208,7 +208,13 @@ def local_verify(head: str, gates: dict[str, Any]) -> tuple[bool, str]:
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([gates.get("build_cmd"), gates.get("test_cmd")])
+    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd")])
+
+
+def citation_command(gates: dict[str, Any]) -> str:
+    """The citation check (spec P1-7) when the profile says `all` and the script is installed; else nothing."""
+    script = Path(__file__).resolve().parent / "citation_check.py"
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
 
 
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
@@ -620,7 +626,7 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
             return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
+    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
 
 
 def changed_paths(paths: list[str]) -> list[str]:

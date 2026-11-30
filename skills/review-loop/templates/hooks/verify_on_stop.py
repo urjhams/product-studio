@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stop and SubagentStop: do not let a turn end on code that fails its tests.
 
-Runs `gates.build_cmd` then `gates.test_cmd` (shell, project root, `gates.verify_timeout`
+Runs the citation check (when `gates.citations` is `all` and the script is installed), then `gates.build_cmd` then `gates.test_cmd` (shell, project root, `gates.verify_timeout`
 seconds, default 600) and blocks with the output tail on failure. Skips when `stop_hook_active`
 is set, the gate is off, no test command exists, only .md files changed, or the working tree
 fingerprint (HEAD + status + diff + untracked file contents) already passed. Paths under .product-studio/ are ignored.
@@ -13,8 +13,10 @@ import datetime as dt
 import hashlib
 import json
 import os
+import shlex
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 from _common import block, profile, project_root, read_input
@@ -67,7 +69,9 @@ def main() -> None:
     if last.get("fingerprint") == fingerprint:
         return
     timeout = int(gates.get("verify_timeout") or 600)
-    for command in (str(gates.get("build_cmd") or "").strip(), test_cmd):
+    citations = f"{shlex.quote(sys.executable)} scripts/studio/citation_check.py"
+    check = citations if gates.get("citations") == "all" and (root / "scripts/studio/citation_check.py").is_file() else ""
+    for command in (check, str(gates.get("build_cmd") or "").strip(), test_cmd):
         if not command:
             continue
         ok, out = run(command, root, timeout)

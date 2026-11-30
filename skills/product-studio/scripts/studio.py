@@ -47,6 +47,9 @@ VERIFIERS = ("off", "medium")
 # review.mutation: revert-and-rerun on a spine change (spec P1-6). Answers: a spine change no test pins can be undone
 # later without a failure (glendonize L.13).
 MUTATIONS = ("off", "required")
+# gates.citations: `all` fails the gate on an id in a tracked file that no register holds (spec P1-7). Answers: code
+# that cites a decision never logged reads as a reason and is not one (Diaphana: boundary_check.py).
+CITATIONS = ("off", "all")
 REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
@@ -124,7 +127,7 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", sandbox: str = "recommended",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", citations: str = "off", sandbox: str = "recommended",
             spine_paths: tuple[str, ...] = ()) -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
@@ -137,7 +140,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": ""},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
@@ -175,7 +178,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
+        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -301,6 +304,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.verifier: {profile['review']['verifier']} (expected one of {', '.join(VERIFIERS)})")
     if profile["review"]["mutation"] not in MUTATIONS:
         raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
+    if profile["gates"]["citations"] not in CITATIONS:
+        raise ValueError(f"invalid gates.citations: {profile['gates']['citations']} (expected one of {', '.join(CITATIONS)})")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]

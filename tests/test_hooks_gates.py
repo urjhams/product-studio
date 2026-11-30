@@ -251,6 +251,18 @@ class VerifyOnStopTests(unittest.TestCase):
         self.assertNotIn("line20\n", done.stderr)
         self.assertEqual(friction(self.repo)[0]["event"], "verify_on_stop")
 
+    def test_an_unresolved_citation_blocks_when_the_profile_says_all(self):
+        write(self.repo, "a.py", "# (D-012)\n")
+        script = (ROOT / "skills/review-loop/templates/scripts/citation_check.py").read_text()
+        write(self.repo, "scripts/studio/citation_check.py", script)
+        self.gates(test_cmd="true", citations="all")
+        sh(self.repo, "git", "add", "-A")  # the check reads tracked files; the index is enough
+        done = self.fire()
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("a.py: D-012", done.stderr)
+        write(self.repo, "a.py", "# no citation\n")
+        self.assertEqual(self.fire().returncode, 0)
+
     def test_stop_hook_active_prevents_second_block(self):
         write(self.repo, "a.py", "x")
         self.gates(test_cmd="exit 1")

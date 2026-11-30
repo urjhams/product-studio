@@ -79,6 +79,18 @@
       }
     },
     {
+      "src": "scripts/citation_check.py",
+      "dst": "scripts/studio/citation_check.py",
+      "exec": true,
+      "fill": false,
+      "when": {
+        "field": "profile.gates.citations",
+        "in": [
+          "all"
+        ]
+      }
+    },
+    {
       "src": "agents/lens-correctness.md",
       "dst": ".claude/agents/lens-correctness.md"
     },

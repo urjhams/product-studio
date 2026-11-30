@@ -122,3 +122,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says the non-test part of a spine diff is reverted, but not how a test file is told apart.
 - **Chosen for now:** by path only: a `tests/`, `Tests/`, `test/`, `__tests__/`, `spec/` or `*Tests/` folder, or a name such as `test_*.py`, `*_test.*`, `*Test(s).swift|kt|java`, `*.test.*`, `*.spec.*`. Everything else is reverted, fixtures and intent files included, so a change to `BEHAVIORS.md` alone comes out `unpinned` and asks.
 - **Settling act:** the builder reads the first production `unpinned` or `no_drill` record and says whether a project needs its own test paths (a `profile.merge` list) or whether intent files should be left out of the revert.
+
+## Q-020 What the citation check scans and what counts as a citation (2026-11-30, layer 18)
+
+- **Question:** the slice says "every id in every tracked source file" and names the form `(D-012)`, but not whether prose is scanned, or whether an id with other punctuation counts.
+- **Chosen for now:** every tracked file except `.md` files (prose and the registers themselves) and binary files. Only a single id in parentheses is read: `(D-012)`, `(A-002)`, `(BH-004)`, `(Q-003)`; `BH-004` in a test name or comment without parentheses is not. A `D-` or `A-` resolves to a `## <id>` heading in `DECISIONS.md`, a `BH-` in `BEHAVIORS.md`, a `Q-` in `OPEN_QUESTIONS.md`, all under `docs/agent/`. A superseded or closed entry still resolves.
+- **Settling act:** the builder reads the first production run where the check fails and says whether markdown files, lists such as `(D-001, D-002)`, or closed entries should be treated differently.

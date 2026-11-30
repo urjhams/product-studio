@@ -548,6 +548,96 @@ class LandTests(LandCase):
         self.assertNotIn("gh pr checkout 7", done.stdout)
 
 
+class ReportTests(LandCase):
+    """The report (spec P0-3): status, proof, at most 3 briefs, and the human-load numbers."""
+
+    def studio(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.repo), *args],
+                              capture_output=True, text=True)
+
+    def test_nothing_waiting_is_a_pass_and_unknown_numbers_say_n_a(self):
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
+        self.assertIn("auto-land rate: n/a", done.stdout)
+        self.assertIn("median time to a ruling: n/a", done.stdout)
+        self.assertIn("oldest stacked PR: n/a", done.stdout)
+        self.assertIn("open Q- items: 0", done.stdout)
+
+    def test_the_report_shows_at_most_three_briefs_with_both_answers(self):
+        for number in range(5):
+            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", f"reason {number}", "--proof", "p.png",
+                        "--yes", "go on", "--no", "drop it")
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "ISSUES")
+        self.assertIn("Questions (3 of 5", done.stdout)
+        self.assertIn("1. Decision: Question 0?", done.stdout)
+        self.assertIn("Recommend: yes, because reason 2", done.stdout)
+        self.assertIn("If yes: go on. If no: drop it.", done.stdout)
+        self.assertNotIn("Question 3?", done.stdout)
+        self.assertIn("open Q- items: 5", done.stdout)
+        self.assertIn("questions asked: 5", done.stdout)
+        self.assertLess(len(done.stdout.split("Questions (")[0].split()), 250)
+
+    def test_an_open_interrupt_blocks_and_a_ruling_clears_it(self):
+        self.studio("ask", "Drop the table?", "--recommend", "no", "--why", "no backup", "--interrupt", "irreversible")
+        self.assertEqual(self.script("land.py", "summary").stdout.splitlines()[0], "BLOCKED")
+        self.studio("rule", "Drop the table?", "no", "--approval")  # a plain no is a ruling
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
+        self.assertIn("interrupts since the last report: 0", done.stdout, "the first report marked the interrupt as reported")
+
+    def test_a_waiting_pull_request_quotes_its_proof(self):
+        self.pr(files=[{"path": "Score.swift"}])
+        self.record("security", verdict="fail", findings=[{"severity": "high", "summary": "the score can go negative", "path": "Score.swift", "line": 3}])
+        (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".git/studio/stacked/7.json").write_text(json.dumps({"pr": 7, "head": self.head, "class": "leaf"}))
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task",
+                                                             "baseRefName": "dev", "createdAt": "2020-01-01T00:00:00Z"}]))
+        done = self.script("land.py", "summary")
+        self.assertIn('proof: "the score can go negative" (security, high, Score.swift:3)', done.stdout)
+        self.assertRegex(done.stdout, r"oldest stacked PR: [\d.]+ d")
+
+    def test_a_production_spine_finding_adds_a_question(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("security", findings=[{"severity": "low", "summary": "a column without an index", "path": "db/schema.sql", "line": 4}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task", "baseRefName": "dev"}]))
+        for number in range(3):
+            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", "r")
+        done = self.script("land.py", "summary")
+        self.assertIn("Questions (4 of 4", done.stdout)
+        self.assertIn("Land #7 Add scoring? A spine change", done.stdout)
+        self.assertIn('"a column without an index" (security, low, db/schema.sql:4)', done.stdout)
+
+    def test_thirty_slices_give_at_most_three_interrupts_and_a_rate(self):
+        """The human-load test (spec eval 4): every interrupt names a class, a repeat is refused, the rate is printed."""
+        classes = {4: "irreversible", 13: "money", 22: "security"}
+        interrupts = refused = 0
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for slice_number in range(30):
+            sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", f"slice {slice_number}")
+            head = sh(self.repo, "git", "rev-parse", "HEAD")
+            (self.repo / ".git/studio/verdicts" / head).mkdir(parents=True)
+            (self.repo / ".git/studio/verdicts" / head / "tests.json").write_text(json.dumps({"lens": "tests", "verdict": "pass"}))
+            if slice_number % 10 == 0:  # three slices stack
+                (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
+                (self.repo / f".git/studio/stacked/{slice_number}.json").write_text(json.dumps({"pr": slice_number, "head": head}))
+            args = ["ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b"]
+            if slice_number in classes:
+                args += ["--interrupt", classes[slice_number]]
+            self.assertEqual(self.studio(*args).returncode, 0)
+            interrupts += slice_number in classes
+            if slice_number % 7 == 0:
+                refused += self.studio("ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b").returncode == 3
+        self.assertEqual(interrupts, 3)
+        self.assertEqual(refused, 5)
+        done = self.script("land.py", "summary")
+        self.assertIn("interrupts since the last report: 3", done.stdout)
+        self.assertIn("questions asked: 30", done.stdout)
+        self.assertIn("auto-land rate: 90%", done.stdout)
+
+
 class TrunkTests(LandCase):
     MODE = ()  # a prototype runs trunk mode by default
 

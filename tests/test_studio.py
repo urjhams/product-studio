@@ -468,9 +468,10 @@ class RulingTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def test_approval_parsing(self):
-        table = {"yes": True, "Approve": True, "go": True, "Ship it!": True, "LGTM": True, "approved": True,
-                 "looks fine": False, "I guess so": False, "probably ok": False, "yes but change the title": False,
-                 "no": False, "": False}
+        table = {"yes": "yes", "Approve": "yes", "go": "yes", "Ship it!": "yes", "LGTM": "yes", "approved": "yes",
+                 "no": "no", "Reject": "no", "STOP.": "no",
+                 "looks fine": "hedged", "I guess so": "hedged", "probably ok": "hedged",
+                 "yes but change the title": "hedged", "no, unless it is cheap": "hedged", "": "hedged"}
         for text, expected in table.items():
             self.assertEqual(studio.parse_approval(text), expected, text)
 
@@ -499,6 +500,39 @@ class RulingTests(unittest.TestCase):
         self.assertEqual(again.returncode, 0)
         run("rule", "Approve the plan?", "yes", "--approval", cwd=self.root)
         self.assertEqual(run("ask", "Approve the plan?", "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
+
+    def test_a_plain_no_is_a_ruling_and_is_never_asked_again(self):
+        for word in ("no", "reject", "stop"):
+            question = f"Ship it ({word})?"
+            done = run("rule", question, word, "--approval", cwd=self.root)
+            self.assertIn("a no", done.stdout)
+            self.assertNotIn("NOT approved", done.stdout)
+            stored = json.loads((self.root / ".product-studio/rulings.jsonl").read_text().splitlines()[-1])
+            self.assertEqual((stored["approval"], stored["approved"]), ("no", False))
+            self.assertEqual(run("ask", question, "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
+
+    def test_an_interrupt_names_one_of_four_classes(self):
+        for name in studio.INTERRUPT_CLASSES:
+            done = run("ask", f"Delete the {name} data?", "--recommend", "no", "--why", "r", "--interrupt", name, cwd=self.root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(f"Interrupt ({name})", done.stdout)
+        self.assertEqual(studio.INTERRUPT_CLASSES, ("irreversible", "money", "security", "critical-path"))
+        bad = run("ask", "Something?", "--recommend", "x", "--why", "y", "--interrupt", "urgent", cwd=self.root)
+        self.assertEqual(bad.returncode, 2)
+
+    def test_an_ask_with_no_class_is_queued_and_a_repeat_is_refused(self):
+        done = run("ask", "Blue or green?", "--recommend", "green", "--why", "contrast", "--proof", "shots/a.png",
+                   "--yes", "use green", "--no", "keep blue", cwd=self.root)
+        self.assertIn("waits for the next report", done.stdout)
+        line = json.loads((self.root / ".product-studio/questions.jsonl").read_text())
+        self.assertEqual((line["interrupt"], line["recommendation"], line["proof"], line["on_yes"]),
+                         ("", "green", "shots/a.png", "use green"))
+        again = run("ask", "blue or GREEN?", "--recommend", "green", "--why", "contrast", cwd=self.root)
+        self.assertEqual(again.returncode, 3)
+        self.assertIn("already queued", again.stdout)
+        self.assertEqual(len((self.root / ".product-studio/questions.jsonl").read_text().splitlines()), 1)
+        run("rule", "Blue or green?", "green", cwd=self.root)
+        self.assertEqual(studio.queued(self.root), [])
 
     def test_decide_writes_a_d_entry(self):
         done = run("rule", "Use SQLite?", "yes, SQLite", "--decide", "--why", "one file", cwd=self.root)

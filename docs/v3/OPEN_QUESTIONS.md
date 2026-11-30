@@ -51,3 +51,15 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** with `review.leaf_doubt` `next_slice`, "nothing stacks" and the finding becomes a fix slice. In trunk mode leaf work lands through `land.py commit` and the checkpoint already writes fix slices, but a leaf pull request can still be opened by hand.
 - **Chosen for now:** such a pull request is decided as before: a lens doubt stacks it. Merging it with its findings written as fix slices would land a failed lens without a person.
 - **Settling act:** the builder says whether a leaf pull request in these states merges and writes its findings as fix slices.
+
+## Q-009 What the auto-land rate counts (2026-11-30, layer 10)
+
+- **Question:** the report prints an auto-land rate, but no store records a landing. Trunk-mode commits carry no verdict, and a stacked pull request that a person later lands has still stacked.
+- **Chosen for now:** rate = (commits with a verdict folder - those whose head has a stacked record) / commits with a verdict folder. Layer 14's run trace should replace it with a count of landings.
+- **Settling act:** layer 14 writes a landing record, or the builder names the denominator they want.
+
+## Q-010 When a report says BLOCKED (2026-11-30, layer 10)
+
+- **Question:** the slice names the statuses but not their rules.
+- **Chosen for now:** BLOCKED when an interrupt question is open and unruled; ISSUES when a pull request waits or a question is queued; PASS otherwise.
+- **Settling act:** the builder reads one real report and says whether a failing verdict should also block.

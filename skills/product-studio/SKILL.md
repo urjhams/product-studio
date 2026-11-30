@@ -95,6 +95,7 @@ Every rule in this bundle is labelled `enforced` (a script exits non-zero), `ci-
 | `references/event-state.md`, `prototype-state.md`, `production-state.md` | before any phase in that state |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
+| `references/human-loop.md` | before asking the builder anything, and before writing a report |
 | `references/friction.md` | something was blocked twice, or a workaround is being repeated |
 | `references/host-capabilities.md` | before calling a rule enforced, and on any host that is not Claude Code |
 | `commands/wait-what.md` at the bundle root (the plugin loads it as `/wait-what`) | the builder did not follow your last message: re-pitch it in plain words with the `GLOSSARY.md` terms. Terms are added with `studio.py term` |

@@ -4,7 +4,8 @@
   land.py auto <pr>            ask the merge policy; merge, stack, hold or wait
   land.py approved <pr>...     a person approved these in the conversation; bottom-up
   land.py status <pr>          print the decision, change nothing
-  land.py summary              the pull requests waiting for a person, as one message
+  land.py summary              the report: PASS / ISSUES / BLOCKED, quoted proof, at most 3 questions, the
+                               six human-load numbers
   land.py promote              open the pull request that brings the integration branch into the
                                default branch; a person approves it, then `approved` lands it.
                                In trunk mode: the person's act; it moves the default branch forward
@@ -29,6 +30,7 @@ import datetime as dt
 import json
 import re
 import shlex
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -346,28 +348,145 @@ def promote(project: dict[str, Any]) -> int:
     return 0
 
 
+# --- the report (spec P0-3, §3) ---------------------------------------------------
+# Answers: a builder who reads raw output and answers questions as they arrive stops being a builder. One report:
+# a status, quoted proof, at most MAX_QUESTIONS briefs, and the six human-load numbers of §3.4.
+
+QUESTIONS_FILE = ".product-studio/questions.jsonl"
+RULINGS_FILE = ".product-studio/rulings.jsonl"
+
+
+def norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def read_jsonl(name: str) -> list[dict[str, Any]]:
+    path = root() / name
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def ruled(rulings: list[dict[str, Any]], question: str) -> dict[str, Any] | None:
+    """The first ruling on this question. A hedged approval is not a ruling (studio.py asks it again)."""
+    for item in rulings:
+        hedged = item.get("approval", "hedged" if item.get("approved") is False else "") == "hedged"
+        if norm(str(item.get("question", ""))) == norm(question) and not hedged:
+            return item
+    return None
+
+
+def minutes_between(first: str, second: str) -> float | None:
+    try:
+        return (dt.datetime.fromisoformat(second) - dt.datetime.fromisoformat(first)).total_seconds() / 60
+    except (TypeError, ValueError):
+        return None
+
+
+def spoken(minutes: float) -> str:
+    return f"{minutes:.0f} min" if minutes < 120 else f"{minutes / 60:.1f} h" if minutes < 2880 else f"{minutes / 1440:.1f} d"
+
+
+def head_verdicts(head: str | None) -> list[dict[str, Any]]:
+    folder = store() / "verdicts" / (head or "-")
+    return [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+
+
+def quote_proof(head: str | None) -> str:
+    """One quoted line from the verdicts at this commit: the first finding, or how many lenses passed."""
+    verdicts = head_verdicts(head)
+    for verdict in verdicts:
+        for finding in verdict.get("findings") or []:
+            where = f", {finding['path']}:{finding['line']}" if finding.get("path") and finding.get("line") else ""
+            return f"\"{finding.get('summary')}\" ({verdict.get('lens')}, {finding.get('severity')}{where})"
+    return f"{len(verdicts)} lens verdict(s) at {head[:12]}, none with a finding" if verdicts and head else "n/a"
+
+
+def brief(item: dict[str, Any], number: int) -> list[str]:
+    """One question as a brief: the decision, the recommendation and reason, the proof, each answer."""
+    lines = [f"{number}. Decision: {item['question']}",
+             f"   Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
+             f"   Proof: {item.get('proof') or 'n/a'}"]
+    if item.get("on_yes") or item.get("on_no"):
+        lines.append(f"   If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+    return lines
+
+
+def human_load(waiting: list[dict[str, Any]], asked: list[dict[str, Any]], open_questions: list[dict[str, Any]],
+               rulings: list[dict[str, Any]], marker: str) -> list[str]:
+    """The six numbers of §3.4. A number with no data prints n/a."""
+    since = [item for item in asked if str(item.get("at", "")) > marker]
+    waits = [m for m in (minutes_between(item.get("at", ""), found.get("at", "")) for item in asked
+                         for found in [ruled(rulings, str(item["question"]))] if found) if m is not None and m >= 0]
+    heads = {folder.name for folder in (store() / "verdicts").glob("*") if folder.is_dir()}
+    stacked_heads = {record.get("head") for path in (store() / "stacked").glob("*.json")
+                     for record in [json.loads(path.read_text() or "{}")] if isinstance(record, dict)} & heads
+    rate = f"{100 * (len(heads) - len(stacked_heads)) / len(heads):.0f}%" if heads else "n/a"
+    ages = [m for m in (minutes_between(str(item.get("createdAt", "")).replace("Z", "+00:00"),
+                                        dt.datetime.now(dt.timezone.utc).isoformat()) for item in waiting) if m is not None]
+    return [f"interrupts since the last report: {sum(1 for item in since if item.get('interrupt'))}",
+            f"questions asked: {len(since)}",
+            f"median time to a ruling: {spoken(statistics.median(waits)) if waits else 'n/a'}",
+            f"auto-land rate: {rate} (target above 60%)",
+            f"oldest stacked PR: {spoken(max(ages)) if ages else 'n/a'} (target: under one report cycle)",
+            f"open Q- items: {len(open_questions)}"]
+
+
 def summary(project: dict[str, Any]) -> int:
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open",
-                      "--json", "number,title,url,headRefName,baseRefName")
+                      "--json", "number,title,url,headRefName,baseRefName,createdAt")
     default, integration = branches(project)
     count = behind(default, integration)
+    rulings = read_jsonl(RULINGS_FILE)
+    asked = [item for item in read_jsonl(QUESTIONS_FILE) if item.get("question")]
+    open_questions = [item for item in asked if not ruled(rulings, str(item["question"]))]
+    blocking = [item for item in open_questions if item.get("interrupt")]
+    queue = [item for item in open_questions if not item.get("interrupt")]
+    marker = max((str(item["reported"]) for item in read_jsonl(QUESTIONS_FILE) if item.get("reported")), default="")
+    production = project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+    spine = [item for item in waiting if production and stacked(item["number"]).get("class") == "spine"]
+    spine_questions = []
+    for item in spine:  # one question per spine finding: the builder rules on it (CV-2: proof, not the diff)
+        proof = quote_proof(stacked_head(item["number"]))
+        spine_questions.append({"question": f"Land #{item['number']} {item['title']}? A spine change: your ruling.",
+                      "recommendation": "hold" if proof.startswith('"') else "land",
+                      "why": "a spine change is never merged without a person" + (" and a lens quoted a finding" if proof.startswith('"') else ""),
+                      "proof": proof, "on_yes": "land it, bottom-up", "on_no": "it stays stacked"})
+    shown = blocking[:MAX_QUESTIONS] + queue[:max(0, MAX_QUESTIONS - len(blocking))] + spine_questions
+    status = "BLOCKED" if blocking else "ISSUES" if waiting or queue or spine_questions else "PASS"
+    print(status)
     if count:
         step = "checkpoint" if trunk(project) else "promote"
         print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
     if not waiting:
         print("Nothing is waiting for a person.")
-        return 0
-    bases = {item["baseRefName"] for item in waiting}
-    tails = [item for item in waiting if item["headRefName"] not in bases]
-    gates = project["profile"].get("gates", {})
-    print(f"{len(waiting)} pull request(s) wait for you.")
-    for item in sorted(waiting, key=lambda entry: entry["number"]):
-        print(f"- #{item['number']} {item['title']} ({item['baseRefName']} <- {item['headRefName']}) {item['url']}")
-    for tail in tails:
-        commands = [f"gh pr checkout {tail['number']}"] + [c for c in (gates.get("build_cmd"), gates.get("test_cmd")) if c]
-        print(f"Check out the tail and run it: {' && '.join(commands)}")
-    print("Each pull request says why it was not merged. Approve in the conversation, or add the label human-approved.")
+    else:
+        bases = {item["baseRefName"] for item in waiting}
+        tails = [item for item in waiting if item["headRefName"] not in bases]
+        gates = project["profile"].get("gates", {})
+        print(f"{len(waiting)} pull request(s) wait for you.")
+        for item in sorted(waiting, key=lambda entry: entry["number"]):
+            print(f"- #{item['number']} {item['title']} ({item['baseRefName']} <- {item['headRefName']}) {item['url']}")
+            print(f"  proof: {quote_proof(stacked_head(item['number']))}")
+        for tail in tails:
+            commands = [f"gh pr checkout {tail['number']}"] + [c for c in (gates.get("build_cmd"), gates.get("test_cmd")) if c]
+            print(f"Check out the tail and run it: {' && '.join(commands)}")
+        print("Each pull request says why it was not merged. Approve in the conversation, or add the label human-approved.")
+    if shown:
+        print(f"Questions ({len(shown)} of {len(open_questions) + len(spine_questions)}; the rest wait for the next report):")
+        for number, item in enumerate(shown, 1):
+            print("\n".join(brief(item, number)))
+    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions, rulings, marker)) + ".")
+    if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
+        with (root() / QUESTIONS_FILE).open("a") as handle:
+            handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     return 0
 
 

@@ -543,17 +543,21 @@ def add_term(root: Path, term: str, definition: str, *, supersede: bool = False)
 # --- rulings --------------------------------------------------------------------
 # Answers the builder's questions (CV-1, CV-3): a ruling is stored verbatim and never asked twice.
 
-# Only these, said alone, are a yes. "Looks fine", "I guess so" and "probably ok" are not.
+# Only these, said alone, are a yes or a no. "Looks fine", "I guess so" and "probably ok" are neither: hedged.
 APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
-
-
-def parse_approval(answer: str) -> bool:
-    """True only for an unambiguous yes; anything hedged or longer is not an approval."""
-    return re.sub(r"[^a-z0-9]+", " ", answer.lower()).strip() in APPROVALS
+REFUSALS = frozenset({"no", "n", "nope", "reject", "rejected", "stop"})
+INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # human-loop.md: the only reasons to stop the builder
+QUESTIONS = Path(".product-studio/questions.jsonl")  # the queue: asked, waiting for the next report
 
 
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def parse_approval(answer: str) -> str:
+    """"yes" or "no" only for an unambiguous word said alone; anything hedged or longer is "hedged"."""
+    said = _norm(answer)
+    return "yes" if said in APPROVALS else "no" if said in REFUSALS else "hedged"
 
 
 def rulings(root: Path) -> list[dict[str, Any]]:
@@ -568,12 +572,42 @@ def rulings(root: Path) -> list[dict[str, Any]]:
 
 
 def find_ruling(root: Path, question: str) -> dict[str, Any] | None:
-    """The latest answer to this question. A hedged approval is not an answer: it is asked again."""
+    """The latest answer to this question. A plain no is an answer; a hedged approval is not: it is asked again."""
     wanted = _norm(question)
     for item in reversed(rulings(root)):
-        if _norm(str(item.get("question", ""))) == wanted and item.get("approved") is not False:
+        # A record from before the three-way parser has approved False and no "approval": that was a hedge.
+        hedged = item.get("approval", "hedged" if item.get("approved") is False else "") == "hedged"
+        if _norm(str(item.get("question", ""))) == wanted and not hedged:
             return item
     return None
+
+
+def queued(root: Path) -> list[dict[str, Any]]:
+    """Questions asked and not yet ruled, oldest first."""
+    path = root / QUESTIONS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict) and item.get("question") and not find_ruling(root, str(item["question"])):
+            found.append(item)
+    return found
+
+
+def enqueue(root: Path, question: str, recommend: str, why: str, *, interrupt: str = "", proof: str = "",
+            on_yes: str = "", on_no: str = "") -> dict[str, Any]:
+    """Record one asked question. An interrupt carries its class; without one it waits for the next report."""
+    if interrupt and interrupt not in INTERRUPT_CLASSES:
+        raise ValueError(f"interrupt class must be one of: {', '.join(INTERRUPT_CLASSES)}")
+    item = {"question": question.strip(), "recommendation": recommend.strip(), "why": why.strip(), "proof": proof.strip(),
+            "on_yes": on_yes.strip(), "on_no": on_no.strip(), "interrupt": interrupt, "at": now()}
+    path = root / QUESTIONS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
 
 
 def _commit(root: Path) -> str:
@@ -589,9 +623,10 @@ def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> d
     if not question.strip() or not answer.strip():
         raise ValueError("a ruling needs a question and the answer, word for word")
     item: dict[str, Any] = {"question": question.strip(), "answer": answer, "date": dt.date.today().isoformat(),
-                            "commit": _commit(root)}
+                            "at": now(), "commit": _commit(root)}
     if approval:
-        item["approved"] = parse_approval(answer)
+        item["approval"] = parse_approval(answer)
+        item["approved"] = item["approval"] == "yes"
     path = root / RULINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
@@ -768,6 +803,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("question")
     p.add_argument("--recommend", default="", help="what you would choose (required)")
     p.add_argument("--why", default="", help="the reason for the recommendation")
+    p.add_argument("--interrupt", choices=INTERRUPT_CLASSES, help="stop the builder now: one of the four classes. "
+                   "Without it the question is queued for the next report")
+    p.add_argument("--proof", default="", help="a link to the test, screenshot pair, number or diff")
+    p.add_argument("--yes", default="", help="what happens on a yes")
+    p.add_argument("--no", default="", help="what happens on a no")
     p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")
     p.add_argument("--remove", action="store_true")
     p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
@@ -815,8 +855,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.decide and not args.why.strip():
                 raise ValueError("--decide needs --why")
             item = rule(root, args.question, args.answer, approval=args.approval)
-            if args.approval and not item["approved"]:
+            if args.approval and item["approval"] == "hedged":
                 print("recorded as NOT approved: ask once more and require a plain yes or no")
+                return 0
+            if args.approval and item["approval"] == "no":
+                print("recorded: a no. It is a ruling and is not asked again")
                 return 0
             print("recorded")
             if args.decide:
@@ -830,7 +873,16 @@ def main(argv: list[str] | None = None) -> int:
             if not args.recommend.strip() or not args.why.strip():
                 raise ValueError("a question to the builder carries your recommendation and its reason: "
                                  "--recommend and --why (facts are your job, decisions are theirs)")
+            if any(_norm(str(item["question"])) == _norm(args.question) for item in queued(root)):
+                print("already queued: it waits for the next report; do not ask it again")
+                return 3
+            enqueue(root, args.question, args.recommend, args.why, interrupt=args.interrupt or "", proof=args.proof,
+                    on_yes=args.yes, on_no=args.no)
             print(f"Question: {args.question.strip()}\nRecommendation: {args.recommend.strip()}\nWhy: {args.why.strip()}")
+            if args.interrupt:
+                print(f"Interrupt ({args.interrupt}): stop and put this to the builder now.")
+            else:
+                print("Queued: no interrupt class, so it waits for the next report (land.py summary). Keep working.")
             return 0
         if args.command == "term":
             if args.list:

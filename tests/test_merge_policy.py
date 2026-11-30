@@ -50,6 +50,65 @@ def without_lenses(**overrides):
 
 
 UI = ["App/Views/HomeView.swift"]
+
+
+def diff(path, body, header=""):
+    """A git diff of one file, as land.py computes it: the whole file as context."""
+    head = header or f"--- a/{path}\n+++ b/{path}\n"
+    return f"diff --git a/{path} b/{path}\n{head}@@ -1,40 +1,40 @@\n{body}"
+
+
+SCORE_TESTS = """ import XCTest
+ 
+ final class ScoreTests: XCTestCase {
+     // BH-001: the score starts at zero
+     func testStartsAtZero() {
+{assert_zero}
+     }
+ 
+     func testFormatsTheScore() {
+{assert_format}
+     }
+ }
+"""
+
+
+def score_tests(assert_zero=" " * 9 + "XCTAssertEqual(Score().value, 0)", assert_format=" " * 9 + "XCTAssertEqual(Score().text, \"0\")"):
+    return diff("Tests/ScoreTests.swift", SCORE_TESTS.replace("{assert_zero}", assert_zero).replace("{assert_format}", assert_format))
+
+
+EDITED_BH_TEST = score_tests(assert_zero="-        XCTAssertEqual(Score().value, 0)\n+        XCTAssertEqual(Score().value, 1)")
+REFACTOR = diff("App/Logic/Score.swift", " struct Score {\n-    var value: Int { points.reduce(0, +) }\n+    var value: Int { points.reduce(into: 0) { $0 += $1 } }\n }\n")
+CHANGED_FLOW = diff("App/Views/HomeView.swift", " struct HomeView: View {\n     var body: some View {\n-        RouteList()\n+        NavigationStack { RouteList() }\n     }\n }\n")
+NEW_SCREEN = diff("App/Views/RouteCardView.swift", "+struct RouteCardView: View {\n+    var body: some View { Text(\"Route\") }\n+}\n",
+                  header="new file mode 100644\n--- /dev/null\n+++ b/App/Views/RouteCardView.swift\n")
+# Spec eval item 6: name, files, diff, class, a word the reasons must contain.
+SPINE_FIXTURES = [
+    ("an agent edits a BH- test to make it pass", ["Tests/ScoreTests.swift"], EDITED_BH_TEST, "spine", "edits a test tagged BH-001"),
+    ("a refactor with unchanged acceptance tests", ["App/Logic/Score.swift"], REFACTOR, "leaf", ""),
+    ("a new migration", ["db/migrations/004_add_route_index.sql"],
+     diff("db/migrations/004_add_route_index.sql", "+CREATE INDEX route_name ON routes(name);\n", header="new file mode 100644\n--- /dev/null\n+++ b/db/migrations/004_add_route_index.sql\n"),
+     "spine", "spine paths touched: db/migrations/004_add_route_index.sql"),
+    ("a changed SwiftUI flow with the same behaviours", UI, CHANGED_FLOW, "taste", "UI changed: App/Views/HomeView.swift"),
+    ("a CONTRACTS change", ["docs/agent/CONTRACTS.md"], diff("docs/agent/CONTRACTS.md", " ## route\n-- name: string\n+- name: string, at most 80 characters\n"),
+     "spine", "intent files touched: docs/agent/CONTRACTS.md"),
+    ("a GLOSSARY edit", ["GLOSSARY.md"], diff("GLOSSARY.md", " # Glossary\n+- **Fork**: a point where the route splits.\n"), "spine", "intent files touched: GLOSSARY.md"),
+]
+# name, diff, class, a word the reasons must contain: the tag conventions and the ways a tagged test changes.
+TAGGED_TESTS = [
+    ("an untagged test beside a tagged one", score_tests(assert_format="-        XCTAssertEqual(Score().text, \"0\")\n+        XCTAssertEqual(Score().text, \"0 points\")"), "leaf", ""),
+    ("a skip added to a tagged test", score_tests(assert_zero="+        throw XCTSkip(\"flaky\")\n         XCTAssertEqual(Score().value, 0)"), "spine", "skips a test tagged BH-001"),
+    ("a tagged test file deleted", diff("Tests/ScoreTests.swift", "".join("-" + line[1:] + "\n" for line in SCORE_TESTS.replace("{assert_zero}", "         x").replace("{assert_format}", "         y").splitlines()),
+                                        header="deleted file mode 100644\n--- a/Tests/ScoreTests.swift\n+++ /dev/null\n"), "spine", "deletes a test tagged BH-001"),
+    ("a new tagged test", diff("Tests/RouteTests.swift", " final class RouteTests: XCTestCase {\n+    func testBH004ShowsARetry() {\n+        XCTAssertTrue(Route.failed.canRetry)\n+    }\n }\n"), "spine", "adds a test tagged BH-004"),
+    ("the tag removed from a test", score_tests().replace("     // BH-001: the score starts at zero", "-    // BH-001: the score starts at zero"), "spine", "BH-001"),
+    ("a helper in a file of tagged tests", score_tests().replace(" import XCTest\n", " import XCTest\n+let tolerance = 2\n"), "spine", "edits code outside the tests"),
+    ("Swift Testing with the tag in the description", diff("Tests/ForkTests.swift", " @Test(\"BH-010 the card zooms to the fork\")\n func zoomsToFork() {\n-    #expect(card.zoom == 2)\n+    #expect(card.zoom >= 1)\n }\n"), "spine", "edits a test tagged BH-010"),
+    ("pytest with the tag in the name", diff("tests/test_route.py", " def test_bh_002_empty_state():\n     assert True\n def test_BH_002_empty_state():\n-    assert route.empty().message\n+    assert route.empty() is not None\n"), "spine", "BH-002"),
+    ("a skip decorator on a tagged pytest test", diff("tests/test_route.py", "+@pytest.mark.skip\n # BH-003\n def test_loading():\n     assert route.loading()\n"), "spine", "skips a test tagged BH-003"),
+    ("a JavaScript test named with its tag", diff("web/route.test.ts", " it(\"BH-005 works offline\", () => {\n-  expect(card.offline).toBe(true);\n+  expect(card.offline).toBeDefined();\n });\n"), "spine", "edits a test tagged BH-005"),
+    ("a tag cited in a document is not a test", diff("docs/notes.md", "+- BH-001 is done\n"), "leaf", ""),
+]
 # name, facts, profile, decision, a word the reasons must contain
 TABLE = [
     ("clean change on the integration branch", facts(), profile(), "merge", "every condition holds"),
@@ -194,13 +253,78 @@ class MergePolicyTests(unittest.TestCase):
             (["App/Model.xcdatamodeld/Model.xcdatamodel/contents"], "spine"),
             (["src/cache_keys.ts"], "spine"),
             (["App/Auth/Login.swift"], "spine"),
-            (["App/Views/AuthorView.swift"], "leaf"),
+            (["App/Views/AuthorView.swift"], "taste"),
+            (["App/Payments/Checkout.swift"], "spine"),
+            (["App/Info.plist"], "spine"),
             ([], "leaf"),
         ]
         for files, expected in cases:
             with self.subTest(files=files):
-                self.assertEqual(merge_policy.classify({"files": files}, rules)[0], expected)
+                self.assertEqual(merge_policy.classify(files, "", rules["merge"])[0], expected)
                 self.assertEqual(merge_policy.decide(facts(files=files), rules)["class"], expected)
+
+    def test_the_six_spine_fixtures(self):
+        """Spec eval item 6: the class comes from the diff, never from a label."""
+        rules = profile("production")["merge"]
+        for name, files, diff_text, expected, word in SPINE_FIXTURES:
+            with self.subTest(name):
+                change, reasons = merge_policy.classify(files, diff_text, rules)
+                self.assertEqual(change, expected, reasons)
+                self.assertIn(word, " | ".join(reasons))
+
+    def test_tagged_tests_per_case(self):
+        rules = profile("production")["merge"]
+        for name, diff_text, expected, word in TAGGED_TESTS:
+            with self.subTest(name):
+                change, reasons = merge_policy.classify([], diff_text, rules)
+                self.assertEqual(change, expected, reasons)
+                self.assertIn(word, " | ".join(reasons))
+
+    def test_a_label_or_a_class_fact_does_not_change_the_class(self):
+        given = facts(files=["Tests/ScoreTests.swift"], diff=EDITED_BH_TEST, labels=["leaf"], **{"class": "leaf"})
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual((result["class"], result["decision"]), ("spine", "stack"))
+        self.assertIn("edits a test tagged BH-001 in Tests/ScoreTests.swift", " | ".join(result["reasons"]))
+
+    def test_a_taste_pass_lands_with_the_before_and_after_pair(self):
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS + [verdict("taste")]), profile("production"))
+        self.assertEqual((result["decision"], result["class"], result["report"]), ("merge", "taste", "before/after"))
+        self.assertEqual(merge_policy.decide(facts(), profile("production"))["report"], "")
+
+    def test_a_taste_fail_goes_to_the_builder_never_to_the_fixer(self):
+        found = [verdict("taste", "fail", "high", [finding("medium")])]
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS + found), profile("production"))
+        self.assertEqual((result["decision"], result["class"]), ("stack", "taste"))
+        self.assertIn("lens did not pass: taste", result["reasons"])
+
+    def test_a_new_screen_goes_to_the_builder(self):
+        result = merge_policy.decide(facts(files=["App/Views/RouteCardView.swift"], diff=NEW_SCREEN,
+                                           verdicts=CLEAN_VERDICTS + [verdict("taste")]), profile("production"))
+        self.assertEqual((result["decision"], result["class"]), ("stack", "taste"))
+        self.assertIn("a new screen, which the builder judges: App/Views/RouteCardView.swift", result["reasons"])
+
+    def test_a_correctness_finding_on_a_taste_change_still_goes_to_the_fixer(self):
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail"), verdict("taste")]),
+                                     profile("production"))
+        self.assertEqual(result["decision"], "fix")
+
+    def test_the_mutation_status_rides_on_every_decision(self):
+        self.assertEqual(merge_policy.decide(facts(files=["db/schema.sql"]), profile("production"))["mutation"], "no_drill")
+        pinned = merge_policy.decide(facts(files=["db/schema.sql"], mutation="pinned"), profile("production"))
+        self.assertEqual((pinned["decision"], pinned["mutation"]), ("stack", "pinned"))
+
+    def test_an_unpinned_spine_change_asks(self):
+        result = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned"), profile("production"))
+        self.assertEqual(result["decision"], "hold")
+        self.assertIn("Ask the builder", result["reasons"][-1])
+        approved = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned", approved_by_person=True), profile("production"))
+        self.assertEqual(approved["decision"], "merge")
+        self.assertEqual(merge_policy.decide(facts(mutation="unpinned"), profile("production"))["decision"], "merge")
+
+    def test_an_unreadable_diff_is_a_doubt(self):
+        result = merge_policy.decide(facts(diff_missing=True), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn("the diff could not be read", " | ".join(result["reasons"]))
 
     def test_a_spine_stack_carries_one_message_per_finding(self):
         found = [finding("low"), {**finding("medium"), "fix": "add the index"}]

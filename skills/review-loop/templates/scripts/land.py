@@ -50,6 +50,7 @@ EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12, "fix": 13}
 CHECKPOINT = "checkpoint-"
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
+WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 
 
 def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -136,6 +137,21 @@ def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
     return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
 
 
+def diff_text(*args: str) -> str | None:
+    """The diff the classifier reads, computed here with git and never taken from an agent. None when git cannot."""
+    done = run("git", "diff", "--no-renames", "--no-color", "--no-ext-diff", WHOLE_FILE, *args, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def mutation_status(head: str) -> str:
+    """The revert-and-rerun result for this commit (pinned or unpinned), from the store; no_drill while none ran."""
+    try:
+        status = json.loads((store() / "mutation" / f"{head}.json").read_text()).get("status")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return "no_drill"
+    return status if status in ("pinned", "unpinned") else "no_drill"
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -205,7 +221,11 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "fix_rounds": fix_rounds(info["number"]),
         # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
         "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
+        "mutation": mutation_status(head),
     }
+    # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
+    facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
+    facts["diff_missing"] = facts["diff"] is None
     if facts["checks"] == "none":
         facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
         if note:
@@ -555,8 +575,19 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
 
 def changed_paths(paths: list[str]) -> list[str]:
     tracked = git("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *paths).split("\0")
-    untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths).split("\0")
-    return sorted({path for path in tracked + untracked if path})
+    return sorted({path for path in tracked + untracked_paths(paths) if path})
+
+
+def untracked_paths(paths: list[str]) -> list[str]:
+    return [path for path in git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths).split("\0") if path]
+
+
+def pathspec_diff(paths: list[str]) -> str:
+    """What `commit` would land, as one diff: the tracked changes under the pathspec, and each new file whole."""
+    parts = [diff_text("HEAD", "--", *paths) or ""]
+    for path in untracked_paths(paths):  # --no-index exits 1 when the files differ, which they always do here
+        parts.append(run("git", "diff", "--no-index", "--no-color", "--no-ext-diff", WHOLE_FILE, "--", "/dev/null", path, check=False).stdout)
+    return "".join(parts)
 
 
 def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
@@ -575,10 +606,12 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
     sensitive = merge_policy.matching(files, profile.get("merge", {}).get("sensitive_paths", []))
     team = root() / TEAM_FILE
-    change, spine_why = merge_policy.classify({"files": files, "spine_paths": team_spine(team.read_text() if team.is_file() else None)}, profile)
+    merge = profile.get("merge", {})
+    rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + team_spine(team.read_text() if team.is_file() else None)}
+    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), rules)
     if sensitive or change == "spine":
         named = [f"sensitive paths: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else "")] if sensitive else []
-        print(f"refused: {'; '.join(named + spine_why)}. "
+        print(f"refused: {'; '.join(named + (spine_why if change == 'spine' else []))}. "
               f"A sensitive or spine change is a pull request: git switch -c <task>, commit it there, push, open the pull request "
               f"into {integration}, then scripts/studio/land.py auto <pr>. The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]

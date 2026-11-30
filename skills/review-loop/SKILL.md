@@ -110,7 +110,7 @@ Checklists, severities and false positives per lens: `references/lenses.md`.
 
 `event` and `prototype` default to `trunk_gate`. `production` defaults to `stack_on_doubt` with spine.
 
-**Spine and leaf.** Each decision names the class of the change. A spine change (a schema, a migration, a cache key, the auth model, and the paths the project or `team.json` adds) always waits for a person: it is stacked, with each finding posted as its own comment, the lens verdicts as advice. In trunk mode `land.py commit` refuses it, and the checkpoint report names it. Every other change is a leaf.
+**Spine, taste and leaf.** Each decision names the class of the change, computed from the diff: no label changes it. A spine change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`), a test tagged with a `BH-` id, or an irreversible class (a schema, a migration, a cache format, auth, payments, a permission prompt, and the paths the project or `team.json` adds). It always waits for a person: it is stacked, with each finding posted as its own comment, the lens verdicts as advice. In trunk mode `land.py commit` refuses it, and the checkpoint report names it. A UI change with no spine is taste: a taste-lens pass lands it, a fail or a new screen goes to the builder. Every other change is a leaf. Never edit a `BH-` test to make it pass: that is a spine change.
 
 Every condition must hold for an automatic merge:
 
@@ -118,7 +118,7 @@ Every condition must hold for an automatic merge:
 - every required lens recorded a pass on that commit, and no finding of medium severity or higher is open;
 - the diff is under the size limit (400 changed lines by default);
 - no sensitive path is touched: auth, payments, migrations, CI configuration, secrets, dependency manifests, infrastructure, and the hooks, settings and scripts of this loop;
-- no spine path is touched;
+- the change is not spine;
 - at least two lenses report high confidence;
 - on a UI pull request, the taste lens passed;
 - the base is the integration branch. The default branch moves only when a person approves;

@@ -68,15 +68,20 @@ SENSITIVE_PATHS = (
     "**/PrivacyInfo.xcprivacy",
     ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
 )
-# Spine: large-radius and hard to undo, so a change here always waits for a person's ruling, wherever it lives.
+# Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
+# persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission
+# prompt. merge_policy.py adds the rest of the spine from the diff: the intent files and the BH- tagged tests.
 # Answers: a leaf finding that reaches the human moves the review queue to them (glendonize L.8, L.16; the v2 eval
-# stacked 9 of 9 pull requests). Only spine reaches the human; schema, migration, cache key and the auth model.
-# An override and .product-studio/team.json may add to these; nothing removes an entry.
+# stacked 9 of 9 pull requests). Only spine reaches the human. Deletion of user data has no path of its own: a project
+# adds its paths. An override and .product-studio/team.json may add to these; nothing removes an entry.
 SPINE_PATHS = (
     "**/schema/**", "**/schemas/**", "**/*schema*.*", "**/*.prisma", "**/*.xcdatamodeld/**",
     "**/migrations/**", "**/*migration*.*",
-    "**/*cache*key*.*",
-    "**/auth/**", "**/*auth*model*.*",
+    "**/*cache*key*.*", "**/persistence/**", "**/*persistence*.*",
+    "**/auth/**", "**/*auth*model*.*", "**/*permission*.*", "**/*.entitlements", "**/Info.plist",
+    "**/PrivacyInfo.xcprivacy", "**/AndroidManifest.xml",
+    "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
+    "**/openapi*.*", "**/swagger*.*", "**/*.proto",
 )
 UI_PATHS = (
     "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",

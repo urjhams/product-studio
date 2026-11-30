@@ -24,6 +24,20 @@ class TrunkReplayTests(unittest.TestCase):
             self.assertIn(f"ok   {checkpoints} batch review(s) for {checkpoints} checkpoint(s)", text)
             self.assertNotIn("FAIL", text)
 
+    def test_production_lands_a_leaf_stacks_a_spine_and_asks_when_unpinned(self):
+        spec = importlib.util.spec_from_file_location("eval_run", ROOT / "evals/run.py")
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = runner.main(["replay", "production"])
+        text = out.getvalue()
+        self.assertEqual(code, 0, text)
+        for line in ("#1 a leaf change lands without the builder", "#2 2 message(s) for 2 finding(s)",
+                     "#2 carries the mutation status no_drill", "#3 a taste change the taste lens passes lands",
+                     "#4 an unpinned spine change asks the builder"):
+            self.assertIn(f"ok   {line}", text)
+        self.assertNotIn("FAIL", text)
+
 
 if __name__ == "__main__":
     unittest.main()

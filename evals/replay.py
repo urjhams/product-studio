@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Event replay in trunk mode: 20 leaf slices land in a scratch repository, with a stand-in for gh.
+"""Replays in a scratch repository, with a stand-in for gh. No model call and no network.
 
-No model call and no network. The lenses are played by fixed verdicts, recorded through verdict.py on
+Event and prototype replay in trunk mode: 20 leaf slices land. The lenses are played by fixed verdicts, recorded through verdict.py on
 the commit each checkpoint reviews. What it asserts (spec P0-1, eval item 1):
 
 - 0 pull requests: every leaf slice lands with `land.py commit`;
@@ -12,6 +12,16 @@ the commit each checkpoint reviews. What it asserts (spec P0-1, eval item 1):
 
   run.py replay event        a checkpoint every 5 slices (every 3 hours at an event), with a smoke test set
   run.py replay prototype    a checkpoint every 10 slices (daily), with no smoke test set
+
+Production replay (spec P0-5, eval item 2): every slice is a pull request, and the class comes from the diff.
+
+- a leaf change lands without the builder;
+- a spine change (an agent edits a `BH-` tagged test to make it pass) stacks, with one finding per message and the
+  `mutation` status (`no_drill` until the revert-and-rerun exists);
+- a taste change the taste lens passes lands, with `report: before/after`;
+- a spine change whose revert-and-rerun says `unpinned` asks the builder.
+
+  run.py replay production
 """
 from __future__ import annotations
 
@@ -47,7 +57,18 @@ elif args[:2] == ["pr", "list"]:
     print("[]")
 elif args[:2] == ["pr", "create"]:
     print("https://example.test/pr/1")
+elif args[:2] == ["pr", "view"]:
+    print(open(os.path.join(home, "prs", args[2] + ".json")).read())
 '''
+TAGGED_TEST = """import XCTest
+
+final class ScoreTests: XCTestCase {
+    // BH-001: a new route starts with a score of zero
+    func testStartsAtZero() {
+        XCTAssertEqual(Score().value, 0)
+    }
+}
+"""
 
 
 def sh(cwd: Path, *args: str, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -93,6 +114,8 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
 
 
 def replay(state: str) -> int:
+    if state == "production":
+        return production()
     failures: list[str] = []
 
     def check(ok: bool, what: str) -> None:
@@ -159,6 +182,89 @@ def replay(state: str) -> int:
         check(checkpoints == SLICES // EVERY[state] and reviews == checkpoints, f"{reviews} batch review(s) for {checkpoints} checkpoint(s)")
         check(len(slices) == checkpoints, f"{len(slices)} fix slice(s), one per correctness finding")
     print(f"replay {state}: {'passed' if not failures else f'{len(failures)} failed'}")
+    return 1 if failures else 0
+
+
+def production() -> int:
+    failures: list[str] = []
+
+    def check(ok: bool, what: str) -> None:
+        print(f"{'ok  ' if ok else 'FAIL'} {what}")
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, env = setup(Path(tmp), "production")
+        fake = Path(env["REPLAY_GH"])
+        (fake / "prs").mkdir()
+        land = lambda *args: sh(repo, sys.executable, "scripts/studio/land.py", *args, env=env, check=False)  # noqa: E731
+        store = Path(sh(repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "studio"
+        base = {"app/Score.swift": "struct Score { var value = 0 }\n", "Tests/ScoreTests.swift": TAGGED_TEST,
+                "app/Views/HomeView.swift": "struct HomeView { let title = \"Routes\" }\n",
+                "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n"}
+        for path, text in base.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-q", "-m", "the product so far")
+        sh(repo, "git", "push", "-q", "origin", "dev")
+        (repo / "app/Next.swift").write_text("let next = 1\n")
+        refused = land("commit", "-m", "a slice", "--", "app/Next.swift")
+        check(refused.returncode != 0 and "pull request" in refused.stdout + refused.stderr, "production: land.py commit is refused, every slice is a pull request")
+        (repo / "app/Next.swift").unlink()
+
+        def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]]) -> tuple[subprocess.CompletedProcess[str], str]:
+            sh(repo, "git", "switch", "-q", "-c", branch, "dev")
+            (repo / path).write_text(text)
+            sh(repo, "git", "commit", "-q", "-am", branch)
+            sh(repo, "git", "push", "-q", "-u", "origin", branch)
+            head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
+            (fake / "prs" / f"{number}.json").write_text(json.dumps({
+                "number": number, "title": branch, "url": f"https://example.test/pr/{number}", "body": "", "state": "OPEN",
+                "headRefOid": head, "headRefName": branch, "baseRefName": "dev", "isDraft": False, "labels": [],
+                "files": [{"path": path}], "changedFiles": 1, "additions": 1, "deletions": 1,
+                "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}))
+            for lens, findings in lenses.items():  # the lenses, played by fixed verdicts on this commit
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+                    json.dump(findings, handle)
+                sh(repo, sys.executable, "scripts/studio/verdict.py", "record", "--lens", lens, "--verdict", "pass",
+                   "--confidence", "high", "--findings", handle.name, env=env)
+                Path(handle.name).unlink()
+            return land("auto", str(number)), head
+
+        def calls(*prefix: str, number: int) -> list[list[str]]:
+            found = [json.loads(line) for line in (fake / "calls.jsonl").read_text().splitlines()]
+            return [call for call in found if call[:len(prefix)] == list(prefix) and str(number) in call]
+
+        clean = {lens: [] for lens in ("correctness", "tests", "security", "scope")}
+        done, _ = pull_request(1, "leaf-refactor", "app/Score.swift", "struct Score { var value: Int = 0 }\n", clean)
+        print(f"--- #1 a refactor\n{done.stdout.strip()}")
+        check(done.returncode == 0 and '"class": "leaf"' in done.stdout and calls("pr", "merge", number=1)
+              and not calls("pr", "edit", number=1) and not calls("pr", "comment", number=1), "#1 a leaf change lands without the builder")
+
+        lows = [{"severity": "low", "summary": "the expected value moved, the behaviour did not", "path": "Tests/ScoreTests.swift", "line": 6},
+                {"severity": "low", "summary": "BH-001 says zero", "path": "docs/agent/BEHAVIORS.md"}]
+        done, _ = pull_request(2, "make-it-pass", "Tests/ScoreTests.swift", TAGGED_TEST.replace("value, 0)", "value, 1)"), {**clean, "tests": lows})
+        print(f"--- #2 an agent edits a BH- test to make it pass\n{done.stdout.strip()}")
+        check(done.returncode == 10 and '"class": "spine"' in done.stdout and "edits a test tagged BH-001" in done.stdout,
+              "#2 an edited BH- test is spine and stacks")
+        check(len(calls("pr", "comment", number=2)) == len(lows), f"#2 {len(calls('pr', 'comment', number=2))} message(s) for {len(lows)} finding(s)")
+        check('"mutation": "no_drill"' in done.stdout and not calls("pr", "merge", number=2), "#2 carries the mutation status no_drill and does not merge")
+
+        done, _ = pull_request(3, "home-title", "app/Views/HomeView.swift", "struct HomeView { let title = \"Your routes\" }\n", {**clean, "taste": []})
+        print(f"--- #3 a changed screen\n{done.stdout.strip()}")
+        check(done.returncode == 0 and '"class": "taste"' in done.stdout and '"report": "before/after"' in done.stdout,
+              "#3 a taste change the taste lens passes lands, with the before/after pair for the report")
+
+        done, head = pull_request(4, "route-name-limit", "docs/agent/CONTRACTS.md", base["docs/agent/CONTRACTS.md"] + "- name: at most 80 characters\n", clean)
+        check(done.returncode == 10 and '"class": "spine"' in done.stdout, "#4 a CONTRACTS change is spine")
+        (store / "mutation").mkdir(parents=True, exist_ok=True)
+        (store / "mutation" / f"{head}.json").write_text(json.dumps({"status": "unpinned"}))  # what the revert-and-rerun will write
+        done = land("auto", "4")
+        print(f"--- #4 an unpinned spine change\n{done.stdout.strip()}")
+        check(done.returncode == 11 and '"mutation": "unpinned"' in done.stdout and "Ask the builder" in done.stdout
+              and not calls("pr", "merge", number=4), "#4 an unpinned spine change asks the builder")
+    print(f"replay production: {'passed' if not failures else f'{len(failures)} failed'}")
     return 1 if failures else 0
 
 

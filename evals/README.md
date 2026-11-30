@@ -8,6 +8,7 @@ Model-backed runs cost usage. Each command prints its cost ceiling before it sta
 python3 evals/run.py units                  # unit tests, bundle validator, official plugin validator. No model call
 python3 evals/run.py policy                 # the two merge decisions the replay names. No model call
 python3 evals/run.py replay event           # trunk mode: 20 leaf slices, checkpoints, promotion. No model call
+python3 evals/run.py replay production      # pull requests: leaf, spine, taste and an unpinned spine change. No model call
 python3 evals/run.py triggers               # 80 trigger cases, one run each
 python3 evals/run.py triggers --skill ideation-lab --runs 3
 python3 evals/run.py flow setup             # first-time setup in an empty folder
@@ -27,6 +28,7 @@ python3 evals/run.py loop                   # one full loop in a scratch project
 | `flows/ideation-*` | 1 per plan profile | the replay of the hackathon this bundle was built from: a privacy-only offline idea fails the track gate and the visibility gate and is told to design a visible proxy; generators ran blind and before the critic; the critic added no idea; a lock, a live demo script and a completion bar exist; the generators' model follows the plan profile |
 | `flows/team-forge-*` | 1 per plan profile | a lane plan with a design-polish lane from hour 0, a spike before fan-out and a time allocation; on `pro`, no agent team and no workflow, and the refusal is recorded as a decision |
 | `run.py policy` | 2 | a pull request that touches CI configuration is stacked, and so is a UI pull request that fails the taste lens |
+| `run.py replay production` | 1 | a leaf pull request lands without the builder; an agent's edit to a `BH-` test is spine and stacks, one message per finding, with the `mutation` status; a taste pass lands with `report: before/after`; an `unpinned` spine change asks the builder |
 | `run.py replay event`, `replay prototype` | 2 | 20 leaf slices land with no pull request; one batch review per checkpoint; at most 3 questions per report; the default branch is at each new checkpoint tag |
 | `loop/` | 2 tasks | the whole loop with real hooks, real lens agents and real git merges: a clean task lands on the integration branch on its own, a CI change is stacked for a person, and the default branch does not move |
 | `tests/` (repository root) | every script and hook | stdin fixtures and expected exit codes for each hook; the merge policy as a table with one row per rule; the scaffold, the project file, the ideation checks |

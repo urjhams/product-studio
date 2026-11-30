@@ -55,7 +55,7 @@ Write the plan to `.product-studio/team.json`. The scripts and the hooks read th
 }
 ```
 
-`owner` is `agent` or a person's name. `mechanism` is one of `inline`, `subagent`, `agent-team`, `workflow`, `session`, `person`. A project with no UI sets `"no_ui_reason"` in place of a design-polish lane. A path that is large-radius and hard to undo, and that the default spine paths miss, goes in `"spine_paths"` (a list of globs) and in the Spine section of `TEAM.md`.
+`owner` is `agent` or a person's name. `mechanism` is one of `inline`, `subagent`, `agent-team`, `workflow`, `session`, `person`. A project with no UI sets `"no_ui_reason"` in place of a design-polish lane. A path whose change `git revert` cannot undo (a schema, a migration, auth, payments, deletion of user data), and that the default spine paths miss, goes in `"spine_paths"` (a list of globs) and in the Spine section of `TEAM.md`.
 
 ## 3. Choose the mechanism for each lane
 

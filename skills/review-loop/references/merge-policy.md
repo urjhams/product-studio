@@ -33,15 +33,16 @@ A reason is one of two kinds.
 | A lens failed, or a finding is open | no verdict is a fail; no finding of medium severity or higher | none |
 | Size | additions plus deletions are at most 400 | `profile.merge.max_diff_lines=600` |
 | Sensitive paths | none touched (list below) | `profile.merge.sensitive_paths=["vault/**"]` adds to the list; nothing removes from it |
-| Spine | no spine path touched (see "Spine and leaf") | `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the list; nothing removes from it |
+| Spine | the change is not spine: no intent file, no `BH-` tagged test, no spine path (see "Spine, taste and leaf") | `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the path list; nothing removes from it |
 | Confidence | at least two lenses passed with high confidence | `profile.merge.min_high_confidence` |
-| Taste | on a UI pull request (`profile.merge.ui_paths`), the taste lens is required | `profile.merge.ui_paths` |
+| Taste | on a UI pull request (`profile.merge.ui_paths`), the taste lens is required; a new UI file is a new screen, which the builder judges | `profile.merge.ui_paths` |
+| Diff | `land.py` could read the diff of this commit with git | none |
 | Base | the base is the integration branch | `profile.merge.integration_branch`, `profile.merge.auto_to_default` |
 | Gate files | `scripts/studio`, `.claude/hooks/studio`, `.claude/settings.json` and `.product-studio/project.json` in this checkout match the base branch | none |
 | Policy source | the base branch has a project file to read the policy from | none |
 | File list | every changed file is known (see below) | none |
 
-`auto_on_approve` skips size, sensitive paths, confidence and base. It still checks the lenses, the findings, the spine, and the four rows that guard the decision itself: no lens required, gate files, policy source and file list. The two gated policies check everything.
+`auto_on_approve` skips size, sensitive paths, confidence and base. It still checks the lenses, the findings, the spine, a new screen, and the five rows that guard the decision itself: no lens required, gate files, policy source, file list and diff. The two gated policies check everything.
 
 ### The file list
 
@@ -61,13 +62,20 @@ A reason is one of two kinds.
 
 `trunk_gate` decides a pull request exactly as `stack_on_doubt` does. In trunk mode only a sensitive or spine change opens one, so it is stacked for a person.
 
-## Spine and leaf
+## Spine, taste and leaf
 
-Every decision says the class of the change, `spine` or `leaf`, from its file list. A spine path is large-radius and hard to undo: a schema, a migration, a cache key, the auth model. The defaults are in `studio.py show profile.merge.spine_paths`. The project adds with `profile.merge.spine_paths`, and the team plan with `spine_paths` in `.product-studio/team.json`, read from the base branch like the policy. Every other change is a leaf.
+Every decision says the class of the change: `spine`, `taste` or `leaf`. `merge_policy.classify(files, diff_text, merge_rules)` computes it from the file list and the diff, and `land.py` computes the diff itself with git: `origin/<base>...<head>` for a pull request, the pathspec for `land.py commit`, each changed file whole so that every hunk shows the test around it. No label, title or fact an agent sets changes the class. The spine is what the product must achieve, not a folder. A change is **spine** when any of these holds:
 
-- **Spine.** A spine change is a doubt under every policy, so it never lands without a person. When it is stacked, `land.py` posts each finding on the commit as its own comment on the pull request, with the lens verdict as advice. The decision carries the same list in `messages`, one entry per finding. Stacking the same commit again posts nothing new. In trunk mode `land.py commit` refuses a spine path, and the checkpoint report names a stacked spine change for the builder's ruling.
+1. **An intent file changed:** `docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`.
+2. **A `BH-` tagged test changed:** added, edited, deleted (a deleted file included) or skipped. A test is tagged by a `BH-###` in a comment or attribute directly above it (`// BH-012`, `# BH-012`, `@Test("BH-012 ...")`) or in its name (`testBH012EmptyState`, `test_BH_012_empty_state`, `it("BH-012 ...")`). A changed line outside every test in a file that holds a tagged test counts too: setup, a helper or a skip for the whole file changes what the tagged tests check. An untagged test beside a tagged one is not spine. Tests are found by their first line in Swift (XCTest and Swift Testing), Python, Go, Rust, Kotlin, Java and JavaScript. Markdown files are not read for tests. Answers: an agent "fixes" a failure by editing the test that pins the behaviour.
+3. **A spine path changed:** the irreversible classes, the how that `git revert` cannot undo: schema and data migrations, persistence and cache formats, auth and permissions, payments, a public API, an app-store-visible permission prompt. The defaults are in `studio.py show profile.merge.spine_paths`. Deletion of user data has no path of its own: the project adds its paths with `profile.merge.spine_paths`, and the team plan with `spine_paths` in `.product-studio/team.json`, read from the base branch like the policy.
+
+When no spine rule fires and a file in `profile.merge.ui_paths` changed, the change is **taste**: the target is the same, the builder's taste is the bar. Every other change is a **leaf**.
+
+- **Spine.** A spine change is a doubt under every policy, so it never lands without a person. In production it also carries the revert-and-rerun status: `../product-studio/references/production-state.md`. When it is stacked, `land.py` posts each finding on the commit as its own comment on the pull request, with the lens verdict as advice. The decision carries the same list in `messages`, one entry per finding. Stacking the same commit again posts nothing new. In trunk mode `land.py commit` refuses a spine path, and the checkpoint report names a stacked spine change for the builder's ruling.
 - **Leaf.** `profile.review.leaf_doubt` says what a leaf doubt becomes. `next_slice` (event and prototype): leaf work lands through `land.py commit`, and the checkpoint writes each finding as a fix slice for the next slice. A leaf pull request in these states is decided as before. `verifier_fixer` (production): under `stack_on_doubt` or `trunk_gate`, a leaf whose only doubts are a failed lens or an open finding gets the decision `fix` (exit 13), never `stack`. When `profile.review.fixer_rounds` are used up, it is held, to be parked. Details: `../product-studio/references/production-state.md`.
 - Every other doubt on a leaf stacks as before, a lens doubt beside it included: the policy source, the gate files, the file list, the base, a sensitive path, the size, the confidence, a lens that did not report.
+- **Taste.** The taste lens judges a taste change against the taste board. A pass lands it like a leaf, and the decision carries `report: before/after`: the lens's before and after screenshots are the proof shown in the next report, not a review. A taste fail, or a new UI file (a new screen), goes to the builder: it is stacked, never sent to the fixer. A finding from another lens on a taste change goes to the fixer as on a leaf.
 
 Answers: a leaf finding that reaches the person moves the review queue to them (the v2 eval stacked 9 of 9 pull requests).
 
@@ -79,7 +87,7 @@ The label is bound to a commit. When `land.py` stacks a pull request it records 
 
 `event` and `prototype` set `profile.integration.mode` to `trunk` and `profile.review.timing` to `checkpoint`. A project file without these fields (written by version 2) is read as `pr` by `land.py` until `studio.py` compiles it again.
 
-- `land.py commit -m "<message>" -- <paths>` works only in trunk mode and only on the integration branch. It refuses a sensitive path and says to open a pull request. Otherwise it runs the free gate (the formatter on each file, the secret patterns of `guard_secrets`, `build_cmd`, `test_cmd`, then `smoke_cmd`), commits exactly the pathspec, and pushes. A failed push undoes the commit and keeps the changes.
+- `land.py commit -m "<message>" -- <paths>` works only in trunk mode and only on the integration branch. It refuses exactly a sensitive path or a spine change (an intent file, a `BH-` tagged test, a spine path) and says to open a pull request. A taste or leaf change lands. Otherwise it runs the free gate (the formatter on each file, the secret patterns of `guard_secrets`, `build_cmd`, `test_cmd`, then `smoke_cmd`), commits exactly the pathspec, and pushes. A failed push undoes the commit and keeps the changes.
 - `land.py checkpoint` reviews the range since the last `checkpoint-N` tag (the default branch before the first). Until every required lens has a verdict on the head commit, it prints the range and the lenses, and exits 12. Then it records each finding as a fix slice in `.product-studio/fix-slices.jsonl`, runs `smoke_cmd`, tags `checkpoint-N+1`, and prints the report: at most 3 questions, the rest left to `land.py summary`. It never moves the default branch. The first question is "Promote checkpoint-N to <default>?", recommended when the smoke test passed and no finding is high or critical, and otherwise not, naming the finding. A failing smoke test leaves the commit untagged.
 - In trunk mode `land.py promote` is the person's act: it fast-forwards the default branch to the last checkpoint tag, never back and never by force. It is an ask rule, so its prompt is the approval, as with `land.py approved`. The default branch moves only with the builder in every state.
 - The git guard blocks `git commit` on a shared branch in every mode. `land.py commit` is not a git command, so it passes, and the block names it.

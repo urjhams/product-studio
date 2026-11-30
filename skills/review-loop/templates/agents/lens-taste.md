@@ -37,6 +37,7 @@ Verdict is `fail` if any finding is medium or higher, else `pass`.
 Write the findings as a JSON list to a temporary file outside the repository, then record it yourself:
 `python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings <file>`
 Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
+A pass lands a UI change with no spine: the before and after screenshots are shown in the next report as proof. A fail, or a new screen, goes to the builder.
 
 ## Reply
 Under 250 words: the verdict line, then one line per finding: `path:line severity: problem. fix.`

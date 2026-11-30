@@ -63,3 +63,21 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice names the statuses but not their rules.
 - **Chosen for now:** BLOCKED when an interrupt question is open and unruled; ISSUES when a pull request waits or a question is queued; PASS otherwise.
 - **Settling act:** the builder reads one real report and says whether a failing verdict should also block.
+
+## Q-011 What "an unpinned spine change asks" does (2026-11-30, layer 12)
+
+- **Question:** the slice says an `unpinned` spine change asks, and that the mutation status is `no_drill` until layer 17 computes it. It does not say where the status comes from or what asking does to the decision.
+- **Chosen for now:** `land.py` reads the status from `<git dir>/studio/mutation/<sha>.json` (the store the merge guard protects), `no_drill` when none is there. An `unpinned` spine change gets the decision `hold` (exit 11) under every policy, with the question as its last reason: pin it with a `BH-` test first, or land it unpinned. A person's approval still lands it.
+- **Settling act:** layer 17 writes the status where `land.py` reads it, or the builder says asking should be a queued question in the report instead of a hold.
+
+## Q-012 Shared code beside a tagged test (2026-11-30, layer 12)
+
+- **Question:** the slice makes a change to a `BH-` tagged test spine. It does not say what a change to setup, a helper or a file-wide skip in the same file is.
+- **Chosen for now:** spine. A changed line outside every test, in a file that holds a tagged test, counts, because it changes what the tagged tests check. An untagged test beside a tagged one stays leaf. `land.py` passes each changed file whole, so the classifier sees the whole file.
+- **Settling act:** the builder reads the first stacked change of this kind and says whether shared test code should be leaf.
+
+## Q-013 Skips the classifier cannot see (2026-11-30, layer 12)
+
+- **Question:** a tagged test can also be skipped outside its file: in a test plan (`.xctestplan`), a CI filter, or a test runner's configuration. Deletion of user data, an irreversible class, has no path of its own either.
+- **Chosen for now:** the classifier reads test files only. CI configuration is a sensitive path, so it stacks anyway; a test plan does not. Deletion of user data is left to the project's `spine_paths`.
+- **Settling act:** the builder names the test plan and data-deletion paths of the first production project, and they join the defaults.

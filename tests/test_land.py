@@ -48,6 +48,17 @@ elif args[:2] == ["pr", "list"]:
 '''
 
 
+TAGGED_TEST = """import XCTest
+
+final class ScoreTests: XCTestCase {
+    // BH-001: the score starts at zero
+    func testStartsAtZero() {
+        XCTAssertEqual(Score().value, 0)
+    }
+}
+"""
+
+
 def sh(cwd: Path, *args: str) -> str:
     return subprocess.run(list(args), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -537,6 +548,36 @@ class LandTests(LandCase):
         self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
         self.assertIn("spine paths touched: Sources/Ledger/Book.swift", done.stdout)
 
+    def test_an_edit_to_a_tagged_test_is_spine_from_the_git_diff(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / "Tests").mkdir()
+        (self.repo / "Tests/ScoreTests.swift").write_text(TAGGED_TEST)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the acceptance test")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        (self.repo / "Tests/ScoreTests.swift").write_text(TAGGED_TEST.replace("value, 0)", "value, 1)"))
+        sh(self.repo, "git", "commit", "-q", "-am", "make the test pass")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Score.swift"}], labels=[{"name": "leaf"}])  # what the pull request claims does not count
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("edits a test tagged BH-001 in Tests/ScoreTests.swift", done.stdout)
+        self.assertIn('"mutation": "no_drill"', done.stdout)
+
+    def test_the_mutation_store_marks_an_unpinned_spine_change_and_it_asks(self):
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security", "scope")
+        store = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/mutation"
+        store.mkdir(parents=True)
+        (store / f"{self.head}.json").write_text(json.dumps({"status": "unpinned"}))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Ask the builder", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
     def test_the_summary_is_one_message_with_the_tail_to_check_out(self):
         (self.fake / "waiting.json").write_text(json.dumps([
             {"number": 7, "title": "Layer one", "url": "u7", "headRefName": "l1", "baseRefName": "dev"},
@@ -691,6 +732,25 @@ class TrunkTests(LandCase):
         self.assertIn("sensitive paths: Package.swift", done.stdout)
         self.assertIn("open the pull request", done.stdout)
         self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_an_intent_file_or_a_tagged_test_is_refused_and_a_ui_change_lands(self):
+        done = self.land("GLOSSARY.md", "# Glossary\n\n- **Fork**: where the route splits.\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("intent files touched: GLOSSARY.md", done.stdout)
+        (self.repo / "GLOSSARY.md").unlink()
+        done = self.land("Tests/ScoreTests.swift", TAGGED_TEST)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("adds a test tagged BH-001 in Tests/ScoreTests.swift", done.stdout)
+        sh(self.repo, "git", "add", "Tests/ScoreTests.swift")  # a person lands the test through a pull request
+        sh(self.repo, "git", "commit", "-q", "-m", "the acceptance test")
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("Tests/ScoreTests.swift", TAGGED_TEST.replace("XCTAssertEqual(Score().value, 0)", "throw XCTSkip()"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("a test tagged BH-001", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+        sh(self.repo, "git", "checkout", "--", "Tests/ScoreTests.swift")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_spine_path_is_refused_and_sent_to_a_pull_request(self):
         before = sh(self.repo, "git", "rev-parse", "HEAD")

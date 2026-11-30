@@ -42,6 +42,37 @@ class BundleTests(unittest.TestCase):
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
 
 
+class LedgerTests(unittest.TestCase):
+    def test_the_readme_matrix_is_the_ledger(self):
+        shown = script("validate_bundle.py", "--ledger").stdout.strip()
+        readme = (ROOT / "README.md").read_text()
+        found = re.search(r"<!-- ledger:start -->\n(.*?)\n<!-- ledger:end -->", readme, re.S)
+        self.assertIsNotNone(found, "README.md has no ledger markers")
+        self.assertEqual(found.group(1).strip(), shown, "regenerate the README matrix: python3 scripts/validate_bundle.py --ledger")
+
+    def test_every_mechanism_has_an_answer_and_the_unanswered_are_listed(self):
+        shown = script("validate_bundle.py", "--ledger").stdout
+        self.assertEqual(script("validate_bundle.py").returncode, 0)
+        self.assertRegex(shown, r"Seen here: \d+\. Seen elsewhere: \d+\. None observed: \d+\.")
+        review = shown.split("to review for removal after 2026-12-07 (")[1]
+        self.assertIn("- hook format.py (review-loop)", review)  # no evidence at all
+        self.assertIn("- agent verifier.md (review-loop)", review)  # seen elsewhere only
+        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen here
+
+    def test_an_answer_without_a_kind_of_evidence_fails(self):
+        copy = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, copy, True)
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+            shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        path = copy / "skills/review-loop/templates/module.json"
+        spec = json.loads(path.read_text())
+        spec["settings"][0]["answers"] = "a refused merge; 2026-11; friction.md"
+        path.write_text(json.dumps(spec))
+        done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("must start with 'seen here:' or 'seen elsewhere:'", done.stderr)
+
+
 class ValidatorFailureTests(unittest.TestCase):
     """Break one thing in a copy of the parts the validator reads, and it must exit 1 naming the problem."""
 
@@ -117,6 +148,27 @@ class ValidatorFailureTests(unittest.TestCase):
     def test_a_module_that_lists_a_missing_file_fails(self):
         self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].append({"src": "no-such-file.txt", "dst": "x.txt"}))
         self.assert_fails("lists no-such-file.txt, which does not exist")
+
+    def test_a_hook_without_answers_fails(self):
+        def drop(spec):
+            entry = next(item for item in spec["files"] if item["src"] == "hooks/format.py")
+            del entry["answers"]
+        self.edit_json("skills/review-loop/templates/module.json", drop)
+        self.assert_fails("the hook format.py has no answers")
+
+    def test_an_empty_answers_on_a_settings_rule_fails(self):
+        def blank(spec):
+            spec["settings"][0]["answers"] = "  "
+        self.edit_json("skills/review-loop/templates/module.json", blank)
+        self.assert_fails("has no answers")
+
+    def test_removing_a_mechanism_removes_its_ledger_row(self):
+        before = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
+        self.assertIn("hook format.py (review-loop)", before)
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/format.py")))
+        after = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
+        self.assertNotIn("format.py", after)
+        self.assertNotEqual(before, after)
 
     def test_a_module_that_pre_approves_a_merge_fails(self):
         rule = "Bash(scripts/studio/land.py approved:*)"

@@ -3,6 +3,7 @@
 
   validate_bundle.py            exit 1 and list every problem
   validate_bundle.py --report   also print the size report: lines and description length per skill
+  validate_bundle.py --ledger   print the mechanism matrix the README shows (P1-10)
   validate_bundle.py --budget   also print the context budget table (spec 8.3)
 
 Checked: skill frontmatter and size limits; every path a SKILL.md names exists; every skill
@@ -136,6 +137,50 @@ def check_agent(path: Path, problems: list[str]) -> None:
         problems.append(f"{label}: a blind generator reads its brief's files and nothing else")
 
 
+NO_FAILURE = "none observed; review for removal after 2026-12-07"
+EVIDENCE = ("seen here:", "seen elsewhere:")  # here: this bundle's own runs and reviews; elsewhere: a source of the spec's evidence table
+LAYERS = {"hook": "hook (deterministic check)", "agent": "agent (model review)", "rule": "settings rule (permission, sandbox, flag)", "lint": "lint rule"}
+
+
+def mechanisms(spec: dict) -> list[tuple[str, str, dict]]:
+    """Every hook, agent, lint rule and settings rule a module installs (P1-10): (kind, name, entry)."""
+    found = []
+    for entry in spec.get("files", []):
+        folders = entry["src"].split("/")[:-1]
+        name = entry["src"].rsplit("/", 1)[-1]
+        if name == "_common.py":
+            continue  # a helper the hooks import, not a mechanism
+        if "hooks" in folders:
+            found.append(("hook", name, entry))
+        elif "agents" in folders:
+            found.append(("agent", name, entry))
+        elif name.startswith("swiftlint") or name == "ANTI-SLOP.md":
+            found.append(("lint", name, entry))
+    for index, part in enumerate(spec.get("settings", [])):
+        found.append(("rule", part.get("name") or f"settings part {index + 1}", part))
+    return found
+
+
+def ledger(root: Path = ROOT) -> str:
+    """The mechanism matrix: what the README shows between its ledger markers."""
+    rows, unseen, counts = [], [], {"here": 0, "elsewhere": 0, "none": 0}
+    for path in sorted(root.glob("skills/**/module.json"), key=lambda item: item.relative_to(root).as_posix()):
+        spec = json.loads(path.read_text())
+        for kind, name, entry in mechanisms(spec):
+            answers = str(entry.get("answers", "")).replace("|", "/")
+            label = f"{kind} {name} ({spec['name']})"
+            rows.append(f"| {label} | {LAYERS[kind]} | {answers} |")
+            if answers.startswith("seen here:"):
+                counts["here"] += 1
+            else:
+                unseen.append(label)
+                counts["elsewhere" if answers.startswith("seen elsewhere:") else "none"] += 1
+    table = ["| Mechanism | Layer of the trust pyramid | Answers |", "|---|---|---|"] + rows
+    table += ["", f"Seen here: {counts['here']}. Seen elsewhere: {counts['elsewhere']}. None observed: {counts['none']}.", "",
+              f"Not yet seen in this bundle's own use, to review for removal after 2026-12-07 ({len(unseen)} of {len(rows)}):", ""]
+    return "\n".join(table + [f"- {label}" for label in unseen])
+
+
 def check_module(path: Path, problems: list[str], known: dict[str, set[str]]) -> None:
     label = path.relative_to(ROOT)
     try:
@@ -152,6 +197,12 @@ def check_module(path: Path, problems: list[str], known: dict[str, set[str]]) ->
     reachable = set(written)
     for needed in spec.get("needs", []):
         reachable |= known.get(needed, set())
+    for kind, name, entry in mechanisms(spec):
+        answers = str(entry.get("answers", "")).strip()
+        if not answers:
+            problems.append(f"{label}: the {kind} {name} has no answers (<failure>; <date>; <source>, starting with 'seen here:' or 'seen elsewhere:', or: {NO_FAILURE})")
+        elif answers != NO_FAILURE and not answers.startswith(EVIDENCE):
+            problems.append(f"{label}: the answers of the {kind} {name} must start with 'seen here:' or 'seen elsewhere:', or be: {NO_FAILURE}")
     for part in spec.get("settings", []):
         for groups in part["add"].get("hooks", {}).values():
             for group in groups:
@@ -284,6 +335,9 @@ def check_budget(problems: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if "--ledger" in args:
+        print(ledger())
+        return 0
     problems: list[str] = []
     report = ["| Skill | SKILL.md lines | Description characters | Description plus when_to_use |", "|---|---|---|---|"]
     for name in SKILLS:

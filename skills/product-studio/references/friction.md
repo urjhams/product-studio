@@ -40,6 +40,10 @@ These came from real sessions. They are in the pinned block or the generated bri
 | A test command left a tracked file changed, and the next landing saw a dirty tree | Generated files are ignored by git, not tracked. `land.py` names the changed files: commit or restore them |
 | A page of the host's own documentation was not in the local copy, and a field name was guessed | Fetch the page and read the field's name before relying on it |
 
+## Mechanisms that answer nothing
+
+A hook, lens, agent or rule stays only while it answers an observed failure. Each one names that failure in `answers` in its `module.json`, as "seen here" (this bundle's own runs) or "seen elsewhere" (a source of the spec); `validate_bundle.py --ledger` lists them, and the README shows the list. A prose rule broken once moves up into a check. One whose failure has not recurred is removed at the retro.
+
 ## What is never a fix
 
 - Turning a guard off to get one command through.

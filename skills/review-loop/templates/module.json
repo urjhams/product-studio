@@ -11,43 +11,50 @@
       "src": "hooks/guard_git.py",
       "dst": ".claude/hooks/studio/guard_git.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: a shared branch could be fast-forwarded locally and pushed plainly, and a path-qualified git walked past the guard; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "hooks/guard_merge.py",
       "dst": ".claude/hooks/studio/guard_merge.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: auto mode refused to merge an unapproved pull request, and gh api could apply the approval label or create a merge; 2026-11-29; friction.md and docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "hooks/guard_secrets.py",
       "dst": ".claude/hooks/studio/guard_secrets.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: the independent review of P0 read .env and ~/.ssh past this hook eight ways; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015"
     },
     {
       "src": "hooks/guard_search.py",
       "dst": ".claude/hooks/studio/guard_search.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "hooks/format.py",
       "dst": ".claude/hooks/studio/format.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "hooks/verify_on_stop.py",
       "dst": ".claude/hooks/studio/verify_on_stop.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen elsewhere: Diaphana won with a free local gate and no CI or review hook, so the gate must run where the work ends; 2026-11-30; spec section 0 (Diaphana, D-004, D-007)"
     },
     {
       "src": "hooks/friction_log.py",
       "dst": ".claude/hooks/studio/friction_log.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known"
     },
     {
       "src": "scripts/merge_policy.py",
@@ -92,39 +99,48 @@
     },
     {
       "src": "agents/lens-correctness.md",
-      "dst": ".claude/agents/lens-correctness.md"
+      "dst": ".claude/agents/lens-correctness.md",
+      "answers": "seen here: nine pull requests reviewed by lenses, none would have merged on its own; ten real defects found, among them a settings file that did not parse being overwritten; 2026-11-29; docs/research/2026-11-eval-results.md"
     },
     {
       "src": "agents/lens-tests.md",
-      "dst": ".claude/agents/lens-tests.md"
+      "dst": ".claude/agents/lens-tests.md",
+      "answers": "seen here: the tests lens failed pull requests #9, #11 and #14; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-security.md",
-      "dst": ".claude/agents/lens-security.md"
+      "dst": ".claude/agents/lens-security.md",
+      "answers": "seen here: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-scope.md",
-      "dst": ".claude/agents/lens-scope.md"
+      "dst": ".claude/agents/lens-scope.md",
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "agents/lens-taste.md",
-      "dst": ".claude/agents/lens-taste.md"
+      "dst": ".claude/agents/lens-taste.md",
+      "answers": "seen here: the lost hackathon had a product whose value was invisible and whose track fit was weak, and nothing judged the screens; 2026; README.md, first paragraph"
     },
     {
       "src": "agents/lens-demo-impact.md",
-      "dst": ".claude/agents/lens-demo-impact.md"
+      "dst": ".claude/agents/lens-demo-impact.md",
+      "answers": "seen here: the lost hackathon gave the demo story two hours at the end; 2026; README.md, first paragraph"
     },
     {
       "src": "agents/lens-validation-impact.md",
-      "dst": ".claude/agents/lens-validation-impact.md"
+      "dst": ".claude/agents/lens-validation-impact.md",
+      "answers": "seen elsewhere: a prototype timebox spent on work that does not help answer the validation question; 2026-11-30; spec P0-7 (the prototype column of section 2)"
     },
     {
       "src": "agents/lens-correctness-tests.md",
-      "dst": ".claude/agents/lens-correctness-tests.md"
+      "dst": ".claude/agents/lens-correctness-tests.md",
+      "answers": "seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-security-scope.md",
-      "dst": ".claude/agents/lens-security-scope.md"
+      "dst": ".claude/agents/lens-security-scope.md",
+      "answers": "seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/verifier.md",
@@ -134,7 +150,8 @@
         "in": [
           "medium"
         ]
-      }
+      },
+      "answers": "seen elsewhere: a wrong lens finding sends the fixer to change good code and costs a fixer round and a new review; 2026-11-30; spec P1-5, glendonize L.8 and L.16"
     },
     {
       "src": "agents/lens-doubt.md",
@@ -144,11 +161,13 @@
         "in": [
           "spine"
         ]
-      }
+      },
+      "answers": "seen elsewhere: a plan for a change git revert cannot undo is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18)"
     },
     {
       "src": "agents/fixer.md",
-      "dst": ".claude/agents/fixer.md"
+      "dst": ".claude/agents/fixer.md",
+      "answers": "seen here: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "pr-body.md",
@@ -158,6 +177,8 @@
   ],
   "settings": [
     {
+      "name": "secret and merge deny, ask and allow rules",
+      "answers": "seen here: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6",
       "add": {
         "permissions": {
           "deny": [
@@ -312,6 +333,8 @@
       }
     },
     {
+      "name": "bash sandbox",
+      "answers": "seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015",
       "when": {
         "any": [
           {
@@ -351,6 +374,8 @@
       }
     },
     {
+      "name": "auto-land allow rules",
+      "answers": "seen here: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known",
       "when": {
         "field": "profile.merge_policy",
         "in": [
@@ -370,6 +395,8 @@
       }
     },
     {
+      "name": "trunk-mode land rules",
+      "answers": "seen here: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5",
       "when": {
         "field": "profile.integration.mode",
         "in": [
@@ -392,6 +419,8 @@
       }
     },
     {
+      "name": "promote allow rule outside trunk",
+      "answers": "seen here: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4",
       "when": {
         "field": "profile.integration.mode",
         "not_in": [

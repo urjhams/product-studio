@@ -90,7 +90,7 @@ class LandCase(unittest.TestCase):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
         (self.repo / "scripts/studio").mkdir(parents=True)
-        for name in ("land.py", "merge_policy.py", "verdict.py"):
+        for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
         (self.repo / ".claude/hooks/studio").mkdir(parents=True)
         for name in ("_common.py", "guard_secrets.py"):  # land.py commit reads the secret patterns from the installed guard
@@ -574,8 +574,8 @@ class LandTests(LandCase):
         store.mkdir(parents=True)
         (store / f"{self.head}.json").write_text(json.dumps({"status": "unpinned"}))
         done = self.script("land.py", "auto", "7")
-        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
-        self.assertIn("Ask the builder", done.stdout)
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("A question for you", self.called("pr", "edit")[0]["body"])
         self.assertEqual(self.called("pr", "merge"), [])
 
     def test_the_summary_is_one_message_with_the_tail_to_check_out(self):
@@ -587,6 +587,51 @@ class LandTests(LandCase):
         self.assertIn("2 pull request(s) wait for you", done.stdout)
         self.assertIn("gh pr checkout 8", done.stdout)
         self.assertNotIn("gh pr checkout 7", done.stdout)
+
+
+class MutationTests(LandCase):
+    """Revert-and-rerun (spec P1-6) where the profile requires it, as in production."""
+    MODE = LandCase.MODE + (("profile.review.mutation", "required"), ("profile.gates.test_cmd", "grep -q score db/schema.sql"))
+
+    def spine_commit(self) -> None:
+        (self.repo / "db").mkdir()
+        (self.repo / "db/schema.sql").write_text("create table score (value int);\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the schema")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Score.swift"}, {"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security", "scope")
+
+    def status_of(self, done) -> str:
+        return json.loads(done.stdout[done.stdout.index("{"):done.stdout.index("\n}") + 2])["mutation"]
+
+    def test_a_pinned_spine_change_stacks_with_its_status(self):
+        self.spine_commit()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(self.status_of(done), "pinned")
+        self.assertNotIn("A question for you", self.called("pr", "edit")[0]["body"])
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no"), "", "the drill never touches the working tree")
+        self.assertTrue((self.repo / "db/schema.sql").is_file())
+
+    def test_an_unpinned_spine_change_asks_in_the_stack_message(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "true"))
+        self.spine_commit()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(self.status_of(done), "unpinned")
+        body = self.called("pr", "edit")[0]["body"]
+        self.assertIn("A question for you", body)
+        self.assertIn("Pin it with a BH- test first", body)
+
+    def test_a_leaf_is_skipped_and_status_runs_nothing(self):
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.status_of(self.script("land.py", "auto", "7")), "skipped")
+        self.spine_commit()
+        self.assertEqual(self.status_of(self.script("land.py", "status", "7")), "no_drill")
+        store = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/mutation"
+        self.assertFalse(store.exists(), "status changes nothing")
 
 
 class ReportTests(LandCase):

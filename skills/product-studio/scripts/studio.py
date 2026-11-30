@@ -44,6 +44,9 @@ LEAF_DOUBTS = ("next_slice", "verifier_fixer")
 # review.verifier: off, or the lowest severity a fresh read-only agent checks before the fixer sees the finding
 # (spec P1-5). Answers: a leaf finding the fixer chases without a check costs rounds on false alarms (glendonize L.8).
 VERIFIERS = ("off", "medium")
+# review.mutation: revert-and-rerun on a spine change (spec P1-6). Answers: a spine change no test pins can be undone
+# later without a failure (glendonize L.13).
+MUTATIONS = ("off", "required")
 REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
@@ -121,7 +124,7 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", sandbox: str = "recommended",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", sandbox: str = "recommended",
             spine_paths: tuple[str, ...] = ()) -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
@@ -130,7 +133,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "guardrails": guardrails,
         "integration": {"mode": mode},
         "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt,
-                   "verifier": verifier},
+                   "verifier": verifier, "mutation": mutation},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
@@ -172,7 +175,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="verifier_fixer", verifier="medium", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
+        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -199,7 +202,8 @@ PRESETS["prototype"] = {
     "revisit_when": "the validation question is answered",
 }
 PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2,
-                                  "timing": "checkpoint", "leaf_doubt": "next_slice", "verifier": "off"}
+                                  "timing": "checkpoint", "leaf_doubt": "next_slice", "verifier": "off",
+                                  "mutation": "off"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
@@ -295,6 +299,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
     if profile["review"]["verifier"] not in VERIFIERS:
         raise ValueError(f"invalid review.verifier: {profile['review']['verifier']} (expected one of {', '.join(VERIFIERS)})")
+    if profile["review"]["mutation"] not in MUTATIONS:
+        raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]

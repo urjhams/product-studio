@@ -70,6 +70,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says an `unpinned` spine change asks, and that the mutation status is `no_drill` until layer 17 computes it. It does not say where the status comes from or what asking does to the decision.
 - **Chosen for now:** `land.py` reads the status from `<git dir>/studio/mutation/<sha>.json` (the store the merge guard protects), `no_drill` when none is there. An `unpinned` spine change gets the decision `hold` (exit 11) under every policy, with the question as its last reason: pin it with a `BH-` test first, or land it unpinned. A person's approval still lands it.
 - **Settling act:** layer 17 writes the status where `land.py` reads it, or the builder says asking should be a queued question in the report instead of a hold.
+- **Settled (2026-11-30, layer 17):** `mutation_check.py` writes the status to `<git dir>/studio/mutation/<sha>.json`, where `land.py` reads it. Asking is now a question in the stack message: an `unpinned` spine change is a doubt and stacks under `stack_on_doubt`, instead of the hold.
 
 ## Q-012 Shared code beside a tagged test (2026-11-30, layer 12)
 
@@ -115,3 +116,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice does not say what a leaf finding with no verifier result yet becomes, whether the taste lens's findings are verified, or what `review.verifier: medium` filters on.
 - **Chosen for now:** a finding with no result gives the decision `wait` (exit 12) with the findings named, never `fix` and never `stack`; the taste lens is not verified (a taste fail still goes to the builder); `medium` is the lowest severity checked, matching the severity at which a lens fails.
 - **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.
+
+## Q-019 What counts as a test file for revert-and-rerun (2026-11-30, layer 17)
+
+- **Question:** the slice says the non-test part of a spine diff is reverted, but not how a test file is told apart.
+- **Chosen for now:** by path only: a `tests/`, `Tests/`, `test/`, `__tests__/`, `spec/` or `*Tests/` folder, or a name such as `test_*.py`, `*_test.*`, `*Test(s).swift|kt|java`, `*.test.*`, `*.spec.*`. Everything else is reverted, fixtures and intent files included, so a change to `BEHAVIORS.md` alone comes out `unpinned` and asks.
+- **Settling act:** the builder reads the first production `unpinned` or `no_drill` record and says whether a project needs its own test paths (a `profile.merge` list) or whether intent files should be left out of the revert.

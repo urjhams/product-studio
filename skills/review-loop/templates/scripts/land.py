@@ -165,12 +165,25 @@ def diff_text(*args: str) -> str | None:
 
 
 def mutation_status(head: str) -> str:
-    """The revert-and-rerun result for this commit (pinned or unpinned), from the store; no_drill while none ran."""
+    """The revert-and-rerun result for this commit, from the store mutation_check.py writes; no_drill while none ran."""
     try:
         status = json.loads((store() / "mutation" / f"{head}.json").read_text()).get("status")
     except (OSError, json.JSONDecodeError, AttributeError):
         return "no_drill"
-    return status if status in ("pinned", "unpinned") else "no_drill"
+    return status if status in ("pinned", "unpinned", "no_drill", "skipped") else "no_drill"
+
+
+def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:
+    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit. Off the spine: skipped."""
+    head = info["headRefOid"]
+    if result.get("class") != "spine":
+        return "skipped"
+    script = Path(__file__).resolve().parent / "mutation_check.py"
+    if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
+        print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
+        run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
+            "--test-cmd", str(profile.get("gates", {}).get("test_cmd") or ""), check=False)
+    return mutation_status(head)
 
 
 def checks_state(rollup: list[dict[str, Any]]) -> str:
@@ -266,6 +279,8 @@ def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, A
         taste = merge_policy.current_verdicts(facts).get("taste")
         gaps = [f"- {item['summary']}" for item in (taste or {}).get("findings", [])]
         lines += ["", "**Gap against the taste board**"] + (gaps or ["- no taste verdict on this commit"])
+    if result.get("class") == "spine" and result.get("mutation") == "unpinned":
+        lines += ["", "**A question for you**", f"- Nothing pins this spine change. {merge_policy.UNPINNED_QUESTION}"]
     lines += ["", "**Check it out and run it**", "```sh", f"gh pr checkout {info['number']}"]
     lines += [command for command in (gates.get("build_cmd"), gates.get("test_cmd")) if command]
     lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved` "
@@ -341,6 +356,9 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if approved:
         facts["approved_by_person"] = True
     result = merge_policy.decide(facts, project["profile"])
+    if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
+        facts["mutation"] = mutation_drill(info, result, project["profile"])
+        result = merge_policy.decide(facts, project["profile"])
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:

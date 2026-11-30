@@ -67,6 +67,18 @@
       "fill": false
     },
     {
+      "src": "scripts/mutation_check.py",
+      "dst": "scripts/studio/mutation_check.py",
+      "exec": true,
+      "fill": false,
+      "when": {
+        "field": "profile.review.mutation",
+        "in": [
+          "required"
+        ]
+      }
+    },
+    {
       "src": "agents/lens-correctness.md",
       "dst": ".claude/agents/lens-correctness.md"
     },

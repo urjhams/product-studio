@@ -25,6 +25,9 @@ findings are all refuted no longer fails. A finding with no result yet makes the
 spine change the result is attached to the finding as advice and filters nothing. Answers: a leaf finding that is wrong
 sends the fixer to change good code (glendonize L.8). A taste change (no spine rule fires, a UI file
 changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
+Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. An `unpinned` spine change is a doubt that
+asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
+(`no_drill`, `skipped`) says so in its reasons.
 
 `trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
 request, so a pull request that exists carries a sensitive path, and it is decided as under
@@ -41,6 +44,11 @@ POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt"
 STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request for a person and the session moves on
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
+# Revert-and-rerun (spec P1-6). An unpinned spine change asks the builder in its stack message.
+UNPINNED = "unpinned: with the change outside the tests reverted, every test still passes, so nothing pins it"
+UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinned?"
+NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
+               "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
 CLASSES = ("spine", "taste", "leaf")
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md")
@@ -251,7 +259,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
     rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
     change, why = classify(files, diff_text, rules)
-    mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, or no_drill until it runs
+    mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
     labels = set(facts.get("labels", []))
     verdicts = current_verdicts(facts)
     ui_files = matching(files, merge.get("ui_paths", []))
@@ -307,6 +315,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     doubt += lens_doubt
     if change == "spine":
         doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(why)}): a person rules on it")
+        if mutation == "unpinned":
+            doubt.append(UNPINNED)
+        elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
+            doubt.append(NOT_DRILLED[mutation])
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
     taste_doubt = change == "taste" and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if change == "taste" else []
@@ -359,9 +371,6 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("stack" if policy in STACKING and not facts.get("draft") else "hold", floor)
     if label_bound or facts.get("approved_by_person"):
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
-    if change == "spine" and mutation == "unpinned":
-        return answer("hold", doubt + ["unpinned: reverting this spine change fails no test, so nothing pins it. "
-                                       "Ask the builder: pin it with a BH- test first, or rule that it lands unpinned?"])
     if NEEDS_HUMAN in labels:
         return answer("hold", ["labelled needs-human: it waits for a person"] + doubt)
     if policy == "ask":

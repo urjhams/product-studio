@@ -74,6 +74,14 @@ class ProfileTests(unittest.TestCase):
         old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
         self.assertEqual(studio.compile_profile("production", old)["review"]["verifier"], "medium", "a version 2 file gets the default")
 
+    def test_revert_and_rerun_is_required_in_production_only(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["mutation"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "off", "production": "required"})
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+        self.assertEqual(studio.compile_profile("production", old)["review"]["mutation"], "required", "a version 2 file gets the default")
+        with self.assertRaises(ValueError):
+            studio.compile_profile("production", {"review": {"mutation": "sometimes"}})
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

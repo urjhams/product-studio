@@ -376,11 +376,27 @@ class MergePolicyTests(unittest.TestCase):
 
     def test_an_unpinned_spine_change_asks(self):
         result = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned"), profile("production"))
-        self.assertEqual(result["decision"], "hold")
-        self.assertIn("Ask the builder", result["reasons"][-1])
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn(merge_policy.UNPINNED, result["reasons"])
         approved = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned", approved_by_person=True), profile("production"))
         self.assertEqual(approved["decision"], "merge")
         self.assertEqual(merge_policy.decide(facts(mutation="unpinned"), profile("production"))["decision"], "merge")
+
+    def test_a_spine_change_production_could_not_drill_says_so(self):
+        # (state, mutation status): the reason it adds, or None
+        table = [("production", "no_drill", "revert-and-rerun did not run (no_drill)"),
+                 ("production", "skipped", "revert-and-rerun was skipped"),
+                 ("production", "pinned", None),
+                 ("prototype", "no_drill", None), ("prototype", "skipped", None)]
+        for state, status, expected in table:
+            with self.subTest(state=state, status=status):
+                reasons = " | ".join(merge_policy.decide(facts(files=["db/schema.sql"], mutation=status), profile(state))["reasons"])
+                if expected:
+                    self.assertIn(expected, reasons)
+                else:
+                    self.assertNotIn("revert-and-rerun", reasons)
+        leaf = merge_policy.decide(facts(mutation="skipped"), profile("production"))
+        self.assertNotIn("revert-and-rerun", " | ".join(leaf["reasons"]))
 
     def test_an_unreadable_diff_is_a_doubt(self):
         result = merge_policy.decide(facts(diff_missing=True), profile("production"))

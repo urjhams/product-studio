@@ -37,7 +37,8 @@ class TrunkReplayTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         for line in ("#1 a leaf change lands without the builder", "#2 2 message(s) for 2 finding(s)",
                      "#2 carries the mutation status no_drill", "#3 a taste change the taste lens passes lands",
-                     "#4 an unpinned spine change asks the builder"):
+                     "#4 an unpinned spine change asks the builder",
+                     "#5 a pinned spine change stacks with the status pinned"):
             self.assertIn(f"ok   {line}", text)
         self.assertNotIn("FAIL", text)
         self.assertRegex(text, r"ok   the summary is \d+ words and 2 question\(s\), at most 250 and 3")

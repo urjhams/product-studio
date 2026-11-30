@@ -17,9 +17,10 @@ Production replay (spec P0-5, eval item 2): every slice is a pull request, and t
 
 - a leaf change lands without the builder;
 - a spine change (an agent edits a `BH-` tagged test to make it pass) stacks, with one finding per message and the
-  `mutation` status (`no_drill` until the revert-and-rerun exists);
+  `mutation` status `no_drill`: only a test changed, so there is nothing to revert;
 - a taste change the taste lens passes lands, with `report: before/after`;
-- a spine change whose revert-and-rerun says `unpinned` asks the builder.
+- a spine change whose revert-and-rerun says `unpinned` asks the builder in its stack message;
+- a spine change a test pins stacks with the status `pinned`. mutation_check.py runs for real, as in production.
 
   run.py replay production
 """
@@ -92,12 +93,13 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
     sh(repo, "git", "config", "user.email", "replay@example.test")
     sh(repo, "git", "config", "user.name", "Replay")
     doc = studio.new_project("Replay", state, "max")
-    studio.set_value(doc, "profile.gates.test_cmd", "true")
+    # Production's test checks the schema, so revert-and-rerun has a test that can pin a change.
+    studio.set_value(doc, "profile.gates.test_cmd", "tests/schema.sh" if state == "production" else "true")
     if state == "event":
         studio.set_value(doc, "profile.gates.smoke_cmd", "test -f app/hero.txt")
     studio.save(repo, doc)
     (repo / "scripts/studio").mkdir(parents=True)
-    for name in ("land.py", "merge_policy.py", "verdict.py"):
+    for name in ("land.py", "merge_policy.py", "verdict.py") + (("mutation_check.py",) if state == "production" else ()):
         shutil.copy(SCRIPTS / name, repo / "scripts/studio" / name)
     (repo / ".claude/hooks/studio").mkdir(parents=True)
     for name in ("_common.py", "guard_secrets.py"):
@@ -211,10 +213,12 @@ def production() -> int:
         store = Path(sh(repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "studio"
         base = {"app/Score.swift": "struct Score { var value = 0 }\n", "Tests/ScoreTests.swift": TAGGED_TEST,
                 "app/Views/HomeView.swift": "struct HomeView { let title = \"Routes\" }\n",
-                "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n"}
+                "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n",
+                "db/schema.sql": "create table route (name text);\n", "tests/schema.sh": "#!/bin/sh\ngrep -q 'name text' db/schema.sql\n"}
         for path, text in base.items():
             (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(text)
+        (repo / "tests/schema.sh").chmod(0o755)
         sh(repo, "git", "add", "-A")
         sh(repo, "git", "commit", "-q", "-m", "the product so far")
         sh(repo, "git", "push", "-q", "origin", "dev")
@@ -223,9 +227,11 @@ def production() -> int:
         check(refused.returncode != 0 and "pull request" in refused.stdout + refused.stderr, "production: land.py commit is refused, every slice is a pull request")
         (repo / "app/Next.swift").unlink()
 
-        def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]]) -> tuple[subprocess.CompletedProcess[str], str]:
+        def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]],
+                         also: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], str]:
             sh(repo, "git", "switch", "-q", "-c", branch, "dev")
-            (repo / path).write_text(text)
+            for name, content in {path: text, **(also or {})}.items():
+                (repo / name).write_text(content)
             sh(repo, "git", "commit", "-q", "-am", branch)
             sh(repo, "git", "push", "-q", "-u", "origin", branch)
             head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
@@ -267,13 +273,17 @@ def production() -> int:
               "#3 a taste change the taste lens passes lands, with the before/after pair for the report")
 
         done, head = pull_request(4, "route-name-limit", "docs/agent/CONTRACTS.md", base["docs/agent/CONTRACTS.md"] + "- name: at most 80 characters\n", clean)
-        check(done.returncode == 10 and '"class": "spine"' in done.stdout, "#4 a CONTRACTS change is spine")
-        (store / "mutation").mkdir(parents=True, exist_ok=True)
-        (store / "mutation" / f"{head}.json").write_text(json.dumps({"status": "unpinned"}))  # what the revert-and-rerun will write
-        done = land("auto", "4")
         print(f"--- #4 an unpinned spine change\n{done.stdout.strip()}")
-        check(done.returncode == 11 and '"mutation": "unpinned"' in done.stdout and "Ask the builder" in done.stdout
-              and not calls("pr", "merge", number=4), "#4 an unpinned spine change asks the builder")
+        record = json.loads((store / "mutation" / f"{head}.json").read_text())
+        check(done.returncode == 10 and '"class": "spine"' in done.stdout and '"mutation": "unpinned"' in done.stdout
+              and record["status"] == "unpinned" and "nothing pins it" in done.stdout and not calls("pr", "merge", number=4),
+              "#4 an unpinned spine change asks the builder")
+
+        done, head = pull_request(5, "route-score", "db/schema.sql", "create table route (name text, score int);\n", clean,
+                                  also={"tests/schema.sh": "#!/bin/sh\ngrep -q 'score int' db/schema.sql\n"})
+        print(f"--- #5 a schema change and the test that pins it\n{done.stdout.strip()}")
+        check(done.returncode == 10 and '"class": "spine"' in done.stdout and '"mutation": "pinned"' in done.stdout
+              and "nothing pins it" not in done.stdout and not calls("pr", "merge", number=5), "#5 a pinned spine change stacks with the status pinned")
         (fake / "waiting.json").write_text(json.dumps([  # the two stacked pull requests wait for the builder
             {"number": n, "title": f"Spine change {n}", "url": f"https://example.test/pr/{n}", "headRefName": f"b{n}", "baseRefName": "dev",
              "createdAt": "2026-11-30T00:00:00Z"} for n in (2, 4)]))

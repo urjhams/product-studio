@@ -255,6 +255,13 @@ class InstallTests(ModuleCase):
                     self.assertEqual((head["model"], head["effort"]), ("sonnet", "medium"))
                     self.assertFalse({"Edit", "Write", "Agent"} & set(re.split(r",\s*", head["tools"])), "a verifier does not write")
 
+    def test_only_production_installs_revert_and_rerun(self):
+        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state=state):
+                dest = self.project(state)
+                self.everything(dest)
+                self.assertEqual((dest / "scripts/studio/mutation_check.py").is_file(), installed)
+
     def test_a_lane_needs_its_three_values(self):
         dest = self.project()
         self.install(dest, REVIEW)

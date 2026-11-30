@@ -1305,6 +1305,60 @@ class RetroAndMemoryTests(unittest.TestCase):
         self.assertFalse(self.due(root), "the window rolled over: no friction since, so the fifth session is next")
         self.assertEqual([self.due(root) for _ in range(3)], [False, False, True])
 
+    def test_a_patch_needs_a_failure_that_happened_twice(self):
+        root = self.project()
+        asked = lambda *extra: run("retro", "--patch", "allow ls in settings", "--answers", "ls prompt", *extra, cwd=root)  # noqa: E731
+        self.friction(root)
+        refused = asked()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("1 time(s)", refused.stderr)
+        self.friction(root)
+        (root / studio.RUNS).write_text(json.dumps({"outcome": "ls prompt"}) + "\n")
+        done = asked()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("branch: self-patch/allow-ls-in-settings", done.stdout)
+        self.assertIn("3 occurrences", done.stdout)
+        self.assertIn(".claude/**", done.stdout)
+        self.assertIn("never merged automatically", done.stdout)
+        self.assertEqual(run("retro", "--patch", "x", cwd=root).returncode, 2, "--answers is required")
+        self.assertFalse((root / ".claude").exists(), "the command edits nothing")
+
+    def test_a_patch_is_a_production_practice(self):
+        root = self.project("prototype")
+        self.friction(root)
+        self.friction(root)
+        self.assertIn("production", run("retro", "--patch", "x", "--answers", "ls", cwd=root).stderr)
+        self.assertIn("production", run("consolidate", cwd=root).stderr)
+
+    def test_consolidate_flags_and_never_fixes(self):
+        root = self.project()
+        notes = root / studio.NOTES
+        old = studio.add_note(root, "Old layout", "The layout of the app.")
+        studio.add_note(root, "New layout", "The layout, replacing the old.", supersedes=old)
+        studio.add_note(root, "Cites the old", f"See {old} for the layout.")
+        (notes / "N-004.md").write_text("# N-004 · 2026-12-01 · Dated\n- Status: active\n\nChanged today, see the log.\n")
+        studio.decide(root, "Cache the feed", "slow", lanes="feed")
+        studio.decide(root, "Cache the feed.", "slow again", lanes="feed")
+        studio.decide(root, "Pick a font", "taste", lanes="ui")
+        before = {p: p.read_text() for p in (*notes.glob("*.md"), root / studio.DECISIONS)}
+        done = run("consolidate", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = done.stdout
+        self.assertRegex(out, rf"N-003.md:\d+: cites {old}, which was superseded")
+        self.assertIn("N-004.md:4: relative date word \"today\"", out)
+        self.assertIn("N-004.md: orphan", out)
+        self.assertNotIn(f"orphan, no other file links to {old}", out, "a superseding note links the old one")
+        self.assertIn("D-001 and D-002 are open on the same lanes", out)
+        self.assertNotIn("D-003", out)
+        self.assertIn("Brief for one agent", out)
+        self.assertEqual(before, {p: p.read_text() for p in before}, "it fixes nothing")
+
+    def test_a_clean_project_has_no_flags(self):
+        root = self.project()
+        studio.add_note(root, "Layout", "The layout.")
+        (root / "docs/agent/INDEX.md").write_text("See N-001.\n")
+        self.assertTrue(run("consolidate", cwd=root).stdout.startswith("No flags."))
+
     def test_event_and_prototype_have_one_retro_at_graduate_and_no_counter(self):
         for state in ("event", "prototype"):
             root = self.project(state)

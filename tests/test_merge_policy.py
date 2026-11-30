@@ -539,5 +539,21 @@ class MergePolicyTests(unittest.TestCase):
             self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [], path)
 
 
+class SelfPatchTests(unittest.TestCase):
+    """P1-23, spec test 11: a patch to .claude/ is never merged by itself, under any policy."""
+
+    def test_a_change_to_the_loop_is_never_merged_under_any_policy(self):
+        for policy in merge_policy.POLICIES:
+            for path in (".claude/agents/lens-tests.md", "scripts/studio/land.py"):
+                for sensitive in ([], ["**/never-matches"]):  # even a profile whose sensitive list was emptied
+                    rules = profile(merge_policy=policy)
+                    rules["merge"]["sensitive_paths"] = sensitive
+                    got = merge_policy.decide(facts(files=[path]), rules)
+                    self.assertNotEqual(got["decision"], "merge", f"{policy} {path}")
+                    self.assertTrue(any("sensitive paths" in reason for reason in got["doubt"]), f"{policy} {path}: {got['doubt']}")
+                    if policy in merge_policy.STACKING:
+                        self.assertEqual(got["decision"], "stack", policy)
+
+
 if __name__ == "__main__":
     unittest.main()

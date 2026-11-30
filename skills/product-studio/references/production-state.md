@@ -30,6 +30,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Retro (`profile.retro`) | `sampled`: `studio.py retro --due` at session start; about 1 session in 5, friction first; one change per checkpoint (`friction.md`, The retro) |
 | Release gate | `land.py promote` refuses without a filled `docs/agent/release.md`; `land.py release --stage <n> --crash-free <x>` prints advance, hold or rollback as one brief |
 | Instruction audit | on a model change (the `PostModelSwitch` hook, or the lead when `studio.py runs` shows a new model id), `studio.py audit-instructions` queues one brief: each installed mechanism, its `answers` and the last day its failure occurred (`never recorded` when absent), and under "propose removal" those whose failure has not recurred since the previous model. A second call for the same pair prints nothing. It removes nothing: removals go through the retro, one per checkpoint |
+| Self-patch (`studio.py retro --patch`) and `studio.py consolidate` | a patch to `.claude/` or the bundle is a pull request, always sensitive, so it stacks; it needs a failure seen twice. `consolidate` is the weekly pass that flags stale ids, orphan notes, duplicate open decisions and date words (`friction.md`) |
 | Growth loop (`profile.learning`) | `on`: at most one lesson offer and one explain-back per report (`references/growth-loop.md`); `studio.py learning off` stops it |
 
 ## Factory

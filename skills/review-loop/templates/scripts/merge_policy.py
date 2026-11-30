@@ -54,6 +54,9 @@ UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinne
 NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
                "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
 CLASSES = ("spine", "taste", "leaf")
+# Self-patch (spec P1-23). Answers: a recurring failure patched in place edits the files that gate every later change.
+# A change to the project's own loop is always a sensitive path, under every policy, so it stacks for the builder.
+SELF_PATCH = (".claude/**", "scripts/studio/**")
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
@@ -372,15 +375,15 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
     if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
         doubt.append("its base is the default branch, which moves only when a person approves")
+    patched = matching(files, list(SELF_PATCH) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
+    if patched:
+        doubt.append(f"sensitive paths touched: {', '.join(patched[:5])}" + (" and more" if len(patched) > 5 else ""))
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))
         limit = int(merge.get("max_diff_lines", 400))
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
-        sensitive = matching(files, merge.get("sensitive_paths", []))
-        if sensitive:
-            doubt.append(f"sensitive paths touched: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else ""))
         confident = [lens for lens, verdict in verdicts.items()
                      if verdict.get("verdict") == "pass" and verdict.get("confidence") == "high"]
         needed = int(merge.get("min_high_confidence", 2))

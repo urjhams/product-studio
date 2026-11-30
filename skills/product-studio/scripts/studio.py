@@ -14,6 +14,7 @@ import argparse
 import collections
 import copy
 import datetime as dt
+import difflib
 import fnmatch
 import json
 import os
@@ -725,6 +726,98 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
     return new_id
+
+
+# --- self-patch and consolidation -------------------------------------------------
+# P1-23. Answers: a failure that keeps recurring is fixed by hand in place, with no review, in the files that gate every
+# later change (the same cause as friction repeating: the project is missing a rule). A patch to .claude/ or the bundle is
+# a pull request, always sensitive, so it stacks for the builder. Consolidation answers notes that drift: an id cited after
+# it was superseded, a note nobody links to, two open decisions that say the same, a date word that goes stale.
+
+PATCH_MIN = 2  # a failure must have happened at least this often before the factory patches itself for it
+RECORDS = Path("docs/learning/records")
+DATE_WORDS = re.compile(r"\b(today|yesterday|currently)\b", re.IGNORECASE)
+CONTRADICTIONS = ("Brief for one agent (a script cannot judge meaning): read docs/agent/notes/, the decision log and "
+                  "docs/learning/records/, and list pairs of active entries that contradict each other, with both ids. Change "
+                  "nothing: report the pairs, and the builder rules on each (studio.py decide --supersedes).")
+
+
+def failure_count(root: Path, failure: str) -> int:
+    """Lines of friction.jsonl and of the run trace that mention the failure. Case and word order do not matter."""
+    needle = failure.strip().lower().split()  # every word must appear in the line, in any order
+    if not needle:
+        return 0
+    total = 0
+    for name in (FRICTION, RUNS):
+        path = root / name
+        total += sum(all(word in line.lower() for word in needle) for line in (path.read_text().splitlines() if path.is_file() else []))
+    return total
+
+
+def retro_patch(root: Path, doc: dict[str, Any], what: str, failure: str) -> str:
+    """The branch name and the pull request body for a patch to .claude/ or the bundle. Edits nothing."""
+    if doc["profile"].get("retro") != "sampled":
+        raise ValueError("self-patching is a production practice: an event or a prototype has one retro, at graduate")
+    what, failure = one_line(what, 200), one_line(failure, 200)
+    if not what or not failure:
+        raise ValueError('retro --patch "<what>" needs --answers "<failure>"')
+    count = failure_count(root, failure)
+    if count < PATCH_MIN:
+        raise ValueError(f"no patch: \"{failure}\" occurred {count} time(s) in friction.jsonl and the run trace, {PATCH_MIN} are needed. "
+                         "A failure seen once is watched, not patched")
+    slug = re.sub(r"[^a-z0-9]+", "-", what.lower()).strip("-")[:40] or "patch"
+    body = (f"## Self-patch: {what}\n\nAnswers: {failure} ({count} occurrences in friction.jsonl and the run trace).\n\n"
+            "Change: <fill in: the one mechanism this adds, moves or removes, and why it answers that failure>.\n\n"
+            "Touches `.claude/**`, `scripts/studio/**` or the product-studio bundle: always a sensitive path, so it stacks "
+            "for the builder and is never merged automatically. Never edit these files in place; open this pull request. "
+            "Record the change with studio.py decide and studio.py retro --done.")
+    return f"branch: self-patch/{slug}\n\n{body}"
+
+
+def consolidate(root: Path, doc: dict[str, Any]) -> str:
+    """The weekly pass over notes, the decision log and learning records. It flags and never fixes."""
+    if doc["profile"].get("retro") != "sampled":
+        raise ValueError("consolidate is a production practice")
+    files = sorted((root / NOTES).glob("N-*.md")) + [root / DECISIONS] + sorted((root / RECORDS).rglob("*.md"))
+    files = [path for path in files if path.is_file()]
+    texts = {path: path.read_text() for path in files}
+    rel = lambda path: str(path.relative_to(root))  # noqa: E731
+    flags: list[str] = []
+    superseded: set[str] = set()
+    for path, text in texts.items():
+        for entry in re.split(r"(?m)^(?=#{1,2} [NDA]-\d+ )", text):
+            head = re.match(r"#{1,2} ([NDA]-\d+) ", entry)
+            if head and re.search(r"^- Status: superseded by", entry, re.MULTILINE):
+                superseded.add(head.group(1))
+    for path, text in texts.items():
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.startswith(("- Supersedes:", "- Status:")):
+                continue  # a link to the old entry is how a change is recorded
+            for found in re.findall(r"\b[NDA]-\d+\b", line):
+                if found in superseded and not re.match(rf"#{{1,2}} {found} ", line):
+                    flags.append(f"{rel(path)}:{number}: cites {found}, which was superseded")
+            word = DATE_WORDS.search(line)
+            if word:
+                flags.append(f"{rel(path)}:{number}: relative date word \"{word.group(1)}\": write the date")
+    everything = [p for p in [*(root / "docs").rglob("*.md"), root / "AGENTS.md", root / "CLAUDE.md"] if p.is_file()]
+    for note in sorted((root / NOTES).glob("N-*.md")):
+        note_id = note.stem.split(" ")[0]
+        if not any(other != note and re.search(rf"\b{re.escape(note_id)}\b", other.read_text()) for other in everything):
+            flags.append(f"{rel(note)}: orphan, no other file links to {note_id}")
+    log = texts.get(root / DECISIONS, "")
+    open_entries = []
+    for entry in re.split(r"(?m)^(?=## D-\d+ )", log):
+        head = re.match(r"## (D-\d+) · [^·]*· (.+)", entry)
+        lanes = re.search(r"^- Affected lanes: (.+)$", entry, re.MULTILINE)
+        if head and lanes and "- Status: active" in entry:
+            open_entries.append((head.group(1), head.group(2).strip().lower(), lanes.group(1).strip().lower()))
+    for i, (first, title, lanes) in enumerate(open_entries):
+        for second, other_title, other_lanes in open_entries[i + 1:]:
+            if lanes == other_lanes and difflib.SequenceMatcher(None, title, other_title).ratio() >= 0.85:
+                flags.append(f"{rel(root / DECISIONS)}: {first} and {second} are open on the same lanes with near-identical titles")
+    flags = [flag for flag in flags if flag]
+    head = (f"{len(flags)} flag(s). Nothing was changed." if flags else "No flags. Nothing was changed.")
+    return "\n".join([head, *flags, "", CONTRADICTIONS])
 
 
 # --- parking ----------------------------------------------------------------------
@@ -1827,6 +1920,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--due", action="store_true")
     p.add_argument("--done", default="", metavar="D-ID")
     p.add_argument("--change", default="", help="with --done: add, move (prose into a check) or remove")
+    p.add_argument("--patch", default="", metavar="WHAT", help="print the branch and pull request body for a patch to .claude/ or the bundle; edits nothing")
+    p.add_argument("--answers", default="", help="with --patch: the failure it answers; it must have occurred twice")
+    sub.add_parser("consolidate", help="production: flag stale ids, orphan notes, duplicate open decisions and date words; fixes nothing")
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
@@ -1963,12 +2059,17 @@ def main(argv: list[str] | None = None) -> int:
             print(value if isinstance(value, str) else json.dumps(value, indent=2))
             return 0
         if args.command == "retro":
-            if args.done:
+            if args.patch:
+                print(retro_patch(root, doc, args.patch, args.answers))
+            elif args.done:
                 print(retro_done(root, doc, args.done, args.change))
             elif args.due:
                 print(retro_due(root, doc))
             else:
-                raise ValueError("retro needs --due or --done <D- id>")
+                raise ValueError("retro needs --due, --done <D- id> or --patch \"<what>\"")
+            return 0
+        if args.command == "consolidate":
+            print(consolidate(root, doc))
             return 0
         if args.command == "signal":
             if doc["profile"]["learning"] != "on":

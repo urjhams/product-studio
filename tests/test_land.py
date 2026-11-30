@@ -1006,6 +1006,16 @@ class TrunkTests(LandCase):
         self.assertEqual(self.script("land.py", "commit", "-m", "Deps", "--", "Package.swift").returncode, 11)
         self.assertEqual(len(self.trace_lines()), 1)
 
+    def test_a_commit_to_the_loop_itself_is_refused_it_is_a_pull_request(self):
+        """P1-23: the factory patches itself through a pull request, never in place on the integration branch."""
+        for path in (".claude/agents/lens-extra.md", "scripts/studio/extra.py"):
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x\n")
+            done = self.script("land.py", "commit", "-m", "Patch the loop", "--", path)
+            self.assertEqual(done.returncode, 11, done.stdout)
+            self.assertIn("sensitive paths", done.stdout)
+
     def test_a_ui_commit_with_no_proof_is_refused_and_one_with_a_proof_lands(self):
         self.change_project(lambda doc: doc["profile"]["review"].update(ui_proof="on"))
         before = sh(self.repo, "git", "rev-parse", "HEAD")

@@ -85,3 +85,19 @@ Base branch `dev`, cut from `main`. One layer per branch, each based on the one 
 8. evals
 
 Landing, as decided at the checkpoint: the merge policy runs on every layer and its verdict is reported, then everything is merged once the evals pass, `dev` is merged into `main`, the repository is renamed to `product-studio`, and the plugin is installed from the marketplace, replacing the four v1 symlinks.
+
+## Changed after the checkpoint
+
+Requests and findings that arrived while the plan was being built. Each one replaces the matching line above.
+
+| Was | Now | Why |
+|---|---|---|
+| event mode, MVP mode | the project **state**: `event`, `mvp` or `production`, in `references/event-state.md`, `mvp-state.md`, `production-state.md` | "state" says how much rigor a project carries. It is set before brainstorming, and a change makes one audit round due |
+| guardrails in every preset | lint, hazard bans and the debt ratchet belong to the `production` state only, installed by `graduate` | an event does not carry production machinery |
+| a deny rule on `WebSearch` when the provider is not built-in | a `guard_search` hook that blocks the built-in search only while the project's search server is configured on the machine | the built-in tool must always remain the fallback |
+| pull requests land on `dev`, then `main` | the same, as a rule every project gets: work never happens on the default branch, pull requests target the integration branch, and the default branch moves only through `land.py promote` and a person's approval | after a long run the builder should find a stack or a branch, not a changed default branch. Finished work still has to reach the default branch, so promotion is a step and a checklist row |
+| `scripts/forge_expert.py` | `scripts/ideation.py expert`, beside `start`, `log` and `check` | one script for the ideation artifacts. `log` refuses a generator brief that is not blind, and `check` fails when the critic added an idea |
+| `ask` relied on a permission prompt | `merge_policy.py` holds every pull request under `ask` until a person approves | a stale allow rule must not turn "ask" into "merge" |
+| verdicts recorded by whoever runs the command | only a lens agent records a verdict, held by the `guard_merge` hook, which also protects the verdict store | a session that can record its own pass is reviewing its own work |
+| `hooks/`: a session card script | `hooks/hooks.json` runs `studio.py card` | no second script |
+| native stacks when `gh stack` is present | chained branches only | `gh pr merge` cannot merge a native stack, and the extension was not installed, so that path could not be tested |

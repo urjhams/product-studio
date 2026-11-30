@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""A local stand-in for the GitHub CLI, for dry runs of the review loop without GitHub.
+
+Pull requests live in a JSON file ($LOCAL_GH_STATE, default <git common dir>/local-gh.json).
+A merge is a real git merge in the repository's origin, which must be a local bare repository.
+Only the subcommands the loop uses exist. Anything else exits 1 and says so.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
+    done = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
+    if check and done.returncode != 0:
+        sys.exit(f"local gh: git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def state_path() -> Path:
+    return Path(os.environ.get("LOCAL_GH_STATE") or Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "local-gh.json")
+
+
+def load() -> dict:
+    path = state_path()
+    return json.loads(path.read_text()) if path.is_file() else {"prs": [], "labels": []}
+
+
+def save(state: dict) -> None:
+    state_path().write_text(json.dumps(state, indent=2) + "\n")
+
+
+def option(args: list[str], *names: str, default: str | None = None) -> str | None:
+    for index, arg in enumerate(args):
+        for name in names:
+            if arg == name and index + 1 < len(args):
+                return args[index + 1]
+            if arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+    return default
+
+
+def positional(args: list[str], takes_value: set[str]) -> list[str]:
+    found, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in takes_value:
+            skip = True
+        elif not arg.startswith("-"):
+            found.append(arg)
+    return found
+
+
+def find(state: dict, ref: str | None) -> dict:
+    if ref is None:
+        ref = git("rev-parse", "--abbrev-ref", "HEAD")
+    ref = ref.rstrip("/").rsplit("/", 1)[-1] if ref.startswith("http") else ref
+    for pr in state["prs"]:
+        if str(pr["number"]) == ref.lstrip("#") or (pr["head"] == ref and pr["state"] == "OPEN"):
+            return pr
+    sys.exit(f"local gh: no pull request found for {ref}")
+
+
+def view(pr: dict) -> dict:
+    git("fetch", "--quiet", "origin", check=False)
+    head, base = f"origin/{pr['head']}", f"origin/{pr['base']}"
+    sha = pr.get("merged_sha") or git("rev-parse", head, check=False)
+    files, additions, deletions = [], 0, 0
+    if pr["state"] == "OPEN":
+        for line in git("diff", "--numstat", f"{base}...{head}", check=False).splitlines():
+            added, removed, path = line.split("\t", 2)
+            files.append({"path": path, "additions": int(added) if added.isdigit() else 0, "deletions": int(removed) if removed.isdigit() else 0})
+            additions += files[-1]["additions"]
+            deletions += files[-1]["deletions"]
+    return {"number": pr["number"], "title": pr["title"], "body": pr["body"], "state": pr["state"], "isDraft": pr.get("draft", False),
+            "url": f"https://example.test/local/pull/{pr['number']}", "headRefName": pr["head"], "baseRefName": pr["base"],
+            "headRefOid": sha, "labels": [{"name": name} for name in pr["labels"]], "files": files, "additions": additions,
+            "deletions": deletions, "statusCheckRollup": [], "comments": pr.get("comments", []), "mergeable": "MERGEABLE"}
+
+
+def emit(value, args: list[str]) -> None:
+    fields = option(args, "--json")
+    if fields is None:
+        print(value if isinstance(value, str) else json.dumps(value, indent=2))
+        return
+    wanted = fields.split(",")
+    pick = lambda item: {key: item.get(key) for key in wanted}
+    print(json.dumps([pick(item) for item in value] if isinstance(value, list) else pick(value)))
+
+
+def merge(state: dict, pr: dict, args: list[str]) -> None:
+    expected = option(args, "--match-head-commit")
+    current = view(pr)["headRefOid"]
+    if expected and expected != current:
+        sys.exit(f"local gh: head is {current[:12]}, not {expected[:12]}: the pull request changed")
+    origin = git("remote", "get-url", "origin")
+    with tempfile.TemporaryDirectory() as scratch:
+        git("clone", "--quiet", "--branch", pr["base"], origin, scratch)
+        git("config", "user.name", "local gh", cwd=scratch)
+        git("config", "user.email", "local-gh@example.test", cwd=scratch)
+        flag = ["--squash"] if "--squash" in args else ["--no-ff"]
+        git("merge", "--quiet", *flag, f"origin/{pr['head']}", "-m", f"Merge pull request #{pr['number']}: {pr['title']}", cwd=scratch)
+        if "--squash" in args:
+            git("commit", "--quiet", "-m", f"{pr['title']} (#{pr['number']})", cwd=scratch)
+        git("push", "--quiet", "origin", pr["base"], cwd=scratch)
+        if "--delete-branch" in args:
+            git("push", "--quiet", "origin", "--delete", pr["head"], cwd=scratch)
+    pr["state"], pr["merged_sha"] = "MERGED", current
+    for other in state["prs"]:
+        if other["state"] == "OPEN" and other["base"] == pr["head"]:
+            other["base"] = pr["base"]  # what GitHub does when a merged head branch is deleted
+    save(state)
+    git("fetch", "--quiet", "--prune", "origin", check=False)
+    print(f"Merged pull request #{pr['number']}")
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("--version", "version"):
+        print("gh version 0.0.0 (local stand-in for dry runs)")
+        return 0
+    group, rest = argv[0], argv[1:]
+    if group == "auth":
+        print("Logged in to example.test (local stand-in)")
+        return 0
+    if group == "extension":
+        return 0
+    if group == "label":
+        return 0
+    if group == "repo" and rest[:1] == ["view"]:
+        emit({"defaultBranchRef": {"name": "main"}, "name": "local", "nameWithOwner": "local/local", "url": "https://example.test/local",
+              "visibility": "PRIVATE", "isPrivate": True}, rest)
+        return 0
+    if group != "pr" or not rest:
+        print(f"local gh: unsupported: gh {' '.join(argv)}", file=sys.stderr)
+        return 1
+    action, args = rest[0], rest[1:]
+    state = load()
+    values = {"--json", "--jq", "--base", "--head", "--title", "--body", "--body-file", "--label", "--state", "--add-label",
+              "--remove-label", "--match-head-commit", "--limit", "-B", "-H", "-t", "-b", "-F", "-l", "-s", "-L"}
+    refs = positional(args, values)
+    if action == "create":
+        head = option(args, "--head", "-H") or git("rev-parse", "--abbrev-ref", "HEAD")
+        base = option(args, "--base", "-B", default="main")
+        body_file = option(args, "--body-file", "-F")
+        body = Path(body_file).read_text() if body_file else (option(args, "--body", "-b") or "")
+        if not git("ls-remote", "--heads", "origin", head):
+            sys.exit(f"local gh: push {head} first: origin has no such branch")
+        if any(pr["state"] == "OPEN" and pr["head"] == head for pr in state["prs"]):
+            sys.exit(f"local gh: a pull request for {head} is already open")
+        number = max([pr["number"] for pr in state["prs"]], default=0) + 1
+        labels = [value for flag in ("--label", "-l") for value in ([option(args, flag)] if option(args, flag) else [])]
+        state["prs"].append({"number": number, "title": option(args, "--title", "-t") or head, "body": body, "head": head,
+                             "base": base, "state": "OPEN", "labels": labels, "draft": "--draft" in args, "comments": []})
+        save(state)
+        print(f"https://example.test/local/pull/{number}")
+        return 0
+    if action == "list":
+        found = [view(pr) for pr in state["prs"]]
+        wanted_state = (option(args, "--state", "-s") or "open").upper()
+        if wanted_state != "ALL":
+            found = [item for item in found if item["state"] == wanted_state]
+        for flag, key in (("--head", "headRefName"), ("--base", "baseRefName")):
+            if option(args, flag):
+                found = [item for item in found if item[key] == option(args, flag)]
+        label = option(args, "--label", "-l")
+        if label:
+            found = [item for item in found if label in [entry["name"] for entry in item["labels"]]]
+        if option(args, "--json") is None:
+            for item in found:
+                print(f"#{item['number']}\t{item['title']}\t{item['headRefName']}\t{item['state']}")
+            return 0
+        emit(found, args)
+        return 0
+    pr = find(state, refs[0] if refs else None)
+    if action == "view":
+        shown = view(pr)
+        if "--comments" in args and option(args, "--json") is None:
+            print(f"#{shown['number']} {shown['title']} ({shown['state']})\n\n{shown['body']}\n")
+            for comment in shown["comments"]:
+                print(f"-- {comment['author']}: {comment['body']}")
+            return 0
+        if option(args, "--json") is None:
+            print(f"#{shown['number']} {shown['title']}\n{shown['state']}  {shown['baseRefName']} <- {shown['headRefName']}\n"
+                  f"labels: {', '.join(pr['labels']) or 'none'}\n\n{shown['body']}")
+            return 0
+        emit(shown, args)
+        return 0
+    if action == "edit":
+        for name in (option(args, "--add-label") or "").split(","):
+            if name and name not in pr["labels"]:
+                pr["labels"].append(name)
+        for name in (option(args, "--remove-label") or "").split(","):
+            if name in pr["labels"]:
+                pr["labels"].remove(name)
+        body_file = option(args, "--body-file", "-F")
+        if body_file:
+            pr["body"] = Path(body_file).read_text()
+        elif option(args, "--body", "-b") is not None:
+            pr["body"] = option(args, "--body", "-b")
+        if option(args, "--base", "-B"):
+            pr["base"] = option(args, "--base", "-B")
+        save(state)
+        print(f"https://example.test/local/pull/{pr['number']}")
+        return 0
+    if action == "comment":
+        pr.setdefault("comments", []).append({"author": "agent", "body": option(args, "--body", "-b") or ""})
+        save(state)
+        return 0
+    if action == "merge":
+        merge(state, pr, args)
+        return 0
+    if action == "checkout":
+        git("fetch", "--quiet", "origin", pr["head"])
+        git("switch", "--quiet", pr["head"])
+        return 0
+    if action == "diff":
+        print(git("diff", f"origin/{pr['base']}...origin/{pr['head']}"))
+        return 0
+    if action == "checks":
+        print(f"no checks reported on the '{pr['head']}' branch")
+        return 0
+    if action == "ready":
+        pr["draft"] = False
+        save(state)
+        return 0
+    print(f"local gh: unsupported: gh pr {action}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -319,6 +319,31 @@ class IsolationTests(ModuleCase):
             with self.subTest(command=command):
                 self.assertEqual(self.hook(dest, "Bash", {"command": command}).returncode, expected)
 
+    def test_the_bash_guard_follows_indirect_reads(self):
+        # review of P0, F6: each read of .env or ~/.ssh in the first part of the table passed the guard
+        dest = self.project("event")
+        self.install(dest, REVIEW)
+        (dest / ".env").write_text("KEY=1\n")
+        (dest / "src").mkdir()
+        (dest / "src/main.py").write_text("print('hi')\n")
+        home = Path.home()
+        env = {**{k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}, "USER": home.name}
+        table = [
+            ('python3 -c "print(open(\'.env\').read())"', 2), ("cd ~ && cat .ssh/id_rsa", 2), (f"cat ~{home.name}/.ssh/id_rsa", 2),
+            (f"cat {home.parent}/$USER/.ssh/id_rsa", 2), ("tar czf /tmp/x.tgz -C ~ .ssh", 2), ("cp -r . /tmp/copy", 2),
+            ("grep -r KEY .", 2), ("rg --hidden KEY", 2), ("cd src && cat ../.env", 2), ("zip -r /tmp/x.zip .", 2),
+            ("cp -r src /tmp/copy", 0), ("grep -rn KEY src", 0), ("rg KEY", 0), ("git grep KEY", 0), ("cd src && cat main.py", 0),
+            ("cp src/main.py .", 0), ("python3 -c \"print('hello: world')\"", 0),
+        ]
+        for command, expected in table:
+            with self.subTest(command=command):
+                done = subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/guard_secrets.py")], capture_output=True, text=True,
+                                      input=json.dumps({"cwd": str(dest), "tool_name": "Bash", "tool_input": {"command": command}}), env=env)
+                self.assertEqual(done.returncode, expected, done.stderr)
+        done = subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/guard_secrets.py")], capture_output=True, text=True,
+                              input=json.dumps({"cwd": str(dest), "tool_name": "Bash", "tool_input": {"command": "grep -r KEY ."}}), env=env)
+        self.assertIn("git grep", done.stderr)
+
     def test_a_write_of_a_key_pattern_is_denied_even_where_git_ignores_it(self):
         dest = self.project("event")
         self.install(dest, REVIEW)

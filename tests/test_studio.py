@@ -521,6 +521,22 @@ class ParkTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
+        (self.root / ".product-studio").mkdir()
+        (self.root / ".product-studio/team.json").write_text(json.dumps({"lanes": [{"name": "billing", "paths": ["src/billing/**"]},
+                                                                                   {"name": "ui", "paths": ["App/Views/**"]}]}))
+
+    def test_blocks_must_name_an_id_or_a_lane_of_the_team_plan(self):
+        # review of P0, F8: a Blocks value task admission cannot match blocks nothing, so it is refused when parked
+        for blocks in ("BH-001", "slice BH-001", "DS-03", "slice-7", "FX-002", "the billing lane"):
+            with self.subTest(blocks=blocks):
+                self.assertTrue(studio.park(self.root, "Q?", "act", blocks).startswith("Q-"))
+        for blocks in ("checkout lane", "everything", "BH-1"):
+            with self.subTest(blocks=blocks), self.assertRaises(ValueError):
+                studio.park(self.root, "Q?", "act", blocks)
+        (self.root / ".product-studio/team.json").unlink()
+        with self.assertRaises(ValueError):
+            studio.park(self.root, "Q?", "act", "billing")
+        self.assertTrue(studio.park(self.root, "Q?", "act", "BH-001").startswith("Q-"))
 
     def test_park_appends_numbered_open_entries_with_the_settling_act(self):
         self.assertEqual(studio.park(self.root, "Which provider?", "builder picks", "billing"), "Q-001")
@@ -561,7 +577,9 @@ class RulingTests(unittest.TestCase):
         table = {"yes": "yes", "Approve": "yes", "go": "yes", "Ship it!": "yes", "LGTM": "yes", "approved": "yes",
                  "no": "no", "Reject": "no", "STOP.": "no",
                  "looks fine": "hedged", "I guess so": "hedged", "probably ok": "hedged",
-                 "yes but change the title": "hedged", "no, unless it is cheap": "hedged", "": "hedged"}
+                 "yes but change the title": "hedged", "no, unless it is cheap": "hedged", "": "hedged",
+                 # review of P0, F7: a question back is not a yes
+                 "yes?": "hedged", "go?": "hedged", "lgtm...?": "hedged"}
         for text, expected in table.items():
             self.assertEqual(studio.parse_approval(text), expected, text)
 

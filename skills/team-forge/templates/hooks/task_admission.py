@@ -3,11 +3,14 @@
 
 Also refuses (exit 2) a task whose lane or slice is blocked by an open Q- in docs/agent/OPEN_QUESTIONS.md, and
 names the act that would settle it. It answers a missing decision stopping every lane: a Q- stops only its branch.
-An A- never blocks.
+An A- never blocks. This check runs with or without a team file. `Blocks:` is matched by its tokens: an id in it
+(BH-###, DS-##, FX-###, slice-N) blocks a task that cites that id; a lane name in it blocks a task that names the
+lane or cites a path the lane owns. Answers: a blocked lane was admitted with no team file, and `Blocks: slice BH-001`
+did not stop a task citing BH-001 (review of P0, F8).
 
 Enforces (exit 2) that the task subject plus description cites (a) an anchor: a behavior BH-###,
 a demo step DS-##, or contract:<name> naming a "## " heading in docs/agent/CONTRACTS.md, and
-(b) a path owned by a lane in .product-studio/team.json. No team file means no-op.
+(b) a path owned by a lane in .product-studio/team.json. With no team file, only the parked check runs.
 """
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ import re
 from _common import TEAM_FILE, block, load_json, matches_any, project_root, read_input
 
 ID_ANCHOR = re.compile(r"(?<![A-Za-z0-9])(?:BH-\d{3}|DS-\d{2})(?!\d)")
+# What `Blocks:` can name, the same pattern as studio.py park.
+BLOCK_ID = re.compile(r"(?<![\w-])(?:BH-\d{3}|DS-\d{2}|FX-\d{3}|slice-\d+)(?![\w-])", re.IGNORECASE)
 RULE = "Which step of the live demo does this task improve? If none, it goes to the backlog."
 
 
@@ -54,14 +59,21 @@ def open_questions(root) -> list[tuple[str, str, str]]:
     return found
 
 
+def said(name: str, text: str) -> bool:
+    return bool(name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.IGNORECASE) is not None
+
+
 def parked(text: str, team: dict, root) -> str:
-    """The first open Q- whose lane owns a cited path, or whose lane or slice name the task text says."""
+    """The first open Q- that blocks this task: an id in its Blocks the task cites, a lane in its Blocks that the task
+    names or whose path it cites, or the whole Blocks text said in the task."""
     paths = cited_paths(text)
+    cited = {found.lower() for found in BLOCK_ID.findall(text)}
     for qid, blocks, settle in open_questions(root):
-        lane = next((l for l in team.get("lanes", []) if norm(str(l.get("name", ""))) == norm(blocks)), None)
-        owns = lane and any(matches_any(p, lane.get("paths", [])) for p in paths)
-        named = re.search(rf"(?<![\w-]){re.escape(blocks)}(?![\w-])", text, re.IGNORECASE)
-        if owns or named:
+        ids = {found.lower() for found in BLOCK_ID.findall(blocks)}
+        lanes = [l for l in team.get("lanes", []) if isinstance(l, dict)
+                 and (said(str(l.get("name", "")), blocks) or norm(str(l.get("name", ""))) == norm(blocks))]
+        owns = any(said(str(l.get("name", "")), text) or any(matches_any(p, l.get("paths", [])) for p in paths) for l in lanes)
+        if ids & cited or owns or said(blocks, text):
             return f"{qid} blocks {blocks}. Settle it first: {settle}. Then close it with studio.py park --close {qid} --answer \"...\"."
     return ""
 
@@ -70,13 +82,13 @@ def main() -> None:
     data = read_input()
     root = project_root(data)
     team = load_json(root, TEAM_FILE)
-    if not team:
-        return
     text = f"{data.get('task_subject') or ''}\n{data.get('task_description') or ''}"
-    reason = parked(text, team, root)
+    reason = parked(text, team, root)  # before the team check: a parked question blocks with or without a team file
     if reason:
         block(f"Task not admitted. {reason}", root=root, tool="TaskCreated", key=str(data.get("task_subject") or "")[:40],
               event="task_admission")
+        return
+    if not team:
         return
     missing = []
     if not (ID_ANCHOR.search(text) or contract_anchor(text, root)):

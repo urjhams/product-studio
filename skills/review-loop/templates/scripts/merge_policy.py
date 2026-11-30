@@ -43,7 +43,7 @@ INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAIN
 # A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
 BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
 # The first line of a test, per stack: Swift Testing, JUnit and Kotlin; XCTest and Go; Python; Rust; JavaScript.
-TEST_START = re.compile(r"\s*(?:@Test\b|(?:[\w@]+\s+)*func\s+[Tt]est\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\("
+TEST_START = re.compile(r"\s*(?:@(?:Parameterized)?Test\b|(?:[\w@]+\s+)*func\s+[Tt]est\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\("
                         r"|#\[(?:\w+::)?test\]|(?:it|test|specify|xit|xtest|fit)(?:\.\w+)*\s*\()")
 HEADER = ("//", "#", "/*", "*", "@", "--")  # a comment or an attribute above a test belongs to that test
 ATTRIBUTE = ("@", "#[")
@@ -113,17 +113,38 @@ def tags(lines: list[tuple[str, str]]) -> list[str]:
     return sorted({f"BH-{number}" for _, text in lines for number in BH_TAG.findall(text)})
 
 
+def decorator_start(lines: list[tuple[str, str]], last: int, floor: int) -> int | None:
+    """The first line of a decorator that spans lines and ends at `last`, such as a multi-line
+    `@pytest.mark.parametrize(...)`, or None when `last` does not close one."""
+    depth = 0
+    for index in range(last, floor - 1, -1):
+        mark, text = lines[index]
+        if mark == "@":
+            return None
+        depth += sum(text.count(c) for c in ")]}") - sum(text.count(c) for c in "([{")
+        if depth <= 0:
+            return index if depth == 0 and index < last and text.strip().startswith("@") else None
+    return None
+
+
 def test_blocks(lines: list[tuple[str, str]]) -> list[tuple[int, int]]:
     """The tests in one file's diff lines, as (first, end). A test starts at the comments and attributes above its
-    first line and ends before the next line at its own indent that is not a closing bracket."""
+    first line, a decorator that spans lines included, and ends before the next line at its own indent that is not
+    a closing bracket."""
     blocks: list[tuple[int, int]] = []
     for start, (mark, text) in enumerate(lines):
         if mark == "@" or not TEST_START.match(text) or (blocks and start < blocks[-1][1]):
             continue
-        first = start
-        while (first > (blocks[-1][1] if blocks else 0) and lines[first - 1][0] != "@"
-               and (not lines[first - 1][1].strip() or lines[first - 1][1].strip().startswith(HEADER))):
-            first -= 1
+        first, floor = start, (blocks[-1][1] if blocks else 0)
+        while first > floor and lines[first - 1][0] != "@":
+            above = lines[first - 1][1].strip()
+            if not above or above.startswith(HEADER):
+                first -= 1
+                continue
+            opened = decorator_start(lines, first - 1, floor)
+            if opened is None:
+                break
+            first = opened
         while not lines[first][1].strip():
             first += 1
         base, body, end = indent(text), not text.strip().startswith(ATTRIBUTE), start + 1
@@ -141,12 +162,18 @@ def test_blocks(lines: list[tuple[str, str]]) -> list[tuple[int, int]]:
 
 def tagged_test_change(item: dict[str, Any]) -> str:
     """Why this file's diff changes a `BH-` tagged test, or empty. A changed line inside a tagged test counts, and so
-    does one outside every test (setup, helpers, a skip for the whole file) in a file that holds a tagged test."""
+    does one outside every test (setup, helpers, a skip for the whole file) in a file that holds a tagged test.
+    A tag that no recognised test owns (on a group such as `describe('BH-012 ...')` or `@Suite("BH-012")`, or above
+    a test this check cannot parse) makes any changed line in the file count: the precision stops where it is unsure."""
     if item["path"].endswith(".md"):
         return ""
     lines = item["lines"]
     blocks = test_blocks(lines)
     owner = {index: tags(lines[first:end]) for first, end in blocks for index in range(first, end)}
+    unowned = tags([line for index, line in enumerate(lines) if index not in owner])
+    changed = any(mark in "+-" and text.strip() for mark, text in lines)
+    if unowned and changed:
+        return f"edits {item['path']}, which holds {', '.join(unowned)} outside any test this check recognises"
     if not any(owner.values()):
         return ""
     for first, end in blocks:
@@ -255,6 +282,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if change == "taste" else []
     if screens:
         doubt.append(named("a new screen, which the builder judges", screens))
+    # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
+    if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
+        doubt.append("its base is the default branch, which moves only when a person approves")
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))
@@ -270,9 +300,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if len(confident) < needed:
             doubt.append(f"{len(confident)} lens(es) report high confidence, {needed} needed")
         base = facts.get("base_kind", "integration")
-        if base == "default" and not merge.get("auto_to_default", False):
-            doubt.append("its base is the default branch, which moves only when a person approves")
-        elif base == "stacked":
+        if base == "stacked":
             doubt.append("its base is another open pull request, so it lands with that one")
         elif base == "other":
             doubt.append("its base is neither the integration branch nor the default branch")

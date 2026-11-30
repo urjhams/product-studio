@@ -76,6 +76,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice makes a change to a `BH-` tagged test spine. It does not say what a change to setup, a helper or a file-wide skip in the same file is.
 - **Chosen for now:** spine. A changed line outside every test, in a file that holds a tagged test, counts, because it changes what the tagged tests check. An untagged test beside a tagged one stays leaf. `land.py` passes each changed file whole, so the classifier sees the whole file.
 - **Settling act:** the builder reads the first stacked change of this kind and says whether shared test code should be leaf.
+- Still open after layer 15a (review of P0, F3): a snapshot, a fixture or a helper in another file than the tagged test can change what it checks, and the classifier does not see it. A tag that no recognised test owns now makes the whole file spine, which also catches a source file that cites a `BH-` id in a comment.
 
 ## Q-013 Skips the classifier cannot see (2026-11-30, layer 12)
 
@@ -89,3 +90,22 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice keeps `.env.example` readable, but the decided rule `Read(**/.env.*)` matches it, and in Claude Code a deny rule wins over every allow rule, so no rule can exempt it.
 - **Chosen for now:** the decided rules, unchanged (the conservative side: the Read tool cannot open `.env.example` either). `guard_secrets` exempts `.env.example` and `.env.sample`, so `cat .env.example` through Bash works.
 - **Settling act:** the builder chooses between keeping the wide rule and naming the real files instead (`.env.local`, `.env.production`, ...), or Claude Code documents a negated pattern in permission rules.
+
+## Q-015 Is the sandbox on in every state? (2026-11-30, layer 15a)
+
+- **Question:** the review of P0 (F6) read `.env` and `~/.ssh` past `guard_secrets` eight ways. Layer 15a closes those eight, but a guard on the command text cannot be complete: a variable, a script file or a program that builds the path at run time gets past it. Only the sandbox holds, and an event, or a prototype without real user data, runs with no sandbox.
+- **Chosen for now:** the bounded fix of the slice, and the limit stated in the hook's docstring and in `house-rules.md`. `profile.isolation.sandbox` keeps its defaults per state.
+- **Settling act:** the builder decides whether the sandbox is on in every state.
+
+## Q-016 `land.py auto` checks the gate files with the code it checks (2026-11-30, layer 15a)
+
+- **Question:** suspected by the review of P0, not verified: in pull request mode `land.py auto` computes `gates_intact` with the local `land.py`, so a session that edits `scripts/studio/` controls its own check. In Claude Code the merge guard hook protects those files; on other hosts nothing does.
+- **Chosen for now:** recorded only, no change.
+- **Settling act:** run the loop eval on a host without hooks.
+
+## Q-017 Trunk mode takes the name of the integration branch from the checkout (2026-11-30, layer 15a)
+
+- **Question:** since layer 15a `land.py commit`, `checkpoint` and `promote` read the project file from `origin/<integration>`, but the name of that branch comes from the checkout's project file. A session that names another branch and pushes a project file of its own there could make a checkpoint on it, which `promote` would accept.
+- **Chosen for now:** unchanged. `promote` in trunk mode is an ask rule, so the builder's permission prompt still stands between such a checkpoint and the default branch.
+- **Settling act:** the builder decides whether the trunk commands read the branch name from the default branch's project file instead.
+- Settled 2026-11-30 in layer 15a by the orchestrator: the project file on `origin/<integration>` must name that same branch as `merge.integration_branch`, and the integration branch is never the default branch, or the trunk commands refuse.

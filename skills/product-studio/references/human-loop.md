@@ -37,7 +37,7 @@ Stop the builder between reports for one of four reasons, and no other:
 
 ## Parking
 
-A decision you cannot make and the builder has not made stops one branch, not the session. `studio.py park "<question>" --settle "<the act that would settle it>" --blocks <lane|slice>` appends a `Q-###` to `docs/agent/OPEN_QUESTIONS.md`, with the date and commit. Both flags are required. Task admission refuses a task for a blocked lane or slice and names the settling act; every other lane goes on. The report lists each open `Q-` with its settling act. `studio.py park --close Q-### --answer "<text>"` closes it and stores the ruling word for word. An `A-` in the decision log is an assumption and never blocks.
+A decision you cannot make and the builder has not made stops one branch, not the session. `studio.py park "<question>" --settle "<the act that would settle it>" --blocks <lane|slice>` appends a `Q-###` to `docs/agent/OPEN_QUESTIONS.md`, with the date and commit. Both flags are required. `--blocks` must name an id (`BH-###`, `DS-##`, `FX-###`, `slice-N`) or, once `.product-studio/team.json` exists, a lane; anything else is refused, because a task could not be matched against it. Task admission, with or without a team file, refuses a task that cites a blocked id, names a blocked lane or cites a path that lane owns, and names the settling act; every other lane goes on. The report lists each open `Q-` with its settling act. `studio.py park --close Q-### --answer "<text>"` closes it and stores the ruling word for word. An `A-` in the decision log is an assumption and never blocks.
 
 ## Push right
 

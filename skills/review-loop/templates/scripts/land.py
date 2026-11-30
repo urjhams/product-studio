@@ -12,10 +12,14 @@
                                to the last checkpoint tag, and its permission prompt is the approval
   land.py commit -m <msg> -- <paths>
                                trunk mode: run the free gate and commit exactly these paths on the
-                               integration branch, then push; a sensitive or spine path is refused
+                               integration branch, then push; a sensitive or spine path, or a gate file
+                               that differs from the integration branch, is refused
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
                                It never moves the default branch: the report asks the person to promote
+
+In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
+checkout, and promote moves only to a tag the checkpoint recorded and pushed.
 
 `auto` is the command the project pre-approves. `approved`, and `promote` in trunk mode, are
 deliberately not pre-approved: the permission prompt each raises is the person's approval. Neither
@@ -28,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import shlex
 import statistics
@@ -48,6 +53,7 @@ FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STA
 BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -->"
 EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12, "fix": 13}
 CHECKPOINT = "checkpoint-"
+CHECKPOINT_TAG = re.compile(r"checkpoint-([1-9][0-9]*)")  # exactly: checkpoint-008 is not a checkpoint
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
@@ -365,8 +371,10 @@ def behind(default: str, integration: str) -> int:
 
 
 def promote(project: dict[str, Any]) -> int:
-    if trunk(project):
-        return promote_checkpoint(project)
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    git("fetch", "--quiet", "origin", integration, check=False)
+    if trunk(base_project(integration) or project):  # the mode on origin decides, as for commit and checkpoint
+        return promote_checkpoint(trunk_project(project, "promote")[0])
     default, integration = branches(project)
     count = behind(default, integration)
     if not count:
@@ -563,9 +571,15 @@ def secrets_in(files: list[str]) -> list[str]:
     found = []
     for name in files:
         path = root() / name
-        text = path.read_text(errors="ignore") if path.is_file() else ""
+        if not path.exists() and not path.is_symlink() and run("git", "cat-file", "-e", f"HEAD:{name}", check=False).returncode == 0:
+            continue  # a deletion: nothing left to read
+        try:
+            text = path.read_text(errors="ignore")
+        except OSError:
+            found.append(f"the secrets check cannot read {name}")  # a file it cannot read is one it cannot vouch for
+            continue
         kinds = [kind for kind, pattern in guard_secrets.PATTERNS if re.search(pattern, text)]
-        if path.is_file() and guard_secrets.secret_shaped(path.name):
+        if guard_secrets.secret_shaped(path.name):
             kinds.append("secret-shaped file name")
         found += [f"{kind} in {name}" for kind in kinds]
     return found
@@ -606,42 +620,99 @@ def pathspec_diff(paths: list[str]) -> str:
     return "".join(parts)
 
 
+def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any], str]:
+    """The project a trunk command obeys: the copy on origin/<integration>, as a pull request's decision reads its base.
+    The checkout's copy only names the branch: a session that edits it changes nothing about its own landing."""
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    git("fetch", "--quiet", "origin", integration, check=False)
+    base = base_project(integration)
+    if base is None:
+        raise SystemExit(f"error: origin/{integration} has no {PROJECT_FILE}, and land.py {command} reads its rules from there, "
+                         f"never from this checkout. The first setup lands through a pull request into {integration}")
+    # The checkout names the branch, so the branch's own file must agree, and it is never the default branch (CV-7).
+    if base.get("profile", {}).get("merge", {}).get("integration_branch", "dev") != integration:
+        raise SystemExit(f"error: origin/{integration} is not the integration branch its own project file names. "
+                         "Restore merge.integration_branch in this checkout")
+    default, _ = branches(base)
+    if integration == default:
+        raise SystemExit(f"error: {integration} is the default branch, which moves only with the builder: "
+                         "it is never the integration branch of land.py " + command)
+    return base, integration
+
+
+def from_root(paths: list[str]) -> list[str]:
+    """Each path of the pathspec relative to the repository root, so that every pattern and check reads the same name
+    wherever the command was run from."""
+    prefix, top = git("rev-parse", "--show-prefix"), root().resolve()
+    found = []
+    for path in paths:
+        joined = os.path.relpath(Path(path).resolve(), top) if os.path.isabs(path) else os.path.normpath(os.path.join(prefix, path))
+        if joined == ".." or joined.startswith("../"):
+            raise SystemExit(f"error: {path} is outside this repository")
+        found.append(joined)
+    return found
+
+
+def gate_drift(integration: str) -> list[str]:
+    """Gate files in the working tree that differ from origin/<integration>, new ones included."""
+    changed = git("diff", "--name-only", "--no-renames", f"origin/{integration}", "--", *GATE_PATHS).splitlines()
+    new = git("ls-files", "--others", "--exclude-standard", "--", *GATE_PATHS).splitlines()
+    return sorted({path for path in changed + new if path and "__pycache__" not in path})
+
+
+def refusal(profile: dict[str, Any], integration: str, paths: list[str]) -> tuple[list[str], str, str]:
+    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not)."""
+    files = changed_paths(paths)
+    merge = profile.get("merge", {})
+    team = root() / TEAM_FILE
+    spine = team_spine(run("git", "show", f"origin/{integration}:{TEAM_FILE}", check=False).stdout)
+    spine += team_spine(team.read_text() if team.is_file() else None)  # the checkout's plan can add, never remove
+    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine})
+    reasons = []
+    drift = gate_drift(integration)
+    if drift:
+        reasons.append(merge_policy.named(f"gate files differ from origin/{integration}", drift))
+    sensitive = merge_policy.matching(files, merge.get("sensitive_paths", []))
+    if sensitive:
+        reasons.append(merge_policy.named("sensitive paths", sensitive))
+    if change == "spine":
+        reasons += spine_why
+    return files, change, "; ".join(reasons)
+
+
 def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
-    profile = project["profile"]
-    integration = profile.get("merge", {}).get("integration_branch", "dev")
-    if not trunk(project):
-        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
     if not message or not paths:
         raise SystemExit('error: usage: land.py commit -m "<message>" -- <paths>')
+    project, integration = trunk_project(project, "commit")
+    profile = project["profile"]
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
     current = git("rev-parse", "--abbrev-ref", "HEAD")
     if current != integration:
         raise SystemExit(f"error: land.py commit lands on {integration}, and this checkout is on {current}. "
                          f"Switch to {integration}, or open a pull request from {current}")
-    files = changed_paths(paths)
-    if not files:
-        raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
-    sensitive = merge_policy.matching(files, profile.get("merge", {}).get("sensitive_paths", []))
-    team = root() / TEAM_FILE
-    merge = profile.get("merge", {})
-    rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + team_spine(team.read_text() if team.is_file() else None)}
-    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), rules)
-    if sensitive or change == "spine":
-        named = [f"sensitive paths: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else "")] if sensitive else []
-        print(f"refused: {'; '.join(named + (spine_why if change == 'spine' else []))}. "
-              f"A sensitive or spine change is a pull request: git switch -c <task>, commit it there, push, open the pull request "
-              f"into {integration}, then scripts/studio/land.py auto <pr>. The builder rules on it at the checkpoint. Nothing was committed.")
-        return EXIT["hold"]
-    git("fetch", "--quiet", "origin", integration, check=False)
+    paths = from_root(paths)
+    os.chdir(root())  # from here every git command and every check reads paths from the repository root
     remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
     if remote and run("git", "merge-base", "--is-ancestor", remote, "HEAD", check=False).returncode != 0:
         done = run("git", "merge", "--ff-only", "--quiet", remote, check=False)
         if done.returncode != 0:
             raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
                              f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
-    passed, note = free_gate(profile.get("gates", {}), files)
-    if not passed:
-        print(f"refused: the free gate failed: {note}\nNothing was committed.")
-        trace(task=message, outcome="failed", **{"class": change})
+    files, change, refused = refusal(profile, integration, paths)
+    if not files:
+        raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
+    if not refused:
+        passed, note = free_gate(profile.get("gates", {}), files)
+        if not passed:
+            print(f"refused: the free gate failed: {note}\nNothing was committed.")
+            trace(task=message, outcome="failed", **{"class": change})
+            return EXIT["hold"]
+        files, change, refused = refusal(profile, integration, paths)  # the gate ran commands: judge what it left
+    if refused:
+        print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
+              f"push, open the pull request into {integration}, then scripts/studio/land.py auto <pr>. "
+              "The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]
     git("add", "-A", "--", *paths)
     git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
@@ -655,12 +726,32 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     return 0
 
 
-def last_checkpoint() -> tuple[int, str]:
-    names = git("tag", "--list", f"{CHECKPOINT}*").split()
-    numbers = [int(name[len(CHECKPOINT):]) for name in names if name[len(CHECKPOINT):].isdigit()]
-    if not numbers:
-        return 0, ""
-    return max(numbers), git("rev-parse", f"{CHECKPOINT}{max(numbers)}^{{commit}}")
+def checkpoint_record(tag: str) -> str:
+    """The commit `land.py checkpoint` tagged under this name, from the store beside the verdicts; empty when it made no such tag."""
+    try:
+        commit = json.loads((store() / "checkpoints" / f"{tag}.json").read_text()).get("commit")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return ""
+    return commit if isinstance(commit, str) else ""
+
+
+def last_checkpoint(recorded: bool = False) -> tuple[int, str]:
+    """The highest checkpoint-N tag and its commit. With recorded, only a tag the checkpoint made, at the commit it made it on."""
+    found = []
+    for name in git("tag", "--list", f"{CHECKPOINT}*").split():
+        match = CHECKPOINT_TAG.fullmatch(name)
+        if match:
+            sha = git("rev-parse", f"{name}^{{commit}}")
+            if not recorded or checkpoint_record(name) == sha:
+                found.append((int(match.group(1)), sha))
+    return max(found) if found else (0, "")
+
+
+def tag_on_origin(tag: str) -> str:
+    """The commit this tag names on origin, or empty."""
+    listed = git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", check=False).splitlines()
+    refs = {ref: sha for sha, ref in (line.split("\t", 1) for line in listed if "\t" in line)}
+    return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}", "")
 
 
 def fast_forward(default: str, sha: str) -> str:
@@ -683,6 +774,11 @@ def promote_checkpoint(project: dict[str, Any]) -> int:
     if not number:
         print("No checkpoint yet: run scripts/studio/land.py checkpoint. In trunk mode the default branch moves only to a reviewed checkpoint.")
         return 0
+    tag = f"{CHECKPOINT}{number}"
+    if checkpoint_record(tag) != sha or tag_on_origin(tag) != sha:
+        print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
+              "Run scripts/studio/land.py checkpoint: the default branch moves only to a tag the checkpoint made and pushed.")
+        return EXIT["hold"]
     problem = fast_forward(default, sha)
     if problem:
         print(f"Not promoted: {problem}.")
@@ -724,6 +820,7 @@ def promotion_question(tag: str, default: str, verdicts: dict[str, dict[str, Any
 
 
 def checkpoint(project: dict[str, Any]) -> int:
+    project, _ = trunk_project(project, "checkpoint")
     profile = project["profile"]
     if not trunk(project):
         raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the default branch")
@@ -740,14 +837,15 @@ def checkpoint(project: dict[str, Any]) -> int:
     if dirty:
         raise SystemExit(f"error: tracked files have uncommitted changes, so the smoke test would not test {head[:12]}: "
                          f"{', '.join(dirty[:5])}. Land or restore them")
-    number, last = last_checkpoint()
+    number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
+    reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
     if last == head:
         at = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False) == last
-        print(f"Nothing landed since {CHECKPOINT}{number}. " + (f"{default} is at it." if at else
+        print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{default} is at it." if at else
               f"{default} is not at it: the builder promotes it with scripts/studio/land.py promote."))
         return 0
-    base = f"{CHECKPOINT}{number}" if number else f"origin/{default}"
+    base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{default}"
     files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
     lenses = merge_policy.required_lenses(profile, files)
@@ -779,6 +877,9 @@ def checkpoint(project: dict[str, Any]) -> int:
         code = EXIT["hold"]
     else:
         git("tag", tag, head)
+        record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
         lines.append(f"Tagged {tag}. {default} has not moved: the default branch moves only with the builder (CV-7).")
         asks.append(promotion_question(tag, default, verdicts, smoke))

@@ -147,6 +147,21 @@ class TaskAdmissionTests(unittest.TestCase):
         self.park(status="closed")
         self.assertEqual(self.fire("BH-012 polish App/Views/Home.swift").returncode, 0)
 
+    def test_a_parked_question_blocks_by_its_tokens_with_or_without_a_team_file(self):
+        # review of P0, F8: each of these tasks was admitted
+        self.park(blocks="ui")
+        self.assertEqual(self.fire("BH-012 polish the ui home screen").returncode, 2, "no team file, a blocked lane named")
+        self.park(blocks="slice BH-001")
+        done = self.fire("BH-001 edit Sources/core/api.py")
+        self.assertEqual(done.returncode, 2, "an id in Blocks blocks a task that cites it")
+        self.assertIn("Q-001 blocks slice BH-001", done.stderr)
+        self.assertEqual(self.fire("BH-002 edit Sources/core/api.py").returncode, 0)
+        team(self.repo, {"lanes": LANES["lanes"] + [{"name": "checkout", "paths": ["src/checkout/**"]}]})
+        self.park(blocks="checkout lane")
+        self.assertEqual(self.fire("BH-003 fix rounding in src/checkout/tax.ts").returncode, 2, "a path the lane owns")
+        self.assertEqual(self.fire("BH-003 the checkout total, see App/Views/Cart.swift").returncode, 2, "the lane named")
+        self.assertEqual(self.fire("BH-003 edit Sources/core/api.py").returncode, 0)
+
     def test_an_assumption_never_blocks(self):
         team(self.repo)
         write(self.repo, "docs/agent/DECISIONS.md", "# Decisions\n\n## A-001 · 2026-11-30 · ui is fine\n- Why: x\n- Revisit when: y\n- Status: active\n")

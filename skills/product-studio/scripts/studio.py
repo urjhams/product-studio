@@ -574,11 +574,30 @@ PARK_HEAD = ("# Open questions\n\nEach `Q-###` blocks only the lane or slice it 
              "Close one with `studio.py park --close Q-### --answer \"<text>\"`. An assumption is an `A-` in DECISIONS.md and never blocks.\n")
 
 
+# What `Blocks:` can name, the same pattern as task_admission.py: a behaviour, a demo step, a fix slice or a slice.
+BLOCK_ID = re.compile(r"(?<![\w-])(?:BH-\d{3}|DS-\d{2}|FX-\d{3}|slice-\d+)(?![\w-])", re.IGNORECASE)
+
+
+def team_lanes(root: Path) -> list[str] | None:
+    """The lane names of .product-studio/team.json, or None when there is no readable team file."""
+    try:
+        lanes = json.loads((root / ".product-studio/team.json").read_text()).get("lanes", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    return [str(lane.get("name")) for lane in lanes if isinstance(lane, dict) and lane.get("name")] if isinstance(lanes, list) else []
+
+
 def park(root: Path, question: str, settle: str, blocks: str) -> str:
-    """Append one open Q-. It needs the act that would settle it and the one lane or slice it blocks."""
+    """Append one open Q-. It needs the act that would settle it and the one lane or slice it blocks, named so that
+    task_admission.py can match it: an id, or a lane of the team plan."""
     question, settle, blocks = one_line(question, 300), one_line(settle, 300), one_line(blocks, 80)
     if not question or not settle or not blocks:
         raise ValueError("a parked question needs the question, --settle (the act that would settle it) and --blocks (a lane or slice)")
+    lanes = team_lanes(root)
+    named_lane = any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", blocks, re.IGNORECASE) for name in lanes or [])
+    if not BLOCK_ID.search(blocks) and not named_lane:
+        known = f"or a lane of .product-studio/team.json ({', '.join(lanes)})" if lanes else "(a lane counts once .product-studio/team.json names it)"
+        raise ValueError(f"--blocks {blocks!r} names nothing a task can be matched against: name an id (BH-###, DS-##, FX-###, slice-N) {known}")
     path = root / OPEN_QUESTIONS
     body = path.read_text() if path.is_file() else PARK_HEAD
     numbers = [int(n) for n in re.findall(r"^## Q-(\d+)", body, re.MULTILINE)]
@@ -654,7 +673,10 @@ def _norm(text: str) -> str:
 
 
 def parse_approval(answer: str) -> str:
-    """"yes" or "no" only for an unambiguous word said alone; anything hedged or longer is "hedged"."""
+    """"yes" or "no" only for an unambiguous word said alone; anything hedged or longer is "hedged".
+    An answer with a question mark is a question back, never a yes: "yes?" is hedged."""
+    if "?" in answer:
+        return "hedged"
     said = _norm(answer)
     return "yes" if said in APPROVALS else "no" if said in REFUSALS else "hedged"
 
@@ -961,7 +983,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("park", help="park an open question that blocks one lane or slice, or close one with --close")
     p.add_argument("question", nargs="?")
     p.add_argument("--settle", default="", help="the act that would settle it (required)")
-    p.add_argument("--blocks", default="", help="the lane or slice that stops until it is answered (required)")
+    p.add_argument("--blocks", default="", help="the lane (from team.json) or the id (BH-###, DS-##, FX-###, slice-N) that stops until it is answered (required)")
     p.add_argument("--close", default="", metavar="Q-NNN", help="close this question")
     p.add_argument("--answer", default="", help="the ruling, word for word (with --close)")
     p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")

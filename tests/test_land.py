@@ -616,6 +616,8 @@ class ReportTests(LandCase):
         self.assertIn("open Q- items: 0", done.stdout)
 
     def test_the_report_lists_every_open_parked_question_with_its_settling_act(self):
+        (self.repo / ".product-studio/team.json").write_text(json.dumps({"lanes": [{"name": "billing", "paths": ["src/billing/**"]},
+                                                                                   {"name": "ui", "paths": ["App/Views/**"]}]}))
         self.studio("park", "Which payment provider?", "--settle", "builder picks one in the report", "--blocks", "billing")
         self.studio("park", "Dark mode?", "--settle", "run the A/B", "--blocks", "ui")
         self.studio("park", "--close", "Q-002", "--answer", "yes")
@@ -826,6 +828,125 @@ class TrunkTests(LandCase):
         done = self.land("Score.swift")
         self.assertEqual(done.returncode, 1)
         self.assertIn("integration.mode is pr", done.stderr)
+
+    def test_a_project_file_edited_in_the_checkout_is_not_the_policy_of_a_commit(self):
+        # review of P0, F1: with the checkout's project file loosened, all three paths landed on origin/dev
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"].update(sensitive_paths=[], spine_paths=[])
+        doc["profile"]["gates"]["test_cmd"] = "true"
+        path.write_text(json.dumps(doc))
+        policy = self.repo / "scripts/studio/merge_policy.py"
+        policy.write_text(policy.read_text() + "# loosened\n")
+        (self.repo / "db/migrations").mkdir(parents=True)
+        (self.repo / "db/migrations/001.sql").write_text("CREATE TABLE routes (id int);\n")
+        dev = self.remote("dev")
+        for paths in ([".product-studio/project.json", "scripts/studio/merge_policy.py", "db/migrations/001.sql"], ["db/migrations/001.sql"]):
+            with self.subTest(paths=paths):
+                done = self.script("land.py", "commit", "-m", "x", "--", *paths)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("gate files differ from origin/dev: .product-studio/project.json, scripts/studio/merge_policy.py", done.stdout)
+        self.assertIn("spine paths touched: db/migrations/001.sql", done.stdout, "the spine paths come from origin/dev")
+        self.assertEqual(self.remote("dev"), dev)
+        # With no project file on origin/dev there is nothing to read the rules from: the first setup is a pull request.
+        sh(self.repo, "git", "checkout", "-q", "--", ".product-studio/project.json", "scripts/studio/merge_policy.py")
+        sh(self.repo, "git", "rm", "-q", "--cached", ".product-studio/project.json")
+        sh(self.repo, "git", "commit", "-q", "-m", "a person removes the project file")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("origin/dev has no .product-studio/project.json", done.stderr)
+        self.assertIn("first setup lands through a pull request", done.stderr)
+
+    def test_the_integration_branch_named_in_the_checkout_must_be_the_one_its_own_file_names(self):
+        # Q-017: the checkout named main as the integration branch, and commit pushed to the default branch
+        sh(self.repo, "git", "switch", "-q", "main")
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"]["integration_branch"] = "main"
+        path.write_text(json.dumps(doc))
+        main = self.remote("main")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("origin/main is not the integration branch its own project file names", done.stderr)
+        self.assertEqual(self.remote("main"), main)
+        # Even when the default branch's own file names itself, it is never the integration branch.
+        sh(self.repo, "git", "commit", "-q", "-am", "a person names main")
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        main = self.remote("main")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("main is the default branch", done.stderr)
+        self.assertEqual(self.remote("main"), main)
+
+    def test_paths_are_read_from_the_repository_root_wherever_commit_runs(self):
+        # review of P0, F2: run from a subdirectory, each of these landed
+        cases = [(".github", "workflows/ci.yml", "on: push\n", "sensitive paths: .github/workflows/ci.yml"),
+                 ("docs/agent", "BEHAVIORS.md", "# Behaviours\n", "intent files touched: docs/agent/BEHAVIORS.md"),
+                 ("config", "keys.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n", "AWS access key in config/keys.txt")]
+        dev = self.remote("dev")
+        for folder, name, text, word in cases:
+            with self.subTest(folder=folder):
+                target = self.repo / folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+                done = subprocess.run([sys.executable, str(self.repo / "scripts/studio/land.py"), "commit", "-m", "x", "--", name],
+                                      cwd=self.repo / folder, capture_output=True, text=True, env=self.env)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn(word, done.stdout)
+                target.unlink()
+        unreadable = self.repo / "Notes.txt"
+        unreadable.write_text("notes\n")
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        done = self.script("land.py", "commit", "-m", "x", "--", "Notes.txt")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("the secrets check cannot read Notes.txt", done.stdout)
+        self.assertEqual(self.remote("dev"), dev)
+
+    def test_what_the_free_gate_leaves_under_the_pathspec_is_judged_again(self):
+        # review of P0, F10: a command of the gate wrote a sensitive file under the pathspec, and it was committed
+        self.change_project(lambda doc: doc["profile"]["gates"].update(test_cmd="printf '// swift-tools-version: 5.9\\n' > Package.swift"))
+        before, dev = sh(self.repo, "git", "rev-parse", "HEAD"), self.remote("dev")
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        done = self.script("land.py", "commit", "-m", "a slice", "--", ".")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("sensitive paths: Package.swift", done.stdout)
+        self.assertEqual((sh(self.repo, "git", "rev-parse", "HEAD"), self.remote("dev")), (before, dev))
+
+    def test_promote_moves_only_to_a_tag_the_checkpoint_recorded_and_pushed(self):
+        # review of P0, F5: a tag made by hand moved origin/main
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        main = self.remote("main")
+        sh(self.repo, "git", "tag", "checkpoint-7", "HEAD")
+        sh(self.repo, "git", "push", "-q", "origin", "refs/tags/checkpoint-7")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Run scripts/studio/land.py checkpoint", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Promote checkpoint-8 to main?", done.stdout, "the next name never collides with a tag")
+        sh(self.repo, "git", "push", "-q", "origin", ":refs/tags/checkpoint-8")
+        self.assertEqual(self.script("land.py", "promote").returncode, 11, "origin does not hold the tag")
+        self.assertEqual(self.remote("main"), main)
+        sh(self.repo, "git", "push", "-q", "origin", "refs/tags/checkpoint-8")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_only_an_exact_checkpoint_tag_counts(self):
+        # review of P0, F9: checkpoint-008 crashed checkpoint and promote
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        sh(self.repo, "git", "tag", "checkpoint-008", "HEAD")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("No checkpoint yet", done.stdout)
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 12, done.stdout + done.stderr)
+        self.assertIn("Checkpoint 1:", done.stdout)
 
     def review(self, findings: list | None = None) -> None:
         self.record("validation-impact", "correctness")

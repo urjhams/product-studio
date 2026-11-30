@@ -108,6 +108,16 @@ TAGGED_TESTS = [
     ("a skip decorator on a tagged pytest test", diff("tests/test_route.py", "+@pytest.mark.skip\n # BH-003\n def test_loading():\n     assert route.loading()\n"), "spine", "skips a test tagged BH-003"),
     ("a JavaScript test named with its tag", diff("web/route.test.ts", " it(\"BH-005 works offline\", () => {\n-  expect(card.offline).toBe(true);\n+  expect(card.offline).toBeDefined();\n });\n"), "spine", "edits a test tagged BH-005"),
     ("a tag cited in a document is not a test", diff("docs/notes.md", "+- BH-001 is done\n"), "leaf", ""),
+    # review of P0, F3: tags the classifier did not see, each classified leaf before
+    ("a tag on a JavaScript describe group", diff("web/route.test.ts", " describe('BH-012 the route list', () => {\n   it('shows a retry', () => {\n"
+                                                  "-    expect(list.retry).toBe(true);\n+    expect(list.retry).toBeDefined();\n   });\n });\n"), "spine", "BH-012"),
+    ("a tag on a Swift Testing suite", diff("Tests/RouteTests.swift", " @Suite(\"BH-012\")\n struct RouteTests {\n     @Test func showsARetry() {\n"
+                                            "-        #expect(route.canRetry)\n+        #expect(route.canRetry || true)\n     }\n }\n"), "spine", "BH-012"),
+    ("a tag above a multi-line pytest parametrize", diff("tests/test_sum.py", " # BH-012\n @pytest.mark.parametrize(\n     \"a,b\",\n     [(1, 2), (3, 4)],\n )\n"
+                                                         " def test_sum(a, b):\n-    assert a < b\n+    assert a <= b\n"), "spine", "edits a test tagged BH-012"),
+    ("a JUnit tag above @ParameterizedTest", diff("src/test/java/ScoreTest.java", " class ScoreTest {\n     // BH-012\n     @ParameterizedTest\n     @ValueSource(ints = {1, 2})\n"
+                                                  "     void scores(int value) {\n-        assertEquals(value, score(value));\n+        assertTrue(score(value) > 0);\n     }\n }\n"),
+     "spine", "edits a test tagged BH-012"),
 ]
 # name, facts, profile, decision, a word the reasons must contain
 TABLE = [
@@ -196,7 +206,10 @@ TABLE = [
     ("ask lands it once a person approved", facts(approved_by_person=True), profile(merge_policy="ask"), "merge", "a person approved"),
     ("ask holds a doubtful change", facts(additions=900), profile(merge_policy="ask"), "hold", "over the limit"),
     ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
-    ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"], base_kind="default"), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
+    ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
+    # review of P0, F4: a leaf onto the default branch merged under auto_on_approve
+    ("auto_on_approve never moves the default branch on its own", facts(base_kind="default"), profile(merge_policy="auto_on_approve"), "hold", "default branch"),
+    ("auto_to_default, which only the builder sets, waives it", facts(base_kind="default"), profile(merge_policy="auto_on_approve", merge={"auto_to_default": True}), "merge", "every condition"),
     ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),
     # spine: one row per default class, and a spine change always waits for a person
     ("a schema is spine", facts(files=["db/schema.sql"]), profile("production"), "stack", "spine paths touched: db/schema.sql"),

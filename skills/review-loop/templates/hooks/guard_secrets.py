@@ -10,9 +10,20 @@ deny rules name (`.env`, `~/.ssh/**`, `AuthKey_*.p8`, ...). The list has one sou
 `.claude/settings.json`. This check has no off switch, as the rules have none.
 Answers: a deny rule stops the Read and Edit tools but not a Bash subprocess reading the file (Claude Code docs,
 sandboxing and permissions, 2026-11-30); a model-based guard missed 17% of overeager actions (spec P0-6, CV-10).
+
+On Bash it reads the words of each command and also every quoted string and every fragment between quotes,
+parentheses, commas and colons, so a path inside an interpreter one-liner is seen. It follows `cd <dir>` and
+`-C <dir>` when it resolves later paths, and expands `~`, `~user`, `$HOME`, `${HOME}` and `$USER`. A recursive
+read, copy or archive of a directory (`cp -r`, `tar`, `zip`, `rsync`, `scp -r`, `grep -r`, `rg` with `--hidden`,
+`--no-ignore` or `-u`) is refused when the directory holds a file a deny rule names, found by a walk that stops at
+the first hit, skips `.git` and `node_modules`, and gives up (and allows) after 20,000 entries.
+Answers: the independent review of P0 read `.env` and `~/.ssh` past this hook eight ways (review of P0, F6).
+The limit: a guard on the command text cannot be complete (a variable, a script file, a program that builds the path
+at run time). The sandbox is what holds, and an event or a prototype without real user data runs with no sandbox.
 """
 from __future__ import annotations
 
+import getpass
 import glob
 import json
 import os
@@ -34,6 +45,9 @@ PATTERNS = [
 SECRET_NAMES = ["*.pem", "*.p8", "*.p12", "keys.env", "credentials.json"]
 EXAMPLES = (".env.example", ".env.sample")  # templates with no values: readable and writable
 RULE = re.compile(r"(?:Read|Edit)\((.+)\)")
+FRAGMENT = re.compile(r"[\"'(),:]")  # what separates a path from the code around it in a one-liner
+WALK_LIMIT = 20_000
+WALK_SKIP = {".git", "node_modules"}
 
 
 def secret_shaped(name: str) -> bool:
@@ -77,9 +91,19 @@ def absolute(pattern: str, root: Path) -> str:
     return str(root) + "/" + pattern.removeprefix("./").lstrip("/")
 
 
+def expand(path: str) -> str:
+    """The path the shell would pass: $HOME, ${HOME}, $USER and ${USER} anywhere, ~ and ~user at the start."""
+    user = os.environ.get("USER") or getpass.getuser()
+    path = re.sub(r"\$(?:\{(HOME|USER)\}|(HOME|USER)(?![A-Za-z0-9_]))",
+                  lambda found: str(Path.home()) if (found.group(1) or found.group(2)) == "HOME" else user, path)
+    if path == f"~{user}" or path.startswith(f"~{user}/"):
+        return str(Path.home()) + path[len(user) + 1:]
+    return os.path.expanduser(path) if path.startswith("~") else path
+
+
 def denied(path: str, patterns: list[str], root: Path, cwd: Path) -> str:
     """The deny pattern this path falls under, or "". A directory falls under it when a file inside it would."""
-    expanded = re.sub(r"^(\$HOME|\$\{HOME\}|~)(?=/|$)", lambda _: str(Path.home()), path)
+    expanded = expand(path)
     full = os.path.normpath(expanded if os.path.isabs(expanded) else os.path.join(cwd, expanded))
     if Path(full).name.lower() in EXAMPLES:
         return ""
@@ -89,22 +113,115 @@ def denied(path: str, patterns: list[str], root: Path, cwd: Path) -> str:
     return ""
 
 
+def pieces(word: str) -> list[str]:
+    """What in one word could name a path: the word, the value of --opt=value, and an @file or redirect target."""
+    return [part for part in dict.fromkeys((word, word.split("=", 1)[-1], word.lstrip("@<>"))) if part]
+
+
+def located(command: str, cwd: Path) -> list[tuple[list[str], Path]]:
+    """Each simple command with the directory it runs in, following `cd` and `pushd` along the line."""
+    found: list[tuple[list[str], Path]] = []
+    here = cwd
+    for simple in segments(command) or [command.split()]:
+        if simple and os.path.basename(simple[0]) in ("cd", "pushd"):
+            target = next((word for word in simple[1:] if not word.startswith("-")), "~")
+            here = Path(os.path.normpath(os.path.join(here, expand(target))))
+        found.append((simple, here))
+    return found
+
+
+def placed(simple: list[str], here: Path) -> list[tuple[str, Path]]:
+    """Each word with the directory it is read from: after `-C <dir>` (git, tar, make) that directory."""
+    found: list[tuple[str, Path]] = []
+    for index, word in enumerate(simple):
+        found.append((word, here))
+        if word == "-C" and index + 1 < len(simple):
+            here = Path(os.path.normpath(os.path.join(here, expand(simple[index + 1]))))
+    return found
+
+
 def words(command: str) -> list[str]:
     """Every word of the command that could name a path: arguments, redirect targets, --opt=value and @file."""
     found = [word for simple in (segments(command) or [command.split()]) for word in simple]
-    pieces = [part for word in found for part in (word, word.split("=", 1)[-1], word.lstrip("@<>"))]
-    return [part for part in dict.fromkeys(pieces) if part]
+    return [part for part in dict.fromkeys(part for word in found for part in pieces(word))]
+
+
+def fragments(command: str) -> list[str]:
+    """Every quoted string and every fragment between quotes, parentheses, commas and colons: `open('.env')` names .env."""
+    return [part for part in dict.fromkeys(part.strip() for part in FRAGMENT.split(command)) if part]
 
 
 def bash_secret(command: str, patterns: list[str], root: Path, cwd: Path) -> str:
-    for word in words(command):
+    places = located(command, cwd)
+    checks = [(part, base) for simple, here in places for word, base in placed(simple, here) for part in pieces(word)]
+    folders = list(dict.fromkeys([cwd] + [here for _, here in places]))
+    checks += [(part, folder) for part in fragments(command) for folder in folders]
+    for word, base in dict.fromkeys(checks):
         # A glob is expanded the way the shell would, so `cat .en*` is the same read as `cat .env`.
-        matches = glob.glob(os.path.join(cwd, os.path.expanduser(word))) if glob.has_magic(word) else []
+        matches = glob.glob(os.path.join(base, expand(word))) if glob.has_magic(word) else []
         for candidate in [word, *matches]:
-            pattern = denied(candidate, patterns, root, cwd)
+            pattern = denied(candidate, patterns, root, base)
             if pattern:
                 return pattern
     return ""
+
+
+def recursive(name: str, options: list[str]) -> bool:
+    """True when this command reads, copies or archives a directory operand whole."""
+    short = "".join(option[1:] for option in options if option.startswith("-") and not option.startswith("--"))
+    if name in ("tar", "zip", "rsync"):
+        return True
+    if name == "cp":
+        return bool(set(short) & set("rRa")) or any(option in ("--recursive", "--archive") for option in options)
+    if name == "scp":
+        return "r" in short
+    if name in ("grep", "egrep", "fgrep"):
+        return bool(set(short) & set("rR")) or any(option in ("--recursive", "--dereference-recursive") for option in options)
+    if name == "rg":  # rg is recursive, but skips hidden and git-ignored files unless told not to
+        return "u" in short or any(option == "--hidden" or option.startswith("--no-ignore") for option in options)
+    return False
+
+
+def walk(top: Path, patterns: list[str], root: Path) -> str:
+    """The deny pattern of the first file under top a rule names, or "". Bounded: it gives up after WALK_LIMIT entries."""
+    seen = 0
+    for folder, folders, files in os.walk(top):
+        folders[:] = [name for name in folders if name not in WALK_SKIP]
+        for name in folders + files:
+            seen += 1
+            if seen > WALK_LIMIT:
+                return ""
+            pattern = denied(os.path.join(folder, name), patterns, root, root)
+            if pattern:
+                return pattern
+    return ""
+
+
+def recursive_secret(command: str, patterns: list[str], root: Path, cwd: Path) -> tuple[str, str]:
+    """(directory, pattern) for a recursive read, copy or archive of a directory that holds a denied file."""
+    for simple, here in located(command, cwd):
+        name = os.path.basename(simple[0]) if simple else ""
+        words_here = placed(simple, here)[1:]
+        if not recursive(name, [word for word, _ in words_here]):
+            continue
+        operands, skip = [], False
+        for word, base in words_here:
+            if skip:
+                skip = False
+            elif word == "-C":
+                skip = True  # its value is where the next operands are read from, not an operand
+            elif not word.startswith("-"):
+                operands.append((word, base))
+        if name in ("cp", "scp", "rsync") and len(operands) > 1:
+            operands = operands[:-1]  # the last operand is where the copy goes
+        if name in ("grep", "egrep", "fgrep", "rg") and len(operands) <= 1:
+            operands.append((".", here))  # with no directory named, they search the one they run in
+        for word, base in operands:
+            folder = Path(os.path.normpath(os.path.join(base, expand(word))))
+            pattern = walk(folder, patterns, root) if folder.is_dir() else ""
+            if pattern:
+                return str(folder), pattern
+    return "", ""
 
 
 def main() -> None:
@@ -120,6 +237,11 @@ def main() -> None:
             block(f"Blocked: this command reads or writes a path the deny rules protect ({pattern}). Keys reach scripts "
                   "as environment variables the runner injects, never as files an agent opens. If a task needs a key, "
                   "ask the builder.", root=root, tool=tool, key=pattern, event="guard_secrets")
+        folder, pattern = recursive_secret(str(tool_input.get("command") or ""), patterns, root, cwd)
+        if pattern:
+            block(f"Blocked: this command reads, copies or archives {folder} whole, and it holds a file the deny rules "
+                  f"protect ({pattern}). Search with git grep, which reads only tracked files, or name the files you need.",
+                  root=root, tool=tool, key=pattern, event="guard_secrets")
         return
     raw = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not raw:

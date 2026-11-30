@@ -173,6 +173,18 @@
       "src": "pr-body.md",
       "dst": "docs/agent/pr-body.md",
       "fill": false
+    },
+    {
+      "src": "release.md",
+      "dst": "docs/agent/release.md",
+      "fill": false,
+      "when": {
+        "field": "profile.review.leaf_doubt",
+        "in": [
+          "verifier_fixer"
+        ]
+      },
+      "answers": "seen elsewhere: a release with no written way back, no flag on its risky parts and no numbers to stop on is judged by feel; 2026-11-30; addy shipping-and-launch (spec P1-19)"
     }
   ],
   "settings": [

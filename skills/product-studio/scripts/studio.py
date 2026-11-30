@@ -1387,6 +1387,66 @@ def metrics_text(found: dict[str, Any]) -> str:
     return text
 
 
+# --- trust ramp --------------------------------------------------------------------
+
+# Answers: autonomy that opens by default is trusted before it has earned it (matt software-factory, "Start slow", spec P1-19).
+# A task type starts at one leaf landing in five audited by the builder after it landed; clean landings open it to one in ten.
+TRUST_EVERY, TRUST_RELAXED, TRUST_AFTER = 5, 10, 20
+
+
+def _run_label(item: dict[str, Any]) -> str:
+    return " ".join(part for part in (f"#{item['pr']}" if item.get("pr") else "", str(item.get("task") or item.get("commit") or "")) if part)
+
+
+def trust(root: Path) -> dict[str, dict[str, Any]]:
+    """The audit level per task type, read from the run trace: leaf landings since the last escaped defect, how many
+    defects escaped, the sampled landings and the sample rate now. A line with no type is the type `general`."""
+    found: dict[str, dict[str, Any]] = {}
+    for item in runs(root):
+        entry = found.setdefault(str(item.get("type") or "general"), {"clean": 0, "escaped": 0, "sampled": []})
+        if item.get("escaped"):
+            entry["clean"], entry["sampled"] = 0, []
+            entry["escaped"] += 1
+        elif item.get("class") == "leaf" and item.get("outcome") == "landed":
+            entry["clean"] += 1
+            if entry["clean"] % (TRUST_EVERY if entry["clean"] <= TRUST_AFTER else TRUST_RELAXED) == 0:
+                entry["sampled"].append(_run_label(item))
+    for entry in found.values():
+        entry["one_in"] = TRUST_RELAXED if entry["clean"] >= TRUST_AFTER else TRUST_EVERY
+    return found
+
+
+def escaped_defect(root: Path, pr: str, kind: str) -> str:
+    """Record a bug traced back to a leaf pull request. The ramp for that type starts again, and the retro gets the
+    check to write (CV-4: a prose rule that failed becomes a check)."""
+    number, kind = pr.strip().lstrip("#"), kind.strip().lower()
+    if not number.isdigit() or not kind:
+        raise ValueError("--escaped needs a pull request number and --type needs a task type")
+    entry = {"time": now(), "task": f"escaped defect traced to #{number}", "pr": number, "type": kind, "escaped": True}
+    path = root / RUNS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    return (f"Trust for {kind} is back to 1 in {TRUST_EVERY}.\n"
+            f"Check proposal: find the rule, prose or habit that let #{number} land, and turn it into a check that fails on this defect "
+            f"(a test, a hook or a row in CONSTRAINTS.md). The retro records it as a D- (studio.py decide). Until then the type stays at 1 in {TRUST_EVERY}.")
+
+
+def trust_text(found: dict[str, dict[str, Any]], *, brief: bool = False) -> str:
+    """One line per task type. The sampled landings are proof the builder may open, never a blocker."""
+    lines = []
+    for kind, entry in sorted(found.items()):
+        shown = entry["sampled"][-3:]
+        if brief and not shown:
+            continue
+        more = f", {TRUST_AFTER - entry['clean']} more clean for 1 in {TRUST_RELAXED}" if entry["one_in"] == TRUST_EVERY else ""
+        lines.append(f"- {kind}: 1 in {entry['one_in']}; {entry['clean']} clean leaf landing(s) since the last reset{more}"
+                     + (f"; audit sample: {'; '.join(shown)}" if shown else ""))
+    if brief:
+        return "Trust ramp (sampled leaf pull requests are proof, never blockers):\n" + "\n".join(lines) if lines else ""
+    return "\n".join(lines) or f"No leaf landings in the run trace yet: every task type starts at 1 in {TRUST_EVERY}."
+
+
 # --- event kit ---------------------------------------------------------------------
 
 # What an empty event repository may already hold: the harness, and the files a new repository starts with.
@@ -1539,6 +1599,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
     p.add_argument("--json", action="store_true")
     p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
+    p = sub.add_parser("trust", help="the audit level per task type from the run trace; --escaped records a defect that got through")
+    p.add_argument("--escaped", metavar="PR", help="a bug traced back to this leaf pull request")
+    p.add_argument("--type", dest="task_type", help="with --escaped: the task type of that pull request")
+    p.add_argument("--brief", action="store_true", help="only the types with a sampled landing (land.py summary uses it)")
     p = sub.add_parser("constraints", help="CONSTRAINTS.md: write it with init, run its checks with check")
     p.add_argument("action", choices=("init", "check"))
     p.add_argument("--floor", action="store_true", help="init: apply the defaults with no question (production parks a Q- per question)")
@@ -1656,6 +1720,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "metrics":
             found = metrics(root, open_prs=[n for n in args.open.split(",") if n] if args.open is not None else None)
             print(json.dumps(found, indent=2) if args.json else metrics_text(found))
+            return 0
+        if args.command == "trust":
+            if args.escaped is not None:
+                print(escaped_defect(root, args.escaped, args.task_type or ""))
+            else:
+                text = trust_text(trust(root), brief=args.brief)
+                if text:
+                    print(text)
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))

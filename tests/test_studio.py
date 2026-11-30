@@ -1155,5 +1155,70 @@ class GrowthLoopTests(unittest.TestCase):
         self.assertEqual([item["event"] for item in studio.signals(self.root)], ["wait-what", "lesson", "declined"])
 
 
+class TrustTests(unittest.TestCase):
+    """The trust ramp (spec P1-19): the audit level per task type, from the run trace."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / ".product-studio").mkdir()
+
+    def land(self, count: int, kind: str | None = None, start: int = 1) -> None:
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            for number in range(start, start + count):
+                item = {"task": f"slice {number}", "pr": number, "class": "leaf", "outcome": "landed"}
+                handle.write(json.dumps({**item, **({"type": kind} if kind else {})}) + "\n")
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *args], capture_output=True, text=True)
+
+    def test_a_new_type_is_audited_one_in_five_and_the_sample_is_listed(self):
+        self.assertIn("starts at 1 in 5", self.cli("trust").stdout)
+        self.land(12)
+        found = studio.trust(self.root)["general"]
+        self.assertEqual((found["one_in"], found["clean"], found["sampled"]), (5, 12, ["#5 slice 5", "#10 slice 10"]))
+        self.assertIn("8 more clean for 1 in 10", self.cli("trust").stdout)
+
+    def test_twenty_clean_leaf_landings_lower_the_sample_to_one_in_ten(self):
+        self.land(19)
+        self.assertEqual(studio.trust(self.root)["general"]["one_in"], 5)
+        self.land(11, start=20)  # 30 landings: samples at 5, 10, 15, 20, then 30
+        found = studio.trust(self.root)["general"]
+        self.assertEqual(found["one_in"], 10)
+        self.assertEqual([item.split()[0] for item in found["sampled"]], ["#5", "#10", "#15", "#20", "#30"])
+
+    def test_one_escaped_defect_resets_that_type_only_and_prints_the_check_to_write(self):
+        self.land(25, "ui")
+        self.land(25, "data")
+        done = self.cli("trust", "--escaped", "#7", "--type", "ui")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("back to 1 in 5", done.stdout)
+        self.assertIn("turn it into a check", done.stdout)
+        self.assertIn("D-", done.stdout)
+        found = studio.trust(self.root)
+        self.assertEqual((found["ui"]["one_in"], found["ui"]["clean"], found["ui"]["sampled"], found["ui"]["escaped"]), (5, 0, [], 1))
+        self.assertEqual(found["data"]["one_in"], 10)
+        self.land(5, "ui", start=100)
+        self.assertEqual(studio.trust(self.root)["ui"]["sampled"], ["#104 slice 104"])
+
+    def test_a_stacked_run_and_a_spine_landing_are_not_clean_leaf_landings(self):
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            handle.write(json.dumps({"task": "a", "class": "leaf", "outcome": "stacked"}) + "\n")
+            handle.write(json.dumps({"task": "b", "class": "spine", "outcome": "landed"}) + "\n")
+        self.assertEqual(studio.trust(self.root)["general"]["clean"], 0)
+
+    def test_escaped_needs_a_pull_request_number_and_a_type(self):
+        self.assertNotEqual(self.cli("trust", "--escaped", "7").returncode, 0)
+        self.assertNotEqual(self.cli("trust", "--escaped", "seven", "--type", "ui").returncode, 0)
+        self.assertFalse((self.root / ".product-studio/runs.jsonl").exists())
+
+    def test_brief_prints_only_types_with_a_sample(self):
+        self.land(3)
+        self.assertEqual(self.cli("trust", "--brief").stdout, "")
+        self.land(2, start=4)
+        self.assertIn("audit sample: #5 slice 5", self.cli("trust", "--brief").stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

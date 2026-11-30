@@ -15,6 +15,9 @@
                                default branch; a person approves it, then `approved` lands it.
                                In trunk mode: the person's act; it moves the default branch forward
                                to the last checkpoint tag, and its permission prompt is the approval
+  land.py release --stage <n> --crash-free <percent>
+                               production: the answer docs/agent/release.md gives for this stage (advance, hold or
+                               rollback) as one brief. promote refuses until that file is filled. Dry run: no store call
   land.py commit -m <msg> -- <paths>
                                trunk mode: run the free gate and commit exactly these paths on the
                                integration branch, then push; a sensitive or spine path, or a gate file
@@ -135,6 +138,11 @@ def trace(**fields: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
+
+
+def task_type(labels: list[str]) -> str | None:
+    """The task type for the trust ramp: a label `type:<name>` on the pull request. None is the type `general`."""
+    return next((label[5:].strip().lower() for label in labels if label.lower().startswith("type:") and label[5:].strip()), None)
 
 
 def verdict_map(verdicts: list[dict[str, Any]]) -> dict[str, str]:
@@ -406,7 +414,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
-        trace(task=info.get("title"), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
+        trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
               rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")})
     elif result["decision"] == "fix":
         print(f"next: the verifier checks each finding, then the fixer fixes what holds "
@@ -428,6 +436,9 @@ def behind(default: str, integration: str) -> int:
 
 
 def promote(project: dict[str, Any]) -> int:
+    refused = release_gate(project)
+    if refused is not None:
+        return refused
     integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
     git("fetch", "--quiet", "origin", integration, check=False)
     if trunk(base_project(integration) or project):  # the mode on origin decides, as for commit and checkpoint
@@ -448,6 +459,96 @@ def promote(project: dict[str, Any]) -> int:
         number = url.rstrip("/").rsplit("/", 1)[-1]
     print(f"{default} is {count} commit(s) behind {integration}. Pull request #{number} promotes it: {url}")
     print(f"It lands when a person approves: scripts/studio/land.py approved {number}")
+    return 0
+
+
+# --- release gate (spec P1-19) -------------------------------------------------------
+# Answers: a release with no written way back, no flag on its risky parts and no numbers to stop on is judged by feel
+# (addy shipping-and-launch). Production only. Nothing here calls a store: the builder moves the stage and reads the number.
+
+RELEASE_FILE = "docs/agent/release.md"
+RELEASE_TEXT = ("Rollback plan", "Flags", "Stages", "Key metrics")
+
+
+def production(project: dict[str, Any]) -> bool:
+    return project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+
+
+def release_values() -> dict[str, str]:
+    """The `Label: value` lines of docs/agent/release.md."""
+    path = root() / RELEASE_FILE
+    found = {}
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        label, separator, value = line.partition(": ")
+        if separator:
+            found[label.strip()] = value.strip()
+    return found
+
+
+def release_numbers(values: dict[str, str]) -> tuple[float, float] | None:
+    try:
+        return (float(values["Crash-free advance at or above (percent)"]), float(values["Crash-free rollback below (percent)"]))
+    except (KeyError, ValueError):
+        return None
+
+
+def release_gaps() -> list[str]:
+    """What is missing before a release: an empty answer, a `<fill` left in place, or thresholds that do not order."""
+    if not (root() / RELEASE_FILE).is_file():
+        return [f"{RELEASE_FILE} does not exist: install the template with the review-loop scaffold"]
+    values = release_values()
+    gaps = [f"{label} is not answered" for label in RELEASE_TEXT if not values.get(label) or "<fill" in values[label]]
+    numbers = release_numbers(values)
+    if numbers is None:
+        gaps.append("the two crash-free thresholds are not numbers")
+    elif not 0 <= numbers[1] < numbers[0] <= 100:
+        gaps.append("the crash-free thresholds must satisfy 0 <= rollback < advance <= 100")
+    return gaps
+
+
+def release_gate(project: dict[str, Any]) -> int | None:
+    """Exit 11 with the gaps when production has no filled release plan; None when the gate does not apply or is met."""
+    if not production(project):
+        return None
+    gaps = release_gaps()
+    if not gaps:
+        return None
+    print(f"Release gate: {RELEASE_FILE} is not filled, so nothing is promoted.")
+    print("\n".join(f"- {gap}" for gap in gaps))
+    return EXIT["hold"]
+
+
+def release_answer(crash_free: float, numbers: tuple[float, float]) -> tuple[str, str]:
+    advance, rollback = numbers
+    if crash_free >= advance:
+        return "advance", f"crash-free sessions {crash_free:g}% are at or above the advance threshold {advance:g}%"
+    if crash_free < rollback:
+        return "rollback", f"crash-free sessions {crash_free:g}% are below the rollback threshold {rollback:g}%"
+    return "hold", f"crash-free sessions {crash_free:g}% are between the rollback threshold {rollback:g}% and the advance threshold {advance:g}%"
+
+
+def release(project: dict[str, Any], stage: int | None, crash_free: float | None) -> int:
+    """Print the answer the thresholds give for this stage as one brief. A dry run: no store or TestFlight call is made."""
+    if not production(project):
+        print("The release gate is a production machine: this project's state has none.")
+        return 0
+    if stage is None or crash_free is None or stage < 1 or not 0 <= crash_free <= 100:
+        print("error: release needs --stage <n> (1 or more) and --crash-free <percent> (0 to 100)", file=sys.stderr)
+        return 2
+    gaps = release_gaps()
+    numbers = release_numbers(release_values())
+    if gaps or numbers is None:
+        print(f"Release gate: {RELEASE_FILE} is not filled, so there is no answer to give.")
+        print("\n".join(f"- {gap}" for gap in gaps))
+        return EXIT["hold"]
+    answer, why = release_answer(crash_free, numbers)
+    step = {"advance": f"move from stage {stage} to stage {stage + 1}", "hold": f"stay at stage {stage} and measure again",
+            "rollback": f"run the rollback plan in {RELEASE_FILE} and turn off the flags it names"}[answer]
+    item = {"question": f"At stage {stage}, {step}?", "recommendation": answer, "why": why,
+            "proof": f"{RELEASE_FILE}, Thresholds; key metrics there: {release_values()['Key metrics']}",
+            "on_yes": f"do the step: {step}", "on_no": "nothing moves until you say which step"}
+    print("\n".join(brief(item)))
+    print("The thresholds judge crash-free sessions only: read the key metrics yourself before you answer. Nothing was changed.")
     return 0
 
 
@@ -623,6 +724,9 @@ def summary(project: dict[str, Any]) -> int:
     for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
         print(line)
     print(human_load(waiting))
+    sampled = run(sys.executable, str(Path(__file__).resolve().parent / "studio.py"), "--dir", str(root()), "trust", "--brief", check=False)
+    if sampled.returncode == 0 and sampled.stdout.strip():
+        print(sampled.stdout.strip())
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
             handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
@@ -1108,7 +1212,9 @@ def checkpoint(project: dict[str, Any]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "commit", "checkpoint"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint"))
+    parser.add_argument("--stage", type=int, help="release: the stage the release is at")
+    parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
     parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
@@ -1127,6 +1233,8 @@ def main() -> int:
         return ready_for_human(args.prs[0], "issue" if args.issue else "pr")
     if args.command == "promote":
         return promote(project)
+    if args.command == "release":
+        return release(project, args.stage, args.crash_free)
     if args.command == "commit":
         return commit(project, args.message, args.prs)
     if args.command == "checkpoint":

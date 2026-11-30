@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -1369,6 +1370,82 @@ class VerdictTests(LandCase):
         third = self.script("verdict.py", "round", "--pr", "7")
         self.assertEqual(third.returncode, 1)
         self.assertIn("used up", third.stdout)
+
+
+class ReleaseGateTests(LandCase):
+    """The release gate (spec P1-19): promote needs a filled release plan in production, and release answers from its numbers."""
+    MODE = LandCase.MODE + (("profile.review.leaf_doubt", "verifier_fixer"),)
+    FILLED = (ROOT / "skills/review-loop/templates/release.md").read_text()
+
+    def fill(self, advance: str = "99.5", rollback: str = "99.0") -> None:
+        text = self.FILLED
+        for label, value in (("Rollback plan", "revert the release commit and ship a build"), ("Flags", "none: nothing here is risky"),
+                             ("Stages", "TestFlight internal, TestFlight external, phased release"),
+                             ("Crash-free advance at or above (percent)", advance), ("Crash-free rollback below (percent)", rollback),
+                             ("Key metrics", "day-1 retention: advance 35, hold 30, rollback 25")):
+            text = re.sub(rf"^{re.escape(label)}: .*$", lambda _: f"{label}: {value}", text, flags=re.MULTILINE)
+        (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/agent/release.md").write_text(text)
+
+    def test_promote_refuses_without_a_release_plan_and_names_what_is_missing(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("docs/agent/release.md does not exist", done.stdout)
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_the_unfilled_template_is_refused_and_a_filled_one_lets_promote_through(self):
+        (self.repo / "docs/agent").mkdir(parents=True)
+        (self.repo / "docs/agent/release.md").write_text(self.FILLED)
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11)
+        for gap in ("Rollback plan is not answered", "Flags is not answered", "Key metrics is not answered", "not numbers"):
+            self.assertIn(gap, done.stdout)
+        self.fill()
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+
+    def test_thresholds_that_do_not_order_are_refused(self):
+        self.fill(advance="99.0", rollback="99.5")
+        self.assertIn("rollback < advance", self.script("land.py", "promote").stdout)
+
+    def test_a_project_that_is_not_production_promotes_without_a_release_plan(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "next_slice"))
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertIn("production machine", self.script("land.py", "release", "--stage", "1", "--crash-free", "99").stdout)
+
+    def test_release_prints_the_default_answer_as_one_brief(self):
+        self.fill()
+        cases = (("99.7", "advance", "stage 2"), ("99.5", "advance", "stage 2"), ("99.2", "hold", "stay at stage 1"),
+                 ("99.0", "hold", "stay at stage 1"), ("98.9", "rollback", "rollback plan"))
+        for crash_free, answer, step in cases:
+            done = self.script("land.py", "release", "--stage", "1", "--crash-free", crash_free)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn(f"Recommend: {answer}", done.stdout, crash_free)
+            self.assertIn(step, done.stdout)
+            self.assertIn("day-1 retention", done.stdout)
+            self.assertEqual(done.stdout.count("Decision:"), 1, "one brief")
+        self.assertEqual(self.calls(), [], "a dry run: no host or store call")
+
+    def test_release_needs_a_filled_plan_and_valid_numbers(self):
+        self.assertEqual(self.script("land.py", "release", "--stage", "1", "--crash-free", "99").returncode, 11)
+        self.fill()
+        self.assertEqual(self.script("land.py", "release", "--stage", "0", "--crash-free", "99").returncode, 2)
+        self.assertEqual(self.script("land.py", "release", "--stage", "1", "--crash-free", "120").returncode, 2)
+        self.assertEqual(self.script("land.py", "release", "--stage", "1").returncode, 2)
+
+    def test_a_landing_records_its_pull_request_and_type_in_the_trace_and_the_report_lists_the_sample(self):
+        self.pr(labels=[{"name": "type:ui"}])
+        self.record("correctness", "tests", "security", "scope")
+        # four earlier clean landings of the type make this one the fifth, which is sampled
+        with (self.repo / ".product-studio/runs.jsonl").open("a") as handle:
+            for number in range(1, 5):
+                handle.write(json.dumps({"task": f"old {number}", "pr": number, "type": "ui", "class": "leaf", "outcome": "landed"}) + "\n")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        last = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((last["pr"], last["type"]), (7, "ui"))
+        report = self.script("land.py", "summary").stdout
+        self.assertIn("- ui: 1 in 5; 5 clean leaf landing(s) since the last reset", report)
+        self.assertIn("#7 Add scoring", report)
 
 
 if __name__ == "__main__":

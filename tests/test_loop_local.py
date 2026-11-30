@@ -119,7 +119,9 @@ class LocalLoopTests(unittest.TestCase):
         self.assertEqual(self.pr(second)["state"], "OPEN")
         done = self.land("approved", str(second))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(self.pr(third)["baseRefName"], "dev", "the layer above is retargeted to the merged base")
+        above = self.pr(third)
+        self.assertEqual((above["state"], above["baseRefName"]), ("OPEN", "dev"), "the layer above is retargeted to the merged base, not closed")
+        self.assertNotIn("task-ci", self.sh(self.origin, "git", "branch").stdout, "the landed branch is deleted after the retarget")
         self.git("switch", "-q", "task-badge")
         done = self.land("approved", str(third))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -146,6 +148,24 @@ class LocalLoopTests(unittest.TestCase):
         number = self.task("task-count", "dev", "docs/a.md", "a\n", "Add a doc")
         shown = json.loads(self.gh("pr", "view", str(number), "--json", "files,changedFiles").stdout)
         self.assertEqual((shown["changedFiles"], [item["path"] for item in shown["files"]]), (1, ["docs/a.md"]))
+
+    def test_the_stand_in_closes_a_dependent_pull_request_when_a_merge_deletes_its_base(self):
+        lower = self.task("task-lower", "dev", "docs/a.md", "a\n", "Add a doc")
+        upper = self.task("task-upper", "task-lower", "docs/b.md", "b\n", "Add another doc")
+        self.assertEqual(self.gh("pr", "merge", str(lower), "--merge", "--delete-branch").returncode, 0)
+        self.assertEqual(self.pr(upper)["state"], "CLOSED")
+        self.assertEqual(self.pr(upper)["baseRefName"], "task-lower", "GitHub left the base pointing at the deleted branch")
+        again = self.gh("pr", "edit", str(upper), "--base", "dev")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("not open", again.stderr)
+
+    def test_the_stand_in_reports_a_pull_request_closed_when_its_base_was_deleted_with_git(self):
+        lower = self.task("task-lower", "dev", "docs/a.md", "a\n", "Add a doc")
+        upper = self.task("task-upper", "task-lower", "docs/b.md", "b\n", "Add another doc")
+        self.assertEqual(self.pr(upper)["state"], "OPEN")
+        self.git("push", "-q", "origin", "--delete", "task-lower")
+        self.assertEqual(self.pr(upper)["state"], "CLOSED")
+        self.assertEqual(self.pr(lower)["state"], "OPEN", "only the pull requests based on it close")
 
     def test_the_stand_in_refuses_a_merge_on_a_stale_head(self):
         number = self.task("task-stale", "dev", "docs/a.md", "a\n", "Add a doc")

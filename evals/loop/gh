@@ -70,15 +70,18 @@ def find(state: dict, ref: str | None) -> dict:
 def view(pr: dict) -> dict:
     git("fetch", "--quiet", "origin", check=False)
     head, base = f"origin/{pr['head']}", f"origin/{pr['base']}"
+    state = pr["state"]
+    if state == "OPEN" and not git("ls-remote", "--heads", "origin", "--", pr["base"], check=False):
+        state = "CLOSED"  # GitHub closes a pull request whose base branch is deleted, however the deletion happened
     sha = pr.get("merged_sha") or git("rev-parse", "--verify", "--quiet", head, check=False)
     files, additions, deletions = [], 0, 0
-    if pr["state"] == "OPEN":
+    if state == "OPEN":
         for line in git("diff", "--numstat", "--no-renames", f"{base}...{head}", "--", check=False).splitlines():
             added, removed, path = line.split("\t", 2)
             files.append({"path": path, "additions": int(added) if added.isdigit() else 0, "deletions": int(removed) if removed.isdigit() else 0})
             additions += files[-1]["additions"]
             deletions += files[-1]["deletions"]
-    return {"number": pr["number"], "title": pr["title"], "body": pr["body"], "state": pr["state"], "isDraft": pr.get("draft", False),
+    return {"number": pr["number"], "title": pr["title"], "body": pr["body"], "state": state, "isDraft": pr.get("draft", False),
             "url": f"https://example.test/local/pull/{pr['number']}", "headRefName": pr["head"], "baseRefName": pr["base"],
             "headRefOid": sha, "labels": [{"name": name} for name in pr["labels"]], "files": files, "changedFiles": len(files), "additions": additions,
             "deletions": deletions, "statusCheckRollup": [], "comments": pr.get("comments", []), "mergeable": "MERGEABLE"}
@@ -116,9 +119,10 @@ def merge(state: dict, pr: dict, args: list[str]) -> None:
         if "--delete-branch" in args:
             git("push", "--quiet", "--delete", "origin", "--", pr["head"], cwd=scratch)
     pr["state"], pr["merged_sha"] = "MERGED", current
-    for other in state["prs"]:
-        if other["state"] == "OPEN" and other["base"] == pr["head"]:
-            other["base"] = pr["base"]  # what GitHub does when a merged head branch is deleted
+    if "--delete-branch" in args:
+        for other in state["prs"]:
+            if other["state"] == "OPEN" and other["base"] == pr["head"]:
+                other["state"] = "CLOSED"  # what GitHub did: it closed them, it did not retarget them
     save(state)
     git("fetch", "--quiet", "--prune", "origin", check=False)
     print(f"Merged pull request #{pr['number']}")
@@ -205,6 +209,8 @@ def main(argv: list[str]) -> int:
         emit(shown, args)
         return 0
     if action == "edit":
+        if view(pr)["state"] != "OPEN":
+            sys.exit(f"local gh: pull request #{pr['number']} is {view(pr)['state'].lower()}, not open")
         for name in (option(args, "--add-label") or "").split(","):
             if name and name not in pr["labels"]:
                 pr["labels"].append(name)

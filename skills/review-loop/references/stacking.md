@@ -52,7 +52,7 @@ Bottom first, after the person approved: `scripts/studio/land.py approved <botto
 
 - With merge commits, which is the default (`profile.merge.method`), the next layer needs no rebase.
 - After a squash, the next layer still holds the old commits: `git rebase --onto <base> <old-branch> <next>`, push, and run the lenses again on the new commit.
-- `land.py` deletes a task branch after its merge, and GitHub retargets the pull request above it to the merged base. Never delete a branch before its merge: that closes the pull request above it. The `guard_git` hook blocks remote branch deletion for this reason.
+- `land.py` merges without deleting the branch, retargets each pull request above it to the merged base itself, and only then deletes the task branch. Never delete a branch before the pull requests based on it are retargeted: GitHub closes them, and a closed pull request whose base is gone cannot be reopened. The `guard_git` hook blocks remote branch deletion for this reason.
 - With no CI, the tests run locally on the exact head commit, so check out each layer before landing it: `gh pr checkout <n>`.
 
 ## Promoting to the default branch

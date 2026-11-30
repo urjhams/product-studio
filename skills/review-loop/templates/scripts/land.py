@@ -202,18 +202,39 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
           f"with --base {info['headRefName']} if it builds on this one")
 
 
+def retarget(dependents: list[dict[str, Any]], base: str) -> bool:
+    """Move each pull request above this one onto the merged base; True when every one moved."""
+    moved = True
+    for item in dependents:
+        done = run("gh", "pr", "edit", str(item["number"]), "--base", base, check=False)
+        if done.returncode == 0:
+            print(f"retargeted #{item['number']} to {base}")
+        else:
+            moved = False
+            print(f"error: could not retarget #{item['number']} to {base}: {(done.stderr or done.stdout).strip()}. "
+                  f"Run: gh pr edit {item['number']} --base {base}")
+    return moved
+
+
 def merge(info: dict[str, Any], rules: dict[str, Any]) -> None:
-    number, method = str(info["number"]), rules.get("method", "merge")
-    dependents = gh_json("pr", "list", "--base", info["headRefName"], "--state", "open", "--json", "number")
-    args = ["gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"]]
-    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev")}
-    if info["headRefName"] not in shared:
-        args.append("--delete-branch")  # a task branch is done; a shared branch outlives its promotion
-    run(*args)
+    number, method, branch, base = str(info["number"]), rules.get("method", "merge"), info["headRefName"], info["baseRefName"]
+    dependents = gh_json("pr", "list", "--base", branch, "--state", "open", "--json", "number")
+    # Deleting a branch closes the pull requests based on it, so the branch goes only after they moved.
+    run("gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"])
     print(f"merged #{number} ({method})")
-    if dependents:
-        # GitHub retargets a pull request whose base branch was deleted after a merge.
-        print("retargeted by GitHub: " + ", ".join(f"#{item['number']}" for item in dependents))
+    moved = retarget(dependents, base)
+    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev")}
+    if branch in shared:
+        return  # a shared branch outlives its promotion
+    if not moved:
+        print(f"kept branch {branch}: a pull request based on it was not retargeted, and deleting it would close that one. "
+              f"Retarget it, then run: git push origin --delete {branch}")
+        return
+    done = run("git", "push", "origin", "--delete", branch, check=False)
+    if done.returncode == 0:
+        print(f"deleted branch {branch}")
+    else:
+        print(f"could not delete branch {branch}: {done.stderr.strip()}. The merge is done: delete it by hand with: git push origin --delete {branch}")
 
 
 def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> int:

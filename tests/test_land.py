@@ -35,8 +35,13 @@ elif args[:2] == ["pr", "list"] and "--label" in args:
     print(fixture("waiting.json", []))
 elif args[:2] == ["pr", "create"]:
     print("https://example.test/pr/9")
+elif args[:2] == ["pr", "edit"] and os.path.exists(os.path.join(home, "edit-fails")):
+    print("could not edit", file=sys.stderr)
+    sys.exit(1)
 elif args[:2] == ["pr", "list"] and "--head" in args:
     print(fixture("below.json", []))
+elif args[:2] == ["pr", "list"] and "--base" in args:
+    print(fixture("dependents.json", []))
 elif args[:2] == ["pr", "list"]:
     print("[]")
 '''
@@ -144,7 +149,35 @@ class LandTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         merges = self.called("pr", "merge")
-        self.assertEqual(merges[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head, "--delete-branch"])
+        self.assertEqual(merges[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head])
+
+    def land_with_a_dependent(self) -> subprocess.CompletedProcess[str]:
+        sh(self.repo, "git", "push", "-q", "origin", "task")
+        (self.fake / "dependents.json").write_text(json.dumps([{"number": 8}]))
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        return self.script("land.py", "auto", "7")
+
+    def origin_branches(self) -> str:
+        return sh(self.repo, "git", "ls-remote", "--heads", "origin")
+
+    def test_the_pull_request_above_is_retargeted_after_the_merge_and_before_the_branch_goes(self):
+        done = self.land_with_a_dependent()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        steps = [call["args"][:3] for call in self.calls() if call["args"][:2] in (["pr", "merge"], ["pr", "edit"])]
+        self.assertEqual(steps, [["pr", "merge", "7"], ["pr", "edit", "8"]])
+        self.assertEqual(self.called("pr", "edit")[0]["args"], ["pr", "edit", "8", "--base", "dev"])
+        self.assertIn("retargeted #8 to dev", done.stdout)
+        self.assertNotIn("refs/heads/task", self.origin_branches(), "the branch is deleted once nothing is based on it")
+
+    def test_a_branch_stays_when_the_pull_request_above_could_not_be_retargeted(self):
+        (self.fake / "edit-fails").write_text("")
+        done = self.land_with_a_dependent()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("error: could not retarget #8 to dev", done.stdout)
+        self.assertNotIn("retargeted #8", done.stdout)
+        self.assertIn("kept branch task", done.stdout)
+        self.assertIn("refs/heads/task", self.origin_branches())
 
     def test_a_change_to_ci_config_is_stacked_and_says_why(self):
         self.pr(files=[{"path": ".github/workflows/ci.yml"}])

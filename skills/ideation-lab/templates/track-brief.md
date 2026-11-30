@@ -46,6 +46,25 @@ Minimum count to use: <n>
 | Submission | <time> | <tz> |
 | Demo or judging | <time> | <tz> |
 
+## Past winners
+
+<!-- Filled at prep by a researcher, from references/past-winners.md. Every row has a source and its access date. -->
+<!-- No past winners found: write "none found", the date and the places searched. -->
+
+| Edition | Winner | Track | What it did and used | Source | Access date |
+|---|---|---|---|---|---|
+| <year> | <project> | <track> | <one line> | <link> | <date> |
+
+Previous winner of each side challenge we compete in (read its repository):
+
+| Side challenge | Winner | Repository | What it built and how it used the partner technology | Access date |
+|---|---|---|---|---|
+| <challenge> | <project> | <link> | <one line> | <date> |
+
+Pattern of what wins (five lines at most, sourced):
+
+- <pattern>
+
 ## Re-check log (L8)
 
 Re-read the track list on the morning and the evening of day 1.

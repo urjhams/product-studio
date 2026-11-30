@@ -56,11 +56,12 @@ In Claude Code with the plugin, the first three are `product-studio:idea-diverge
 
 ### The blind protocol
 
-1. Write every generator's brief before any generator runs. A brief has: one lens, one far-field domain (every generator gets one, each a different one), one or two constraints, and the paths of the problem bank, the track brief, `references/library-bank.md` and `references/divergence.md`. Nothing else.
-2. Log each run before it starts: `python3 scripts/ideation.py log idea-diverger --lens <lens> --inputs <paths> --output .product-studio/ideation/ideas/<lens>.md --model <model> --effort <effort>`. Inside `.product-studio/` a generator may be handed only `ideation/problem-bank.md` and `ideation/track-brief.md`, and no folder anywhere. The script refuses anything else, and a lens that is not one of the four.
-3. Run the generators, each in a fresh context. `max`: in parallel. `pro`: one after the other, with the briefs already written, so the first list cannot leak into the second brief.
-4. Save each answer to `ideas/<lens>.md` exactly as returned. Do not fix, merge, reorder or deduplicate.
-5. Only then log and run the critic, with every list in its inputs.
+1. Seal the builder's rough idea first (step 1, *Seal*). `ideation.py log` refuses a generator until the seal exists, and `check` fails when the seal is not earlier than the first generator.
+2. Write every generator's brief before any generator runs. A brief has: one lens, one far-field domain (every generator gets one, each a different one), one or two constraints, and the paths of the problem bank, the track brief, `references/library-bank.md` and `references/divergence.md`. Nothing else.
+3. Log each run before it starts: `python3 scripts/ideation.py log idea-diverger --lens <lens> --inputs <paths> --output .product-studio/ideation/ideas/<lens>.md --model <model> --effort <effort>`. Inside `.product-studio/` a generator may be handed only `ideation/problem-bank.md` and `ideation/track-brief.md`, and no folder anywhere. The script refuses anything else, and a lens that is not one of the four.
+4. Run the generators, each in a fresh context. `max`: in parallel. `pro`: one after the other, with the briefs already written, so the first list cannot leak into the second brief.
+5. Save each answer to `ideas/<lens>.md` exactly as returned. Do not fix, merge, reorder or deduplicate.
+6. Only then log and run the critic, with every list in its inputs.
 
 Lenses: `user-pain`, `tech-leverage`, `cross-domain`, `visible-first`. A rerun of a lens takes the lens name with `-2` (up to `-9`): its list is `ideas/user-pain-2.md` and its ideas are `user-pain-2-1`, `user-pain-2-2` and so on. On `pro`, run `user-pain` then `tech-leverage`. The techniques and the evidence behind this design are in `references/divergence.md`. On a host without fresh-context subagents, run each lens in its own session, and write in the run log that independence was not guaranteed.
 
@@ -80,11 +81,12 @@ Each step has a timebox. At an event the whole run takes about two hours. When a
 
 **0. Prep.**
 - *Problem bank.* Ask the builder for lived moments, one question at a time ("When did you last lose time, money or patience to something?"). Write their words into `templates/problem-bank.md`. Never add a row of your own (L1).
-- *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `mvp` state the tracks table becomes "the user and the first 10 customers".
+- *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, past winners, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `mvp` state the tracks table becomes "the user and the first 10 customers".
+- *Past winners.* Send one researcher the brief in `references/past-winners.md`: winners of earlier editions from the same organizer, the previous winner of each side challenge you compete in (it reads their repository), and the pattern of what wins. The answer fills the "Past winners" section of the track brief.
 - *Library bank.* `references/library-bank.md` is the starting list. Verify any entry before relying on it, and look up partner technology with sources.
 - *Taste board* and *field expert*: see their sections below.
 
-**1. Diverge.** Follow the blind protocol. Every list crosses the problem bank with the tracks. If the builder arrives with ideas of their own, write them to `ideas/builder.md` in the same format, in their words, after the generators have run. Ask for the 10-second demo sentence and the visual layer of each. If they have none, write `none`: the critic judges the builder's ideas like every other idea, and a favourite gets no pass.
+**1. Seal, then diverge.** Before any generator or proposal runs, ask for the builder's rough idea in their own words, and seal it: `python3 scripts/ideation.py seal --idea "<their words>"` (repeat `--idea` for more), or `seal --none` if they have no idea yet. It writes `ideas/builder.md` with a timestamp and an entry in the run log. Silence is not a seal: ask. A seal is written once, so the generated lists cannot anchor it. Then follow the blind protocol. Every list crosses the problem bank with the tracks. After the generators have run, ask the builder for the 10-second demo sentence and the visual layer of each sealed idea, and add them to the same rows without changing the sealed words. If they have none, write `none`: the critic judges the builder's ideas like every other idea, and a favourite gets no pass.
 
 **2. Filter.** Give the critic every list, the track brief, the problem bank, the library bank and `templates/gate-filter.md`. Save its answer as `gate-filter.md`, as written. Run `python3 scripts/ideation.py check`: it fails when an idea has no demo sentence or no visual layer, when an idea was never judged, when the critic judged an idea no generator wrote, or when a finalist has no case against it. Four hard gates, no scoring: a lived story, the track requires it, value visible in 10 seconds, one vertical slice this team can finish in the time left. Nothing else is a gate: a submission requirement such as a minimum number of partner technologies belongs to the leverage map and the scorecard.
 
@@ -98,9 +100,9 @@ If fewer than two ideas pass, no gate is lowered. In this order:
 
 **4. Leverage map.** Go through each finalist's map with the builder. Every component is build or borrow. A borrowed part names a concrete library or tool with its licence and setup time, or says "not verified". Mark the riskiest assumption and write the spike and its pass rule before anything runs.
 
-**5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the case against each finalist from the critic, do not rewrite it. Recommend one, with your reason, and let the builder pick. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
+**5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the case against each finalist from the critic, do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one, with your reason, and let the builder pick. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
 
-**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief says a video is required. Then run `python3 scripts/ideation.py check --lock`. It fails on a missing document, an empty field, a demo script without a reset step, or an empty taste board.
+**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief says a video is required. Decide the open lock choices in a grill round too (the spike's pass rule, the time allocation, a side challenge). Then run `python3 scripts/ideation.py check --lock`. It fails on a missing document, an empty field, a demo script without a reset step, or an empty taste board.
 
 ## The field expert
 
@@ -137,7 +139,9 @@ In both states, defaults are opinionated. A user-facing option is added only whe
 
 ## How to ask
 
-One question at a time, with numbered choices and your guess attached. The builder answers with a number.
+In prep, one question at a time, with numbered choices and your guess attached. The builder answers with a number.
+
+The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Facts are your job: look them up or send a subagent, and ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, and end with what good looks like.
 
 ## Handoff
 
@@ -151,19 +155,21 @@ One question at a time, with numbered choices and your guess attached. The build
 
 | Rule | Mechanism | Label |
 |---|---|---|
+| No generator is logged before the builder's rough idea is sealed in `ideas/builder.md` (an explicit `seal --none` counts, silence does not), and the seal is earlier than the first generator in the run log | `ideation.py log` exits non-zero; `ideation.py check` | enforced |
 | A generator's inputs are only the problem bank and the track brief inside `.product-studio/`, no folder, and one of the four lenses (with `-2` to `-9` for a rerun) | `ideation.py log` exits non-zero | enforced |
 | Every generated idea has a problem row, a demo sentence and a visual layer, each filled in: empty, a `<placeholder>`, "none", "n/a", "na", "tbd", "-" or "?" fails (L1 to L3). Only the builder's own list may say "none" | `ideation.py check` | enforced |
 | The critic judged every idea and added none | `ideation.py check` | enforced |
 | Every finalist has a case against it (L5) | `ideation.py check` | enforced |
 | A lock has every document and no empty field | `ideation.py check --lock` | enforced |
 | Generators run in fresh contexts | separate subagents | advisory, weaker on a host without them |
-| The agents invent no problem; the timebox ends in a decision | this file | advisory |
+| The agents invent no problem; the timebox ends in a decision; score and lock decisions are asked in rounds of at most 4 questions, recommendation first | this file | advisory |
 
 ## Reference map
 
 | Read | When |
 |---|---|
 | `references/divergence.md` | before writing the generators' briefs |
+| `references/past-winners.md` | prep, when the track brief names the event |
 | `references/library-bank.md` | prep, the leverage map, and any visual layer |
 | `references/design-tools.md` | the taste board, and choosing a design tool |
 | `references/expert-forge.md` | before creating a field expert |

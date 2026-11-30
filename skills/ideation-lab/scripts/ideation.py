@@ -2,13 +2,15 @@
 """Ideation artifacts for one project.
 
   ideation.py start [--personal]   create .product-studio/ideation/ and the files a person fills
-  ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind
+  ideation.py seal --idea <text>.. | --none   write ideas/builder.md before any generator runs; --none says the builder has no idea yet
+  ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind or runs before the seal
   ideation.py expert ...           write .claude/agents/expert-<slug>.md, a field expert for this project
   ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents
 
 The rules this script holds: a generator never sees another generator's ideas, the critic
 adds no idea of its own, every idea carries its problem, its 10-second demo sentence and a
-named visual layer, and a lock has no empty field. Standard library only. It reads
+named visual layer, a lock has no empty field, and the builder's rough idea is sealed before the first generator runs
+(it answers the generated lists anchoring the builder's own idea: spec P1-11). Standard library only. It reads
 .product-studio/project.json and never writes it.
 """
 from __future__ import annotations
@@ -33,6 +35,7 @@ LENS_NAMES = "user-pain, tech-leverage, cross-domain, visible-first"
 EMPTY_WORDS = {"none", "n/a", "na", "tbd", "-", "?"}  # a field that says nothing
 MAX_TEXT = 300  # expert text lands in an agent file: keep it short
 BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no generator wrote it
+SEAL = "seal"  # the run-log agent name of the entry that sealed ideas/builder.md
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
@@ -119,6 +122,41 @@ def blank(value: str) -> bool:
     return not value or bool(FIELD.fullmatch(value)) or value.strip().lower() in EMPTY_WORDS
 
 
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def sealed(root: Path) -> bool:
+    """True when the seal is in the run log and its file exists."""
+    return any(e.get("agent") == SEAL for e in entries(root)) and (root / IDEATION / "ideas" / f"{BUILDER}.md").is_file()
+
+
+def seal(root: Path, args: argparse.Namespace) -> int:
+    """Write the builder's rough idea, in their words, before any generator runs. An explicit empty seal is allowed, silence is not."""
+    words = [item.strip() for item in args.idea]
+    if bool(words) == args.none or not all(words):
+        print("error: give the builder's rough idea with --idea <their words> (repeat for more), or --none if the builder has no idea yet", file=sys.stderr)
+        return 2
+    if any(e.get("agent") == SEAL for e in entries(root)):
+        print("error: the rough idea is already sealed: it is not rewritten after a generator may have seen it", file=sys.stderr)
+        return 2
+    at = now()
+    head = f"SEALED: {at}   written before any generator ran\n\n"
+    body = "".join(f"{n}. {' '.join(w.split())}\n" for n, w in enumerate(words, 1))
+    text = head + ("" if words else "The builder has no idea yet.\n\n") + "IDEAS\n" + body
+    target = root / IDEATION / "ideas" / f"{BUILDER}.md"
+    if target.exists():
+        print(f"error: {target.relative_to(root)} exists but was never sealed: move it away, then seal", file=sys.stderr)
+        return 2
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    entry = {"at": at, "agent": SEAL, "lens": "", "model": "", "effort": "", "inputs": [], "output": inside(root, str(target)), "empty": not words}
+    with (root / LOG).open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    print(f"sealed {inside(root, str(target))}: " + ("the builder has no idea yet" if not words else f"{len(words)} idea(s)"))
+    return 0
+
+
 def log(root: Path, args: argparse.Namespace) -> int:
     inputs = [inside(root, item.strip()) for item in args.inputs.split(",") if item.strip()]
     output = inside(root, args.output)
@@ -137,6 +175,8 @@ def log(root: Path, args: argparse.Namespace) -> int:
             problem = f"a generator is blind: take {', '.join(seen)} out of its inputs: inside .product-studio/ it may read only the problem bank and the track brief, and no folder"
         elif output != f"{ideas}{args.lens}.md":
             problem = f"a generator's list is saved as {ideas}{args.lens}.md"
+        elif not sealed(root):
+            problem = f"no generator runs before the builder's rough idea is sealed: ask for it, then run ideation.py seal ({ideas}{BUILDER}.md)"
     elif args.agent == "idea-critic":
         lists = sorted(path.relative_to(root).as_posix() for path in (root / IDEATION / "ideas").glob("*.md"))
         missing = [item for item in lists if item not in inputs]
@@ -150,7 +190,7 @@ def log(root: Path, args: argparse.Namespace) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 2
     (root / IDEATION).mkdir(parents=True, exist_ok=True)
-    entry = {"at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "agent": args.agent,
+    entry = {"at": now(), "agent": args.agent,
              "lens": args.lens or "", "model": args.model, "effort": args.effort, "inputs": inputs, "output": output}
     with (root / LOG).open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -228,7 +268,7 @@ def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
     for path in sorted((root / IDEATION / "ideas").glob("*.md")):
         body = re.split(r"^IDEAS\b.*$", path.read_text(), maxsplit=1, flags=re.MULTILINE)
         rows = re.findall(r"^\s*(\d+)[.)]\s+(.+)$", body[1] if len(body) == 2 else "", re.MULTILINE)
-        if not rows:
+        if not rows and path.stem != BUILDER:  # an empty seal has no rows
             problems.append(f"ideas/{path.name}: no numbered ideas under an IDEAS line")
         for number, line in rows:
             parts = [part.strip() for part in line.split(" | ")]
@@ -264,6 +304,12 @@ def check(root: Path, lock: bool) -> int:
     for lens in sorted(lenses):
         if not any(e["agent"] == "idea-diverger" and e["output"].endswith(f"ideas/{lens}.md") for e in logged):
             problems.append(f"ideas/{lens}.md has no entry in the run log: log each generator before it runs")
+    first = next((i for i, e in enumerate(logged) if e.get("agent") == "idea-diverger"), None)
+    seals = [i for i, e in enumerate(logged) if e.get("agent") == SEAL]
+    if not seals or not (folder / "ideas" / f"{BUILDER}.md").is_file():
+        problems.append("the builder's rough idea was never sealed: run ideation.py seal before the first generator")
+    elif first is not None and (seals[0] > first or logged[seals[0]].get("at", "") > logged[first].get("at", "")):
+        problems.append("the rough idea was sealed after the first generator was logged: the generated lists may have anchored it")
     finalists: list[str] = []
     gate = folder / "gate-filter.md"
     if not gate.is_file():
@@ -336,6 +382,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("start")
     p.add_argument("--personal", action="store_true", help="also create the personal taste board and problem bank if missing")
+    p = sub.add_parser("seal")
+    p.add_argument("--idea", action="append", default=[], help="repeat: one rough idea in the builder's own words")
+    p.add_argument("--none", action="store_true", help="the builder has no idea yet (an explicit empty seal)")
     p = sub.add_parser("log")
     p.add_argument("agent", help="idea-diverger, idea-critic, idea-completer or expert-<slug>")
     p.add_argument("--lens", default="")
@@ -359,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     root = args.dir.resolve()
     if args.command == "start":
         return start(root, args.personal)
+    if args.command == "seal":
+        return seal(root, args)
     if args.command == "log":
         return log(root, args)
     if args.command == "expert":

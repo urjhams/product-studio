@@ -66,6 +66,9 @@ class IdeationCase(unittest.TestCase):
         extra = ["--lens", lens] if lens else []
         return self.run_script("log", agent, *extra, "--inputs", inputs, "--output", output, "--model", "sonnet", "--effort", "medium")
 
+    def seal(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.run_script("seal", *(args or ("--none",)))
+
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,11 +76,13 @@ class IdeationCase(unittest.TestCase):
 
     def two_lists_and_a_verdict(self) -> None:
         bank = ".product-studio/ideation/problem-bank.md"
+        if not (self.root / IDEAS / "builder.md").exists():  # a test may seal itself first
+            self.assertEqual(self.seal().returncode, 0)
         for lens in ("user-pain", "cross-domain"):
             self.assertEqual(self.log("idea-diverger", bank, f"{IDEAS}/{lens}.md", lens).returncode, 0)
         for lens in ("user-pain", "cross-domain"):
             self.write(f"{IDEAS}/{lens}.md", LIST.format(lens=lens))
-        done = self.log("idea-critic", f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{bank}", ".product-studio/ideation/gate-filter.md")
+        done = self.log("idea-critic", f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{IDEAS}/builder.md,{bank}", ".product-studio/ideation/gate-filter.md")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.write(".product-studio/ideation/gate-filter.md", GATES)
 
@@ -104,6 +109,10 @@ class StartTests(IdeationCase):
 
 
 class LogTests(IdeationCase):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.seal().returncode, 0)
+
     def test_a_generator_is_never_handed_another_list_or_a_verdict(self):
         bank = ".product-studio/ideation/problem-bank.md"
         for seen in (f"{IDEAS}/user-pain.md", ".product-studio/ideation/gate-filter.md", ".product-studio/ideation/ceiling-1.md",
@@ -112,7 +121,7 @@ class LogTests(IdeationCase):
                 done = self.log("idea-diverger", f"{bank},{seen}", f"{IDEAS}/cross-domain.md", "cross-domain")
                 self.assertEqual(done.returncode, 2)
                 self.assertIn("a generator is blind", done.stderr)
-        self.assertFalse((self.root / ".product-studio/ideation/run-log.jsonl").exists())
+        self.assertNotIn("idea-diverger", (self.root / ".product-studio/ideation/run-log.jsonl").read_text(), "a refused run is not logged")
 
     def test_a_generator_may_read_only_the_two_named_files_inside_the_studio_folder(self):
         bank = ".product-studio/ideation/problem-bank.md"
@@ -149,7 +158,7 @@ class LogTests(IdeationCase):
         self.assertEqual(self.log("idea-diverger", bank, f"{IDEAS}/other.md", "user-pain").returncode, 2)
         done = self.log("idea-diverger", bank, f"{IDEAS}/user-pain.md", "user-pain")
         self.assertEqual(done.returncode, 0, done.stderr)
-        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text())
+        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text().splitlines()[-1])
         self.assertEqual((entry["agent"], entry["lens"], entry["model"], entry["effort"]), ("idea-diverger", "user-pain", "sonnet", "medium"))
 
     def test_the_critic_reads_every_list_and_writes_none(self):
@@ -157,8 +166,8 @@ class LogTests(IdeationCase):
         for lens in ("user-pain", "cross-domain"):
             self.write(f"{IDEAS}/{lens}.md", LIST.format(lens=lens))
         missing = self.log("idea-critic", f"{IDEAS}/user-pain.md", ".product-studio/ideation/gate-filter.md")
-        self.assertIn("add .product-studio/ideation/ideas/cross-domain.md", missing.stderr)
-        both = f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md"
+        self.assertIn("ideas/cross-domain.md", missing.stderr)
+        both = f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{IDEAS}/builder.md"
         self.assertEqual(self.log("idea-critic", both, f"{IDEAS}/critic.md").returncode, 2)
         self.assertEqual(self.log("idea-critic", both, ".product-studio/ideation/gate-filter.md").returncode, 0)
 
@@ -401,6 +410,65 @@ class ExpertTests(IdeationCase):
         head = (self.root / ".claude/agents/expert-triage-nurse.md").read_text().split("---")[1]
         self.assertIn("model: sonnet", head)
         self.assertIn("tools: Read, Grep, Glob, WebSearch, WebFetch", head)
+
+
+class SealTests(IdeationCase):
+    bank = ".product-studio/ideation/problem-bank.md"
+
+    def test_no_generator_is_logged_before_the_seal(self):
+        done = self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("sealed", done.stderr)
+        self.assertFalse((self.root / ".product-studio/ideation/run-log.jsonl").exists())
+        self.assertEqual(self.seal().returncode, 0)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 0)
+
+    def test_the_seal_writes_the_builders_words_with_a_timestamp_and_a_log_entry(self):
+        done = self.seal("--idea", "Hold On: an offline scam checker")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (self.root / IDEAS / "builder.md").read_text()
+        self.assertIn("1. Hold On: an offline scam checker", text)
+        self.assertRegex(text, r"SEALED: \d{4}-\d\d-\d\dT")
+        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text().splitlines()[0])
+        self.assertEqual((entry["agent"], entry["empty"]), ("seal", False))
+
+    def test_an_explicit_empty_seal_is_allowed_and_silence_is_not(self):
+        self.assertEqual(self.run_script("seal").returncode, 2)
+        self.assertEqual(self.seal("--idea", "x", "--none").returncode, 2)
+        self.assertFalse((self.root / IDEAS / "builder.md").exists())
+        self.assertEqual(self.seal("--none").returncode, 0)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 0)
+        self.assertIn("no idea yet", (self.root / IDEAS / "builder.md").read_text())
+
+    def test_a_seal_is_written_once(self):
+        self.assertEqual(self.seal().returncode, 0)
+        done = self.seal("--idea", "a different idea after the lists")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("already sealed", done.stderr)
+
+    def test_a_builder_file_nobody_sealed_does_not_count(self):
+        self.write(f"{IDEAS}/builder.md", "IDEAS\n1. written by hand after the lists\n")
+        self.assertEqual(self.seal().returncode, 2)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 2)
+
+    def test_check_fails_without_a_seal_and_with_a_late_one(self):
+        self.two_lists_and_a_verdict()
+        self.assertEqual(self.run_script("check").returncode, 0)
+        log = self.root / ".product-studio/ideation/run-log.jsonl"
+        lines = log.read_text().splitlines()
+        log.write_text("\n".join(lines[1:]) + "\n")
+        self.assertIn("never sealed", self.run_script("check").stderr)
+        log.write_text("\n".join(lines[1:] + lines[:1]) + "\n")  # the seal moved behind the generators
+        self.assertIn("sealed after the first generator", self.run_script("check").stderr)
+        late = json.loads(lines[0])
+        late["at"] = "2999-01-01T00:00:00+00:00"
+        log.write_text("\n".join([json.dumps(late)] + lines[1:]) + "\n")  # in order, but stamped later
+        self.assertIn("sealed after the first generator", self.run_script("check").stderr)
+
+    def test_an_empty_seal_passes_the_check(self):
+        self.two_lists_and_a_verdict()
+        (self.root / IDEAS / "builder.md").write_text("SEALED: now\n\nThe builder has no idea yet.\n\nIDEAS\n")
+        self.assertEqual(self.run_script("check").returncode, 0)
 
 
 if __name__ == "__main__":

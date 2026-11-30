@@ -1,0 +1,66 @@
+# Lock
+
+This file records the one decision that ends ideation and starts the build.
+<!-- Filled at the end of ideation by the builder, once the timebox ends (L6). -->
+<!-- After lock, reopen only if the spike fails. team-forge reads the Handoff section next. -->
+
+## Decision
+
+- Idea in one sentence: <sentence>
+- Idea ID: <its ID in the gate filter, such as user-pain-2>
+- Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>
+- Project state: <event | mvp | production>
+- Track: <track, or "first 10 customers" in the mvp state>
+
+## Why this one
+
+<Three lines at most: lived problem (N1), track fit (N2), the visible moment (N3).>
+
+## Kill criteria
+
+- <observable condition that reopens the decision>
+
+## Spike
+
+- What: <experiment>
+- Pass rule: <copied from leverage-map.md, unchanged>
+- Result: <pass, fail, or not run yet>
+
+## Slice scope (N4)
+
+| In | Out |
+|---|---|
+| <flow and states in the slice> | <features cut> |
+
+## Time allocation
+
+Default: 60% build, 15% eval, 25% demo polish and rehearsal.
+
+| Part | Share | Hours |
+|---|---|---|
+| Build | <60%> | <h> |
+| Eval | <15%> | <h> |
+| Demo polish and rehearsal | <25%> | <h> |
+
+## Side-challenge decisions
+
+| Challenge | Compete: yes/no | What it adds to the slice |
+|---|---|---|
+| <name> | <yes/no> | <nothing, or one item> |
+
+## Linked files
+
+- Demo script: live-demo.md
+- Completion bar: completion-bar.md
+- Leverage map: leverage-map.md
+
+## Handoff
+
+team-forge reads exactly these next:
+
+- [ ] This lock
+- [ ] leverage-map.md
+- [ ] completion-bar.md
+- [ ] The taste board (~/.product-studio/taste-board.md)
+- [ ] The roster (agents and people available)
+- [ ] The time left: <hours>

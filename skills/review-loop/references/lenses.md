@@ -1,0 +1,54 @@
+# Review lenses
+
+How each review lens works, which ones run under each plan profile, and why a verdict belongs to one commit.
+
+## Severity and confidence
+
+| Level | Severity meaning | Confidence meaning |
+|---|---|---|
+| critical | Breaks the hero flow, loses data, leaks a secret, or has a plausible exploit | n/a |
+| high | Wrong behavior a user will hit | high: read every changed file and the tests, ran what could be run |
+| medium | A real problem that should be fixed before merge | medium: read the diff, could not run it |
+| low | A nit or suggestion | low: the diff is too large or too unfamiliar to judge |
+
+A verdict is `fail` if any finding is medium or higher, else `pass`. A finding is `{severity, summary, path, line, fix}`.
+
+## Lens checklists
+
+| Lens | Checks | Usual false positives |
+|---|---|---|
+| correctness | Matches `BH-###` and contracts; empty, boundary and error cases; partial failure; races | Flagging style as a bug; demanding handling for a state a contract rules out |
+| tests | Each touched `BH-###` has a test naming it; no orphans; no tautologies; the result of the project's test command | Calling a thin glue test an orphan when it names its behavior; failures from a missing local service |
+| security | Boundary validation; secrets; authorization; output encoding; external and model data untrusted; new permissions | Test fixtures with fake keys; internal-only inputs already validated upstream |
+| scope | Unasked work; options that dodge a decision; one-user abstractions; fewer lines; dead code; split candidates | A refactor the task required; a small rename forced by the change |
+| taste | Screenshots against the taste board and completion bar, quoting the statement failed | Personal preference not on the board; differences from simulator rendering |
+| demo-impact | The `DS-##` step improved; risk to steps, fixtures, reset step, offline path | Treating a needed refactor as off-demo when it unblocks a later step |
+
+## Which lenses run
+
+| Plan profile | Agents |
+|---|---|
+| `max` | Every lens as its own agent, in parallel |
+| `pro` | Two merged agents: one does correctness and tests, one does security and scope. Each records two verdicts, one per lens |
+
+- Unknown profile means `pro`.
+- The taste lens runs only on pull requests that touch UI.
+- The demo-impact lens runs only in the event state.
+- A merged agent still records one verdict per lens with its own findings file.
+
+## Why a verdict belongs to one commit
+
+A verdict says "this exact code is fine". Any new commit makes it say nothing about the new code. So each verdict records the head commit it reviewed, and `land.py` ignores a verdict whose commit is not the current head. Consequences:
+
+- The lens checks `git rev-parse HEAD` against the brief before it reviews.
+- A fixer round pushes new commits, so the lenses run again on the new head.
+- Nobody asks a lens to re-emit an old verdict, and no lens does.
+- The round limit stops a fix and review loop that does not converge. When it is hit, the pull request is stacked for a person.
+
+## Rules every lens follows
+
+- Read-only in the repository, and no comments on the pull request.
+- One structural problem outranks ten nits. No praise, no diff summary.
+- A diff too large to review is a finding: name the split.
+- Reply under 250 words: verdict line, then `path:line severity: problem. fix.`
+- Enforcement: the verdict recording and the merge decision are `enforced` by scripts. What each lens looks at is `advisory`.

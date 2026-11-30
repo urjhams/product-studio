@@ -114,9 +114,14 @@ class InstallTests(ModuleCase):
         for state, expected in (("event", True), ("mvp", True), ("production", False)):
             dest = self.project(state)
             self.install(dest, REVIEW)
-            allow = json.loads((dest / ".claude/settings.json").read_text())["permissions"]["allow"]
+            settings = json.loads((dest / ".claude/settings.json").read_text())
+            allow = settings["permissions"]["allow"]
             self.assertEqual("Bash(scripts/studio/land.py auto:*)" in allow, expected, state)
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
+            ask = settings["permissions"].get("ask", [])
+            for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)"):
+                self.assertIn(rule, ask, state)
+                self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))
 
     def test_modules_build_on_each_other_in_order(self):

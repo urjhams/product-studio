@@ -20,6 +20,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | The first lines of a session: state, phase, what is due | ci-enforced: the plugin's session hook | advisory: the agent runs `studio.py show` |
 | A generator's brief holds no other list; the critic adds no idea; a lock has no empty field | enforced by `ideation.py` | enforced |
 | `land.py` is the only way to merge | ci-enforced against the direct routes: `guard_merge` hook and deny rules | advisory |
+| A person's approval is a prompt the agent cannot skip | ci-enforced: an ask rule on `land.py approved`, which prompts in auto mode too | advisory |
 | No work on a shared branch, no destructive git | ci-enforced against the direct routes: `guard_git` hook | advisory |
 | No secret written to a tracked file | ci-enforced: `guard_secrets` hook | advisory |
 | Tests pass before a turn ends | ci-enforced: `verify_on_stop` hook | advisory |

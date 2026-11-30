@@ -113,7 +113,7 @@ A stacked pull request carries the label `needs-human` and a block in its body: 
 
 - The next independent task branches from the integration branch. A task that needs the stacked work branches from the stacked branch and opens its pull request with that branch as base. That chain is the stack. Details: `references/stacking.md`.
 - **The person's change requests.** Read them with `gh pr view <n> --comments`. Fix them, push, run the lenses again on the new commit.
-- **The person's approval.** When they say in the conversation that a pull request is approved: `scripts/studio/land.py approved <n>`, bottom of the stack first. That command is deliberately not pre-approved: its permission prompt is the approval. The label `human-approved`, added by the person on GitHub, does the same for `land.py auto`, but only while the head is the commit that was stacked. After a later push the label holds the pull request: look again, then use `land.py approved <n>`.
+- **The person's approval.** When they say in the conversation that a pull request is approved: `scripts/studio/land.py approved <n>`, bottom of the stack first. That command is deliberately not pre-approved: its permission prompt is the approval. An ask rule makes it prompt in auto mode too. The label `human-approved`, added by the person on GitHub, does the same for `land.py auto`, but only while the head is the commit that was stacked. After a later push the label holds the pull request: look again, then use `land.py approved <n>`.
 - **Promoting.** Work lands on the integration branch, and people look at the default branch. Before a submission or a release: `scripts/studio/land.py promote` opens the pull request from the integration branch into the default branch. It lands when the builder approves it, with `land.py approved <n>`. The integration branch is kept.
 
 Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix, `/code-review`) and which of them need what: `references/review-options.md`.
@@ -129,6 +129,8 @@ Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix,
 | Record a verdict for code you wrote, or touch the verdict store | `guard_merge` | ci-enforced |
 | Disable or edit a hook, a verdict or the policy to get a merge through | they are sensitive paths, so the change itself is stacked; `land.py` reads the policy from the base branch and compares the gate files with it under every policy | enforced |
 | Approve a pull request as the agent | `guard_merge` | ci-enforced |
+
+The hooks hold these against the direct routes, and `references/merge-policy.md` lists what they do not read.
 
 On a host without hooks the script rules still hold whenever `land.py` is used, and the hook rules are advisory. Say so once, and move what matters into CI.
 

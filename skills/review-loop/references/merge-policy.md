@@ -79,7 +79,7 @@ A change to a sensitive path is not forbidden. It is stacked, so a person looks 
 | Command | Rule the install adds | Why |
 |---|---|---|
 | `scripts/studio/land.py auto <pr>` | allow, only when the policy is `auto_on_approve`, `auto_on_gates` or `stack_on_doubt` | the script decides, so the session never has to ask |
-| `scripts/studio/land.py approved <pr>` | none, on purpose | its permission prompt is the person's approval |
+| `scripts/studio/land.py approved <pr>` | ask | its prompt is the person's approval, and an ask rule prompts in auto mode too |
 | `scripts/studio/land.py status`, `summary`, `promote` | allow | they merge nothing |
 | `python3 scripts/studio/verdict.py ...` | allow | lenses record without a prompt; the hook decides who may |
 | `gh pr merge` | deny, plus the `guard_merge` hook for every other spelling | one way to merge |
@@ -108,6 +108,16 @@ What was observed, on Claude Code 2.1.332: in a headless session in auto mode, w
 The scripts and hooks run from the checkout, which an agent can edit. `land.py` compares them with the base branch, but a tampered copy would not notice. Where that matters, run the same scripts in CI from the base branch and make that check required.
 
 The hooks close the direct routes: `gh pr merge` in any spelling, writes through `gh api`, a push that moves a shared branch, and forged verdicts. They cannot close every route. An agent with a shell can run a program that talks to GitHub itself. Where that matters, protect the shared branches on GitHub (require a pull request and a required check), so the server refuses what the hook cannot see.
+
+The hooks do not read:
+
+- a command built by the shell: a subcommand, a refspec, a remote or a program name that comes from a variable or a command substitution (`gh pr $M 5`, `git push origin HEAD:$B`)
+- an alias: `gh alias set p pr` then `gh p merge 5`, or `git -c alias.x='!...' x`, or `env -S '...'`
+- plumbing that pushes without `git push`, such as `git send-pack`
+- a path to the verdict store written in another case or with doubled slashes
+- a script or a program that talks to GitHub itself
+
+These are routes an agent has to build on purpose. The hooks stop the direct ones, the block is logged, and protection on GitHub is what stops the rest.
 
 ## Changing the policy
 

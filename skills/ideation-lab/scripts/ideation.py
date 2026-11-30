@@ -26,11 +26,17 @@ TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 IDEATION = Path(".product-studio/ideation")
 LOG = IDEATION / "run-log.jsonl"
 PROJECT = Path(".product-studio/project.json")
-JUDGED = ("gate-filter.md", "scorecard.md", "lock.md")  # what a generator must never be handed
+STUDIO = ".product-studio"
+GENERATOR_MAY_READ = (f"{STUDIO}/ideation/problem-bank.md", f"{STUDIO}/ideation/track-brief.md")  # an allowlist: a denylist leaks
+LENS = re.compile(r"(user-pain|tech-leverage|cross-domain|visible-first)(-[2-9])?")  # -2 to -9 marks a rerun
+LENS_NAMES = "user-pain, tech-leverage, cross-domain, visible-first"
+EMPTY_WORDS = {"none", "n/a", "na", "tbd", "-", "?"}  # a field that says nothing
+MAX_TEXT = 300  # expert text lands in an agent file: keep it short
 BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no generator wrote it
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
+TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__[A-Za-z0-9_*.-]+")
 UNSAFE = re.compile(r"[:#\"'{}\[\]|>&*!%@`\\]")
 
 
@@ -107,18 +113,26 @@ def inside(root: Path, path: str) -> str:
         return Path(path).as_posix()
 
 
+def blank(value: str) -> bool:
+    return not value or bool(FIELD.fullmatch(value)) or value.strip().lower() in EMPTY_WORDS
+
+
 def log(root: Path, args: argparse.Namespace) -> int:
     inputs = [inside(root, item.strip()) for item in args.inputs.split(",") if item.strip()]
     output = inside(root, args.output)
     ideas = (IDEATION / "ideas").as_posix() + "/"
     problem = ""
     if args.agent == "idea-diverger":
-        seen = [item for item in inputs if item.startswith(ideas) or Path(item).name in JUDGED
-                or Path(item).name.startswith("ceiling-")]
+        # A case-insensitive filesystem makes .Product-Studio the same folder, so compare in lower case.
+        allowed = [name.lower() for name in GENERATOR_MAY_READ]
+        seen = [item for item in inputs if item.lower() not in allowed
+                and (item.lower() == STUDIO or item.lower().startswith(f"{STUDIO}/") or (root / item).is_dir() or Path(item).is_dir())]
         if not args.lens:
             problem = "a generator runs through one lens: give --lens"
+        elif not LENS.fullmatch(args.lens):
+            problem = f"unknown lens {args.lens}: use one of {LENS_NAMES}, and -2 to -9 after it for a rerun"
         elif seen:
-            problem = f"a generator is blind: take {', '.join(seen)} out of its inputs"
+            problem = f"a generator is blind: take {', '.join(seen)} out of its inputs: inside .product-studio/ it may read only the problem bank and the track brief, and no folder"
         elif output != f"{ideas}{args.lens}.md":
             problem = f"a generator's list is saved as {ideas}{args.lens}.md"
     elif args.agent == "idea-critic":
@@ -161,7 +175,9 @@ def expert(root: Path, args: argparse.Namespace) -> int:
         problems.append("give at least two --question: what this expert must find out")
     if not 1 <= args.years <= 50:
         problems.append("--years is between 1 and 50")
-    slug = slugify(args.slug or args.role)
+    problems += [f"--{name.split()[0]} is longer than {MAX_TEXT} characters: shorten it" for name, value in single.items()
+                 if name not in ("field", "role") and len(value) > MAX_TEXT]
+    slug = slugify(args.role)
     if not slug:
         problems.append("--role needs letters or digits")
     if problems:
@@ -170,6 +186,11 @@ def expert(root: Path, args: argparse.Namespace) -> int:
         return 2
     caps = project(root).get("capabilities", {})
     role = caps.get("budget", {}).get("roles", {}).get("domain-expert", {})
+    tools = caps.get("research", {}).get("tools", "WebSearch, WebFetch")
+    # The project file is not trusted: a tool name written into the agent file grants that tool.
+    if not isinstance(tools, str) or not tools.strip() or not all(TOOL.fullmatch(t.strip()) for t in tools.split(",")):
+        print("note: the research tools in the project file are not WebSearch, WebFetch or mcp__<server>__ names: using WebSearch, WebFetch")
+        tools = "WebSearch, WebFetch"
     values = {
         "SLUG": slug, "FIELD": args.field.strip(), "ROLE_TITLE": args.role.strip(), "YEARS": str(args.years),
         "DAILY_WORK": args.daily.strip(), "MEASURES": args.measures.strip(), "DISTRUSTS": args.distrusts.strip(),
@@ -177,7 +198,7 @@ def expert(root: Path, args: argparse.Namespace) -> int:
         "SOURCES": "\n".join(f"- {s.strip()}" for s in args.source),
         # With no project file, the small defaults: never assume the large plan.
         "MODEL": role.get("model", "sonnet"), "EFFORT": role.get("effort", "medium"),
-        "RESEARCH_TOOLS": caps.get("research", {}).get("tools", "WebSearch, WebFetch"),
+        "RESEARCH_TOOLS": tools,
     }
     text = re.sub(r"\{\{([A-Z_]+)\}\}", lambda match: values[match.group(1)], (TEMPLATES / "expert-agent.md").read_text())
     target = root / ".claude/agents" / f"expert-{slug}.md"
@@ -214,7 +235,7 @@ def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
                 continue  # the builder's own ideas are written as said; the critic's gates catch what is missing
             for key, rule in (("problem", "names no row of the problem bank (L1)"), ("demo", "has no 10-second demo sentence (L2)"),
                               ("visual", "names no library, asset or design tool for its visual layer (L3)")):
-                if not idea[key] or FIELD.fullmatch(idea[key]):
+                if blank(idea[key]):
                     problems.append(f"{name} {rule}")
     return ideas, problems
 
@@ -251,11 +272,13 @@ def check(root: Path, lock: bool) -> int:
             problems.append(f"{name} was never judged: every idea gets a row in the gate filter")
         for row in rows:
             gates, passed = [cell.lower() for cell in row[2:6]], row[-1].lower().startswith(("pass", "yes"))
+            if not passed and len(gates) == 4 and all(cell.startswith("yes") for cell in gates):
+                problems.append(f"gate-filter.md marks {row[0]} with four yeses as not a pass: the row contradicts itself")
             if passed and not (len(gates) == 4 and all(cell.startswith("yes") for cell in gates)):
                 problems.append(f"gate-filter.md marks {row[0]} as a pass with a gate that is not a yes")
             if passed:
                 finalists.append(row[0])
-        argued = {row[0] for row in table(gate.read_text(), "Finalists") if len(row) > 1 and row[1]}
+        argued = {row[0] for row in table(gate.read_text(), "Finalists") if len(row) > 1 and not blank(row[1])}
         for name in finalists:
             if name not in argued:
                 problems.append(f"finalist {name} has no strongest reason to rank it low (L5)")
@@ -322,7 +345,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--distrusts", required=True, help="what they have learned not to believe")
     p.add_argument("--question", action="append", default=[], help="repeat: what the expert must find out")
     p.add_argument("--source", action="append", default=[], help="repeat: a kind of source this field trusts")
-    p.add_argument("--slug", default="")
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("check")
     p.add_argument("--lock", action="store_true")

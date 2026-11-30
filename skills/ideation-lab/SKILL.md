@@ -57,12 +57,12 @@ In Claude Code with the plugin, the first three are `product-studio:idea-diverge
 ### The blind protocol
 
 1. Write every generator's brief before any generator runs. A brief has: one lens, one far-field domain (every generator gets one, each a different one), one or two constraints, and the paths of the problem bank, the track brief, `references/library-bank.md` and `references/divergence.md`. Nothing else.
-2. Log each run before it starts: `python3 scripts/ideation.py log idea-diverger --lens <lens> --inputs <paths> --output .product-studio/ideation/ideas/<lens>.md --model <model> --effort <effort>`. The script refuses a brief that hands a generator another list or a verdict.
+2. Log each run before it starts: `python3 scripts/ideation.py log idea-diverger --lens <lens> --inputs <paths> --output .product-studio/ideation/ideas/<lens>.md --model <model> --effort <effort>`. Inside `.product-studio/` a generator may be handed only `ideation/problem-bank.md` and `ideation/track-brief.md`, and no folder anywhere. The script refuses anything else, and a lens that is not one of the four.
 3. Run the generators, each in a fresh context. `max`: in parallel. `pro`: one after the other, with the briefs already written, so the first list cannot leak into the second brief.
 4. Save each answer to `ideas/<lens>.md` exactly as returned. Do not fix, merge, reorder or deduplicate.
 5. Only then log and run the critic, with every list in its inputs.
 
-Lenses: `user-pain`, `tech-leverage`, `cross-domain`, `visible-first`. On `pro`, run `user-pain` then `tech-leverage`. The techniques and the evidence behind this design are in `references/divergence.md`. On a host without fresh-context subagents, run each lens in its own session, and write in the run log that independence was not guaranteed.
+Lenses: `user-pain`, `tech-leverage`, `cross-domain`, `visible-first`. A rerun of a lens takes the lens name with `-2` (up to `-9`): its list is `ideas/user-pain-2.md` and its ideas are `user-pain-2-1`, `user-pain-2-2` and so on. On `pro`, run `user-pain` then `tech-leverage`. The techniques and the evidence behind this design are in `references/divergence.md`. On a host without fresh-context subagents, run each lens in its own session, and write in the run log that independence was not guaranteed.
 
 ## Steps
 
@@ -151,8 +151,8 @@ One question at a time, with numbered choices and your guess attached. The build
 
 | Rule | Mechanism | Label |
 |---|---|---|
-| A generator's brief holds no other list and no verdict | `ideation.py log` exits non-zero | enforced |
-| Every idea has a problem row, a demo sentence and a visual layer (L1 to L3) | `ideation.py check` | enforced |
+| A generator's inputs are only the problem bank and the track brief inside `.product-studio/`, no folder, and one of the four lenses (with `-2` to `-9` for a rerun) | `ideation.py log` exits non-zero | enforced |
+| Every generated idea has a problem row, a demo sentence and a visual layer, each filled in: empty, a `<placeholder>`, "none", "n/a", "na", "tbd", "-" or "?" fails (L1 to L3). Only the builder's own list may say "none" | `ideation.py check` | enforced |
 | The critic judged every idea and added none | `ideation.py check` | enforced |
 | Every finalist has a case against it (L5) | `ideation.py check` | enforced |
 | A lock has every document and no empty field | `ideation.py check --lock` | enforced |

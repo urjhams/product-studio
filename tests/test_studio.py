@@ -313,6 +313,51 @@ class DecisionLogTests(unittest.TestCase):
         self.assertIn("- Revisit when: a judge asks what is real", (self.root / "docs/agent/DECISIONS.md").read_text())
 
 
+class RulingTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_approval_parsing(self):
+        table = {"yes": True, "Approve": True, "go": True, "Ship it!": True, "LGTM": True, "approved": True,
+                 "looks fine": False, "I guess so": False, "probably ok": False, "yes but change the title": False,
+                 "no": False, "": False}
+        for text, expected in table.items():
+            self.assertEqual(studio.parse_approval(text), expected, text)
+
+    def test_a_ruling_is_stored_verbatim_and_asked_once(self):
+        done = run("rule", "Which pitch order?", "  Demo first,  then the story ", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = json.loads((self.root / ".product-studio/rulings.jsonl").read_text())
+        self.assertEqual(item["answer"], "  Demo first,  then the story ")
+        self.assertIn("date", item)
+        asked = run("ask", "which pitch order", "--recommend", "demo first", "--why", "judges decide fast", cwd=self.root)
+        self.assertEqual(asked.returncode, 3)
+        self.assertIn("Demo first", asked.stdout)
+
+    def test_ask_needs_a_recommendation_and_a_reason(self):
+        for extra in ([], ["--recommend", "x"], ["--why", "y"]):
+            self.assertEqual(run("ask", "New question?", *extra, cwd=self.root).returncode, 2, extra)
+        ok = run("ask", "New question?", "--recommend", "x", "--why", "y", cwd=self.root)
+        self.assertEqual(ok.returncode, 0)
+        self.assertIn("Recommendation: x", ok.stdout)
+
+    def test_a_hedged_approval_is_not_approved_and_is_asked_again(self):
+        done = run("rule", "Approve the plan?", "looks fine", "--approval", cwd=self.root)
+        self.assertIn("NOT approved", done.stdout)
+        self.assertFalse(json.loads((self.root / ".product-studio/rulings.jsonl").read_text())["approved"])
+        again = run("ask", "Approve the plan?", "--recommend", "yes", "--why", "tests pass", cwd=self.root)
+        self.assertEqual(again.returncode, 0)
+        run("rule", "Approve the plan?", "yes", "--approval", cwd=self.root)
+        self.assertEqual(run("ask", "Approve the plan?", "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
+
+    def test_decide_writes_a_d_entry(self):
+        done = run("rule", "Use SQLite?", "yes, SQLite", "--decide", "--why", "one file", cwd=self.root)
+        self.assertIn("D-001", done.stdout)
+        self.assertEqual(run("rule", "Q?", "a", "--decide", cwd=self.root).returncode, 2)
+
+
 class PinTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

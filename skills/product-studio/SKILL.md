@@ -76,6 +76,7 @@ Read `references/house-rules.md` once per project. The short form:
 
 - Never install a package, download software, add an extension or add an MCP server without asking. This binds every subagent and teammate too.
 - Never print or commit a secret.
+- Ask the builder with `studio.py ask` (recommendation and reason required) and store the answer with `studio.py rule`; a question already ruled is never asked again. Details in `references/house-rules.md`.
 - A decision is written once: `python3 scripts/studio/studio.py decide "<what>" --why "<why>"`. It changes only with new data, as a new entry that supersedes the old one.
 - Research has sources with access dates. What could not be checked is labelled as not verified.
 - Work happens on a task branch, never on the default branch. A pull request lands only through `scripts/studio/land.py`.

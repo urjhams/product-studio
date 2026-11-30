@@ -19,6 +19,9 @@ The rules that hold in every state. A state relaxes machinery; it never relaxes 
 
 - Everything the agent decides goes into `docs/agent/DECISIONS.md` with `studio.py decide`. One entry, written once.
 - Nothing is decided again without new data. When there is new data, the new entry supersedes the old one and names the lanes it touches: `decide "<new>" --why "<data>" --supersedes D-007 --lanes ui,model`.
+- Every question to the builder carries your recommendation and its reason (facts are your job, decisions are theirs): `studio.py ask "<question>" --recommend "<what>" --why "<reason>"`. It exits 3 and prints the stored answer when the question was already ruled. Never ask it again.
+- Store the builder's answer word for word: `studio.py rule "<question>" "<answer>"`, in `.product-studio/rulings.jsonl`. Add `--decide --why "<reason>"` when it has lasting effect, so it is also a `D-`.
+- An approval must be a plain yes ("yes", "approve", "go", "ship it", "lgtm"). Record it with `rule ... --approval`. "Looks fine", "I guess" or "probably" is stored as not approved: ask once more with yes or no.
 - An assumption is an `A-###` entry with the signal that would revisit it: `decide "<assumption>" --assumption --revisit "<signal>"`.
 - Rules fixed before a result is seen turn that result into a planned branch. Write the rule first, then run the test.
 

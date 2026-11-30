@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ VERSION = "product-studio/v2"
 STATE = Path(".product-studio/project.json")
 DECISIONS = Path("docs/agent/DECISIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
+RULINGS = Path(".product-studio/rulings.jsonl")
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
@@ -435,6 +437,65 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     return new_id
 
 
+# --- rulings --------------------------------------------------------------------
+# Answers the builder's questions (CV-1, CV-3): a ruling is stored verbatim and never asked twice.
+
+# Only these, said alone, are a yes. "Looks fine", "I guess so" and "probably ok" are not.
+APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
+
+
+def parse_approval(answer: str) -> bool:
+    """True only for an unambiguous yes; anything hedged or longer is not an approval."""
+    return re.sub(r"[^a-z0-9]+", " ", answer.lower()).strip() in APPROVALS
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def rulings(root: Path) -> list[dict[str, Any]]:
+    path = root / RULINGS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            found.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return found
+
+
+def find_ruling(root: Path, question: str) -> dict[str, Any] | None:
+    """The latest answer to this question. A hedged approval is not an answer: it is asked again."""
+    wanted = _norm(question)
+    for item in reversed(rulings(root)):
+        if _norm(str(item.get("question", ""))) == wanted and item.get("approved") is not False:
+            return item
+    return None
+
+
+def _commit(root: Path) -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True)
+    except OSError:
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> dict[str, Any]:
+    """Append one ruling with the answer verbatim. An approval also records whether it was a clear yes."""
+    if not question.strip() or not answer.strip():
+        raise ValueError("a ruling needs a question and the answer, word for word")
+    item: dict[str, Any] = {"question": question.strip(), "answer": answer, "date": dt.date.today().isoformat(),
+                            "commit": _commit(root)}
+    if approval:
+        item["approved"] = parse_approval(answer)
+    path = root / RULINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
+
+
 # --- pinned block -----------------------------------------------------------------
 
 def render_pin(doc: dict[str, Any]) -> str:
@@ -581,6 +642,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--supersedes", default="")
     p.add_argument("--lanes", default="")
     p.add_argument("--revisit", default="")
+    p = sub.add_parser("rule", help="store the builder's answer to a question, word for word")
+    p.add_argument("question")
+    p.add_argument("answer")
+    p.add_argument("--approval", action="store_true", help="the answer is an approval: only a clear yes counts")
+    p.add_argument("--decide", action="store_true", help="also write a D- entry (needs --why)")
+    p.add_argument("--why", default="")
+    p = sub.add_parser("ask", help="check the ruling store, then format a question for the builder")
+    p.add_argument("question")
+    p.add_argument("--recommend", default="", help="what you would choose (required)")
+    p.add_argument("--why", default="", help="the reason for the recommendation")
     p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")
     p.add_argument("--remove", action="store_true")
     p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
@@ -617,6 +688,27 @@ def main(argv: list[str] | None = None) -> int:
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",
                             supersedes=args.supersedes, lanes=args.lanes, revisit=args.revisit)
             print(new_id)
+            return 0
+        if args.command == "rule":
+            if args.decide and not args.why.strip():
+                raise ValueError("--decide needs --why")
+            item = rule(root, args.question, args.answer, approval=args.approval)
+            if args.approval and not item["approved"]:
+                print("recorded as NOT approved: ask once more and require a plain yes or no")
+                return 0
+            print("recorded")
+            if args.decide:
+                print(decide(root, f"{args.question.strip()} -> {args.answer.strip()}", args.why))
+            return 0
+        if args.command == "ask":
+            known = find_ruling(root, args.question)
+            if known:
+                print(f"already ruled on {known['date']} (commit {known.get('commit') or 'none'}): {known['answer']}")
+                return 3
+            if not args.recommend.strip() or not args.why.strip():
+                raise ValueError("a question to the builder carries your recommendation and its reason: "
+                                 "--recommend and --why (facts are your job, decisions are theirs)")
+            print(f"Question: {args.question.strip()}\nRecommendation: {args.recommend.strip()}\nWhy: {args.why.strip()}")
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))

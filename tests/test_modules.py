@@ -290,6 +290,13 @@ class InstallTests(ModuleCase):
         for word in ("## Framework sources", "doc URL", "deployment target", "access date"):
             self.assertIn(word, body)
 
+    def test_the_taste_lens_opens_the_proof_and_fails_a_description(self):
+        text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
+        for word in ("docs/agent/proof/", "description", "ui_proof"):
+            self.assertIn(word, text)
+        self.assertIn("XCTAttachment", (ROOT / "skills/review-loop/references/ui-proof.md").read_text())
+        self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
+
     def test_an_agent_that_can_fetch_a_page_treats_the_page_as_data(self):
         for path in sorted(ROOT.glob("skills/*/templates/agents/*.md")) + sorted(ROOT.glob("skills/*/agents/*.md")):
             head = path.read_text().split("---")[1]

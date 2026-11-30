@@ -164,3 +164,10 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice adds `review.sources` and says `lens-doubt` is production only, but names no field that installs and switches on the doubt pass, and the correctness lens has no way to read a doc.
 - **Chosen for now:** a second profile field, `review.doubt` (`off | spine`, production `spine`), installs `lens-doubt.md` and tells the lead to spawn it. The correctness lenses get the `WebFetch` tool, and read the cited or official doc only when `review.sources` is `required`. "Spine" at plan time is the classifier's rule applied to the paths the plan names; there is no diff yet, so the lead judges it.
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
+
+## Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
+
+- **Question:** the slice says `land.py` lists the `BH-` ids of the UI flows the diff touches, but not where a UI file names its flow, nor how BEHAVIORS.md marks the hero flow.
+- **Chosen for now:** the ids a UI change names: every `BH-###` in the pull request body, the commit message (for `land.py commit`) or the diff. A UI change that names none had no gap (see Settled). The hero flow is a `- Hero: yes` line in a behavior's block. A proof is any file under `docs/agent/proof/<BH-id>/` changed in the range; the named test is judged by the taste lens, not by `land.py`.
+- **Settled (orchestrator, 2026-11-30):** a UI change that names no `BH-` id is a doubt in `hero` and `on`, and `land.py commit` refuses it: "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves". In `hero`, naming only non-hero behaviors needs no proof.
+- **Settling act:** the builder reads the first prototype or production UI change and says whether an unnamed UI change should be a doubt, and whether a proof needs a stricter check than its path.

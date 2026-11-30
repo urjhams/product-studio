@@ -229,6 +229,21 @@ class LandTests(LandCase):
         self.assertIn("Gap against the taste board", body)
         self.assertIn("list to detail loses spatial continuity", body)
 
+    def ui_proof_case(self, mode: str, files: list[str]) -> str:
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(ui_proof=mode))
+        self.pr(files=[{"path": path} for path in files], body="What it serves: BH-012")
+        return self.script("land.py", "auto", "7").stdout
+
+    def test_a_ui_change_with_no_proof_file_names_the_behavior(self):
+        self.assertIn("no UI proof for BH-012", self.ui_proof_case("on", ["App/Views/HomeView.swift"]))
+
+    def test_a_proof_file_in_the_range_clears_the_gap(self):
+        out = self.ui_proof_case("on", ["App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png"])
+        self.assertNotIn("no UI proof", out)
+
+    def test_with_the_proof_off_a_ui_change_needs_none(self):
+        self.assertNotIn("no UI proof", self.ui_proof_case("off", ["App/Views/HomeView.swift"]))
+
     def test_stacking_twice_keeps_one_block_in_the_body(self):
         self.pr(files=[{"path": "Package.swift"}], body="Text.\n\n<!-- studio:stack:start -->\nold\n<!-- studio:stack:end -->\n")
         self.record("correctness", "tests", "security", "scope")
@@ -970,6 +985,28 @@ class TrunkTests(LandCase):
         self.assertEqual(self.script("land.py", "commit", "-m", "Deps", "--", "Package.swift").returncode, 11)
         self.assertEqual(len(self.trace_lines()), 1)
 
+    def test_a_ui_commit_with_no_proof_is_refused_and_one_with_a_proof_lands(self):
+        self.change_project(lambda doc: doc["profile"]["review"].update(ui_proof="on"))
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="Empty state, BH-012")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("no UI proof for BH-012", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+        proof = self.repo / "docs/agent/proof/BH-012/empty.png"
+        proof.parent.mkdir(parents=True)
+        proof.write_bytes(b"png")
+        done = self.script("land.py", "commit", "-m", "Empty state, BH-012, proof from testBH012EmptyState", "--",
+                           "App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_ui_commit_that_names_no_behavior_is_refused(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="Restyle the home screen")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("names no behaviour", done.stdout)
+        self.assertIn("name the BH- id it serves", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
     def test_a_sensitive_path_is_refused_and_sent_to_a_pull_request(self):
         before = sh(self.repo, "git", "rev-parse", "HEAD")
         done = self.land("Package.swift", "// swift-tools-version: 5.9\n")
@@ -994,7 +1031,7 @@ class TrunkTests(LandCase):
         self.assertIn("a test tagged BH-001", done.stdout)
         self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
         sh(self.repo, "git", "checkout", "--", "Tests/ScoreTests.swift")
-        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="a slice (BH-001)")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_spine_path_is_refused_and_sent_to_a_pull_request(self):
@@ -1171,7 +1208,7 @@ class TrunkTests(LandCase):
 
     def test_a_checkpoint_asks_for_one_batch_review_then_tags_promotes_and_reports(self):
         self.assertEqual(self.land("Score.swift").returncode, 0)
-        self.assertEqual(self.land("App/Views/HomeView.swift").returncode, 0)
+        self.assertEqual(self.land("App/Views/HomeView.swift", message="a slice (BH-001)").returncode, 0)
         head = sh(self.repo, "git", "rev-parse", "HEAD")
         first = self.script("land.py", "checkpoint")
         self.assertEqual(first.returncode, 12, first.stdout + first.stderr)

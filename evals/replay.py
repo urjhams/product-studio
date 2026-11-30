@@ -148,7 +148,8 @@ def replay(state: str) -> int:
             path = f"app/Views/Slice{number}View.swift" if number % 4 == 0 else f"app/slice{number}.txt"
             (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(f"slice {number}\n")
-            landed += land("commit", "-m", f"slice {number}", "--", path).returncode == 0
+            named = " (BH-001)" if number % 4 == 0 else ""  # a UI change names the behavior it serves (spec P1-21)
+            landed += land("commit", "-m", f"slice {number}{named}", "--", path).returncode == 0
             if number % EVERY[state]:
                 continue
             checkpoints += 1
@@ -228,17 +229,19 @@ def production() -> int:
         (repo / "app/Next.swift").unlink()
 
         def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]],
-                         also: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], str]:
+                         also: dict[str, str] | None = None, body: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
             sh(repo, "git", "switch", "-q", "-c", branch, "dev")
             for name, content in {path: text, **(also or {})}.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
                 (repo / name).write_text(content)
-            sh(repo, "git", "commit", "-q", "-am", branch)
+            sh(repo, "git", "add", "-A")
+            sh(repo, "git", "commit", "-q", "-m", branch)
             sh(repo, "git", "push", "-q", "-u", "origin", branch)
             head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
             (fake / "prs" / f"{number}.json").write_text(json.dumps({
-                "number": number, "title": branch, "url": f"https://example.test/pr/{number}", "body": "", "state": "OPEN",
+                "number": number, "title": branch, "url": f"https://example.test/pr/{number}", "body": body, "state": "OPEN",
                 "headRefOid": head, "headRefName": branch, "baseRefName": "dev", "isDraft": False, "labels": [],
-                "files": [{"path": path}], "changedFiles": 1, "additions": 1, "deletions": 1,
+                "files": [{"path": name} for name in (path, *(also or {}))], "changedFiles": 1 + len(also or {}), "additions": 1, "deletions": 1,
                 "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}))
             for lens, findings in lenses.items():  # the lenses, played by fixed verdicts on this commit
                 with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
@@ -267,7 +270,8 @@ def production() -> int:
         check(len(calls("pr", "comment", number=2)) == len(lows), f"#2 {len(calls('pr', 'comment', number=2))} message(s) for {len(lows)} finding(s)")
         check('"mutation": "no_drill"' in done.stdout and not calls("pr", "merge", number=2), "#2 carries the mutation status no_drill and does not merge")
 
-        done, _ = pull_request(3, "home-title", "app/Views/HomeView.swift", "struct HomeView { let title = \"Your routes\" }\n", {**clean, "taste": []})
+        done, _ = pull_request(3, "home-title", "app/Views/HomeView.swift", "struct HomeView { let title = \"Your routes\" }\n",
+                                {**clean, "taste": []}, {"docs/agent/proof/BH-001/home.png": "png"}, body="Serves BH-001. UI proof: docs/agent/proof/BH-001/home.png from testBH001Home")  # production: a UI change brings its proof
         print(f"--- #3 a changed screen\n{done.stdout.strip()}")
         check(done.returncode == 0 and '"class": "taste"' in done.stdout and '"report": "before/after"' in done.stdout,
               "#3 a taste change the taste lens passes lands, with the before/after pair for the report")

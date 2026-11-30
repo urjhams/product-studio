@@ -15,6 +15,9 @@
 ## Risk
 <What could break, and how to undo it.>
 
+## UI proof
+<Delete this section if the change has no UI flow. One line per `BH-###`: the proof file under `docs/agent/proof/<BH-id>/` and the test that produced it.>
+
 ## UI change
 <Delete this section if there is none.>
 - Before: <screenshot path>

@@ -55,6 +55,8 @@ NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test com
                "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
 CLASSES = ("spine", "taste", "leaf")
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
+PROOF_DIR = "docs/agent/proof"
+NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
 INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md")
 # A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
 BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
@@ -237,6 +239,34 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> t
     return "leaf", []
 
 
+def hero_ids(behaviors: str) -> list[str]:
+    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`."""
+    found = []
+    for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
+        if re.search(r"(?mi)^- Hero:\s*yes\b", block):
+            found.append(block.split()[0])
+    return found
+
+
+def ui_flows(files: list[str], diff_text: str, text: str, behaviors: str, mode: str, ui_paths: list[str]) -> dict[str, bool]:
+    """UI proof (spec P1-21). Failure it answers: a taste lens that judges a described screen, not the screen.
+    The BH- ids a UI change names (in the pull request body or commit message `text`, or in the diff), each with whether a
+    proof file under docs/agent/proof/<id>/ changed in the same range. `hero` keeps only the hero flow's ids; `off` and a
+    change with no UI file give nothing; a UI change naming no id gives one gap under the key ""."""
+    if mode == "off" or not matching(files, ui_paths):
+        return {}
+    ids = set(re.findall(r"BH-\d+", text + "\n" + diff_text))
+    if not ids:
+        return {"": False}  # naming no behavior would skip the proof, so it is a gap of its own
+    if mode == "hero":
+        ids &= set(hero_ids(behaviors))
+    return {item: any(path.startswith(f"{PROOF_DIR}/{item}/") for path in files) for item in sorted(ids)}
+
+
+def proof_gaps(flows: dict[str, bool]) -> list[str]:
+    return [f"no UI proof for {item}" if item else NO_ID for item, proved in flows.items() if not proved]
+
+
 def spine_messages(facts: dict[str, Any]) -> list[str]:
     """One message per finding on this commit, any severity, each with its lens verdict as advice."""
     messages = []
@@ -334,6 +364,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
     taste_doubt = change == "taste" and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if change == "taste" else []
+    # A taste change that needs a UI proof and has none never lands on its own.
+    if change == "taste" and review.get("ui_proof", "off") != "off":
+        doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
     if screens:
         doubt.append(named("a new screen, which the builder judges", screens))
     # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.

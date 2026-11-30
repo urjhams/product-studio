@@ -14,5 +14,6 @@ This file lists one behavior per state of the hero flow, copied from the complet
 - When: <user or system action>
 - Then: <result>
 - Observable: <what a person or test can see>
+- Hero: yes | no (yes marks the hero flow: its UI changes need a proof file when `review.ui_proof` is `hero`)
 - Status: planned | active | done
 - Source: completion bar

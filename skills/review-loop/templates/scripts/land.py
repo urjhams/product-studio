@@ -289,6 +289,10 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
     facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
     facts["diff_missing"] = facts["diff"] is None
+    # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
+    behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
+    facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
+                                              profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
         facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
         if note:
@@ -923,6 +927,15 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
               f"push, open the pull request into {integration}, then scripts/studio/land.py auto <pr>. "
               "The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]
+    if change == "taste":
+        behaviors = (root() / "docs/agent/BEHAVIORS.md")
+        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, behaviors.read_text() if behaviors.is_file() else "",
+                                      profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
+        gaps = merge_policy.proof_gaps(flows)
+        if gaps:
+            print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
+                  "and name the test that produced it in the message. Nothing was committed.")
+            return EXIT["hold"]
     git("add", "-A", "--", *paths)
     git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
     pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)

@@ -18,6 +18,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Citation check (`gates.citations`) | `all`: `scripts/studio/citation_check.py` fails the gate on a `(D-###)`, `(A-###)`, `(BH-###)` or `(Q-###)` in a tracked file that `docs/agent/DECISIONS.md`, `BEHAVIORS.md` or `OPEN_QUESTIONS.md` does not hold; the message names the file and the id (`studio.py decide ...`, or fix the id) |
 | Doubt pass (`review.doubt`) | `spine`: before a spine slice is built, the lead spawns `lens-doubt` (fresh, read-only, at most 3 cycles); its surviving objections go into the slice brief, never to the builder |
 | Framework sources (`review.sources`) | `required`: the pull request body cites the doc, the deployment target's version and the access date; the correctness lens fails a pattern the doc contradicts and reports an uncited one as medium |
+| UI proof (`review.ui_proof`) | `on`: a UI flow needs a proof file under `docs/agent/proof/<BH-id>/`; none is a doubt |
 | Pull request for | every slice |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |

@@ -96,6 +96,14 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual((role["tier"], role["effort"]), ("mid", "high"))
         self.assertNotIn("doubt", studio.compile_profile("production")["review"]["lenses"], "it is not a merge lens")
 
+    def test_ui_proof_is_off_for_an_event_hero_for_a_prototype_and_on_for_production(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["ui_proof"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "hero", "production": "on"})
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
+        self.assertEqual(studio.compile_profile("production", old)["review"]["ui_proof"], "on")
+        with self.assertRaises(ValueError):
+            studio.compile_profile("production", {"review": {"ui_proof": "sometimes"}})
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

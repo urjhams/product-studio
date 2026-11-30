@@ -369,6 +369,50 @@ class MergePolicyTests(unittest.TestCase):
                                      profile("production"))
         self.assertEqual(result["decision"], "fix")
 
+    BEHAVIORS = "# Behaviors\n\n## BH-001 start\n\n- Hero: yes\n- Status: active\n\n## BH-012 empty state\n\n- Hero: no\n"
+    PROOF = "docs/agent/proof/BH-012/empty.png"
+
+    def test_ui_flows_name_the_ids_a_ui_change_touches_and_whether_each_has_a_proof(self):
+        ui = ["App/Views/HomeView.swift"]
+        paths = list(profile("production")["merge"]["ui_paths"])
+        # (files, text, mode, expected)
+        table = [
+            (ui, "serves BH-012", "on", {"BH-012": False}),
+            (ui + [self.PROOF], "serves BH-012", "on", {"BH-012": True}),
+            (ui + ["docs/agent/proof/BH-001/x.png"], "serves BH-012", "on", {"BH-012": False}),  # another flow's proof
+            (ui, "serves BH-012 and BH-001", "on", {"BH-001": False, "BH-012": False}),
+            (ui, "serves BH-012 and BH-001", "hero", {"BH-001": False}),  # only the hero flow
+            (ui, "serves BH-012", "off", {}),
+            (["App/Logic/Score.swift"], "serves BH-012", "on", {}),  # no UI file, no UI flow
+            (ui, "no id named", "on", {"": False}),  # naming no behavior is a gap, not a way out
+            (ui, "no id named", "hero", {"": False}),
+            (ui, "serves BH-012 only", "hero", {}),  # only non-hero behaviors named: no proof needed
+        ]
+        for files, text, mode, expected in table:
+            with self.subTest(files=files, text=text, mode=mode):
+                self.assertEqual(merge_policy.ui_flows(files, "", text, self.BEHAVIORS, mode, paths), expected)
+        found = merge_policy.ui_flows(ui, diff("App/Views/HomeView.swift", "+// BH-012\n"), "", self.BEHAVIORS, "on", paths)
+        self.assertEqual(found, {"BH-012": False}, "an id in the diff counts")
+        self.assertEqual(merge_policy.proof_gaps({"": False}), [merge_policy.NO_ID])
+
+    def test_a_taste_change_without_a_proof_is_a_doubt_and_never_lands_on_its_own(self):
+        passed = CLEAN_VERDICTS + [verdict("taste")]
+        gap = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("production"))
+        self.assertEqual((gap["decision"], gap["class"]), ("stack", "taste"))
+        self.assertIn("no UI proof for BH-012", gap["reasons"])
+        proved = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": True}), profile("production"))
+        self.assertEqual(proved["decision"], "merge")
+        # a person can still waive the doubt, as any doubt
+        waived = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}, approved_by_person=True),
+                                     profile("production"))
+        self.assertEqual(waived["decision"], "merge")
+        off = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("event"))
+        self.assertNotIn("no UI proof for BH-012", " ".join(off["reasons"]))
+
+    def test_hero_flows_are_read_from_behaviors(self):
+        self.assertEqual(merge_policy.hero_ids(self.BEHAVIORS), ["BH-001"])
+        self.assertEqual(merge_policy.hero_ids(""), [])
+
     def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
         # (state, constraints fact): (decision, floor mentions, notes mention)
         ran = lambda block=(), warn=(): {"status": "ran", "block": list(block), "warn": list(warn)}  # noqa: E731

@@ -62,6 +62,10 @@ Both are production only (spec P1-18).
 - **Doubt pass** (`profile.review.doubt` is `spine`). `lens-doubt` is a plan-time agent, not a merge lens, and is not in `review.lenses`. Failure it answers: a plan for a change `git revert` cannot undo is built on its author's reasoning alone. The team-forge lead spawns it before a slice the classifier would call spine is built: read-only, fresh context, biased to disprove. It runs CLAIM, EXTRACT, DOUBT, RECONCILE and stops after 3 cycles. Mechanical work gets none. The surviving objections go into the slice brief under "Doubt", never to the builder.
 - **Framework sources** (`profile.review.sources` is `required`). Failure it answers: a framework pattern written from memory that the docs for the deployment target's version contradict. The pull request body has a "Framework sources" section: doc URL, deployment target version, access date. The correctness lens fails framework-specific code (SwiftUI, App Intents, StoreKit) whose pattern the cited or official doc contradicts (`high`), and reports an uncited framework pattern as `medium`.
 
+## UI proof
+
+`profile.review.ui_proof` is `off` (event), `hero` (prototype: only behaviors marked `- Hero: yes` in BEHAVIORS.md) or `on` (production). Failure it answers: the taste lens judging a described screen, not the screen (spec P1-21). A proof is a screenshot or short recording under `docs/agent/proof/<BH-id>/`, committed with the change, plus the test that produced it, named in the pull request body ("UI proof") or the commit message. `land.py` lists the `BH-` ids a UI change names (body, commit message or diff) and whether a proof file changed for each. A UI change that names no `BH-` id is a gap too ("name the BH- id it serves"). A taste-class change with a gap is a doubt, "no UI proof for BH-012", and never lands on its own; `land.py commit` refuses it. The taste lens opens the proof and fails a flow it can only judge from a description. How to produce the proof: `references/ui-proof.md`.
+
 ## Rules every lens follows
 
 - Read-only in the repository, and no comments on the pull request.

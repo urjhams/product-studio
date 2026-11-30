@@ -161,6 +161,16 @@ def check_manifests(problems: list[str]) -> None:
                         problems.append(f"hooks/hooks.json runs {script}, which does not exist")
 
 
+def check_commands(problems: list[str]) -> None:
+    """A plugin command is a markdown file with a description line; the bundle ships wait-what (P1-16)."""
+    found = sorted((ROOT / "commands").glob("*.md"))
+    if not any(path.name == "wait-what.md" for path in found):
+        problems.append("commands/wait-what.md is missing")
+    for path in found:
+        if not frontmatter(path, problems).get("description"):
+            problems.append(f"{path.relative_to(ROOT)}: a command needs a description line")
+
+
 def check_leaks(problems: list[str]) -> None:
     for path in sorted(ROOT.rglob("*")):
         relative = path.relative_to(ROOT).as_posix()
@@ -187,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     for path in sorted(ROOT.glob("skills/**/module.json"), key=lambda item: len(item.parts)):
         check_module(path, problems, known)
     check_manifests(problems)
+    check_commands(problems)
     check_leaks(problems)
     if "--report" in args:
         print("\n".join(report))

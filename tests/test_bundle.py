@@ -49,7 +49,7 @@ class ValidatorFailureTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.copy = Path(self.tmp.name)
-        for part in ("skills", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
             shutil.copytree(ROOT / part, self.copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     def validate(self) -> subprocess.CompletedProcess[str]:
@@ -92,6 +92,19 @@ class ValidatorFailureTests(unittest.TestCase):
     def test_a_description_with_a_colon_and_a_space_fails(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text.replace("description: ", "description: Note: ", 1))
         self.assert_fails("would be read differently by a YAML parser")
+
+    def test_a_command_without_a_description_fails(self):
+        self.rewrite("commands/wait-what.md", lambda text: re.sub(r"^description: .*\n", "", text, flags=re.MULTILINE))
+        self.assert_fails("a command needs a description line")
+
+    def test_a_missing_wait_what_command_fails(self):
+        (self.copy / "commands/wait-what.md").unlink()
+        self.assert_fails("commands/wait-what.md is missing")
+
+    def test_the_wait_what_command_uses_the_glossary_and_skips_a_missing_signal(self):
+        text = (ROOT / "commands/wait-what.md").read_text()
+        for needle in ("GLOSSARY.md", "Simplified Technical English", "signal wait-what --concept", "skip"):
+            self.assertIn(needle, text)
 
     def test_a_named_reference_that_does_not_exist_fails(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\nSee `references/no-such-file.md`.\n")

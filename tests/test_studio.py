@@ -402,6 +402,40 @@ class RulingTests(unittest.TestCase):
         self.assertEqual(run("rule", "Q?", "a", "--decide", cwd=self.root).returncode, 2)
 
 
+class GlossaryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_no_file_before_the_first_term_and_it_stays_sorted_after(self):
+        self.assertFalse(run("term", "--list", cwd=self.root).stdout.strip())
+        self.assertFalse((self.root / "GLOSSARY.md").exists())
+        for term, definition in (("lane", "A slice of work with one owner."), ("Brief", "A one-page task.")):
+            self.assertEqual(run("term", term, definition, cwd=self.root).returncode, 0)
+        self.assertEqual(run("term", "--list", cwd=self.root).stdout.split("\n")[:2], ["Brief", "lane"])
+        text = (self.root / "GLOSSARY.md").read_text()
+        self.assertLess(text.index("**Brief**"), text.index("**lane**"))
+
+    def test_a_definition_is_replaced_only_with_supersede(self):
+        run("term", "lane", "A slice of work.", cwd=self.root)
+        refused = run("term", "Lane", "Something else.", cwd=self.root)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--supersede", refused.stderr)
+        self.assertIn("A slice of work.", (self.root / "GLOSSARY.md").read_text())
+        self.assertEqual(studio.add_term(self.root, "lane", "A slice of work."), "unchanged")
+        done = run("term", "lane", "A slice with one owner.", "--supersede", cwd=self.root)
+        self.assertIn("replaced", done.stdout)
+        text = (self.root / "GLOSSARY.md").read_text()
+        self.assertIn("A slice with one owner.", text)
+        self.assertNotIn("A slice of work.", text)
+        self.assertEqual(text.count("**lane**"), 1)
+
+    def test_a_term_without_a_definition_is_an_error(self):
+        self.assertEqual(run("term", "lane", cwd=self.root).returncode, 2)
+        self.assertFalse((self.root / "GLOSSARY.md").exists())
+
+
 class PinTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

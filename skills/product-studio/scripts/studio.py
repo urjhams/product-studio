@@ -454,6 +454,39 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     return new_id
 
 
+# --- glossary ---------------------------------------------------------------------
+# P1-16: the project's own words. The file appears at the first resolved term, never before.
+
+GLOSSARY = "GLOSSARY.md"
+GLOSSARY_HEAD = ("# Glossary\n\nThe project's own words, one meaning each. Briefs and tickets use these terms.\n"
+                 "A definition changes only on purpose: `studio.py term \"<term>\" \"<definition>\" --supersede`.\n\n")
+
+
+def glossary_terms(root: Path) -> dict[str, str]:
+    path = root / GLOSSARY
+    found = re.findall(r"^- \*\*(.+?)\*\*: (.*)$", path.read_text(), re.MULTILINE) if path.is_file() else []
+    return dict(found)
+
+
+def add_term(root: Path, term: str, definition: str, *, supersede: bool = False) -> str:
+    """Add a term, or replace its definition with supersede. Keeps the file sorted. Returns added, replaced or unchanged."""
+    term, definition = one_line(term, 80), one_line(definition, 400)
+    if not term or not definition:
+        raise ValueError("a term needs a name and a definition")
+    terms = glossary_terms(root)
+    key = next((name for name in terms if name.lower() == term.lower()), None)
+    if key and terms[key] == definition:
+        return "unchanged"
+    if key and not supersede:
+        raise ValueError(f"{key} is already defined: {terms[key]} (use --supersede to replace it)")
+    if key:
+        del terms[key]
+    terms[term] = definition
+    lines = [f"- **{name}**: {terms[name]}" for name in sorted(terms, key=str.lower)]
+    (root / GLOSSARY).write_text(GLOSSARY_HEAD + "\n".join(lines) + "\n")
+    return "replaced" if key else "added"
+
+
 # --- rulings --------------------------------------------------------------------
 # Answers the builder's questions (CV-1, CV-3): a ruling is stored verbatim and never asked twice.
 
@@ -675,6 +708,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
     p = sub.add_parser("discover", help="report the tools a script can see")
     p.add_argument("--write", action="store_true")
+    p = sub.add_parser("term", help="add a term to GLOSSARY.md (created at the first term), or list the terms")
+    p.add_argument("term", nargs="?")
+    p.add_argument("definition", nargs="?")
+    p.add_argument("--supersede", action="store_true", help="replace the definition of a term that already has one")
+    p.add_argument("--list", action="store_true", help="print the terms")
     sub.add_parser("friction", help="list blocks that happened more than once")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
@@ -727,6 +765,14 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("a question to the builder carries your recommendation and its reason: "
                                  "--recommend and --why (facts are your job, decisions are theirs)")
             print(f"Question: {args.question.strip()}\nRecommendation: {args.recommend.strip()}\nWhy: {args.why.strip()}")
+            return 0
+        if args.command == "term":
+            if args.list:
+                print("\n".join(sorted(glossary_terms(root), key=str.lower)))
+                return 0
+            if not args.term or not args.definition:
+                raise ValueError("term needs a term and a definition, or --list")
+            print(f"{add_term(root, args.term, args.definition, supersede=args.supersede)}: {args.term.strip()}")
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))

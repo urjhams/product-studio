@@ -43,7 +43,9 @@ def frontmatter(path: Path, problems: list[str]) -> dict[str, str]:
             continue
         value = value.strip()
         unfilled = PLACEHOLDER.sub("x", value)
-        if ": " in unfilled or " #" in unfilled or unfilled[:1] in "\"'[{>|*&!%@`":
+        if not value:
+            problems.append(f"{label}: the value of {key} is empty")
+        elif ": " in unfilled or " #" in unfilled or unfilled[:1] in "\"'[{>|*&!%@`":
             problems.append(f"{label}: the value of {key} would be read differently by a YAML parser: {value[:60]}")
         found[key] = value
     return found

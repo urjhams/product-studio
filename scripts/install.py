@@ -34,6 +34,27 @@ def ours(installed: Path) -> bool:
     return (installed / MARKER).is_file()
 
 
+def remove(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def install_one(source: Path, installed: Path, symlink: bool, made: list[Path]) -> None:
+    if symlink:
+        installed.symlink_to(source, target_is_directory=True)
+        made.append(installed)
+        return
+    staging = installed.with_name(f".{installed.name}.installing")
+    remove(staging)  # left over from a run that was killed
+    made.append(staging)
+    shutil.copytree(source, staging, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (staging / MARKER).write_text("Installed by Product Studio's scripts/install.py. Safe to remove with --uninstall.\n")
+    staging.rename(installed)  # the marker is already inside, so the folder is never seen without it
+    made[-1] = installed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target", choices=sorted(TARGETS), required=True)
@@ -67,18 +88,21 @@ def main(argv: list[str] | None = None) -> int:
         print("error: these exist already, nothing was installed: " + ", ".join(str(path) for path in taken))
         print("Uninstall them first (--uninstall removes only what this script installed).")
         return 2
-    for name in SKILLS:
-        source, installed = ROOT / "skills" / name, destination / name
-        if args.dry_run:
-            print(f"would install {installed}")
-            continue
-        destination.mkdir(parents=True, exist_ok=True)
-        if args.symlink:
-            installed.symlink_to(source, target_is_directory=True)
-        else:
-            shutil.copytree(source, installed, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            (installed / MARKER).write_text("Installed by Product Studio's scripts/install.py. Safe to remove with --uninstall.\n")
-        print(f"installed {installed}")
+    if args.dry_run:
+        for name in SKILLS:
+            print(f"would install {destination / name}")
+        return 0
+    destination.mkdir(parents=True, exist_ok=True)
+    made: list[Path] = []
+    try:
+        for name in SKILLS:
+            install_one(ROOT / "skills" / name, destination / name, args.symlink, made)
+            print(f"installed {destination / name}")
+    except (OSError, shutil.Error) as error:
+        for path in reversed(made):  # a half install would block both a second run and --uninstall
+            remove(path)
+        print(f"error: install failed, everything this run created was removed: {error}")
+        return 2
     return 0
 
 

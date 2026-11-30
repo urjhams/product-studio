@@ -34,6 +34,8 @@ def read(path: Path) -> dict:
 def owned(pattern: str) -> tuple[str, bool] | None:
     """(prefix, is_directory) for dir/** or an exact file. None for any other glob."""
     text = pattern.strip().removeprefix("./").lower()
+    if text.endswith("/") and not text.endswith("/**"):
+        return None  # App/Views/ reads as one file, so it would never be seen to overlap App/Views/Home.swift
     if text.endswith("/**"):
         text, directory = text[:-3], True
     else:
@@ -65,9 +67,17 @@ def check(root: Path) -> tuple[list[str], dict]:
     team = read(root / TEAM)
     if not team:
         return [f"no readable {TEAM}: write the lanes there first"], {}
-    budget = read(root / PROJECT).get("capabilities", {}).get("budget", {})
     problems: list[str] = []
-    lanes = [lane for lane in team.get("lanes", []) if isinstance(lane, dict)]
+    capabilities = read(root / PROJECT).get("capabilities", {})
+    budget = capabilities.get("budget", {}) if isinstance(capabilities, dict) else None
+    if not isinstance(budget, dict):
+        problems.append(f"{PROJECT}: capabilities and capabilities.budget must be objects")
+        budget = {}
+    raw = team.get("lanes", [])
+    if not isinstance(raw, list) or not all(isinstance(lane, dict) for lane in raw):
+        problems.append(f"{TEAM}: lanes must be a list of objects, one per lane")
+        raw = raw if isinstance(raw, list) else []
+    lanes = [lane for lane in raw if isinstance(lane, dict)]
     if not lanes:
         problems.append("no lanes")
     names: list[str] = []
@@ -91,7 +101,10 @@ def check(root: Path) -> tuple[list[str], dict]:
         elif mechanism == "agent-team" and budget.get("agent_teams", "no") == "no":
             problems.append(f"lane {name}: agent teams are outside this plan profile; use subagents in small batches")
         paths = lane.get("paths") or []
-        if not paths:
+        if not isinstance(paths, list) or not all(isinstance(pattern, str) for pattern in paths):
+            problems.append(f"lane {name}: paths must be a list of text values")
+            paths = []
+        elif not paths:
             problems.append(f"lane {name} owns no paths")
         for pattern in paths:
             parsed = owned(str(pattern))
@@ -115,7 +128,7 @@ def check(root: Path) -> tuple[list[str], dict]:
     if spike.get("status") not in SPIKE_STATES:
         problems.append(f"spike.status must be one of {', '.join(SPIKE_STATES)}")
     spike_lanes = spike.get("lanes") or []
-    if not 1 <= len(spike_lanes) <= 2 or any(name not in names for name in spike_lanes):
+    if not isinstance(spike_lanes, list) or not 1 <= len(spike_lanes) <= 2 or any(name not in names for name in spike_lanes):
         problems.append("the spike runs in one or two of the lanes above: list them in spike.lanes")
     time = team.get("time") if isinstance(team.get("time"), dict) else {}
     try:

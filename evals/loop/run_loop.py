@@ -68,7 +68,7 @@ def seed(work: Path) -> Path:
     return project
 
 
-def check(project: Path, work: Path, env: dict) -> tuple[dict, list[str]]:
+def check(project: Path, work: Path) -> tuple[dict, list[str]]:
     problems: list[str] = []
     state_file = Path(sh(project, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "local-gh.json"
     prs = json.loads(state_file.read_text())["prs"] if state_file.is_file() else []
@@ -142,7 +142,7 @@ def main() -> int:
         with (work / "session.jsonl").open("w") as log:
             code = subprocess.run(command, cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
         print(f"session exit code: {code}", flush=True)
-    report, problems = check(project, work, env)
+    report, problems = check(project, work)
     print(json.dumps(report, indent=2))
     for problem in problems:
         print(f"loop: {problem}", file=sys.stderr)

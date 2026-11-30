@@ -52,8 +52,8 @@ def plugin_eval(name: str, *, tag: str = "", case: str = "", runs: int = 1, ceil
         command += ["--allow-tools", *tools]
     print(f"ceiling: {ceiling} USD at list price\n$ {' '.join(command)}", flush=True)
     code = subprocess.run(command, cwd=ROOT).returncode
-    summary(name)
-    return code
+    found = summary(name)  # a run that wrote no result must not end in 0
+    return code or found
 
 
 def summary(name: str) -> int:
@@ -145,7 +145,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--model", default="sonnet")
     p.add_argument("--keep-temp", action="store_true")
-    sub.add_parser("loop", help="options are passed to loop/run_loop.py")
     p = sub.add_parser("summary")
     p.add_argument("name")
     args = parser.parse_args(argv)

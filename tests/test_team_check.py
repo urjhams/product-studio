@@ -73,6 +73,25 @@ class TeamCheckTests(unittest.TestCase):
             with self.subTest(pattern):
                 self.assert_problem(lambda plan, pattern=pattern: plan["lanes"][0].update(paths=[pattern]), "one exact file or a whole directory")
 
+    def test_a_directory_with_a_trailing_slash_is_refused(self):
+        self.assert_problem(lambda plan: plan["lanes"][0].update(paths=["App/Views/"]), "one exact file or a whole directory")
+
+    def test_wrong_types_are_problems_not_tracebacks(self):
+        cases = [
+            (lambda plan: plan.update(lanes="core"), "lanes must be a list of objects"),
+            (lambda plan: plan.update(lanes=["core", plan["lanes"][0]]), "lanes must be a list of objects"),
+            (lambda plan: plan["lanes"][0].update(paths="Sources/**"), "paths must be a list of text values"),
+            (lambda plan: plan["lanes"][0].update(paths=[3]), "paths must be a list of text values"),
+            (lambda plan: plan["lanes"][0].update(paths={"a": 1}), "paths must be a list of text values"),
+        ]
+        for change, word in cases:
+            with self.subTest(word):
+                self.assert_problem(change, word)
+        for capabilities in ("none", {"budget": []}):
+            with self.subTest(capabilities):
+                (self.root / ".product-studio/project.json").write_text(json.dumps({"capabilities": capabilities}))
+                self.assert_problem(None, "must be objects")
+
     def test_every_lane_needs_an_owner_paths_and_a_known_mechanism(self):
         self.assert_problem(lambda plan: plan["lanes"][0].update(owner=""), "has no owner")
         self.assert_problem(lambda plan: plan["lanes"][0].update(paths=[]), "owns no paths")

@@ -3,7 +3,7 @@
 
 Finds the lane by teammate_name (a lane's agent or name), else by the first lane that owns a path
 cited in the task text. Runs the lane's test_cmd, else profile.gates.test_cmd (shell, project
-root, 600 s). Blocks (exit 2) with the command and the last 40 lines of output on failure.
+root, gates.verify_timeout seconds, default 600). Blocks (exit 2) with the command and the last 40 lines of output on failure.
 No team file or no test command means no-op.
 """
 from __future__ import annotations
@@ -35,16 +35,18 @@ def main() -> None:
         return
     text = f"{data.get('task_subject') or ''}\n{data.get('task_description') or ''}"
     lane = find_lane(team, str(data.get("teammate_name") or ""), text)
-    command = str(lane.get("test_cmd") or profile(root).get("gates", {}).get("test_cmd") or "").strip()
+    gates = profile(root).get("gates", {})
+    command = str(lane.get("test_cmd") or gates.get("test_cmd") or "").strip()
     if not command:
         return
     proc = subprocess.Popen(command, shell=True, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", start_new_session=True)
+    timeout = int(gates.get("verify_timeout") or 600)
     try:
-        out, _ = proc.communicate(timeout=600)
+        out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
-        out = proc.communicate()[0] + "\ntimed out after 600s"
+        out = proc.communicate()[0] + f"\ntimed out after {timeout}s"
         proc.returncode = 1
     if proc.returncode != 0:
         tail = "\n".join(out.splitlines()[-40:])

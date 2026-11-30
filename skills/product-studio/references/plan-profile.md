@@ -1,0 +1,42 @@
+# Plan profile
+
+The plan profile is the parallelism and model budget. It is asked once, stored as `capabilities.plan_profile`, and compiled into `capabilities.budget`. Every skill reads the compiled numbers. An unknown plan is `pro`.
+
+| | `max` | `pro` |
+|---|---|---|
+| Orchestration | dynamic workflows allowed for substantive tasks; an agent team allowed when the flag is on | an orchestrator plus small batches of subagents; a workflow only when the builder approves it for one high-value task |
+| Agents at once (`concurrency`) | 4 | 2 |
+| Ideation divergers (`divergers`, `diverger_run`) | 4 lenses, in parallel | 2 lenses, one after the other |
+| Review lenses (`lens_groups`, `lens_run`) | one agent per lens, in parallel | two merged agents: correctness with tests, security with scope |
+| Taste lens | on UI pull requests | on UI pull requests |
+| Strong model | diverger, critic, lead, taste lens | critic and taste lens only |
+| Guard (`guard_pct`) | stop and report at 80% of the usage window | stop and report at 60%, and prefer sequential work |
+
+Read a value with `python3 scripts/studio/studio.py show capabilities.budget.<field>`.
+
+## Model tier and effort come first
+
+Before a brief is written, the tier and the effort are chosen. A strong model on a lookup, or high effort on a rename, spends quota for nothing.
+
+| Tier | Model | Use for |
+|---|---|---|
+| small | `haiku` | locate and extract, mechanical edits, log scanning |
+| mid | `sonnet` | building, reviewing, research with judgment |
+| strong | `opus` | where judgment decides the result: the critic, the taste lens, integration on `max` |
+
+Effort: `low` for lookups, `medium` by default, `high` for judges.
+
+- The per-role table is `show capabilities.budget.roles`. Generated agent files get their `model` and `effort` from it.
+- Every spawn names a model and an effort, including one-off subagents. If the role is not in the table, pick the lowest tier that fits and say why in one line.
+- To map the strong tier to another model: `studio.py set budget.models.strong=<alias>`. One place, every role follows.
+- Subagent frontmatter has no `temperature` field and ignores unknown fields without an error. Variety comes from structure: different lenses, fresh contexts, a separate critic.
+
+Label: the validator fails an agent definition in this bundle that lacks `model` or `effort` (`enforced`). For a spawn at run time the rule is `advisory`.
+
+## Degrading
+
+When a workflow or an agent team is not available, is switched off, or would pass the guard, use the `pro` column for that step: small batches of subagents, sequential where possible. Record it once: `studio.py decide "Ran <step> in the pro column" --why "<what was unavailable>"`.
+
+## The guard
+
+No hook can read usage, so by default the guard is `advisory`: watch the usage window and stop fanning out at the percentage. It becomes `ci-enforced` in Claude Code when the status line module is installed: `usage_statusline.py` writes the five-hour percentage to `.product-studio/usage.json`, and the `budget_guard` hook blocks a new agent spawn at or above `guard_pct`. Installing a status line replaces the one the builder has, so ask first.

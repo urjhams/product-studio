@@ -1,0 +1,66 @@
+# Setup
+
+How a project is set up once: discover the tools, ask the one-time questions, write the project file, offer the pin.
+
+## 1. Discover before asking
+
+Run these, one command per call, and keep the output for the questions below.
+
+| Check | Command |
+|---|---|
+| Host version | `claude --version` |
+| MCP servers and whether they connect | `claude mcp list` |
+| GitHub CLI and its extensions | `gh --version`, `gh extension list` |
+| Local toolchain, project MCP file | `python3 scripts/studio.py discover` (in this skill's directory) |
+| Tools in this session | read your own tool list: search, fetch, browser, design, simulator |
+
+On a host that is not Claude Code, skip the first two and read the tool list instead.
+
+A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used.
+
+## 2. The one message of questions
+
+Ask once, numbered, each with your guess. Skip a question the user already answered.
+
+```text
+1. State: 1) event (a deadline with judges)  2) mvp (a first version for real users)   Guess: <...>
+2. Plan profile: 1) max  2) pro   Guess: pro unless you tell me otherwise
+3. Search tool for this project: 1) built-in search (default)  2) <server found>  3) another one (name it)
+4. Design tool: 1) <tool found>  2) <tool found>  3) none
+```
+
+**Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list). The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
+
+If the user names a search server that is not connected:
+
+- Show the command that adds it at project scope, for example `claude mcp add --scope project --transport http tavily https://mcp.tavily.com/mcp/`, and say that the command comes from the vendor's page and should be checked there.
+- Do not run it. Adding an MCP server is the user's action.
+- Record the built-in tool for now. Switch later with `python3 scripts/studio/studio.py set research=<server>`.
+
+How the choice is enforced: the `guard_search` hook blocks the built-in search when the project's server is configured on the machine, and lets it through when it is not. Research agents get the project's tools in their `tools` line. Label: `ci-enforced` in Claude Code, `advisory` elsewhere.
+
+**Design tool.** Offer only tools that work in this session. A tool that needs an install or an account is named as an option to set up later, never installed. With no tool, design work is written as prompts and judged from screenshots.
+
+**Design skills.** Look at the skills this session lists. If `design-taste-frontend` is there, say so: every design step loads it first, and so does any use of a general `design` skill. The pinned block carries this rule into later sessions.
+
+## 3. Write and record
+
+```sh
+python3 scripts/studio.py --dir <project> init "<name>" --state <event|mvp> --plan <max|pro> --research <builtin|server> --design <tool>
+python3 scripts/studio/studio.py discover --write
+python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, search <tool>, design <tool>" --why "<the user's answers, in their words>"
+```
+
+If the project has a test, build or format command, set it now so the hooks can use it:
+
+```sh
+python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile.gates.build_cmd=<command>" "profile.gates.format_cmd=<command> {file}"
+```
+
+## 4. The pin
+
+Offer it once, right after the project file exists. `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
+
+## Changing an answer later
+
+`python3 scripts/studio/studio.py set state=<state>`, `plan=<plan>`, `research=<tool>`, `design=<tool>`. Each change is a decision: record it with `decide --supersedes <id>`. A state change makes one audit round due.

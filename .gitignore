@@ -1,15 +1,12 @@
 __pycache__/
 *.py[cod]
+.DS_Store
+
+# This repository is a skill bundle, not a Product Studio project
 .product-studio/
 
-# Resource dirs symlinked into the skill bundle by install.py (--symlink installs)
-skills/product-studio/templates
-skills/product-studio/schemas
-skills/product-studio/pattern-library
-skills/product-studio/scripts
-skills/product-recheck/templates
-skills/product-recheck/schemas
-skills/product-recheck/pattern-library
-skills/product-recheck/scripts
+# Session worktrees
+.claude/worktrees/
 
-.DS_Store
+# Eval runs
+evals/results/

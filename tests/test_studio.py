@@ -1,0 +1,257 @@
+"""Tests for the project file compiler: states, plan profiles, decisions, the pin."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "skills/product-studio/scripts"
+sys.path.insert(0, str(SCRIPTS))
+import studio  # noqa: E402
+
+
+def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args],
+                          capture_output=True, text=True)
+
+
+class ProfileTests(unittest.TestCase):
+    def test_every_state_compiles_and_is_stamped(self):
+        for name in ("event", "mvp", "production"):
+            profile = studio.compile_profile(name)
+            self.assertEqual((profile["version"], profile["state"]), (studio.VERSION, name))
+            self.assertIn(profile["merge_policy"], studio.MERGE_POLICIES)
+            self.assertEqual(sum(profile["time_allocation"].values()), 100)
+
+    def test_an_event_is_not_asked_for_production_guardrails(self):
+        self.assertEqual(studio.compile_profile("event")["guardrails"], "off")
+        self.assertEqual(studio.compile_profile("mvp")["guardrails"], "off")
+        self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
+
+    def test_event_and_mvp_stack_on_doubt_and_production_asks(self):
+        self.assertEqual(studio.compile_profile("event")["merge_policy"], "stack_on_doubt")
+        self.assertEqual(studio.compile_profile("mvp")["merge_policy"], "stack_on_doubt")
+        self.assertEqual(studio.compile_profile("production")["merge_policy"], "ask")
+
+    def test_demo_impact_is_an_event_lens_only(self):
+        self.assertIn("demo-impact", studio.compile_profile("event")["review"]["lenses"])
+        self.assertNotIn("demo-impact", studio.compile_profile("mvp")["review"]["lenses"])
+
+    def test_video_is_never_the_default_pitch(self):
+        for name in studio.PRESETS:
+            pitch = studio.compile_profile(name)["pitch"]
+            self.assertEqual((pitch["default"], pitch["slides"]), ("live-demo", "no"))
+        self.assertEqual(studio.compile_profile("mvp")["pitch"]["video"], "none")
+
+    def test_an_override_adds_to_a_floor_and_never_removes_from_it(self):
+        profile = studio.compile_profile("event", {"safety_floor": [], "merge": {"sensitive_paths": ["**/vault/**"], "protected_branches": []}})
+        self.assertTrue(set(studio.SAFETY_FLOOR) <= set(profile["safety_floor"]))
+        self.assertIn("**/vault/**", profile["merge"]["sensitive_paths"])
+        self.assertIn(".github/**", profile["merge"]["sensitive_paths"])
+        self.assertIn("main", profile["merge"]["protected_branches"])
+
+    def test_the_gates_themselves_are_sensitive_paths(self):
+        paths = studio.compile_profile("mvp")["merge"]["sensitive_paths"]
+        for pattern in (".claude/**", "scripts/studio/**", ".product-studio/project.json"):
+            self.assertIn(pattern, paths)
+
+    def test_invalid_values_are_refused(self):
+        for bad in ({"merge_policy": "yolo"}, {"review": {"lenses": ["vibes"]}}, {"merge": {"max_diff_lines": 0}},
+                    {"guardrails": "max"}, {"time_allocation": {"build": 90}}, {"merge": {"method": "fast"}}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                studio.compile_profile("event", bad)
+        with self.assertRaises(ValueError):
+            studio.compile_profile("hackathon")
+
+    def test_no_override_can_forge_the_state_or_the_version(self):
+        profile = studio.compile_profile("event", {"state": "production", "version": "x"})
+        self.assertEqual((profile["state"], profile["version"]), ("event", studio.VERSION))
+
+
+class BudgetTests(unittest.TestCase):
+    def test_pro_is_smaller_and_sequential(self):
+        big, small = studio.compile_budget("max"), studio.compile_budget("pro")
+        self.assertEqual((big["divergers"], big["diverger_run"], big["guard_pct"]), (4, "parallel", 80))
+        self.assertEqual((small["divergers"], small["diverger_run"], small["guard_pct"]), (2, "sequential", 60))
+        self.assertEqual(small["lens_groups"], [["correctness", "tests"], ["security", "scope"]])
+        self.assertEqual(small["workflows"], "ask-first")
+        self.assertLess(small["concurrency"], big["concurrency"])
+
+    def test_every_role_has_a_model_and_an_effort(self):
+        for plan in studio.PLANS:
+            for role, entry in studio.compile_budget(plan)["roles"].items():
+                self.assertIn(entry["model"], ("opus", "sonnet", "haiku"), role)
+                self.assertIn(entry["effort"], studio.EFFORTS, role)
+
+    def test_strong_models_are_kept_for_judgment(self):
+        roles = studio.compile_budget("pro")["roles"]
+        strong = sorted(role for role, entry in roles.items() if entry["tier"] == "strong")
+        self.assertEqual(strong, ["idea-critic", "lens-taste"])
+        self.assertEqual(studio.compile_budget("max")["roles"]["builder"]["tier"], "mid")
+
+    def test_the_strong_tier_can_be_remapped_in_one_place(self):
+        roles = studio.compile_budget("max", {"models": {"strong": "fable"}})["roles"]
+        self.assertEqual(roles["idea-critic"]["model"], "fable")
+        self.assertEqual(roles["builder"]["model"], "sonnet")
+
+    def test_an_unknown_plan_is_refused(self):
+        with self.assertRaises(ValueError):
+            studio.compile_budget("ultra")
+
+
+class ProjectFileTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_init_writes_the_file_and_a_project_copy_of_the_script(self):
+        done = run("init", "Demo", "--state", "event", "--plan", "max", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        doc = json.loads((self.root / ".product-studio/project.json").read_text())
+        self.assertEqual((doc["state"], doc["capabilities"]["plan_profile"]), ("event", "max"))
+        self.assertTrue((self.root / "scripts/studio/studio.py").is_file())
+        again = run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("exists", again.stderr)
+
+    def test_show_prints_one_field(self):
+        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "stack_on_doubt")
+        self.assertEqual(run("show", "capabilities.budget.divergers", cwd=self.root).stdout.strip(), "2")
+        self.assertEqual(run("show", "no.such.field", cwd=self.root).returncode, 2)
+
+    def test_changing_the_state_makes_one_audit_round_due(self):
+        doc = studio.new_project("Demo", "mvp", "max")
+        self.assertFalse(doc["audit"]["due"])
+        studio.set_value(doc, "state", "production")
+        self.assertTrue(doc["audit"]["due"])
+        self.assertIn("mvp to production", doc["audit"]["reason"])
+        self.assertEqual(doc["profile"]["guardrails"], "standard")
+
+    def test_overrides_survive_a_state_or_plan_change(self):
+        doc = studio.new_project("Demo", "event", "max")
+        studio.set_value(doc, "profile.merge.max_diff_lines", "600")
+        studio.set_value(doc, "profile.gates.test_cmd", "swift test")
+        studio.set_value(doc, "plan", "pro")
+        studio.set_value(doc, "state", "mvp")
+        self.assertEqual(doc["profile"]["merge"]["max_diff_lines"], 600)
+        self.assertEqual(doc["profile"]["gates"]["test_cmd"], "swift test")
+        self.assertEqual(doc["capabilities"]["budget"]["plan"], "pro")
+
+    def test_a_command_stays_text_even_when_it_parses_as_json(self):
+        doc = studio.new_project("Demo", "event", "max")
+        studio.set_value(doc, "profile.gates.test_cmd", "true")
+        studio.set_value(doc, "profile.merge.auto_to_default", "true")
+        self.assertEqual(doc["profile"]["gates"]["test_cmd"], "true")
+        self.assertIs(doc["profile"]["merge"]["auto_to_default"], True)
+
+    def test_the_search_tool_is_a_project_choice_with_the_builtin_as_fallback(self):
+        doc = studio.new_project("Demo", "event", "max")
+        self.assertEqual(doc["capabilities"]["research"]["provider"], "builtin")
+        studio.set_value(doc, "research", "exa")
+        self.assertEqual(doc["capabilities"]["research"], {"provider": "exa", "tools": "mcp__exa__*, WebSearch, WebFetch", "fallback": "builtin"})
+        with self.assertRaises(ValueError):
+            studio.set_value(doc, "research", "bad name; rm")
+
+    def test_an_unknown_key_is_refused(self):
+        doc = studio.new_project("Demo", "event", "max")
+        with self.assertRaises(ValueError):
+            studio.set_value(doc, "temperature", "0.9")
+
+
+class DecisionLogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_ids_count_up_and_a_supersede_marks_the_old_entry(self):
+        self.assertEqual(studio.decide(self.root, "Use RealityKit", "SceneKit is deprecated"), "D-001")
+        self.assertEqual(studio.decide(self.root, "Use Chart3D", "the spike failed", supersedes="D-001", lanes="ui"), "D-002")
+        text = (self.root / "docs/agent/DECISIONS.md").read_text()
+        self.assertIn("- Status: superseded by D-002", text)
+        self.assertIn("- Supersedes: D-001", text)
+        self.assertIn("- Affected lanes: ui", text)
+        self.assertEqual(text.count("- Status: active"), 1)
+
+    def test_a_decision_is_superseded_once(self):
+        studio.decide(self.root, "A", "why")
+        studio.decide(self.root, "B", "why", supersedes="D-001")
+        with self.assertRaises(ValueError):
+            studio.decide(self.root, "C", "why", supersedes="D-001")
+        with self.assertRaises(ValueError):
+            studio.decide(self.root, "D", "why", supersedes="D-099")
+
+    def test_assumptions_have_their_own_ids_and_a_revisit_signal(self):
+        studio.decide(self.root, "A", "why")
+        new_id = studio.decide(self.root, "Judges accept fixtures", "no rule against it", kind="assumption", revisit="a judge asks what is real")
+        self.assertEqual(new_id, "A-001")
+        self.assertIn("- Revisit when: a judge asks what is real", (self.root / "docs/agent/DECISIONS.md").read_text())
+
+
+class PinTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.doc = studio.new_project("Demo", "event", "max")
+
+    def test_the_pin_is_short_and_names_every_skill(self):
+        block = studio.render_pin(self.doc)
+        self.assertLessEqual(len(block.splitlines()), 30)
+        for skill in ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate"):
+            self.assertIn(skill, block)
+        self.assertIn("model tier and the effort", block)
+        self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
+
+    def test_refreshing_replaces_the_block_and_keeps_what_a_person_wrote(self):
+        (self.root / "AGENTS.md").write_text("# My rules\n\nUse tabs.\n")
+        self.assertEqual(studio.pin(self.root, self.doc), "written")
+        studio.set_value(self.doc, "state", "mvp")
+        self.assertEqual(studio.pin(self.root, self.doc), "refreshed")
+        text = (self.root / "AGENTS.md").read_text()
+        self.assertEqual(text.count(studio.PIN_START), 1)
+        self.assertIn("Use tabs.", text)
+        self.assertIn("State **mvp**", text)
+        self.assertEqual(studio.pin(self.root, self.doc, remove=True), "removed")
+        self.assertEqual((self.root / "AGENTS.md").read_text(), "# My rules\n\nUse tabs.\n")
+
+    def test_removing_the_only_content_removes_the_file(self):
+        studio.pin(self.root, self.doc)
+        studio.pin(self.root, self.doc, remove=True)
+        self.assertFalse((self.root / "AGENTS.md").exists())
+
+    def test_an_existing_claude_md_gets_the_import_once(self):
+        (self.root / "CLAUDE.md").write_text("# Claude notes\n")
+        studio.pin(self.root, self.doc)
+        studio.pin(self.root, self.doc)
+        self.assertEqual((self.root / "CLAUDE.md").read_text().count("@AGENTS.md"), 1)
+
+    def test_the_named_search_tool_is_in_the_pin_with_its_fallback(self):
+        studio.set_value(self.doc, "research", "tavily")
+        block = studio.render_pin(self.doc)
+        self.assertIn("mcp__tavily__*", block)
+        self.assertIn("use the built-in search and say so", block)
+
+
+class FrictionTests(unittest.TestCase):
+    def test_a_repeat_is_reported_and_only_a_read_only_command_gets_an_allow_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / ".product-studio/friction.jsonl"
+            log.parent.mkdir()
+            rows = [("Bash", "gh pr view"), ("Bash", "gh pr view"), ("Bash", "rm -rf build"), ("Bash", "rm -rf build"), ("Bash", "git status")]
+            log.write_text("".join(json.dumps({"tool": t, "key": k, "reason": "asked"}) + "\n" for t, k in rows) + "not json\n")
+            report = {item["key"]: item for item in studio.friction(root)}
+            self.assertEqual(sorted(report), ["gh pr view", "rm -rf build"])
+            self.assertIn("allow rule candidate", report["gh pr view"]["fix"])
+            self.assertNotIn("allow rule", report["rm -rf build"]["fix"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,47 @@
+# Audit round
+
+The one audit round that runs when the project state changes to `production`, and how the guardrails are installed. Adapted from "All Code Is Slop (Except Mine)" by Lauren Tan.
+
+## Why
+
+An agent treats the codebase as its source of truth. Every anti-pattern, dead branch and noisy comment present today is copied tomorrow. A rule written in prose is skimmed. The fix is to clean the input, replace prose with checks that fail, and make the wrong code hard to write.
+
+## Levels
+
+`profile.guardrails` in `.product-studio/project.json` sets the level. Read it with `python3 scripts/studio/studio.py show profile.guardrails`.
+
+| Level | Default for | What is installed |
+|---|---|---|
+| `off` | `event`, `mvp` | Nothing. No linter, no ban list, no size cap. |
+| `standard` | `production` | Lint with hazard bans, an empty or baselined debt ratchet, an `AGENTS.md` cap of 100 lines, a golden-reference pointer, lint in CI. |
+| `strict` | by override only | Standard plus tighter size and complexity limits, property-based tests on pure logic, state-machine tests on critical flows, a command-query-separation review axis. |
+
+A demo is not asked to carry machinery it will never maintain. A product that will be maintained is asked for it once, in one round.
+
+## The five rules
+
+1. **The codebase is the context.** One folder convention, no duplicated logic, no dead code. Comments say why, never what. Name one or two golden reference files as copy targets.
+2. **Checks over prompts.** Keep `AGENTS.md` under 100 lines. Every formatting, naming, import and architecture rule becomes a lint rule, a formatter setting or a type check. A rule an agent can break without a failing command does not exist.
+3. **A pit of success.** Commands mutate, queries return data. Small typed units with a file-length cap. Ban hazards by name in the linter config.
+4. **Verification is most of the work.** A test for every logic change. Strict adds property-based and state-machine tests.
+5. **Order of work on an existing repo** (below).
+
+## Order of work
+
+1. **Audit** the top three to five weaknesses, with numbers (counts per rule, longest files, duplicated blocks). Use `architecture-review.md`.
+2. **Add the guardrails with today's debt recorded, not fixed.** Install the stack's module (today: `swift`) with `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift`. It writes `scripts/check.sh`, the linter configuration for the level, an empty ratchet file and `docs/agent/ANTI-SLOP.md`. Then run `scripts/check.sh --baseline` once and review the ratchet diff before committing.
+3. **Pay it down in small pull requests** that each stay green. Each one records its fall with `scripts/check.sh --update`.
+
+A stack with no template gets the written rules and nothing else; add its template after a real repository has run it.
+
+## Ratchet, not baseline
+
+Record existing violations per rule in a committed file. A count may fall, never rise, and a fall must be recorded so it cannot come back. A stale entry fails loudly. This works with any linter. Ceiling: moving a violation to another file keeps the count, so review still reads the diff. `--baseline` is the only command that may raise a count; `--update` only tightens.
+
+## Close the round
+
+When the baseline is committed and CI runs `scripts/check.sh`, run:
+
+```
+python3 scripts/studio/studio.py audit --done
+```

@@ -1,9 +1,33 @@
 {
-  "name": "solo-product-studio",
-  "version": "0.2.0",
-  "description": "The full path from a product idea to production: validated direction, hardened behavior spec, MVP plan, a scaffolded repository with enforced gates, and a production-grade build, review, and ship cycle.",
-  "author": { "name": "Quân Đinh" },
+  "name": "product-studio",
+  "displayName": "Product Studio",
+  "version": "2.0.0",
+  "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
+  "author": {
+    "name": "Quân Đinh"
+  },
+  "repository": "https://github.com/urjhams/product-studio",
   "license": "MIT",
-  "keywords": ["product", "mvp", "ux", "startup", "saas", "indie", "workflow", "spec", "review", "shipping", "github"],
-  "skills": "./skills/"
+  "keywords": [
+    "hackathon",
+    "mvp",
+    "ideation",
+    "demo",
+    "agents",
+    "review",
+    "merge-policy",
+    "stacked-prs",
+    "ios"
+  ],
+  "agents": [
+    "./skills/ideation-lab/agents/idea-diverger.md",
+    "./skills/ideation-lab/agents/idea-critic.md",
+    "./skills/ideation-lab/agents/idea-completer.md"
+  ],
+  "network": {
+    "hosts": [
+      "github.com",
+      "api.github.com"
+    ]
+  }
 }

@@ -1,23 +1,39 @@
 {
-  "name": "solo-product-studio",
-  "version": "0.2.0",
-  "description": "The full path from a product idea to production: validated direction, hardened behavior spec, MVP plan, a scaffolded repository with enforced gates, and a production-grade build, review, and ship cycle.",
-  "author": {"name": "Solo Product Studio contributors"},
+  "name": "product-studio",
+  "version": "2.0.0",
+  "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
+  "author": {
+    "name": "Quân Đinh"
+  },
   "license": "MIT",
-  "keywords": ["product", "mvp", "ux", "startup", "saas", "indie", "workflow", "spec", "review", "shipping", "github"],
+  "keywords": [
+    "hackathon",
+    "mvp",
+    "ideation",
+    "demo",
+    "agents",
+    "review",
+    "merge-policy",
+    "stacked-prs",
+    "ios"
+  ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Solo Product Studio",
-    "shortDescription": "Product idea to production, one lifecycle",
-    "longDescription": "Four skills, one lifecycle. product-studio runs an adaptive QA session and moves an idea through research, UX, behavior specification, MVP planning, and delivery. workflow-init scaffolds the repository that implements it — memory bank, runbooks, acceptance and review gates, hooks, CI. engineering-cycle supplies the depth behind each gate and owns everything after the PR merges: review, security, performance, observability, release, and shipping. product-recheck re-evaluates a project already under development.",
-    "developerName": "Solo Product Studio",
+    "displayName": "Product Studio",
+    "shortDescription": "Hackathon or MVP to a product that demos itself",
+    "longDescription": "Five skills, one path. product-studio sets a project up and says what comes next. ideation-lab finds, completes and locks an idea with blind generators and a separate critic. team-forge plans lanes, contracts and agent roles. review-loop delivers a task through review lenses to a merge decision made by a script. graduate gives the verdict and the plan after the event or the MVP. Hooks, agent teams and plugin agents are Claude Code only; on this host the scripts still run and the rest is advisory.",
+    "developerName": "Product Studio",
     "category": "Productivity",
-    "capabilities": ["Interactive", "Write"],
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
     "defaultPrompt": [
-      "Use product-studio to help me build a product.",
-      "Use workflow-init to set up the agent workflow in this repo.",
-      "Use engineering-cycle to implement and ship this.",
-      "Use product-recheck to re-evaluate this project."
+      "Use product-studio to set up this project and tell me what comes next.",
+      "Use ideation-lab to find an idea for this hackathon.",
+      "Use team-forge to plan the lanes for this locked idea.",
+      "Use review-loop to deliver this task.",
+      "Use graduate to decide what happens after the event."
     ]
   }
 }

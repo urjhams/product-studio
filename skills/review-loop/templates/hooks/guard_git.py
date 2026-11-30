@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""PreToolUse hook for Bash: block destructive git.
+
+Blocked: committing on a shared branch (branch first), a force push or a delete
+aimed at a shared branch, any remote branch delete, pushing another branch straight onto a shared branch (a merge that skips
+the pull request), pushing a shared branch to a commit the remote does not have, any push that can carry such a
+branch (`--all`, a glob, no refspec) while a local shared branch is ahead of its remote copy, `--mirror` and `--prune`,
+a push on a line that first moves a branch or the checkout (`gh pr checkout` too), `reset --hard` and `rebase` on a
+shared branch, moving a shared branch by force, and force-deleting a local branch. The one way back is allowed: `reset
+--hard` or `branch -f` onto the shared branch's own remote copy. Everything else passes untouched.
+"""
+from __future__ import annotations
+
+import re
+
+from pathlib import Path
+
+from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
+
+DEFAULT_PROTECTED = ["main", "master", "dev", "develop"]
+VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+MOVERS = {"checkout", "switch", "merge", "pull", "rebase", "reset", "cherry-pick", "commit", "revert", "am", "branch",
+          "update-ref", "symbolic-ref", "fetch", "stash", "worktree"}
+
+
+def protected_branches(root) -> set[str]:
+    names = set(profile(root).get("merge", {}).get("protected_branches") or DEFAULT_PROTECTED)
+    head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if head:
+        names.add(head.split("/", 1)[-1])
+    return names
+
+
+def split_git(words: list[str], cwd: Path) -> tuple[str, list[str], Path]:
+    """The subcommand, its arguments, and the checkout git acts on (`-C` moves it), past git's own options."""
+    where = cwd
+    index = 1
+    while index < len(words) and words[index].startswith("-"):
+        if words[index] == "-C" and index + 1 < len(words):
+            where = where / words[index + 1]
+        index += 2 if words[index] in VALUE_OPTIONS else 1
+    return (words[index], words[index + 1:], where) if index < len(words) else ("", [], where)
+
+
+def long_flag(flag: str, name: str) -> bool:
+    """git takes any unique prefix of a long option, so `--mirr` is `--mirror`."""
+    given = flag.split("=", 1)[0]
+    return given.startswith("--") and len(given) > 2 and name.startswith(given)
+
+
+def short_flag(flag: str, letter: str) -> bool:
+    """True for `-f` and for a cluster that holds it, `-uf`."""
+    return re.fullmatch(r"-[A-Za-z0-9]+", flag) is not None and letter in flag
+
+
+def own_copy(root, ref: str, name: str) -> bool:
+    """True when the ref is a remote-tracking copy of the branch itself: origin/main, refs/remotes/o/main, @{u}."""
+    full = git(root, "rev-parse", "--symbolic-full-name", ref)
+    return re.fullmatch(rf"refs/remotes/[^/]+/{re.escape(name)}", full) is not None
+
+
+def unlanded(root, shared: set[str]) -> str:
+    """The first shared branch whose local copy holds a commit that no remote-tracking copy of it has."""
+    copies = git(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes").splitlines()
+    for name in sorted(shared):
+        found = [re.fullmatch(rf"(\S+) refs/remotes/([^/]+)/{re.escape(name)}", line) for line in copies]
+        tips = [(match.group(1), match.group(2)) for match in found if match]
+        local = git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")
+        # rev-list prints the commits of local that no copy reaches: none means local is equal to or behind a copy.
+        if tips and local and git(root, "rev-list", "-n", "1", local, "--not", *[sha for sha, _ in tips]):
+            copy = f"{tips[0][1]}/{name}"
+            return (f"local {name} holds commits that no remote copy has, and a shared branch moves only through "
+                    f"scripts/studio/land.py. Keep the commits with `git branch <task-branch>`, then put {name} back on its "
+                    f"remote copy with `git reset --hard {copy}` (while on {name}) or `git branch -f {name} {copy}` "
+                    "(from another branch), then switch to the task branch and push it")
+    return ""
+
+
+def check_push(args: list[str], root, shared: set[str]) -> str:
+    flags = [arg for arg in args if arg.startswith("-")]
+    force = any(short_flag(flag, "f") or any(long_flag(flag, name) for name in ("--force", "--force-with-lease", "--force-if-includes"))
+                for flag in flags)
+    delete = any(short_flag(flag, "d") or long_flag(flag, "--delete") for flag in flags)
+    every = any(long_flag(flag, "--all") for flag in flags)
+    plain: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in PUSH_VALUE_OPTIONS:
+            skip = True
+        elif not arg.startswith("-"):
+            plain.append(arg)
+    refspecs = plain[1:]
+    if any(long_flag(flag, "--mirror") for flag in flags):
+        return "--mirror makes the remote copy of every branch equal to the local one, shared branches included"
+    if any(long_flag(flag, "--prune") for flag in flags):
+        return "--prune deletes every remote branch that has no local counterpart, shared branches included"
+    if every and force:
+        return "a forced push of every branch rewrites shared branches"
+    current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    # These pushes can carry a shared branch whatever they name, so the state of every shared branch is judged.
+    open_ended = every or not refspecs or any(re.search(r"[*?\[]", spec) for spec in refspecs)
+    stale = unlanded(root, shared) if open_ended else ""
+    if stale:
+        return stale
+    if not refspecs:
+        refspecs = [current] if current else []
+    for spec in refspecs:
+        forced = force or spec.startswith("+")
+        source, _, target = spec.lstrip("+").partition(":")
+        if source in ("HEAD", "@") and current not in ("", "HEAD"):
+            source = current
+        target = (target or source).removeprefix("refs/heads/").removeprefix("heads/")
+        source = source.removeprefix("refs/heads/").removeprefix("heads/")
+        removing = delete or (":" in spec and not source)
+        if removing:
+            return f"deleting the remote branch {target} closes any pull request on it; land.py removes a branch after its merge"
+        if target in shared and forced:
+            return f"a force push to {target} rewrites history other work is built on"
+        if target in shared and source not in ("", target):
+            return f"pushing {source} straight to {target} is a merge that skips the pull request: use scripts/studio/land.py"
+        if target in shared:
+            remote = plain[0] if plain else git(root, "config", f"branch.{current}.remote") or "origin"
+            if remote in git(root, "remote").split():
+                tracked = git(root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{target}").split()
+            else:
+                # A URL or a path names no remote, so any remote-tracking copy of the branch stands in for it.
+                tracked = git(root, "for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{target}").split()
+            if tracked and git(root, "rev-parse", "--verify", "-q", f"{source}^{{commit}}") not in tracked:
+                return (f"a shared branch on the remote moves only through scripts/studio/land.py, and local {target} is not "
+                        f"the commit {remote} has: branch first (git switch -c <task-branch>), open a pull request, then land it")
+    return ""
+
+
+def check(words: list[str], cwd: Path, shared: set[str], gates: dict) -> str:
+    sub, args, root = split_git(words, cwd)
+    current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if sub == "push":
+        return check_push(args, root, shared)
+    if current in shared and gates.get("branch_first", True) and git(root, "rev-parse", "--verify", "-q", "HEAD"):
+        writes = sub in ("commit", "cherry-pick", "revert", "am") or (sub == "merge" and "--ff-only" not in args and "--abort" not in args)
+        if writes:
+            return (f"{current} is a shared branch: branch first (git switch -c <task-branch>), "
+                    "then open a pull request and land it with scripts/studio/land.py")
+    if sub == "reset" and "--hard" in args and current in shared:
+        refs = [arg for arg in args if not arg.startswith("-")]
+        if len(refs) == 1 and set(args) - set(refs) == {"--hard"} and own_copy(root, refs[0], current):
+            return ""  # the one way back: put a shared branch on its own remote copy
+        return f"reset --hard on {current} throws away work on a shared branch"
+    if sub == "rebase" and current in shared:
+        return f"rebasing {current} rewrites a shared branch: branch first (git switch -c <task-branch>) and rebase that"
+    if sub == "branch":
+        names = [arg for arg in args if not arg.startswith("-")]
+        if any(arg in ("-D", "--delete", "-d") or re.fullmatch(r"-[a-zA-Z]*[dD][a-zA-Z]*", arg) for arg in args):
+            if any(name in shared for name in names):
+                return "deleting a shared branch"
+            if "-D" in args or ("--force" in args) or any(re.fullmatch(r"-[a-zA-Z]*D[a-zA-Z]*", arg) for arg in args):
+                return "force-deleting a branch can drop unmerged work: use -d, which refuses when the branch is not merged"
+        if any(arg in ("-f", "--force", "-M") for arg in args) and names and names[0] in shared:
+            if len(names) == 2 and set(args) - set(names) <= {"-f", "--force"} and names[0] != current and own_copy(root, names[1], names[0]):
+                return ""  # the same way back, from another branch
+            return f"moving the shared branch {names[0]} by force"
+    if sub in ("checkout", "switch") and any(arg in ("-B", "-C") for arg in args):
+        names = [arg for arg in args if not arg.startswith("-")]
+        if names and names[0] in shared:
+            return f"resetting the shared branch {names[0]} to another commit"
+    if sub == "update-ref" and "-d" in args and any(arg.removeprefix("refs/heads/") in shared for arg in args):
+        return "deleting a shared branch"
+    return ""
+
+
+def gh_checkout(words: list[str]) -> bool:
+    """True for `gh pr checkout`, which moves the checkout like git checkout."""
+    start = next((index for index, word in enumerate(words) if named(word, "gh")), None)
+    if start is None:
+        return False
+    path: list[str] = []
+    skip = False
+    for arg in words[start + 1:]:
+        if skip:
+            skip = False
+        elif arg in ("-R", "--repo", "--hostname"):
+            skip = True
+        elif not arg.startswith("-"):
+            path.append(arg)
+    return path[:2] == ["pr", "checkout"]
+
+
+def main() -> None:
+    data = read_input()
+    command = str(data.get("tool_input", {}).get("command", ""))
+    if "git" not in command and "sh" not in command:
+        return
+    root = project_root(data)
+    gates = profile(root).get("gates", {})
+    if gates.get("git_guard") is False:
+        return
+    if reads_stdin_shell(command):
+        block(f"Blocked by the git guard: {STDIN_SHELL_REASON}.", root=root, tool="Bash", key=command_key(command))
+    if "git" not in command:
+        return
+    shared = protected_branches(root)
+    parsed = segments(command)
+    if parsed is None:
+        if re.search(r"git\b.*\b(push\b.*(--force|-f\b|--delete|--mirror|--prune|\s:)|reset\s+--hard|branch\s+-D)", command):
+            block("Blocked: this command has unbalanced quotes and looks like destructive git. Run it as one plain command.",
+                  root=root, tool="Bash", key=command_key(command))
+        return
+    cwd = hook_cwd(data)
+    calls = []
+    for words in parsed:
+        start = next((index for index, word in enumerate(words) if named(word, "git")), None)
+        if start is not None:
+            calls.append(words[start:])
+    for words in calls:
+        reason = check(words, cwd, shared, gates)
+        if reason:
+            block(f"Blocked by the git guard: {reason}.", root=root, tool="Bash", key=command_key(" ".join(words)))
+    subs = [split_git(words, cwd)[0] for words in calls]
+    if "push" in subs and (any(sub in MOVERS for sub in subs) or any(gh_checkout(words) for words in parsed)):
+        block("Blocked by the git guard: a push is judged on the state it will push, and this line changes that state first: "
+              "run the push as its own command.", root=root, tool="Bash", key=command_key(command))
+
+
+if __name__ == "__main__":
+    main()

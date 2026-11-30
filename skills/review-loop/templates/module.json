@@ -1,0 +1,262 @@
+{
+  "name": "review-loop",
+  "about": "Gates, review lenses and the one way to merge. Installed by the review-loop skill.",
+  "files": [
+    {
+      "src": "hooks/_common.py",
+      "dst": ".claude/hooks/studio/_common.py",
+      "fill": false
+    },
+    {
+      "src": "hooks/guard_git.py",
+      "dst": ".claude/hooks/studio/guard_git.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/guard_merge.py",
+      "dst": ".claude/hooks/studio/guard_merge.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/guard_secrets.py",
+      "dst": ".claude/hooks/studio/guard_secrets.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/guard_search.py",
+      "dst": ".claude/hooks/studio/guard_search.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/format.py",
+      "dst": ".claude/hooks/studio/format.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/verify_on_stop.py",
+      "dst": ".claude/hooks/studio/verify_on_stop.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/friction_log.py",
+      "dst": ".claude/hooks/studio/friction_log.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "scripts/merge_policy.py",
+      "dst": "scripts/studio/merge_policy.py",
+      "fill": false
+    },
+    {
+      "src": "scripts/verdict.py",
+      "dst": "scripts/studio/verdict.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "scripts/land.py",
+      "dst": "scripts/studio/land.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "agents/lens-correctness.md",
+      "dst": ".claude/agents/lens-correctness.md"
+    },
+    {
+      "src": "agents/lens-tests.md",
+      "dst": ".claude/agents/lens-tests.md"
+    },
+    {
+      "src": "agents/lens-security.md",
+      "dst": ".claude/agents/lens-security.md"
+    },
+    {
+      "src": "agents/lens-scope.md",
+      "dst": ".claude/agents/lens-scope.md"
+    },
+    {
+      "src": "agents/lens-taste.md",
+      "dst": ".claude/agents/lens-taste.md"
+    },
+    {
+      "src": "agents/lens-demo-impact.md",
+      "dst": ".claude/agents/lens-demo-impact.md"
+    },
+    {
+      "src": "agents/lens-correctness-tests.md",
+      "dst": ".claude/agents/lens-correctness-tests.md"
+    },
+    {
+      "src": "agents/lens-security-scope.md",
+      "dst": ".claude/agents/lens-security-scope.md"
+    },
+    {
+      "src": "agents/fixer.md",
+      "dst": ".claude/agents/fixer.md"
+    },
+    {
+      "src": "pr-body.md",
+      "dst": "docs/agent/pr-body.md",
+      "fill": false
+    }
+  ],
+  "settings": [
+    {
+      "add": {
+        "permissions": {
+          "deny": [
+            "Bash(gh pr merge:*)"
+          ],
+          "ask": [
+            "Bash(scripts/studio/land.py approved:*)",
+            "Bash(python3 scripts/studio/land.py approved:*)"
+          ],
+          "allow": [
+            "Bash(python3 scripts/studio/studio.py show:*)",
+            "Bash(python3 scripts/studio/studio.py friction)",
+            "Bash(python3 scripts/studio/studio.py audit)",
+            "Bash(python3 scripts/studio/verdict.py:*)",
+            "Bash(scripts/studio/land.py status:*)",
+            "Bash(scripts/studio/land.py summary)",
+            "Bash(scripts/studio/land.py promote)",
+            "Bash(python3 scripts/studio/land.py status:*)",
+            "Bash(python3 scripts/studio/land.py summary)",
+            "Bash(python3 scripts/studio/land.py promote)"
+          ]
+        },
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_git.py"
+                },
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_merge.py"
+                }
+              ]
+            },
+            {
+              "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_secrets.py"
+                },
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_merge.py"
+                }
+              ]
+            },
+            {
+              "matcher": "WebSearch",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_search.py"
+                }
+              ]
+            }
+          ],
+          "PostToolUse": [
+            {
+              "matcher": "Write|Edit|MultiEdit",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/format.py",
+                  "timeout": 60
+                }
+              ]
+            }
+          ],
+          "Stop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/verify_on_stop.py",
+                  "timeout": 900
+                }
+              ]
+            }
+          ],
+          "SubagentStop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/verify_on_stop.py",
+                  "timeout": 900
+                }
+              ]
+            }
+          ],
+          "PermissionRequest": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
+                  "timeout": 10
+                }
+              ]
+            }
+          ],
+          "PermissionDenied": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
+                  "timeout": 10
+                }
+              ]
+            }
+          ],
+          "PostToolUseFailure": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
+                  "timeout": 10
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "field": "profile.merge_policy",
+        "in": [
+          "auto_on_gates",
+          "stack_on_doubt",
+          "auto_on_approve"
+        ]
+      },
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(scripts/studio/land.py auto:*)",
+            "Bash(python3 scripts/studio/land.py auto:*)"
+          ]
+        }
+      }
+    }
+  ]
+}

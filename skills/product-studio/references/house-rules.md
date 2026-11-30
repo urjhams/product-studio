@@ -1,28 +1,47 @@
 # House rules
 
-Create a compact working agreement before the first autonomous phase. Include only rules that should remain true regardless of implementation approach:
-
-- goal and protected outcome
-- target user and product promise
-- mode, path, platform surface, stack track, timebox, budget, and team
-- evidence, privacy, and security requirements
-- non-negotiables and explicit scope exclusions
-- approval boundaries for external publication or irreversible decisions
-
-When a specialist recommendation conflicts with a house rule, surface the conflict as a user decision. Do not silently weaken the rule.
+The rules that hold in every state. A state relaxes machinery; it never relaxes these.
 
 ## The safety floor
 
-The compiled `workflow_profile` relaxes plenty — CI, independent review, the ambiguity gate, the refactor step — but it never touches these. They hold in a four-hour demo exactly as they hold in a production migration, and no timebox, mode, or user override removes one:
+`python3 scripts/studio/studio.py show profile.safety_floor` lists it. No override removes an entry.
 
-- secrets out of the repository, even a throwaway key, and out of any demo output
-- no production data and no destructive action against a production system
-- input validation anywhere bad input can crash or corrupt the path being demonstrated
-- only the permissions the demonstrated capability actually needs
-- an explicit mock/real boundary, so a working demo is never reported as evidence the real thing works
+| Rule | Mechanism | Label |
+|---|---|---|
+| Secrets stay out of the repository and out of demo output | `guard_secrets` hook; the `security` lens | ci-enforced |
+| No install, download, extension or MCP server without asking | this rule, in every brief | advisory |
+| No force push to a shared branch, no work on the default branch | `guard_git` hook | ci-enforced |
+| Nothing merges with a failing check | `merge_policy.py`, a floor rule | enforced |
+| `needs-human` is never merged automatically | `merge_policy.py`; `guard_merge` protects the label | enforced |
+| Demo data is labelled as fake | the live demo script lists real versus mocked | advisory |
 
-Higher-risk modes add to this list; nothing subtracts from it. The full per-mode set is in `references/workflow-profile.md`, and `compile_profile` unions the mode's floor back in after any override so it cannot be edited away.
+## Decisions
 
-## Deployment
+- Everything the agent decides goes into `docs/agent/DECISIONS.md` with `studio.py decide`. One entry, written once.
+- Nothing is decided again without new data. When there is new data, the new entry supersedes the old one and names the lanes it touches: `decide "<new>" --why "<data>" --supersedes D-007 --lanes ui,model`.
+- An assumption is an `A-###` entry with the signal that would revisit it: `decide "<assumption>" --assumption --revisit "<signal>"`.
+- Rules fixed before a result is seen turn that result into a planned branch. Write the rule first, then run the test.
 
-Deployment is opt-in and off by default in every mode, production included. It is never a consequence of finishing work or merging a PR — it is a decision the user makes, and turning it on requires a target environment, an approval owner, a rollback plan, the observability questions to check afterwards, and the advance/hold/rollback thresholds. Record it in `approval_boundaries`.
+## Evidence
+
+- Research cites its sources with access dates. A claim that could not be checked is written as not verified.
+- A tool, an adapter or a check is reported as used or passed only when it ran and succeeded. "Could not run it" is a result.
+- The agents never invent the problem. They ask for lived moments first, then expand and combine them.
+
+## Scope
+
+- Depth over breadth: completion means every state of the hero flow, not more features.
+- Opinionated defaults. A user-facing option is added only when real users differ in a way the spec can name, recorded as a `D-###`. Otherwise it goes to the backlog. An option is not a way to avoid a decision.
+- A task is admitted when it improves a step of the live demo. If it improves none, it goes to the backlog.
+- Slides are not the pitch. The pitch is the builder talking while running the real product.
+
+## Git
+
+- Branch first. Work never happens on the default branch or the integration branch.
+- A pull request targets the integration branch and lands only through `scripts/studio/land.py`. The default branch moves only when a person approves.
+- After a long run, the builder finds a stack or a branch to check, not a changed default branch.
+- Finished work still reaches the default branch, on purpose and in one step: `scripts/studio/land.py promote` opens the pull request from the integration branch, and it lands when the builder approves. Before a submission or a release, the default branch has the final work.
+
+## IDs
+
+`D-###` decisions and `A-###` assumptions in the decision log. `BH-###` behaviors, one per state of the hero flow, from the completion bar. `DS-##` steps of the live demo.

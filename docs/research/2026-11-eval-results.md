@@ -15,8 +15,9 @@ Run on 2026-11-29 with Claude Code 2.1.332. Model-backed runs used `sonnet` for 
 | 5. Merge policy tests | a table of 50 rows, one or more per rule, plus 25 end-to-end tests of the landing script |
 | 6. Plugin validation, dry-run install, one full loop | `claude plugin validate --strict` passes; the full loop ran: one task merged on its own, one was stacked |
 | 7. Size report | every SKILL.md under 171 lines of 500; every description under 946 characters of 1,024 |
+| The review loop, run on this stack (section 11 of the build prompt) | nine pull requests reviewed by lens agents; no layer would have merged on its own; ten real defects found and fixed in a ninth layer; two fixer rounds used, security findings on built-up commands left open and documented |
 
-Unit tests in total: 198, all passing. Model-backed runs cost about 35 USD at list price in total, including the runs that failed and were repeated after a fix.
+Unit tests in total: 287 now, 198 before the fix layer, all passing. Model-backed runs cost about 35 USD at list price in total, including the runs that failed and were repeated after a fix.
 
 ## 1. Trigger tests
 
@@ -114,6 +115,56 @@ Each hook script is run as a process with a JSON fixture on stdin, in a scratch 
 
 Limits: under 500 lines; 1,024 characters for a description (Agent Skills specification), 1,536 for the listing in Claude Code. No skill uses `when_to_use` or any frontmatter key outside the portable set.
 
+## 8. The loop, run on this stack
+
+Every layer of the delivery stack went through the bundle's own loop. Layers 1 to 8 were each reviewed by two merged lens agents (correctness with tests, security with scope) on the mid tier. The fix layer was reviewed by four single lenses, twice. Each verdict was recorded for the exact commit with `verdict.py`, and `land.py status` gave the policy's decision. No CI exists in this repository, so the policy ran the test suite on each layer's own checkout.
+
+### What the policy decided
+
+| Pull request | Layer | Lenses | Decision | Why |
+|---|---|---|---|---|
+| #8 | research and plan | all four pass | stack | 2,168 changed lines against a limit of 400; one lens with high confidence where two are needed |
+| #9 | core | correctness, tests and security fail | stack | 4 findings of medium severity or higher, and size |
+| #10 | ideation-lab | correctness fails | stack | 2 findings of medium severity, and size |
+| #11 | review-loop | correctness, tests and security fail | stack | 11 findings of medium severity, a sensitive path, and size |
+| #12 | team-forge | all four pass | stack | 1,349 changed lines; its base is another open pull request |
+| #13 | graduate | all four pass | stack | 897 changed lines; its base is another open pull request |
+| #14 | packaging | correctness and tests fail | stack | 2 findings of medium severity, and size |
+| #15 | evals | all four pass | stack | 3,471 changed lines; its base is another open pull request |
+| #16 | fixes | correctness, tests and scope pass; security fails | stack | open security findings, and size |
+
+Nothing would have merged on its own. A first import is larger than any task, and the 400-line limit is doing its job.
+
+### What the lenses found that mattered
+
+| Defect | Where | Fix |
+|---|---|---|
+| A settings file that did not parse was treated as empty and overwritten | `scaffold.py` | install and uninstall stop and change nothing |
+| A placeholder value could write a file outside the project | `scaffold.py` | the path is refused before anything is written |
+| The check that a generator is blind was a denylist with holes | `ideation.py` | an allowlist, and a lens is one of four names |
+| "none" passed as a demo sentence and as a case against a finalist | `ideation.py` | it fails like an empty field |
+| The merge policy was read from the checkout, which the agent can edit | `land.py` | the policy, the lens list and the test command are read from the base branch |
+| The label `human-approved` was tied to no commit | `merge_policy.py`, `land.py` | it counts only on the commit that was stacked |
+| A path-qualified `gh` or `git`, or a flag between subcommands, walked past the guards | `guard_merge.py`, `guard_git.py` | programs matched by basename, subcommands read past flags |
+| A shared branch could be fast-forwarded locally and pushed plainly | `guard_git.py` | a push is judged by state: a shared branch that holds a commit its remote copy lacks cannot be pushed |
+| `gh api` could apply the approval label, create a merge or move a ref | `guard_merge.py` | `gh api` passes reads only |
+| The file list from GitHub stops at 100 files | `land.py` | completed from git, and an incomplete list is a doubt |
+| The installer for other hosts left a half install behind on a failure | `scripts/install.py` | copy beside the destination, then rename; remove everything on failure |
+
+### Two fixer rounds, then a stop
+
+Round one: five agents, each owning separate files, plus one follow-up. Round two: two agents, after the security lens ran real bypasses against round one (several `git push` spellings on a locally advanced shared branch, `gh api` writes, a shell fed from a pipe, the verdict store reached through a variable, a model value with a line break that added a tools line to an agent file).
+
+Final pass on the fix layer: the correctness lens ran about 60 command spellings through both hooks and found no bypass. The security lens still found ways through, all of one kind: a command built by the shell from variables, aliases or substitutions, and another spelling of the verdict store path.
+
+Two rounds is the limit the bundle sets, so fixing stopped there. The limits are listed in `skills/review-loop/references/merge-policy.md`. One finding was closed with a setting and not with hook code: `land.py approved` now has an ask rule, so its prompt appears in auto mode too.
+
+### An agent that said it had recorded a verdict
+
+One lens agent reported both of its verdicts as recorded. The store held neither. The policy reads the store and not the report, so its decision said "no verdict on this commit from: security, scope". The lens was run again with the instruction to paste the output line of each record command. That is the design working: a report is not a verdict.
+
+The lens reviews used about 1.3 million tokens and the fixes about 0.7 million, all on the mid tier.
+
 ## What these runs do not show
 
 - **Real GitHub in auto mode.** The loop used a local stand-in. Whether auto mode lets `land.py auto` merge on GitHub without a prompt is not verified. If it does not, the merge becomes a prompt or a denial, which is the safe direction.
@@ -124,3 +175,5 @@ Limits: under 500 lines; 1,024 characters for a description (Agent Skills specif
 - **Native stacks.** The `gh stack` extension was not installed, so only chained branches are supported and tested.
 - **The budget guard with a real status line.** Tested with fixtures only.
 - **Noise.** Each flow was run once per version. The trigger cases of the three changed skills were run three times.
+- **After the fix layer.** The model-backed evals were not run again after the fix layer. No skill description changed, so the trigger results stand. The ideation flows were not repeated against the stricter `ideation.py`.
+- **Built-up commands.** The hooks do not read a command built from shell variables, aliases or substitutions. See the limits in `skills/review-loop/references/merge-policy.md`.

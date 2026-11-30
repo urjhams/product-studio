@@ -5,7 +5,7 @@ What the merge decision checks, how to tune it, and how it sits next to Claude C
 ## Two scripts
 
 - `scripts/studio/merge_policy.py` decides. It is a pure function of facts and the profile, with one test per rule, and it never talks to GitHub.
-- `scripts/studio/land.py` gathers the facts, asks the policy, and acts: merge, stack, hold or wait.
+- `scripts/studio/land.py` gathers the facts, asks the policy, and acts: merge, stack, hold, wait or fix.
 
 Replay a decision from files: `python3 scripts/studio/merge_policy.py facts.json profile.json`. See a live one without changing anything: `scripts/studio/land.py status <pr>`.
 
@@ -33,6 +33,7 @@ A reason is one of two kinds.
 | A lens failed, or a finding is open | no verdict is a fail; no finding of medium severity or higher | none |
 | Size | additions plus deletions are at most 400 | `profile.merge.max_diff_lines=600` |
 | Sensitive paths | none touched (list below) | `profile.merge.sensitive_paths=["vault/**"]` adds to the list; nothing removes from it |
+| Spine | no spine path touched (see "Spine and leaf") | `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the list; nothing removes from it |
 | Confidence | at least two lenses passed with high confidence | `profile.merge.min_high_confidence` |
 | Taste | on a UI pull request (`profile.merge.ui_paths`), the taste lens is required | `profile.merge.ui_paths` |
 | Base | the base is the integration branch | `profile.merge.integration_branch`, `profile.merge.auto_to_default` |
@@ -40,7 +41,7 @@ A reason is one of two kinds.
 | Policy source | the base branch has a project file to read the policy from | none |
 | File list | every changed file is known (see below) | none |
 
-`auto_on_approve` skips size, paths, confidence and base. It still checks the lenses, the findings, and the four rows that guard the decision itself: no lens required, gate files, policy source and file list. The two gated policies check everything.
+`auto_on_approve` skips size, sensitive paths, confidence and base. It still checks the lenses, the findings, the spine, and the four rows that guard the decision itself: no lens required, gate files, policy source and file list. The two gated policies check everything.
 
 ### The file list
 
@@ -56,8 +57,19 @@ A reason is one of two kinds.
 | Labelled `needs-human`, not approved | hold | hold | hold | hold | hold |
 | No doubt | hold | hold | merge | merge | merge |
 | A doubt | hold | hold | hold | hold | stack |
+| Only a lens doubt, on a leaf, with `leaf_doubt` `verifier_fixer` | hold | hold | hold | hold | fix (hold once the fixer rounds are used up) |
 
-`trunk_gate` decides a pull request exactly as `stack_on_doubt` does. In trunk mode only a sensitive change opens one, so it is stacked for a person.
+`trunk_gate` decides a pull request exactly as `stack_on_doubt` does. In trunk mode only a sensitive or spine change opens one, so it is stacked for a person.
+
+## Spine and leaf
+
+Every decision says the class of the change, `spine` or `leaf`, from its file list. A spine path is large-radius and hard to undo: a schema, a migration, a cache key, the auth model. The defaults are in `studio.py show profile.merge.spine_paths`. The project adds with `profile.merge.spine_paths`, and the team plan with `spine_paths` in `.product-studio/team.json`, read from the base branch like the policy. Every other change is a leaf.
+
+- **Spine.** A spine change is a doubt under every policy, so it never lands without a person. When it is stacked, `land.py` posts each finding on the commit as its own comment on the pull request, with the lens verdict as advice. The decision carries the same list in `messages`, one entry per finding. Stacking the same commit again posts nothing new. In trunk mode `land.py commit` refuses a spine path, and the checkpoint report names a stacked spine change for the builder's ruling.
+- **Leaf.** `profile.review.leaf_doubt` says what a leaf doubt becomes. `next_slice` (event and prototype): leaf work lands through `land.py commit`, and the checkpoint writes each finding as a fix slice for the next slice. A leaf pull request in these states is decided as before. `verifier_fixer` (production): under `stack_on_doubt` or `trunk_gate`, a leaf whose only doubts are a failed lens or an open finding gets the decision `fix` (exit 13), never `stack`. When `profile.review.fixer_rounds` are used up, it is held, to be parked. Details: `../product-studio/references/production-state.md`.
+- Every other doubt on a leaf stacks as before, a lens doubt beside it included: the policy source, the gate files, the file list, the base, a sensitive path, the size, the confidence, a lens that did not report.
+
+Answers: a leaf finding that reaches the person moves the review queue to them (the v2 eval stacked 9 of 9 pull requests).
 
 "A person approved" means `land.py approved <pr>` run after the person said so in the conversation, or the label `human-approved` on the stacked commit.
 

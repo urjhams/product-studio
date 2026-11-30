@@ -76,6 +76,12 @@ class TeamCheckTests(unittest.TestCase):
     def test_a_directory_with_a_trailing_slash_is_refused(self):
         self.assert_problem(lambda plan: plan["lanes"][0].update(paths=["App/Views/"]), "one exact file or a whole directory")
 
+    def test_the_team_may_add_spine_paths_as_a_list_of_globs(self):
+        self.assertEqual(self.problems(lambda plan: plan.update(spine_paths=["Sources/Ledger/**", "db/seed.sql"])), [])
+        for bad in ("db/**", [3], [""]):
+            with self.subTest(bad=bad):
+                self.assert_problem(lambda plan, bad=bad: plan.update(spine_paths=bad), "spine_paths must be a list of globs")
+
     def test_wrong_types_are_problems_not_tracebacks(self):
         cases = [
             (lambda plan: plan.update(lanes="core"), "lanes must be a list of objects"),

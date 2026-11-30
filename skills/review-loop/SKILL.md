@@ -44,7 +44,7 @@ The policy is read from the base branch, so until this lands every pull request 
 
 When `studio.py show profile.integration.mode` is `trunk`, a leaf slice needs no pull request. Review moves to the checkpoint (`profile.review.timing` is `checkpoint`).
 
-1. **Land a slice.** On the integration branch: `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test), commits exactly those paths and pushes. Exit 11 means refused, with the reason: fix it, or, for a sensitive path, follow the seven steps below with a pull request.
+1. **Land a slice.** On the integration branch: `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test), commits exactly those paths and pushes. Exit 11 means refused, with the reason: fix it, or, for a sensitive or spine path, follow the seven steps below with a pull request.
 2. **Checkpoint.** Every 3 hours at an event (and at the rehearsal), daily in a prototype, and before a submission: `scripts/studio/land.py checkpoint`. Exit 12 prints the range since the last `checkpoint-N` tag and the lenses to run. Brief each lens with that base and the head commit, no pull request number; each records its verdict on the head. Run the checkpoint again: it records the findings as fix slices in `.product-studio/fix-slices.jsonl`, runs the smoke test, tags `checkpoint-N+1`, and prints the report. It never moves the default branch: the report's first question asks the builder to promote, with a recommendation.
 3. **Promote.** Only when the builder says yes: `scripts/studio/land.py promote`. In trunk mode it is not pre-approved: its permission prompt is the approval, and it fast-forwards the default branch to the last checkpoint tag.
 4. **Fix slices.** Each is a leaf slice for the next period. Land it like any other.
@@ -53,7 +53,7 @@ Send the checkpoint report as it is: it asks at most 3 questions. Details: `refe
 
 ## One task, seven steps
 
-In trunk mode these steps are for a sensitive change only.
+In trunk mode these steps are for a sensitive or spine change only.
 
 1. **Branch.** Never work on the default branch or the integration branch. `git switch -c <task> <integration>`, or a worktree. A task that builds on a stacked pull request branches from that pull request's branch. Label: ci-enforced by `guard_git`.
 2. **Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog.
@@ -69,6 +69,7 @@ In trunk mode these steps are for a sensitive change only.
 | 10 | stacked: labelled `needs-human`, the body says why and how to run it | next independent task; tell the person once, at the end |
 | 11 | held: the policy does not merge on its own, or the label is there | next independent task |
 | 12 | waiting for checks | come back later; do not poll in a tight loop |
+| 13 | fix: a leaf whose only doubt is a lens finding, when `profile.review.leaf_doubt` is `verifier_fixer` | step 6, then step 7 again; never stack it |
 
 When the run ends, or when a stack is ready: `scripts/studio/land.py summary`. It prints one message with every waiting pull request and the command to check out the tail. Send that one message, not one per pull request.
 
@@ -107,7 +108,9 @@ Checklists, severities and false positives per lens: `references/lenses.md`.
 | `stack_on_doubt` | merges when every condition holds; otherwise stacks, and the session moves on |
 | `trunk_gate` | as `stack_on_doubt`; in trunk mode only a sensitive change opens a pull request |
 
-`event` and `prototype` default to `trunk_gate`. `production` defaults to `ask`.
+`event` and `prototype` default to `trunk_gate`. `production` defaults to `stack_on_doubt` with spine.
+
+**Spine and leaf.** Each decision names the class of the change. A spine change (a schema, a migration, a cache key, the auth model, and the paths the project or `team.json` adds) always waits for a person: it is stacked, with each finding posted as its own comment, the lens verdicts as advice. In trunk mode `land.py commit` refuses it, and the checkpoint report names it. Every other change is a leaf.
 
 Every condition must hold for an automatic merge:
 
@@ -115,6 +118,7 @@ Every condition must hold for an automatic merge:
 - every required lens recorded a pass on that commit, and no finding of medium severity or higher is open;
 - the diff is under the size limit (400 changed lines by default);
 - no sensitive path is touched: auth, payments, migrations, CI configuration, secrets, dependency manifests, infrastructure, and the hooks, settings and scripts of this loop;
+- no spine path is touched;
 - at least two lenses report high confidence;
 - on a UI pull request, the taste lens passed;
 - the base is the integration branch. The default branch moves only when a person approves;

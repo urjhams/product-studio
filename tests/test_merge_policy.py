@@ -138,6 +138,37 @@ TABLE = [
     ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
     ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"], base_kind="default"), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
     ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),
+    # spine: one row per default class, and a spine change always waits for a person
+    ("a schema is spine", facts(files=["db/schema.sql"]), profile("production"), "stack", "spine paths touched: db/schema.sql"),
+    ("a schema directory is spine", facts(files=["App/Schema/User.swift"]), profile("production"), "stack", "a spine change"),
+    ("a migration is spine", facts(files=["App/Store/Migration002.swift"]), profile("production"), "stack", "a spine change"),
+    ("a cache key is spine", facts(files=["App/Cache/CacheKey.swift"]), profile("production"), "stack", "a spine change"),
+    ("the auth model is spine", facts(files=["App/Session/AuthModel.swift"]), profile("production"), "stack", "a spine change"),
+    ("a spine path the project adds", facts(files=["Sources/Ledger/Book.swift"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
+    ("a spine path the team plan adds", facts(files=["Sources/Ledger/Book.swift"], spine_paths=["Sources/Ledger/**"]), profile("production"), "stack", "a spine change"),
+    ("a spine change with a lens doubt stacks, never goes to the fixer", facts(files=["db/schema.sql"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("medium")])]), profile("production"), "stack", "lens did not pass"),
+    ("a spine change stacks under trunk_gate", facts(files=["db/schema.sql"]), profile(merge_policy="trunk_gate"), "stack", "a spine change"),
+    ("a spine change is held under auto_on_approve", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_approve"), "hold", "a spine change"),
+    ("a spine change is held under auto_on_gates", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_gates"), "hold", "a spine change"),
+    ("a person's ruling lands a spine change", facts(files=["db/schema.sql"], approved_by_person=True), profile("production"), "merge", "waived: a spine change"),
+    # leaf: under verifier_fixer a lens doubt goes to the fixer, never to the stack
+    ("production merges a clean leaf change", facts(), profile("production"), "merge", "every condition holds"),
+    ("a leaf with a failed lens goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 1 of 2"),
+    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])]), profile("production"), "fix", "never to the stack"),
+    ("the second fixer round", facts(fix_rounds=1, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 2 of 2"),
+    ("a leaf doubt left after the fixer rounds is held to be parked", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "hold", "park it as a Q- (an open question that blocks only this branch) or as a fix slice"),
+    ("the fixer rounds come from the profile", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", review={"fixer_rounds": 3}), "fix", "fixer round 3 of 3"),
+    # leaf: the doubts that guard the decision itself still stack, a lens doubt beside them included
+    ("a leaf doubt with the policy from the checkout stacks", facts(policy_from_base=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "policy comes from this checkout"),
+    ("a leaf doubt with changed gate files stacks", facts(gates_intact=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "gate files"),
+    ("a leaf doubt with an incomplete file list stacks", facts(files_missing=3, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "file list is incomplete"),
+    ("a leaf doubt on the wrong base stacks", facts(base_kind="other", verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "neither the integration branch"),
+    ("a leaf doubt on a sensitive path stacks", facts(files=["Package.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "sensitive paths"),
+    ("a leaf with a missing lens stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
+    ("a failing check on a leaf is the floor, not a fix", facts(checks="failing", verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "check is failing"),
+    ("production can still ask", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", merge_policy="ask"), "hold", "when a person says so"),
+    # leaf: under next_slice (event, prototype) a pull request keeps the stack; the checkpoint writes fix slices
+    ("a leaf doubt in a prototype is not sent to a fixer loop", facts(verdicts=[verdict(lens) for lens in ("correctness", "security")] + [verdict("validation-impact", "fail")]), profile("prototype"), "stack", "lens did not pass"),
 ]
 
 
@@ -153,6 +184,39 @@ class MergePolicyTests(unittest.TestCase):
         result = merge_policy.decide(facts(checks="failing"), profile())
         result["reasons"].append("a note from the caller")
         self.assertEqual(result["floor"], ["a check is failing"])
+
+    def test_the_classifier_reads_the_file_list(self):
+        rules = profile("production")
+        cases = [
+            (["App/Logic/Score.swift", "README.md"], "leaf"),
+            (["App/Logic/Score.swift", "db/migrations/003_add_index.sql"], "spine"),
+            (["prisma/schema.prisma"], "spine"),
+            (["App/Model.xcdatamodeld/Model.xcdatamodel/contents"], "spine"),
+            (["src/cache_keys.ts"], "spine"),
+            (["App/Auth/Login.swift"], "spine"),
+            (["App/Views/AuthorView.swift"], "leaf"),
+            ([], "leaf"),
+        ]
+        for files, expected in cases:
+            with self.subTest(files=files):
+                self.assertEqual(merge_policy.classify({"files": files}, rules)[0], expected)
+                self.assertEqual(merge_policy.decide(facts(files=files), rules)["class"], expected)
+
+    def test_a_spine_stack_carries_one_message_per_finding(self):
+        found = [finding("low"), {**finding("medium"), "fix": "add the index"}]
+        result = merge_policy.decide(facts(files=["db/schema.sql"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", found)]), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertEqual(len(result["messages"]), 2)
+        self.assertTrue(result["messages"][0].startswith("scope (low): a low problem at App/Logic/Score.swift:3."))
+        self.assertIn("Suggested fix: add the index.", result["messages"][1])
+        self.assertIn("advice only", result["messages"][1])
+        self.assertEqual(merge_policy.decide(facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", found)]), profile("production"))["messages"], [])
+
+    def test_a_profile_from_before_spine_and_leaf_decides_as_before(self):
+        rules = profile("production", merge_policy="stack_on_doubt")
+        del rules["merge"]["spine_paths"], rules["review"]["leaf_doubt"]
+        self.assertEqual(merge_policy.decide(facts(files=["db/schema.sql"]), rules)["decision"], "merge")
+        self.assertEqual(merge_policy.decide(facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), rules)["decision"], "stack")
 
     def test_an_unknown_policy_holds(self):
         rules = profile()

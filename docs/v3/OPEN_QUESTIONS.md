@@ -38,3 +38,16 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice's table gives production `stack_on_doubt` with spine, replacing `ask`; the layer's instructions say production keeps `pr` and `per_pr`.
 - **Chosen for now:** production keeps `ask`. The spine arrives in layer 09, and the policy change belongs with it.
 - **Settling act:** layer 09 (spine and leaf) changes the production policy, or the builder keeps `ask`.
+- Settled 2026-11-30 by layer 09: production defaults to `stack_on_doubt` with spine; `ask` stays valid, and a production project that ran on `ask` keeps it on load.
+
+## Q-007 Which leaf doubts go to the fixer (2026-11-30, layer 09)
+
+- **Question:** the slice sends "a leaf doubt" to the verifier and the fixer, and names the structural doubts that still stack (policy source, gate files, file list, base, sensitive path). It does not say where the size limit, too few confident lenses, or a lens that did not report belong.
+- **Chosen for now:** only a failed lens or an open finding goes to `fix`, and only under the stacking policies (`stack_on_doubt`, `trunk_gate`). Any other doubt on a leaf stacks as before, a lens doubt beside it included.
+- **Settling act:** the builder says which of size, confidence and a missing verdict a fixer round may answer.
+
+## Q-008 A leaf pull request in event and prototype (2026-11-30, layer 09)
+
+- **Question:** with `review.leaf_doubt` `next_slice`, "nothing stacks" and the finding becomes a fix slice. In trunk mode leaf work lands through `land.py commit` and the checkpoint already writes fix slices, but a leaf pull request can still be opened by hand.
+- **Chosen for now:** such a pull request is decided as before: a lens doubt stacks it. Merging it with its findings written as fix slices would land a failed lens without a person.
+- **Settling act:** the builder says whether a leaf pull request in these states merges and writes its findings as fix slices.

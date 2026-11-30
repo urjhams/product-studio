@@ -33,6 +33,9 @@ MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
 # checkpoint. pr: every slice is a pull request, reviewed on its own (spec P0-1).
 INTEGRATION_MODES = ("trunk", "pr")
+# What a leaf doubt (a lens finding on a change no spine path touches) becomes. next_slice: a fix slice for the
+# next slice, at the checkpoint. verifier_fixer: the `fix` decision of merge_policy.py, never the stack (spec P0-2).
+LEAF_DOUBTS = ("next_slice", "verifier_fixer")
 REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
@@ -64,6 +67,16 @@ SENSITIVE_PATHS = (
     "**/PrivacyInfo.xcprivacy",
     ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
 )
+# Spine: large-radius and hard to undo, so a change here always waits for a person's ruling, wherever it lives.
+# Answers: a leaf finding that reaches the human moves the review queue to them (glendonize L.8, L.16; the v2 eval
+# stacked 9 of 9 pull requests). Only spine reaches the human; schema, migration, cache key and the auth model.
+# An override and .product-studio/team.json may add to these; nothing removes an entry.
+SPINE_PATHS = (
+    "**/schema/**", "**/schemas/**", "**/*schema*.*", "**/*.prisma", "**/*.xcdatamodeld/**",
+    "**/migrations/**", "**/*migration*.*",
+    "**/*cache*key*.*",
+    "**/auth/**", "**/*auth*model*.*",
+)
 UI_PATHS = (
     "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",
     "**/*.storyboard", "**/*.xib", "**/*.xcassets/**",
@@ -73,14 +86,14 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr") -> dict[str, Any]:
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice") -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
         "licences": licences,
         "rubric": rubric,
         "guardrails": guardrails,
         "integration": {"mode": mode},
-        "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing},
+        "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
@@ -88,7 +101,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
-                  "sensitive_paths": [], "ui_paths": list(UI_PATHS), "protected_branches": []},
+                  "sensitive_paths": [], "spine_paths": [], "ui_paths": list(UI_PATHS), "protected_branches": []},
         "time_allocation": {"build": 60, "eval": 15, "demo": 25},
         "pitch": {"default": "live-demo", "slides": "no", "video": video},
         "research": "required",
@@ -117,7 +130,9 @@ PRESETS: dict[str, dict[str, Any]] = {
         revisit_when="the event is over",
     ),
     "production": _preset(
-        merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
+        # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
+        merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
+        leaf_doubt="verifier_fixer",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -144,7 +159,7 @@ PRESETS["prototype"] = {
     "revisit_when": "the validation question is answered",
 }
 PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2,
-                                  "timing": "checkpoint"}
+                                  "timing": "checkpoint", "leaf_doubt": "next_slice"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
@@ -227,11 +242,14 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     # Floors go back in after the override, so an override can add and never remove.
     profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
     merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
+    merge["spine_paths"] = _union(SPINE_PATHS, merge["spine_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
     if profile["integration"]["mode"] not in INTEGRATION_MODES:
         raise ValueError(f"invalid integration.mode: {profile['integration']['mode']} (expected one of {', '.join(INTEGRATION_MODES)})")
     if profile["review"]["timing"] not in REVIEW_TIMINGS:
         raise ValueError(f"invalid review.timing: {profile['review']['timing']} (expected one of {', '.join(REVIEW_TIMINGS)})")
+    if profile["review"]["leaf_doubt"] not in LEAF_DOUBTS:
+        raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -321,8 +339,12 @@ def load(root: Path) -> dict[str, Any]:
         # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
         doc["state"] = STATE_ALIASES[doc["state"]]
         recompile(doc)
-    elif "integration" not in doc.get("profile", {}):
-        # A version 2 profile predates trunk mode: compiling it again fills the new fields with the state's defaults.
+    elif "integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {}):
+        # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
+        # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
+        # keeps it until the builder changes it, so an upgrade never lands what used to wait.
+        if doc.get("state") == "production" and doc["profile"].get("merge_policy") == "ask":
+            doc.setdefault("overrides", {}).setdefault("profile", {}).setdefault("merge_policy", "ask")
         recompile(doc)
     return doc
 
@@ -584,7 +606,7 @@ def landing(profile: dict[str, Any]) -> str:
     integration = one_line(profile["merge"]["integration_branch"])
     if profile.get("integration", {}).get("mode") == "trunk":
         return (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
-                "which runs the free gate; a sensitive path goes through a pull request and `land.py auto`. "
+                "which runs the free gate; a sensitive or spine path goes through a pull request and `land.py auto`. "
                 "`land.py checkpoint` reviews the range since the last checkpoint and asks the builder to promote it. "
                 "The default branch moves only when a person approves: `land.py promote`, whose prompt is the approval.")
     return (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "

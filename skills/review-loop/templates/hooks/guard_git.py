@@ -147,7 +147,7 @@ def check(words: list[str], cwd: Path, shared: set[str], gates: dict, trunk: boo
         writes = sub in ("commit", "cherry-pick", "revert", "am") or (sub == "merge" and "--ff-only" not in args and "--abort" not in args)
         if writes and trunk:
             return (f"{current} is a shared branch: a leaf slice lands on it with scripts/studio/land.py commit -m <message> -- <paths>, "
-                    "which runs the free gate; a sensitive change branches first (git switch -c <task-branch>) and opens a pull request")
+                    "which runs the free gate; a sensitive or spine change branches first (git switch -c <task-branch>) and opens a pull request")
         if writes:
             return (f"{current} is a shared branch: branch first (git switch -c <task-branch>), "
                     "then open a pull request and land it with scripts/studio/land.py")

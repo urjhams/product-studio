@@ -74,7 +74,9 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Integration | trunk: a leaf slice lands on the integration branch after the free gate, no pull request | trunk | a pull request per slice |
 | Pull request for | sensitive paths only | sensitive paths only | every slice |
 | Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
-| Merge policy | `trunk_gate` | `trunk_gate` | `ask` |
+| Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
+| Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the verifier, then the fixer; no person |
+| Spine change (a schema, a migration, a cache key, the auth model) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message |
 | Review lenses | demo impact, correctness, security; taste on UI | validation impact, correctness, security; taste on UI | correctness, tests, security, scope, taste |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
 | Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
@@ -109,6 +111,7 @@ task branch -> local gates (format, secrets, build and tests when the turn ends)
                  merge   every condition holds
                  stack   a doubt: needs-human, the body says why and how to run it, next task
                  hold    the policy does not merge on its own
+                 fix     a leaf with only a lens finding goes back to the fixer (production)
             -> scripts/studio/land.py summary     one message for you
             -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
 ```
@@ -117,7 +120,7 @@ In trunk mode (`event` and `prototype`) a leaf slice skips the pull request:
 
 ```text
 integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
-                        the free gate: format, secrets, build, tests, smoke test; a sensitive path is refused
+                        the free gate: format, secrets, build, tests, smoke test; a sensitive or spine path is refused
                         and goes through the pull request loop above
                    -> scripts/studio/land.py checkpoint
                         one batch review of the range since the last checkpoint-N tag, findings become fix
@@ -127,7 +130,7 @@ integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
                         permission prompt is your approval
 ```
 
-An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path touched, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
+An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive or spine path touched, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 

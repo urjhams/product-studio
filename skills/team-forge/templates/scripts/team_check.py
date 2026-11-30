@@ -8,7 +8,8 @@ A plan passes when: every lane has an owner and owned paths; no two lanes own th
 files; each owned path is one exact file or a whole directory (dir/**), so ownership is
 decided by reading, not by running; each lane's mechanism is one the plan profile allows;
 a design-polish lane starts at hour 0, or the plan says why there is no UI; the spike is
-named with a pass rule and at most two lanes; the time allocation adds up to 100.
+named with a pass rule and at most two lanes; the time allocation adds up to 100; spine_paths,
+when present, is a list of globs (they add to the profile's spine paths, spec P0-2).
 Standard library only.
 """
 from __future__ import annotations
@@ -137,6 +138,9 @@ def check(root: Path) -> tuple[list[str], dict]:
             raise ValueError
     except (KeyError, TypeError, ValueError):
         problems.append("time needs hours above 0 and build, eval and demo shares that add up to 100")
+    spine = team.get("spine_paths", [])
+    if not isinstance(spine, list) or not all(isinstance(pattern, str) and pattern.strip() for pattern in spine):
+        problems.append("spine_paths must be a list of globs, such as \"db/**\"")
     try:
         listed = doc_lanes((root / TEAM_DOC).read_text())
     except OSError:

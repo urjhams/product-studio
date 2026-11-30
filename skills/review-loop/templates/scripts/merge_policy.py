@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """The merge decision, as one pure function so that every rule has a test.
 
-`decide(facts, profile)` returns `merge`, `stack`, `hold` or `wait` with its reasons.
+`decide(facts, profile)` returns `merge`, `stack`, `hold`, `wait` or `fix` with its reasons, and the class of the
+change: `spine` or `leaf`.
 It never talks to GitHub: `land.py` gathers the facts and acts on the answer.
 
 Two kinds of reason exist. A floor reason stops every merge, a person's approval
 included: a failing check, a draft, tests that never ran on this commit. A doubt is
 what the policy is unsure about: size, sensitive paths, a missing or failing lens.
 A person can waive a doubt. Nothing waives the floor.
+
+Spine and leaf (spec P0-2). A spine change is large-radius and hard to undo (a schema, a migration, a cache key,
+the auth model): it is a doubt under every policy, so it always waits for a person, with one finding per message and
+the lens verdicts as advice. A leaf doubt, a failed lens or an open finding and nothing else, goes to the fixer when
+`review.leaf_doubt` is `verifier_fixer`: the decision is `fix`, never `stack`. Every other doubt on a leaf (the policy
+source, the gate files, the file list, the base, a sensitive path, the size, the confidence, a missing lens) still
+stacks: those guard the decision itself. Answers: a leaf finding that reaches the human moves the review queue to them
+(glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests).
 
 `trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
 request, so a pull request that exists carries a sensitive path, and it is decided as under
@@ -24,6 +33,7 @@ POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt"
 STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request for a person and the session moves on
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
+CLASSES = ("spine", "leaf")
 
 
 def glob_match(path: str, pattern: str) -> bool:
@@ -46,9 +56,33 @@ def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
     return [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
 
 
+def classify(facts: dict[str, Any], profile: dict[str, Any]) -> tuple[str, list[str]]:
+    """`spine` or `leaf`, with the reasons for spine. From the file list: the profile's spine paths and the team's."""
+    patterns = list(profile.get("merge", {}).get("spine_paths", [])) + list(facts.get("spine_paths", []))
+    touched = matching(list(facts.get("files", [])), patterns)
+    if not touched:
+        return "leaf", []
+    return "spine", [f"spine paths touched: {', '.join(touched[:5])}" + (" and more" if len(touched) > 5 else "")]
+
+
+def spine_messages(facts: dict[str, Any]) -> list[str]:
+    """One message per finding on this commit, any severity, each with its lens verdict as advice."""
+    messages = []
+    for lens, verdict in sorted(current_verdicts(facts).items()):
+        for item in verdict.get("findings", []):
+            where = f" at {item['path']}" + (f":{item['line']}" if item.get("line") else "") if item.get("path") else ""
+            fix = f" Suggested fix: {item['fix']}." if item.get("fix") else ""
+            messages.append(f"{lens} ({item.get('severity', 'unrated')}): {item.get('summary', '')}{where}.{fix} "
+                            f"The {lens} lens says {verdict.get('verdict')} with {verdict.get('confidence')} confidence: "
+                            "advice only, the ruling on a spine change is yours.")
+    return messages
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
+    review = profile.get("review", {})
+    change, spine_why = classify(facts, profile)
     labels = set(facts.get("labels", []))
     files = list(facts.get("files", []))
     verdicts = current_verdicts(facts)
@@ -79,10 +113,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 if item.get("severity") in BLOCKING_SEVERITIES]
     if missing:
         doubt.append(f"no verdict on this commit from: {', '.join(missing)}")
+    lens_doubt: list[str] = []  # what a fixer can answer; every other doubt guards the decision itself
     if failed:
-        doubt.append(f"lens did not pass: {', '.join(failed)}")
+        lens_doubt.append(f"lens did not pass: {', '.join(failed)}")
     if findings:
-        doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+        lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+    doubt += lens_doubt
+    if change == "spine":
+        doubt.append(f"a spine change, large-radius and hard to undo ({'; '.join(spine_why)}): a person rules on it")
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))
@@ -108,6 +146,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     def answer(decision: str, reasons: list[str]) -> dict[str, Any]:
         # Copies: a caller that adds a note to the reasons must not change the floor or the doubts.
         return {"decision": decision, "policy": policy, "reasons": list(reasons), "ui": bool(ui_files),
+                "class": change, "messages": spine_messages(facts) if change == "spine" else [],
                 "floor": list(floor), "doubt": list(doubt)}
 
     if policy not in POLICIES:
@@ -133,6 +172,13 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
+    if policy in STACKING and change == "leaf" and review.get("leaf_doubt") == "verifier_fixer" and set(doubt) <= set(lens_doubt):
+        used, limit = int(facts.get("fix_rounds", 0)), int(review.get("fixer_rounds", 2))
+        if used >= limit:
+            return answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the leaf doubt remains: "
+                                           "park it as a Q- (an open question that blocks only this branch) or as a fix slice"])
+        return answer("fix", doubt + [f"a leaf doubt goes to the verifier, then the fixer, never to the stack: "
+                                      f"fixer round {used + 1} of {limit}"])
     return answer("stack" if policy in STACKING else "hold", doubt)
 
 

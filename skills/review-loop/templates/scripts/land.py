@@ -11,7 +11,7 @@
                                to the last checkpoint tag, and its permission prompt is the approval
   land.py commit -m <msg> -- <paths>
                                trunk mode: run the free gate and commit exactly these paths on the
-                               integration branch, then push; a sensitive path is refused
+                               integration branch, then push; a sensitive or spine path is refused
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
                                It never moves the default branch: the report asks the person to promote
@@ -20,7 +20,7 @@
 deliberately not pre-approved: the permission prompt each raises is the person's approval. Neither
 merges past the floor in merge_policy.py.
 
-Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 waiting, 2 error.
+Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 waiting, 13 a leaf doubt to fix, 2 error.
 """
 from __future__ import annotations
 
@@ -41,9 +41,10 @@ import merge_policy  # noqa: E402
 
 GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json", ".product-studio/project.json")
 PROJECT_FILE = ".product-studio/project.json"
+TEAM_FILE = ".product-studio/team.json"  # its spine_paths add to the profile's
 FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -->"
-EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12}
+EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12, "fix": 13}
 CHECKPOINT = "checkpoint-"
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
@@ -90,12 +91,35 @@ def store() -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio"
 
 
-def stacked_head(number: Any) -> str | None:
-    """The commit this pull request was stacked at, from the store verdict.py also uses."""
+def stacked(number: Any) -> dict[str, Any]:
+    """The record of this pull request's stacking, from the store verdict.py also uses. Empty when it never stacked."""
     try:
-        return json.loads((store() / "stacked" / f"{number}.json").read_text()).get("head")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return None
+        record = json.loads((store() / "stacked" / f"{number}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def stacked_head(number: Any) -> str | None:
+    """The commit this pull request was stacked at."""
+    return stacked(number).get("head")
+
+
+def fix_rounds(number: Any) -> int:
+    """Fixer rounds used on this pull request, as `verdict.py round` counts them."""
+    try:
+        return int(json.loads((store() / "rounds" / f"{number}.json").read_text())["used"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return 0
+
+
+def team_spine(text: str | None) -> list[str]:
+    """The spine paths the team plan adds. A missing or unreadable plan adds none."""
+    try:
+        paths = json.loads(text or "{}").get("spine_paths", [])
+    except (json.JSONDecodeError, AttributeError):
+        return []
+    return [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
 
 
 def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
@@ -176,6 +200,9 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": checks_state(info.get("statusCheckRollup") or []),
         "base_kind": base_kind(base, profile.get("merge", {})),
+        "fix_rounds": fix_rounds(info["number"]),
+        # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
+        "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
     }
     if facts["checks"] == "none":
         facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
@@ -215,8 +242,16 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
     Path(handle.name).unlink(missing_ok=True)
     record = store() / "stacked" / f"{number}.json"
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"]}) + "\n")
+    again = stacked_head(number) == info["headRefOid"]
+    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf")}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
+    # A spine finding reaches the person one per message. Stacking the same commit again posts nothing new.
+    for message in [] if again else result.get("messages", []):
+        posted = run("gh", "pr", "comment", number, "--body", message, check=False)
+        if posted.returncode != 0:
+            print(f"error: could not post a finding to #{number}: {(posted.stderr or posted.stdout).strip()}")
+    if result.get("messages") and not again:
+        print(f"posted {len(result['messages'])} finding(s) to #{number}, one per message")
     print(f"next task: branch from {integration} if it is independent, or from {info['headRefName']} "
           f"with --base {info['headRefName']} if it builds on this one")
 
@@ -270,6 +305,10 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         merge(info, project["profile"].get("merge", {}))
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
+    elif result["decision"] == "fix":
+        print(f"next: the verifier checks each finding, then the fixer fixes what holds "
+              f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
+              f"the new commit, then scripts/studio/land.py auto {info['number']} again")
     return EXIT[result["decision"]]
 
 
@@ -398,10 +437,13 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     if not files:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
     sensitive = merge_policy.matching(files, profile.get("merge", {}).get("sensitive_paths", []))
-    if sensitive:
-        print(f"refused: sensitive paths: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else "") + ". "
-              f"A sensitive change is a pull request: git switch -c <task>, commit it there, push, open the pull request "
-              f"into {integration}, then scripts/studio/land.py auto <pr>. Nothing was committed.")
+    team = root() / TEAM_FILE
+    change, spine_why = merge_policy.classify({"files": files, "spine_paths": team_spine(team.read_text() if team.is_file() else None)}, profile)
+    if sensitive or change == "spine":
+        named = [f"sensitive paths: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else "")] if sensitive else []
+        print(f"refused: {'; '.join(named + spine_why)}. "
+              f"A sensitive or spine change is a pull request: git switch -c <task>, commit it there, push, open the pull request "
+              f"into {integration}, then scripts/studio/land.py auto <pr>. The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]
     git("fetch", "--quiet", "origin", integration, check=False)
     remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
@@ -551,7 +593,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         lines.append(f"Tagged {tag}. {default} has not moved: the default branch moves only with the builder (CV-7).")
         asks.append(promotion_question(tag, default, verdicts, smoke))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
-    asks += [f"Land #{item['number']} {item['title']}? It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
+    asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
+             + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
     lines.append(f"Questions: {min(len(asks), MAX_QUESTIONS) or 'none'}")
     lines += [f"  {index}. {text}" for index, text in enumerate(asks[:MAX_QUESTIONS], 1)]
     if len(asks) > MAX_QUESTIONS:

@@ -482,6 +482,61 @@ class LandTests(LandCase):
         self.assertEqual(self.script("land.py", "approved", "7").returncode, 0)
         self.assertEqual(len(self.called("pr", "merge")), 1)
 
+    def leaf_doubt_goes_to_the_fixer(self) -> None:
+        """Production's setting on the base branch, where the policy is read."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
+
+    def test_a_leaf_doubt_goes_to_the_fixer_and_is_never_stacked(self):
+        self.leaf_doubt_goes_to_the_fixer()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 13, done.stdout + done.stderr)
+        self.assertIn('"decision": "fix"', done.stdout)
+        self.assertIn('"class": "leaf"', done.stdout)
+        self.assertIn("the verifier checks each finding, then the fixer", done.stdout)
+        self.assertEqual((self.called("pr", "edit"), self.called("pr", "merge")), ([], []))
+
+    def test_a_leaf_doubt_left_after_the_fixer_rounds_is_held_to_be_parked(self):
+        self.leaf_doubt_goes_to_the_fixer()
+        for _ in range(2):
+            self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("park it as a Q-", done.stdout)
+        self.assertEqual(self.called("pr", "edit"), [])
+
+    def test_a_spine_change_is_stacked_with_one_finding_per_message(self):
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests")
+        self.record("security", "scope", findings=[{"severity": "low", "summary": "a column without an index", "path": "db/schema.sql", "line": 4}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: db/schema.sql", self.called("pr", "edit")[0]["body"])
+        comments = self.called("pr", "comment")
+        self.assertEqual(len(comments), 2, "one message per finding")
+        self.assertTrue(all("a column without an index at db/schema.sql:4" in call["args"][-1] for call in comments))
+        self.assertIn("advice only", comments[0]["args"][-1])
+        self.assertEqual(json.loads(self.stacked_record().read_text())["class"], "spine")
+        self.script("land.py", "auto", "7")  # the same commit, stacked again
+        self.assertEqual(len(self.called("pr", "comment")), 2, "nothing is posted twice")
+
+    def test_the_team_plan_on_the_base_branch_adds_spine_paths(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / ".product-studio/team.json").write_text(json.dumps({"spine_paths": ["Sources/Ledger/**"]}))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the team plan names a spine")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Sources/Ledger/Book.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: Sources/Ledger/Book.swift", done.stdout)
+
     def test_the_summary_is_one_message_with_the_tail_to_check_out(self):
         (self.fake / "waiting.json").write_text(json.dumps([
             {"number": 7, "title": "Layer one", "url": "u7", "headRefName": "l1", "baseRefName": "dev"},
@@ -537,6 +592,26 @@ class TrunkTests(LandCase):
         self.assertIn("sensitive paths: Package.swift", done.stdout)
         self.assertIn("open the pull request", done.stdout)
         self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_a_spine_path_is_refused_and_sent_to_a_pull_request(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Cache/CacheKey.swift", "let version = 2\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: App/Cache/CacheKey.swift", done.stdout)
+        self.assertIn("rules on it at the checkpoint", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_the_checkpoint_lists_a_stacked_spine_change_for_the_builder(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 9, "title": "Add a column", "url": "https://example.test/pr/9"}]))
+        record = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/stacked/9.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"pr": 9, "head": "b" * 40, "class": "spine"}))
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("2. Land #9 Add a column? A spine change: your ruling. It waits for you", done.stdout)
 
     def test_a_failing_free_gate_commits_nothing(self):
         for key, value, word in (("test_cmd", "echo boom && false", "boom"), ("smoke_cmd", "echo demo path broken && false", "demo path broken")):

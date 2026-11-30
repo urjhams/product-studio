@@ -120,12 +120,16 @@ class InstallTests(ModuleCase):
         self.assertIn("--lens validation-impact", (dest / ".claude/agents/lens-validation-impact.md").read_text())
 
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
-        for state, expected in (("event", True), ("prototype", True), ("production", False)):
+        for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
             dest = self.project(state)
+            if policy:
+                doc = studio.load(dest)
+                studio.set_value(doc, "profile.merge_policy", policy)
+                studio.save(dest, doc)
             self.install(dest, REVIEW)
             settings = json.loads((dest / ".claude/settings.json").read_text())
             allow = settings["permissions"]["allow"]
-            self.assertEqual("Bash(scripts/studio/land.py auto:*)" in allow, expected, state)
+            self.assertEqual("Bash(scripts/studio/land.py auto:*)" in allow, expected, (state, policy))
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
             ask = settings["permissions"].get("ask", [])
             for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)"):

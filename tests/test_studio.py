@@ -65,14 +65,17 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
-    def test_event_and_prototype_run_trunk_mode_and_production_asks_per_pull_request(self):
-        # state: (merge policy, integration mode, review timing)
-        table = {"event": ("trunk_gate", "trunk", "checkpoint"), "prototype": ("trunk_gate", "trunk", "checkpoint"),
-                 "production": ("ask", "pr", "per_pr")}
+    def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
+        # state: (merge policy, integration mode, review timing, leaf doubt)
+        table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
+                 "prototype": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
+                 "production": ("stack_on_doubt", "pr", "per_pr", "verifier_fixer")}
         for state, expected in table.items():
             profile = studio.compile_profile(state)
             with self.subTest(state=state):
-                self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"]), expected)
+                self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"],
+                                  profile["review"]["leaf_doubt"]), expected)
+                self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS))
                 self.assertEqual(profile["gates"]["smoke_cmd"], "")
 
     def test_the_lenses_by_state(self):
@@ -96,6 +99,35 @@ class ProfileTests(unittest.TestCase):
             loaded = studio.load(root)
         self.assertEqual((loaded["profile"]["integration"]["mode"], loaded["profile"]["review"]["timing"]), ("trunk", "checkpoint"))
         self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["gates"]["smoke_cmd"]), ("trunk_gate", ""))
+
+    def write_old(self, root: Path, state: str, policy: str) -> None:
+        """A project file from before spine and leaf: no spine paths, no leaf doubt."""
+        doc = studio.new_project("Old", state, "max")
+        del doc["profile"]["merge"]["spine_paths"], doc["profile"]["review"]["leaf_doubt"]
+        doc["profile"]["merge_policy"] = policy
+        (root / ".product-studio").mkdir()
+        (root / ".product-studio/project.json").write_text(json.dumps(doc))
+
+    def test_a_project_file_from_before_spine_and_leaf_loads_with_the_fields_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_old(Path(tmp), "event", "trunk_gate")
+            loaded = studio.load(Path(tmp))
+        self.assertEqual((loaded["profile"]["merge"]["spine_paths"], loaded["profile"]["review"]["leaf_doubt"]),
+                         (list(studio.SPINE_PATHS), "next_slice"))
+
+    def test_a_production_project_that_ran_on_ask_keeps_it(self):
+        for policy, expected in (("ask", "ask"), ("stack_on_doubt", "stack_on_doubt")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(policy=policy):
+                self.write_old(Path(tmp), "production", policy)
+                loaded = studio.load(Path(tmp))
+                self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["review"]["leaf_doubt"]), (expected, "verifier_fixer"))
+
+    def test_spine_paths_can_be_added_and_never_removed(self):
+        profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
+        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + ["Sources/Ledger/**"])
+        self.assertEqual(studio.compile_profile("event", {"merge": {"spine_paths": []}})["merge"]["spine_paths"], list(studio.SPINE_PATHS))
+        with self.assertRaisesRegex(ValueError, "review.leaf_doubt"):
+            studio.compile_profile("production", {"review": {"leaf_doubt": "stack"}})
 
     def test_the_smoke_command_is_text_and_trunk_mode_can_be_turned_off(self):
         doc = studio.new_project("Demo", "event", "max")

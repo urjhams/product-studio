@@ -29,7 +29,11 @@ DECISIONS = Path("docs/agent/DECISIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 
-MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
+MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
+# trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
+# checkpoint. pr: every slice is a pull request, reviewed on its own (spec P0-1).
+INTEGRATION_MODES = ("trunk", "pr")
+REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
 STATE_ALIASES = {"mvp": "prototype"}
@@ -68,16 +72,19 @@ UI_PATHS = (
 
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
-            rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent") -> dict[str, Any]:
+            rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
+            mode: str = "pr", timing: str = "per_pr") -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
         "licences": licences,
         "rubric": rubric,
         "guardrails": guardrails,
-        "review": {"lenses": list(lenses), "fixer_rounds": 2},
+        "integration": {"mode": mode},
+        "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing},
+        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": ""},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": ""},
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
@@ -93,7 +100,9 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
 
 PRESETS: dict[str, dict[str, Any]] = {
     "event": _preset(
-        merge_policy="stack_on_doubt", lenses=LENSES[:6], ci_required=False, guardrails="off", video="only-if-required",
+        # Trunk mode: 880 commits in 25 hours won Diaphana its prize; review per commit cost glendonize 4.81 rounds each.
+        merge_policy="trunk_gate", lenses=("demo-impact", "correctness", "security", "taste"), ci_required=False,
+        guardrails="off", video="only-if-required", mode="trunk", timing="checkpoint",
         rubric="the event rubric, plus partner technology",
         done_bar=(
             "the hero flow passes the completion bar in every state",
@@ -134,7 +143,8 @@ PRESETS["prototype"] = {
     "timebox_days": 14,
     "revisit_when": "the validation question is answered",
 }
-PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2}
+PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2,
+                                  "timing": "checkpoint"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
@@ -218,6 +228,10 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
     merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
+    if profile["integration"]["mode"] not in INTEGRATION_MODES:
+        raise ValueError(f"invalid integration.mode: {profile['integration']['mode']} (expected one of {', '.join(INTEGRATION_MODES)})")
+    if profile["review"]["timing"] not in REVIEW_TIMINGS:
+        raise ValueError(f"invalid review.timing: {profile['review']['timing']} (expected one of {', '.join(REVIEW_TIMINGS)})")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -306,6 +320,9 @@ def load(root: Path) -> dict[str, Any]:
     if doc.get("state") in STATE_ALIASES:
         # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
         doc["state"] = STATE_ALIASES[doc["state"]]
+        recompile(doc)
+    elif "integration" not in doc.get("profile", {}):
+        # A version 2 profile predates trunk mode: compiling it again fills the new fields with the state's defaults.
         recompile(doc)
     return doc
 
@@ -562,6 +579,18 @@ def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> d
 
 # --- pinned block -----------------------------------------------------------------
 
+def landing(profile: dict[str, Any]) -> str:
+    """The pinned rule for how work lands, which trunk mode changes."""
+    integration = one_line(profile["merge"]["integration_branch"])
+    if profile.get("integration", {}).get("mode") == "trunk":
+        return (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
+                "which runs the free gate; a sensitive path goes through a pull request and `land.py auto`. "
+                "`land.py checkpoint` reviews the range since the last checkpoint and asks the builder to promote it. "
+                "The default branch moves only when a person approves: `land.py promote`, whose prompt is the approval.")
+    return (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
+            "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.")
+
+
 def render_pin(doc: dict[str, Any]) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
     budget, research = caps["budget"], caps["research"]
@@ -586,7 +615,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "- A decision is written once (`studio.py decide`). It changes only with new data, as a new entry that supersedes the old one.",
         "- Blocked twice by the same thing: stop working around it. Fix the cause with a rule, a hook or a setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        f"- Never work on the default branch. Branch first; pull requests target `{one_line(profile['merge']['integration_branch'])}` and land only through `scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.",
+        landing(profile),
         "- One command per call, absolute paths or `git -C`, no `cd a && b` chains. Quote any argument containing `?`, `*` or `[`.",
         "",
         "| Need | Skill |",

@@ -13,7 +13,7 @@ You are the lead. Read `docs/agent/TEAM.md`, `docs/agent/CONTRACTS.md` and `docs
 - Integrate lane work between checkpoints.
 - Assign a task only if it passes the admission rule: which step of the live demo does it improve? If none, it goes to the backlog.
 - Choose the model tier and effort before writing any brief. Pick the lowest that fits the job.
-- Land pull requests only with `scripts/studio/land.py auto <pr>`. Never merge any other way.
+- Land pull requests only with `scripts/studio/land.py auto <pr>`. In trunk mode (`studio.py show profile.integration.mode`) a leaf slice needs no pull request: it lands with `scripts/studio/land.py commit -m "<message>" -- <paths>`, and `land.py checkpoint` reviews and asks the builder to promote. Never merge any other way.
 - Record every decision with `python3 scripts/studio/studio.py decide`.
 - When a decision supersedes another, broadcast it at the next checkpoint with the affected lanes.
 - Never write code inside a lane's owned paths. Send the change to the lane's builder.

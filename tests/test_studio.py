@@ -65,10 +65,49 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
-    def test_event_and_mvp_stack_on_doubt_and_production_asks(self):
-        self.assertEqual(studio.compile_profile("event")["merge_policy"], "stack_on_doubt")
-        self.assertEqual(studio.compile_profile("prototype")["merge_policy"], "stack_on_doubt")
-        self.assertEqual(studio.compile_profile("production")["merge_policy"], "ask")
+    def test_event_and_prototype_run_trunk_mode_and_production_asks_per_pull_request(self):
+        # state: (merge policy, integration mode, review timing)
+        table = {"event": ("trunk_gate", "trunk", "checkpoint"), "prototype": ("trunk_gate", "trunk", "checkpoint"),
+                 "production": ("ask", "pr", "per_pr")}
+        for state, expected in table.items():
+            profile = studio.compile_profile(state)
+            with self.subTest(state=state):
+                self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"]), expected)
+                self.assertEqual(profile["gates"]["smoke_cmd"], "")
+
+    def test_the_lenses_by_state(self):
+        self.assertEqual(studio.compile_profile("event")["review"]["lenses"], ["demo-impact", "correctness", "security", "taste"])
+        self.assertEqual(studio.compile_profile("production")["review"]["lenses"], ["correctness", "tests", "security", "scope", "taste"])
+
+    def test_an_unknown_integration_mode_or_review_timing_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "integration.mode"):
+            studio.compile_profile("event", {"integration": {"mode": "yolo"}})
+        with self.assertRaisesRegex(ValueError, "review.timing"):
+            studio.compile_profile("event", {"review": {"timing": "never"}})
+
+    def test_a_version_2_project_file_loads_with_the_trunk_fields_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = studio.new_project("Old", "event", "max")
+            del doc["profile"]["integration"], doc["profile"]["review"]["timing"], doc["profile"]["gates"]["smoke_cmd"]
+            doc["profile"]["merge_policy"] = "stack_on_doubt"
+            (root / ".product-studio").mkdir()
+            (root / ".product-studio/project.json").write_text(json.dumps(doc))
+            loaded = studio.load(root)
+        self.assertEqual((loaded["profile"]["integration"]["mode"], loaded["profile"]["review"]["timing"]), ("trunk", "checkpoint"))
+        self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["gates"]["smoke_cmd"]), ("trunk_gate", ""))
+
+    def test_the_smoke_command_is_text_and_trunk_mode_can_be_turned_off(self):
+        doc = studio.new_project("Demo", "event", "max")
+        studio.set_value(doc, "profile.gates.smoke_cmd", "true")
+        studio.set_value(doc, "profile.integration.mode", "pr")
+        self.assertEqual((doc["profile"]["gates"]["smoke_cmd"], doc["profile"]["integration"]["mode"]), ("true", "pr"))
+
+    def test_the_pin_says_how_work_lands_in_each_mode(self):
+        self.assertIn("land.py commit -m", studio.landing(studio.compile_profile("event")))
+        self.assertIn("land.py checkpoint", studio.landing(studio.compile_profile("prototype")))
+        self.assertIn("only when a person approves", studio.landing(studio.compile_profile("event")))
+        self.assertIn("only when a person approves", studio.landing(studio.compile_profile("production")))
 
     def test_demo_impact_is_an_event_lens_only(self):
         self.assertIn("demo-impact", studio.compile_profile("event")["review"]["lenses"])
@@ -198,7 +237,7 @@ class ProjectFileTests(unittest.TestCase):
 
     def test_show_prints_one_field(self):
         run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
-        self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "stack_on_doubt")
+        self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "trunk_gate")
         self.assertEqual(run("show", "capabilities.budget.divergers", cwd=self.root).stdout.strip(), "2")
         self.assertEqual(run("show", "no.such.field", cwd=self.root).returncode, 2)
 

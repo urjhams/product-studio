@@ -57,9 +57,20 @@ A reason is one of two kinds.
 | No doubt | hold | hold | merge | merge | merge |
 | A doubt | hold | hold | hold | hold | stack |
 
+`trunk_gate` decides a pull request exactly as `stack_on_doubt` does. In trunk mode only a sensitive change opens one, so it is stacked for a person.
+
 "A person approved" means `land.py approved <pr>` run after the person said so in the conversation, or the label `human-approved` on the stacked commit.
 
 The label is bound to a commit. When `land.py` stacks a pull request it records the head commit in `<git dir>/studio/stacked/<pr>.json`, next to the verdicts. The label counts only when that record equals the current head. A label on any other commit, or on a pull request that was never stacked here, is a hold: the pull request changed after it was stacked, so a person must look again, then run `scripts/studio/land.py approved <pr>`. A stale label never leads to a new stack, so the record is not refreshed behind the person's back. `land.py approved` is bound to the head by `--match-head-commit`.
+
+## Trunk mode
+
+`event` and `prototype` set `profile.integration.mode` to `trunk` and `profile.review.timing` to `checkpoint`. A project file without these fields (written by version 2) is read as `pr` by `land.py` until `studio.py` compiles it again.
+
+- `land.py commit -m "<message>" -- <paths>` works only in trunk mode and only on the integration branch. It refuses a sensitive path and says to open a pull request. Otherwise it runs the free gate (the formatter on each file, the secret patterns of `guard_secrets`, `build_cmd`, `test_cmd`, then `smoke_cmd`), commits exactly the pathspec, and pushes. A failed push undoes the commit and keeps the changes.
+- `land.py checkpoint` reviews the range since the last `checkpoint-N` tag (the default branch before the first). Until every required lens has a verdict on the head commit, it prints the range and the lenses, and exits 12. Then it records each finding as a fix slice in `.product-studio/fix-slices.jsonl`, runs `smoke_cmd`, tags `checkpoint-N+1`, and prints the report: at most 3 questions, the rest left to `land.py summary`. It never moves the default branch. The first question is "Promote checkpoint-N to <default>?", recommended when the smoke test passed and no finding is high or critical, and otherwise not, naming the finding. A failing smoke test leaves the commit untagged.
+- In trunk mode `land.py promote` is the person's act: it fast-forwards the default branch to the last checkpoint tag, never back and never by force. It is an ask rule, so its prompt is the approval, as with `land.py approved`. The default branch moves only with the builder in every state.
+- The git guard blocks `git commit` on a shared branch in every mode. `land.py commit` is not a git command, so it passes, and the block names it.
 
 ## Sensitive paths
 
@@ -78,9 +89,11 @@ A change to a sensitive path is not forbidden. It is stacked, so a person looks 
 
 | Command | Rule the install adds | Why |
 |---|---|---|
-| `scripts/studio/land.py auto <pr>` | allow, only when the policy is `auto_on_approve`, `auto_on_gates` or `stack_on_doubt` | the script decides, so the session never has to ask |
+| `scripts/studio/land.py auto <pr>` | allow, only when the policy is `auto_on_approve`, `auto_on_gates`, `stack_on_doubt` or `trunk_gate` | the script decides, so the session never has to ask |
 | `scripts/studio/land.py approved <pr>` | ask | its prompt is the person's approval, and an ask rule prompts in auto mode too |
-| `scripts/studio/land.py status`, `summary`, `promote` | allow | they merge nothing |
+| `scripts/studio/land.py status`, `summary` | allow | they merge nothing |
+| `scripts/studio/land.py promote` | allow in pr mode; ask in trunk mode | in pr mode it only opens a pull request; in trunk mode it moves the default branch, so its prompt is the approval |
+| `scripts/studio/land.py commit:*`, `land.py checkpoint` | allow, only in trunk mode | a slice lands after the free gate; a checkpoint reviews, tags and asks, and never moves the default branch |
 | `python3 scripts/studio/verdict.py ...` | allow | lenses record without a prompt; the hook decides who may |
 | `gh pr merge` | deny, plus the `guard_merge` hook for every other spelling | one way to merge |
 

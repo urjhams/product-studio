@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/review-loop/templates/scripts"
+HOOKS = ROOT / "skills/review-loop/templates/hooks"
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
 import studio  # noqa: E402
 
@@ -52,6 +53,10 @@ def sh(cwd: Path, *args: str) -> str:
 
 
 class LandCase(unittest.TestCase):
+    # These cases test a pull request per change; TrunkTests turns trunk mode back on.
+    MODE = (("profile.review.lenses", json.dumps(list(studio.LENSES[:5]))),  # these tests clear the five base lenses
+            ("profile.integration.mode", "pr"), ("profile.merge_policy", "stack_on_doubt"))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -68,13 +73,18 @@ class LandCase(unittest.TestCase):
         sh(self.repo, "git", "config", "user.email", "t@example.com")
         sh(self.repo, "git", "config", "user.name", "T")
         doc = studio.new_project("Demo", "prototype", "max")
-        studio.set_value(doc, "profile.review.lenses", json.dumps(list(studio.LENSES[:5])))  # these tests clear the five base lenses
         studio.set_value(doc, "profile.gates.test_cmd", "true")
+        for key, value in self.MODE:
+            studio.set_value(doc, key, value)
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
         (self.repo / "scripts/studio").mkdir(parents=True)
         for name in ("land.py", "merge_policy.py", "verdict.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
+        (self.repo / ".claude/hooks/studio").mkdir(parents=True)
+        for name in ("_common.py", "guard_secrets.py"):  # land.py commit reads the secret patterns from the installed guard
+            (self.repo / ".claude/hooks/studio" / name).write_text((HOOKS / name).read_text())
+        (self.repo / ".gitignore").write_text("__pycache__/\n")
         sh(self.repo, "git", "add", "-A")
         sh(self.repo, "git", "commit", "-q", "-m", "base")
         sh(self.repo, "git", "push", "-q", "origin", "main")
@@ -481,6 +491,154 @@ class LandTests(LandCase):
         self.assertIn("2 pull request(s) wait for you", done.stdout)
         self.assertIn("gh pr checkout 8", done.stdout)
         self.assertNotIn("gh pr checkout 7", done.stdout)
+
+
+class TrunkTests(LandCase):
+    MODE = ()  # a prototype runs trunk mode by default
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+
+    def land(self, path: str, text: str = "let x = 1\n", message: str = "a slice") -> subprocess.CompletedProcess[str]:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        return self.script("land.py", "commit", "-m", message, "--", path)
+
+    def change_project(self, mutate) -> None:
+        """A change to the project file on dev, made by the test as a person would, outside the trunk path."""
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "commit", "-q", "-am", "change the project file")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def remote(self, branch: str) -> str:
+        return sh(self.repo, "git", "ls-remote", "origin", f"refs/heads/{branch}").split()[0]
+
+    def test_a_leaf_slice_lands_exactly_its_paths_on_the_integration_branch_with_no_pull_request(self):
+        (self.repo / "Staged.swift").write_text("let staged = 1\n")
+        sh(self.repo, "git", "add", "Staged.swift")
+        (self.repo / "Other.swift").write_text("let other = 1\n")
+        done = self.land("Score.swift", message="Add the score")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("landed", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "show", "--name-only", "--format=%s", "HEAD").splitlines(), ["Add the score", "", "Score.swift"])
+        self.assertEqual(self.remote("dev"), sh(self.repo, "git", "rev-parse", "HEAD"), "the slice is pushed")
+        self.assertIn("A  Staged.swift", sh(self.repo, "git", "status", "--porcelain"), "other staged work stays staged")
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_a_sensitive_path_is_refused_and_sent_to_a_pull_request(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("Package.swift", "// swift-tools-version: 5.9\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("sensitive paths: Package.swift", done.stdout)
+        self.assertIn("open the pull request", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_a_failing_free_gate_commits_nothing(self):
+        for key, value, word in (("test_cmd", "echo boom && false", "boom"), ("smoke_cmd", "echo demo path broken && false", "demo path broken")):
+            with self.subTest(key=key):
+                self.change_project(lambda doc: doc["profile"]["gates"].update({key: value}))
+                before = sh(self.repo, "git", "rev-parse", "HEAD")
+                done = self.land("Score.swift")
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn(word, done.stdout)
+                self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+                self.change_project(lambda doc: doc["profile"]["gates"].update({key: "true"}))
+
+    def test_a_secret_is_refused_by_the_free_gate(self):
+        done = self.land("Config.swift", 'let key = "AKIA' + "A" * 16 + '"\n')
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("AWS access key in Config.swift", done.stdout)
+
+    def test_commit_lands_only_on_the_integration_branch_and_only_in_trunk_mode(self):
+        sh(self.repo, "git", "switch", "-q", "task")
+        done = self.land("Score.swift", "let score = 5\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("lands on dev", done.stderr)
+        sh(self.repo, "git", "checkout", "-q", "--", "Score.swift")
+        sh(self.repo, "git", "switch", "-q", "dev")
+        # A project file written by version 2 has no integration section: it keeps a pull request per change.
+        self.change_project(lambda doc: doc["profile"].pop("integration"))
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("integration.mode is pr", done.stderr)
+
+    def review(self, findings: list | None = None) -> None:
+        self.record("validation-impact", "correctness")
+        self.record("security", verdict="fail" if findings else "pass", findings=findings)
+
+    def test_a_checkpoint_asks_for_one_batch_review_then_tags_promotes_and_reports(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.assertEqual(self.land("App/Views/HomeView.swift").returncode, 0)
+        head = sh(self.repo, "git", "rev-parse", "HEAD")
+        first = self.script("land.py", "checkpoint")
+        self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
+        self.assertIn(f"One batch review of the range origin/main...{head[:12]}", first.stdout)
+        self.assertIn("validation-impact, correctness, security, taste", first.stdout, "taste joins on a UI change")
+        self.review([{"severity": "medium", "summary": "the score is not validated", "path": "Score.swift", "line": 1}])
+        self.record("taste")
+        main = self.remote("main")
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "checkpoint-1^{commit}"), head)
+        self.assertEqual(self.remote("main"), main, "the checkpoint never moves the default branch")
+        self.assertIn("Questions: 1", done.stdout)
+        self.assertIn("1. Promote checkpoint-1 to main? Recommended: yes, no finding is high or critical", done.stdout)
+        self.assertIn("To promote: scripts/studio/land.py promote", done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([(item["id"], item["lens"], item["severity"]) for item in slices], [("FX-001", "security", "medium")])
+        self.assertEqual(done.stdout.count("No smoke test is set"), 1)
+        self.assertEqual(self.called("pr", "create"), [])
+        again = self.script("land.py", "checkpoint")
+        self.assertIn("Nothing landed since checkpoint-1. main is not at it", again.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertEqual(self.remote("main"), head, "the person's promote moves it")
+        self.assertIn("main is at it", self.script("land.py", "checkpoint").stdout)
+        self.assertEqual(len((self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()), 1)
+
+    def test_promote_moves_the_default_branch_only_to_the_last_checkpoint(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertNotEqual(self.remote("main"), self.remote("dev"), "no checkpoint yet: nothing reviewed to promote")
+        self.script("land.py", "checkpoint")
+        self.review()
+        self.assertEqual(self.script("land.py", "checkpoint").returncode, 0)
+        reviewed = self.remote("dev")
+        self.assertEqual(self.land("More.swift").returncode, 0)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertEqual(self.remote("main"), reviewed)
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_a_high_finding_recommends_against_promotion(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.script("land.py", "checkpoint")
+        self.review([{"severity": "high", "summary": "the score can go negative"}])
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Promote checkpoint-1 to main? Recommended: no, a finding is high or critical: "
+                      "security: the score can go negative (high)", done.stdout)
+
+    def test_a_failing_smoke_test_holds_the_tag_and_the_promotion(self):
+        self.change_project(lambda doc: doc["profile"]["gates"].update(smoke_cmd="test -f Hero.txt"))
+        (self.repo / "Hero.txt").write_text("hero\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "hero", "--", "Hero.txt").returncode, 0)
+        sh(self.repo, "git", "rm", "-q", "Hero.txt")
+        sh(self.repo, "git", "commit", "-q", "-m", "a person removes the hero flow")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        main = self.remote("main")
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Not tagged: the smoke test failed", done.stdout)
+        self.assertNotIn("Promote checkpoint", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "tag", "--list", "checkpoint-*"), "")
+        self.assertEqual(self.remote("main"), main)
 
 
 class VerdictTests(LandCase):

@@ -57,7 +57,9 @@ def seed(work: Path) -> Path:
         (project / name).parent.mkdir(parents=True, exist_ok=True)
         (project / name).write_text(text)
     sh(project, sys.executable, str(STUDIO / "studio.py"), "--dir", ".", "init", "Loop", "--state", "mvp", "--plan", "pro")
-    sh(project, sys.executable, "scripts/studio/studio.py", "set", f"profile.gates.test_cmd={TEST_CMD}")
+    # This loop measures a pull request per change, which a prototype no longer defaults to (trunk mode, layer 08).
+    sh(project, sys.executable, "scripts/studio/studio.py", "set", f"profile.gates.test_cmd={TEST_CMD}",
+       "profile.integration.mode=pr", "profile.merge_policy=stack_on_doubt", "profile.review.timing=per_pr")
     sh(project, sys.executable, "scripts/studio/studio.py", "pin", "--decline")
     sh(project, sys.executable, str(STUDIO / "scaffold.py"), "--dest", ".", "--module", str(ROOT / "skills/review-loop/templates"))
     sh(project, "git", "add", "-A")

@@ -133,6 +133,25 @@ class InstallTests(ModuleCase):
                 self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))
 
+    def test_trunk_mode_pre_approves_landing_a_slice_and_the_checkpoint_and_pr_mode_does_not(self):
+        for state, expected in (("event", True), ("prototype", True), ("production", False)):
+            dest = self.project(state)
+            self.install(dest, REVIEW)
+            allow = json.loads((dest / ".claude/settings.json").read_text())["permissions"]["allow"]
+            for rule in ("Bash(scripts/studio/land.py commit:*)", "Bash(python3 scripts/studio/land.py checkpoint)"):
+                self.assertEqual(rule in allow, expected, (state, rule))
+
+    def test_promote_prompts_in_trunk_mode_where_it_moves_the_default_branch_and_is_allowed_in_pr_mode(self):
+        # In trunk mode promote fast-forwards the default branch: its prompt is the person's approval (CV-7).
+        for state, trunk in (("event", True), ("prototype", True), ("production", False)):
+            dest = self.project(state)
+            self.install(dest, REVIEW)
+            permissions = json.loads((dest / ".claude/settings.json").read_text())["permissions"]
+            for rule in ("Bash(scripts/studio/land.py promote)", "Bash(python3 scripts/studio/land.py promote)"):
+                with self.subTest(state=state, rule=rule):
+                    self.assertEqual(rule in permissions.get("ask", []), trunk)
+                    self.assertEqual(rule in permissions["allow"], not trunk)
+
     def test_modules_build_on_each_other_in_order(self):
         dest = self.project()
         code, text = self.install(dest, TEAM)

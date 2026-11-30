@@ -6,18 +6,29 @@
   land.py status <pr>          print the decision, change nothing
   land.py summary              the pull requests waiting for a person, as one message
   land.py promote              open the pull request that brings the integration branch into the
-                               default branch; a person approves it, then `approved` lands it
+                               default branch; a person approves it, then `approved` lands it.
+                               In trunk mode: the person's act; it moves the default branch forward
+                               to the last checkpoint tag, and its permission prompt is the approval
+  land.py commit -m <msg> -- <paths>
+                               trunk mode: run the free gate and commit exactly these paths on the
+                               integration branch, then push; a sensitive path is refused
+  land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
+                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
+                               It never moves the default branch: the report asks the person to promote
 
-`auto` is the command the project pre-approves. `approved` is deliberately not
-pre-approved: the permission prompt it raises is the person's approval. Neither
+`auto` is the command the project pre-approves. `approved`, and `promote` in trunk mode, are
+deliberately not pre-approved: the permission prompt each raises is the person's approval. Neither
 merges past the floor in merge_policy.py.
 
-Exit codes: 0 merged or reported, 10 stacked, 11 held, 12 waiting, 2 error.
+Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 waiting, 2 error.
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -33,6 +44,9 @@ PROJECT_FILE = ".product-studio/project.json"
 FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -->"
 EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12}
+CHECKPOINT = "checkpoint-"
+FIX_SLICES = ".product-studio/fix-slices.jsonl"
+MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 
 
 def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -118,7 +132,12 @@ def local_verify(head: str, gates: dict[str, Any]) -> tuple[bool, str]:
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    for command in (gates.get("build_cmd"), gates.get("test_cmd")):
+    return run_commands([gates.get("build_cmd"), gates.get("test_cmd")])
+
+
+def run_commands(commands: list[Any]) -> tuple[bool, str]:
+    """Each set command in the project root; the first failure ends it, with the tail of its output."""
+    for command in commands:
         if command:
             done = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=root())
             if done.returncode != 0:
@@ -267,6 +286,8 @@ def behind(default: str, integration: str) -> int:
 
 
 def promote(project: dict[str, Any]) -> int:
+    if trunk(project):
+        return promote_checkpoint(project)
     default, integration = branches(project)
     count = behind(default, integration)
     if not count:
@@ -292,7 +313,8 @@ def summary(project: dict[str, Any]) -> int:
     default, integration = branches(project)
     count = behind(default, integration)
     if count:
-        print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py promote "
+        step = "checkpoint" if trunk(project) else "promote"
+        print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
     if not waiting:
         print("Nothing is waiting for a person.")
@@ -310,16 +332,249 @@ def summary(project: dict[str, Any]) -> int:
     return 0
 
 
+# --- trunk mode (spec P0-1) -------------------------------------------------------
+# Answers: a pull request and a review round per small change cost glendonize a median 49 s and 4.81 rounds per
+# landed commit, while Diaphana's trunk (880 commits in 25 hours, a free local gate) won. Review moves to the checkpoint.
+
+def trunk(project: dict[str, Any]) -> bool:
+    # A project file written by version 2 has no integration section: it keeps a pull request per change.
+    return (project["profile"].get("integration") or {}).get("mode", "pr") == "trunk"
+
+
+def secrets_in(files: list[str]) -> list[str]:
+    """The free gate's secrets check, with the patterns of the installed secrets guard."""
+    hooks = root() / ".claude/hooks/studio"
+    if not (hooks / "guard_secrets.py").is_file():
+        return ["the secrets check is not installed (.claude/hooks/studio/guard_secrets.py): run the review-loop scaffold"]
+    sys.path.insert(0, str(hooks))
+    import guard_secrets  # noqa: E402
+    found = []
+    for name in files:
+        path = root() / name
+        text = path.read_text(errors="ignore") if path.is_file() else ""
+        kinds = [kind for kind, pattern in guard_secrets.PATTERNS if re.search(pattern, text)]
+        if path.is_file() and guard_secrets.secret_shaped(path.name):
+            kinds.append("secret-shaped file name")
+        found += [f"{kind} in {name}" for kind in kinds]
+    return found
+
+
+def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+    """Format, secrets, build, tests, then the smoke test: all local, all free."""
+    if gates.get("format") and str(gates.get("format_cmd") or "").strip():
+        for name in files:
+            if (root() / name).is_file():
+                argv = [part.replace("{file}", str(root() / name)) for part in shlex.split(str(gates["format_cmd"]))]
+                done = subprocess.run(argv, capture_output=True, text=True, cwd=root())
+                if done.returncode != 0:
+                    return False, f"the formatter failed on {name}: {(done.stderr or done.stdout).strip()[-400:]}"
+    if gates.get("secrets_guard", True):
+        found = secrets_in(files)
+        if found:
+            return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
+    if not gates.get("test_cmd"):
+        return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
+    return run_commands([gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
+
+
+def changed_paths(paths: list[str]) -> list[str]:
+    tracked = git("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *paths).split("\0")
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths).split("\0")
+    return sorted({path for path in tracked + untracked if path})
+
+
+def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
+    profile = project["profile"]
+    integration = profile.get("merge", {}).get("integration_branch", "dev")
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
+    if not message or not paths:
+        raise SystemExit('error: usage: land.py commit -m "<message>" -- <paths>')
+    current = git("rev-parse", "--abbrev-ref", "HEAD")
+    if current != integration:
+        raise SystemExit(f"error: land.py commit lands on {integration}, and this checkout is on {current}. "
+                         f"Switch to {integration}, or open a pull request from {current}")
+    files = changed_paths(paths)
+    if not files:
+        raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
+    sensitive = merge_policy.matching(files, profile.get("merge", {}).get("sensitive_paths", []))
+    if sensitive:
+        print(f"refused: sensitive paths: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else "") + ". "
+              f"A sensitive change is a pull request: git switch -c <task>, commit it there, push, open the pull request "
+              f"into {integration}, then scripts/studio/land.py auto <pr>. Nothing was committed.")
+        return EXIT["hold"]
+    git("fetch", "--quiet", "origin", integration, check=False)
+    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
+    if remote and run("git", "merge-base", "--is-ancestor", remote, "HEAD", check=False).returncode != 0:
+        done = run("git", "merge", "--ff-only", "--quiet", remote, check=False)
+        if done.returncode != 0:
+            raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
+                             f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
+    passed, note = free_gate(profile.get("gates", {}), files)
+    if not passed:
+        print(f"refused: the free gate failed: {note}\nNothing was committed.")
+        return EXIT["hold"]
+    git("add", "-A", "--", *paths)
+    git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
+    pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)
+    if pushed.returncode != 0:
+        git("reset", "--soft", "HEAD^")
+        raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
+                         "The commit was undone and the changes are kept: run land.py commit again")
+    print(f"landed {git('rev-parse', '--short=12', 'HEAD')} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    return 0
+
+
+def last_checkpoint() -> tuple[int, str]:
+    names = git("tag", "--list", f"{CHECKPOINT}*").split()
+    numbers = [int(name[len(CHECKPOINT):]) for name in names if name[len(CHECKPOINT):].isdigit()]
+    if not numbers:
+        return 0, ""
+    return max(numbers), git("rev-parse", f"{CHECKPOINT}{max(numbers)}^{{commit}}")
+
+
+def fast_forward(default: str, sha: str) -> str:
+    """Move the default branch forward to a reviewed commit, never back and never by force. Empty when done."""
+    git("fetch", "--quiet", "origin", default, check=False)
+    current = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False)
+    if current == sha:
+        return ""
+    if current and run("git", "merge-base", "--is-ancestor", current, sha, check=False).returncode != 0:
+        return (f"{default} holds commits that {sha[:12]} does not, so it cannot move forward to it. "
+                f"A person brings them into the integration branch first")
+    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{default}", check=False)
+    return "" if pushed.returncode == 0 else f"the push to {default} was refused: {(pushed.stderr or pushed.stdout).strip()}"
+
+
+def promote_checkpoint(project: dict[str, Any]) -> int:
+    default, _ = branches(project)
+    git("fetch", "--quiet", "--tags", "origin", check=False)
+    number, sha = last_checkpoint()
+    if not number:
+        print("No checkpoint yet: run scripts/studio/land.py checkpoint. In trunk mode the default branch moves only to a reviewed checkpoint.")
+        return 0
+    problem = fast_forward(default, sha)
+    if problem:
+        print(f"Not promoted: {problem}.")
+        return EXIT["hold"]
+    print(f"{default} is at {CHECKPOINT}{number} ({sha[:12]}).")
+    return 0
+
+
+def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every finding of the batch review becomes one fix slice; a second run on the same commit adds none."""
+    path = root() / FIX_SLICES
+    known = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+    seen = {(item.get("sha"), item.get("lens"), item.get("summary")) for item in known}
+    stamp = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    added: list[dict[str, Any]] = []
+    for lens, verdict in sorted(verdicts.items()):
+        for item in verdict.get("findings", []):
+            if (head, lens, item.get("summary")) in seen:
+                continue
+            seen.add((head, lens, item.get("summary")))
+            added.append({"id": f"FX-{len(known) + len(added) + 1:03d}", "checkpoint": tag, "sha": head, "lens": lens,
+                          "severity": item.get("severity"), "summary": item.get("summary"), "path": item.get("path", ""),
+                          "line": item.get("line"), "fix": item.get("fix", ""), "status": "open", "at": stamp})
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.writelines(json.dumps(entry) + "\n" for entry in added)
+    return added
+
+
+def promotion_question(tag: str, default: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+    """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
+    severe = [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
+              for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+    checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
+    advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
+              f"Recommended: yes, no finding is high or critical and {checked}")
+    return f"Promote {tag} to {default}? {advice}. To promote: scripts/studio/land.py promote"
+
+
+def checkpoint(project: dict[str, Any]) -> int:
+    profile = project["profile"]
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the default branch")
+    default, integration = branches(project)
+    if git("rev-parse", "--abbrev-ref", "HEAD") != integration:
+        raise SystemExit(f"error: a checkpoint reviews {integration}: switch to it first")
+    git("fetch", "--quiet", "--tags", "origin", default, integration, check=False)
+    head = git("rev-parse", "HEAD")
+    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
+    if remote and remote != head:
+        raise SystemExit(f"error: this checkout is at {head[:12]} and origin/{integration} at {remote[:12]}. "
+                         f"The checkpoint reviews what landed: git pull --ff-only, then run it again")
+    dirty = [line[3:] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line[3:] != FIX_SLICES]
+    if dirty:
+        raise SystemExit(f"error: tracked files have uncommitted changes, so the smoke test would not test {head[:12]}: "
+                         f"{', '.join(dirty[:5])}. Land or restore them")
+    number, last = last_checkpoint()
+    tag = f"{CHECKPOINT}{number + 1}"
+    if last == head:
+        at = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False) == last
+        print(f"Nothing landed since {CHECKPOINT}{number}. " + (f"{default} is at it." if at else
+              f"{default} is not at it: the builder promotes it with scripts/studio/land.py promote."))
+        return 0
+    base = f"{CHECKPOINT}{number}" if number else f"origin/{default}"
+    files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
+    commits = git("rev-list", "--count", f"{base}..{head}")
+    lenses = merge_policy.required_lenses(profile, files)
+    folder = store() / "verdicts" / head
+    verdicts = {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
+                if item.get("sha") == head} if folder.is_dir() else {}
+    missing = [lens for lens in lenses if lens not in verdicts]
+    if missing:
+        print(f"Checkpoint {number + 1}: {commits} commit(s) and {len(files)} file(s) since {base}.")
+        print(f"One batch review of the range {base}...{head[:12]} by these lenses: {', '.join(missing)}.")
+        print(f"Brief each lens with the base {base} and the head commit {head}, and no pull request number. "
+              "Each records its own verdict on this commit. Then run scripts/studio/land.py checkpoint again.")
+        return EXIT["wait"]
+    added = record_fix_slices(tag, head, verdicts)
+    gates = profile.get("gates", {})
+    smoke = str(gates.get("smoke_cmd") or "").strip()
+    smoked, smoke_note = run_commands([smoke])
+    lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
+    lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
+        f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
+    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Smoke test: {smoke_note}" if smoke else
+                 "No smoke test is set: studio.py set profile.gates.smoke_cmd=<command> (the demo path, or the hero flow).")
+    asks: list[str] = []
+    code = 0
+    if not smoked:
+        lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
+        code = EXIT["hold"]
+    else:
+        git("tag", tag, head)
+        run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
+        lines.append(f"Tagged {tag}. {default} has not moved: the default branch moves only with the builder (CV-7).")
+        asks.append(promotion_question(tag, default, verdicts, smoke))
+    waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
+    asks += [f"Land #{item['number']} {item['title']}? It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
+    lines.append(f"Questions: {min(len(asks), MAX_QUESTIONS) or 'none'}")
+    lines += [f"  {index}. {text}" for index, text in enumerate(asks[:MAX_QUESTIONS], 1)]
+    if len(asks) > MAX_QUESTIONS:
+        lines.append(f"  {len(asks) - MAX_QUESTIONS} more: scripts/studio/land.py summary")
+    print("\n".join(lines))
+    return code
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "promote"))
-    parser.add_argument("prs", nargs="*")
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "promote", "commit", "checkpoint"))
+    parser.add_argument("-m", "--message", default="", help="commit: the commit message")
+    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
     args = parser.parse_args()
     project = load_project()
     if args.command == "summary":
         return summary(project)
     if args.command == "promote":
         return promote(project)
+    if args.command == "commit":
+        return commit(project, args.message, args.prs)
+    if args.command == "checkpoint":
+        return checkpoint(project)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
     code = 0

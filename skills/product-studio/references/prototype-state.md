@@ -22,7 +22,8 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 | Mock | Mock everything except the one integration the question depends on. |
 | Demo | A live walk through the real product is the pitch to testers. No slides, no video. |
 | Design | The design-polish lane starts at hour 0, in parallel with build. |
-| Default branch | Work lands on the integration branch. Promote it when a version is ready for testers: `scripts/studio/land.py promote` opens the pull request, the builder approves, `land.py approved <pr>` lands it. |
+| Default branch | Testers install from the default branch. Work lands on the integration branch. The daily checkpoint report asks the builder to promote; `scripts/studio/land.py promote`, whose permission prompt is the approval, moves the default branch forward to the checkpoint tag. |
+| Checkpoint | Daily, plus a tester session at the end of each week. At each: integrate, one batch review, a report with the validation metric so far that asks to promote to testers. |
 | Spike | The riskiest real integration goes in the first spike. If it cannot work, the question changes while there is time. |
 | Options | Ship opinionated defaults. Add a user-facing option only when testers differ in a way the spec can name, and record it as `D-###`. Otherwise it goes to the backlog. |
 
@@ -32,26 +33,33 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 |---|---|---|
 | Goal | one demo moment for judges, fixed deadline | answer one validation question with real users, timeboxed |
 | Rubric | the event rubric, plus partner technology | the validation question and its kill metric |
-| Lenses | correctness, tests, security, scope, taste, demo-impact | validation-impact, correctness, security, taste |
+| Lenses | demo-impact, correctness, security, taste | validation-impact, correctness, security, taste |
+| Checkpoint | every 3 hours | daily |
+| Smoke test | the demo path | the hero flow |
 | Timebox | the event deadline | `timebox_days: 14` |
 | Done bar | the demo landed | the validation evidence is written down |
 | Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
 
 Machinery the prototype will have, held by later layers of the v3 plan and not built at this commit:
-- A daily checkpoint that the lenses review: trunk mode (layer 08).
-- Promotion to testers as one step: the checkpoint (layer 08).
 - UI proof for the hero flow, on the simulator: layer 24.
 - A data guard that asks for the sandbox and an allowlist once real user data appears: the isolation floor (layer 13).
 - An overnight report each morning: the human loop (layer 10).
 
-## Gates and review: on
+## Gates and review: on, in trunk mode
 
-Light automated gates and review lenses are ON. Agents run them, so they cost tokens, not the builder's time.
+Light automated gates and review lenses are ON. Agents run them, so they cost tokens, not the builder's time. As in the event state, review happens at the checkpoint, not per change.
 
-- Merge policy: `stack_on_doubt`.
-- Lenses: validation-impact, correctness, security, taste. The validation-impact lens asks whether the change serves the validation question.
+- Integration: `trunk`. A leaf slice lands on the integration branch (`dev` by default) with `scripts/studio/land.py commit -m "<message>" -- <paths>`, after the free gate (format, secrets, build, tests, then the smoke test). No pull request.
+- A sensitive path is refused by `land.py commit` and goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder.
+- Review: `checkpoint`, daily. `scripts/studio/land.py checkpoint` asks for one batch review of the range since the last `checkpoint-N` tag, turns findings into fix slices (`.product-studio/fix-slices.jsonl`), runs the smoke test, tags `checkpoint-N+1`, and reports with at most 3 questions. The first asks the builder to promote the tag to testers.
+- Lenses: validation-impact, correctness, security; taste when the range touches UI. The validation-impact lens asks whether the change serves the validation question.
+- Smoke test: the hero flow, `profile.gates.smoke_cmd`. While it is empty, the report says so.
 - Light hooks: format, verify on stop, secrets guard, git guard, merge guard.
-- Every change goes through a pull request and the merge policy. Work happens on a task branch, never on the default branch. Pull requests target the integration branch (`dev` by default). The default branch moves only when a person approves.
+- Work never happens on the default branch. It moves only when the builder runs `land.py promote`, forward to the last checkpoint tag.
+
+## Overnight runs
+
+Research, ideation follow-ups and leaf lanes may run unattended overnight, as in the event state. Nothing waits in a session: a slice lands through `land.py commit` or is refused with its reason, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it.
 
 ## What is off
 

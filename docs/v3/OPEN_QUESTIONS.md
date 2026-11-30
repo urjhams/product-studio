@@ -19,3 +19,22 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice says a row without a class fails. A `build` row has no outside licence, so should it need one?
 - **Chosen for now:** only `borrow` rows are checked and listed in `docs/ATTRIBUTION.md`. `ideation.py attribution` also fails on a borrowed row with no source or "what was changed" (write "not verified" or "unchanged").
 - **Settling act:** the builder says whether built components that embed borrowed data (for example a trained model) must be listed too.
+
+## Q-004 Which six lenses production runs (2026-11-30, layer 08)
+
+- **Question:** the slice gives production "all six" lenses. Production compiles five (correctness, tests, security, scope, taste); the other two in `LENSES` are demo-impact and validation-impact, which belong to the event and the prototype.
+- **Chosen for now:** production keeps its five lenses, unchanged.
+- **Settling act:** the builder names the sixth lens for production, or confirms the five.
+
+## Q-005 The checkpoint promotes without a person (2026-11-30, layer 08)
+
+- **Question:** version 2 moved the default branch only when a person approved a promotion pull request. The slice asks for promotion at each checkpoint and 0 pull requests in the replay.
+- **Chosen for now:** in trunk mode `land.py checkpoint` fast-forwards the default branch to the new `checkpoint-N` tag, never back and never by force, and only after one batch review and a passing smoke test. Findings of any severity become fix slices and do not hold the promotion. `land.py promote` moves the default branch only to the last tag. `pr` mode is unchanged.
+- **Settling act:** the builder confirms, or asks for a high or critical finding to hold the promotion.
+- Settled 2026-11-30 by the orchestrator: CV-7 holds in trunk mode; the checkpoint asks, `land.py promote` moves the branch with the person's approval.
+
+## Q-006 Production's merge policy stays `ask` (2026-11-30, layer 08)
+
+- **Question:** the slice's table gives production `stack_on_doubt` with spine, replacing `ask`; the layer's instructions say production keeps `pr` and `per_pr`.
+- **Chosen for now:** production keeps `ask`. The spine arrives in layer 09, and the policy change belongs with it.
+- **Settling act:** layer 09 (spine and leaf) changes the production policy, or the builder keeps `ask`.

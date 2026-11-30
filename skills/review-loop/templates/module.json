@@ -130,10 +130,8 @@
             "Bash(python3 scripts/studio/verdict.py:*)",
             "Bash(scripts/studio/land.py status:*)",
             "Bash(scripts/studio/land.py summary)",
-            "Bash(scripts/studio/land.py promote)",
             "Bash(python3 scripts/studio/land.py status:*)",
-            "Bash(python3 scripts/studio/land.py summary)",
-            "Bash(python3 scripts/studio/land.py promote)"
+            "Bash(python3 scripts/studio/land.py summary)"
           ]
         },
         "hooks": {
@@ -250,7 +248,8 @@
         "in": [
           "auto_on_gates",
           "stack_on_doubt",
-          "auto_on_approve"
+          "auto_on_approve",
+          "trunk_gate"
         ]
       },
       "add": {
@@ -258,6 +257,44 @@
           "allow": [
             "Bash(scripts/studio/land.py auto:*)",
             "Bash(python3 scripts/studio/land.py auto:*)"
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "field": "profile.integration.mode",
+        "in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(scripts/studio/land.py commit:*)",
+            "Bash(python3 scripts/studio/land.py commit:*)",
+            "Bash(scripts/studio/land.py checkpoint)",
+            "Bash(python3 scripts/studio/land.py checkpoint)"
+          ],
+          "ask": [
+            "Bash(scripts/studio/land.py promote)",
+            "Bash(python3 scripts/studio/land.py promote)"
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "field": "profile.integration.mode",
+        "not_in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(scripts/studio/land.py promote)",
+            "Bash(python3 scripts/studio/land.py promote)"
           ]
         }
       }

@@ -42,7 +42,7 @@ class CardTests(unittest.TestCase):
         self.assertEqual(self.studio("init", "Demo", "--state", "mvp", "--plan", "pro").returncode, 0)
         self.studio("phase", "ideation-lab", "--next", "team-forge")
         card = self.studio("card").stdout
-        self.assertIn("State prototype, plan profile pro, merge policy stack_on_doubt. Phase: ideation-lab, next: team-forge.", card)
+        self.assertIn("State prototype, plan profile pro, merge policy trunk_gate. Phase: ideation-lab, next: team-forge.", card)
         self.assertEqual(len(card.strip().splitlines()), 1)
         self.studio("set", "state=production")
         log = self.root / ".product-studio/friction.jsonl"

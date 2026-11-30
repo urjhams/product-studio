@@ -95,6 +95,11 @@ TABLE = [
     # prototype state requires the validation-impact lens, not the demo-impact lens
     ("prototype state without a validation-impact verdict", facts(verdicts=CLEAN_VERDICTS), profile("prototype"), "stack", "validation-impact"),
     ("prototype state with its lenses", facts(verdicts=[verdict(lens) for lens in ("validation-impact", "correctness", "security")]), profile("prototype"), "merge", "every condition"),
+    # trunk_gate: leaf slices land without a pull request, so one that exists is decided as under stack_on_doubt
+    ("trunk_gate stacks a pull request with a sensitive path", facts(files=["Package.swift"]), profile(merge_policy="trunk_gate"), "stack", "sensitive paths"),
+    ("trunk_gate stacks a failing check", facts(checks="failing"), profile(merge_policy="trunk_gate"), "stack", "check is failing"),
+    ("trunk_gate merges a clean pull request", facts(), profile(merge_policy="trunk_gate"), "merge", "every condition"),
+    ("the event state with its trunk lenses", facts(verdicts=[verdict(lens) for lens in ("demo-impact", "correctness", "security")]), profile("event"), "merge", "every condition"),
     # where it lands
     ("the default branch moves only with a person", facts(base_kind="default"), profile(), "stack", "default branch"),
     ("unless the project allows it", facts(base_kind="default"), profile(merge={"auto_to_default": True}), "merge", "every condition"),
@@ -153,6 +158,11 @@ class MergePolicyTests(unittest.TestCase):
         rules = profile()
         rules["merge_policy"] = "whenever"
         self.assertEqual(merge_policy.decide(facts(), rules)["decision"], "hold")
+
+    def test_taste_is_required_only_when_a_file_is_ui(self):
+        rules = profile("event")
+        self.assertEqual(merge_policy.required_lenses(rules, ["App/Logic/Score.swift"]), ["demo-impact", "correctness", "security"])
+        self.assertEqual(merge_policy.required_lenses(rules, UI), ["demo-impact", "correctness", "security", "taste"])
 
     def test_the_decision_says_whether_the_change_is_ui(self):
         self.assertTrue(merge_policy.decide(facts(files=UI), profile())["ui"])

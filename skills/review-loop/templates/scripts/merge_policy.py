@@ -8,6 +8,10 @@ Two kinds of reason exist. A floor reason stops every merge, a person's approval
 included: a failing check, a draft, tests that never ran on this commit. A doubt is
 what the policy is unsure about: size, sensitive paths, a missing or failing lens.
 A person can waive a doubt. Nothing waives the floor.
+
+`trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
+request, so a pull request that exists carries a sensitive path, and it is decided as under
+`stack_on_doubt`.
 """
 from __future__ import annotations
 
@@ -16,7 +20,8 @@ import re
 import sys
 from typing import Any
 
-POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
+POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
+STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request for a person and the session moves on
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
 
@@ -35,6 +40,12 @@ def current_verdicts(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["lens"]: item for item in facts.get("verdicts", []) if item.get("sha") == facts.get("head")}
 
 
+def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
+    """The profile's lenses; taste only when a file is UI."""
+    ui_files = matching(files, profile.get("merge", {}).get("ui_paths", []))
+    return [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
@@ -42,7 +53,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     files = list(facts.get("files", []))
     verdicts = current_verdicts(facts)
     ui_files = matching(files, merge.get("ui_paths", []))
-    required = [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+    required = required_lenses(profile, files)
 
     floor: list[str] = []
     if facts.get("draft"):
@@ -112,7 +123,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                                f"a person must look again, then run scripts/studio/land.py approved {facts.get('pr', '<pr>')}"] + floor)
     if floor:
         # stack_on_doubt keeps moving: the pull request is parked for a person, not abandoned.
-        return answer("stack" if policy == "stack_on_doubt" and not facts.get("draft") else "hold", floor)
+        return answer("stack" if policy in STACKING and not facts.get("draft") else "hold", floor)
     if label_bound or facts.get("approved_by_person"):
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
     if NEEDS_HUMAN in labels:
@@ -122,7 +133,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
-    return answer("stack" if policy == "stack_on_doubt" else "hold", doubt)
+    return answer("stack" if policy in STACKING else "hold", doubt)
 
 
 def main() -> int:

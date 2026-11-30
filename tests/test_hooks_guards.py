@@ -560,6 +560,19 @@ class GitGuardTests(GuardCase):
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {"branch_first": False}}}))
         self.assert_table("guard_git.py", [("git commit -m work", 0), ("git reset --hard HEAD~1", 2)])
 
+    def test_in_trunk_mode_only_land_py_commit_lands_on_a_shared_branch(self):
+        git(self.repo, "switch", "-q", "main")
+        (self.repo / ".product-studio").mkdir()
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"integration": {"mode": "trunk"}}}))
+        self.assert_table("guard_git.py", [
+            ('python3 scripts/studio/land.py commit -m "fix the git guard" -- a.txt', 0),
+            ("scripts/studio/land.py commit -m git -- a.txt", 0),
+            ("git commit -m work", 2),
+            ("git commit -am work -- a.txt", 2),
+            ("scripts/studio/land.py commit -m x -- a.txt && git commit -m y", 2),
+        ])
+        self.assertIn("land.py commit -m", self.run_hook("guard_git.py", "git commit -m work").stderr)
+
     def test_on_a_shared_branch(self):
         git(self.repo, "switch", "-q", "main")
         self.assert_table("guard_git.py", [

@@ -37,7 +37,7 @@ class ScaffoldTests(unittest.TestCase):
             ],
             "settings": [
                 {"add": {"permissions": {"deny": ["Bash(gh pr merge:*)"]}, "hooks": {"PreToolUse": [GROUP]}}},
-                {"when": {"field": "profile.merge_policy", "in": ["auto_on_gates", "stack_on_doubt"]},
+                {"when": {"field": "profile.merge_policy", "in": ["auto_on_gates", "stack_on_doubt", "trunk_gate"]},
                  "add": {"permissions": {"allow": ["Bash(scripts/studio/land.py:*)"]}}},
             ],
         }))

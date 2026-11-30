@@ -1,6 +1,6 @@
 ---
 name: review-loop
-description: Deliver one task from a branch to a merge decision without waiting on a person. Use in a Product Studio project when the user asks to implement, ship or land a task, review a pull request with the project's lenses, pick up their change requests on a pull request, see what is waiting for them, ask why a pull request was merged, stacked or held, promote the integration branch into the default branch, set the merge policy, or install the review hooks and lens agents. A script decides the merge. What passes lands on the integration branch. What does not is stacked and labelled needs-human, with one summary. Not for choosing an idea (ideation-lab), planning lanes (team-forge), a verdict after the event (graduate), or a one-off review of a repository that has no .product-studio project.
+description: Deliver one task from a branch to a merge decision without waiting on a person. Use in a Product Studio project when the user asks to implement, ship or land a task, review a pull request with the project's lenses, pick up their change requests on a pull request, see what is waiting for them, ask why a pull request was merged, stacked or held, promote the integration branch into the default branch, land a slice or run a checkpoint in trunk mode, set the merge policy, or install the review hooks and lens agents. A script decides the merge. What passes lands on the integration branch. What does not is stacked and labelled needs-human, with one summary. Not for choosing an idea (ideation-lab), planning lanes (team-forge), a verdict after the event (graduate), or a one-off review of a repository that has no .product-studio project.
 ---
 
 # Review Loop
@@ -23,7 +23,7 @@ python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile
 | `scripts/studio/land.py`, `merge_policy.py`, `verdict.py` | the one way to merge, the decision as a pure function, and the verdict record |
 | `.claude/hooks/studio/` | `guard_git`, `guard_merge`, `guard_secrets`, `guard_search`, `format`, `verify_on_stop`, `friction_log` |
 | `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, and the `fixer` |
-| `.claude/settings.json` | the hooks, a deny rule for `gh pr merge`, allow rules for the project's own read-only scripts, and one allow rule for `scripts/studio/land.py auto` when the merge policy merges on its own |
+| `.claude/settings.json` | the hooks, a deny rule for `gh pr merge`, allow rules for the project's own read-only scripts, one allow rule for `scripts/studio/land.py auto` when the merge policy merges on its own, and in trunk mode allow rules for `land.py commit` and `land.py checkpoint` and an ask rule for `land.py promote` |
 | `docs/agent/pr-body.md` | the pull request body |
 
 Run the scaffold again after `studio.py set` changes the state, the plan or the merge policy. It never overwrites a file it did not write. If it stops with "cannot write" on a path under `.claude/`, the host protects that folder: give the builder the exact command to run in their own terminal, and do not write those files anywhere else.
@@ -40,7 +40,20 @@ The policy is read from the base branch, so until this lands every pull request 
 
 **Optional: the budget guard.** `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/budget` blocks new agent spawns at the plan profile's guard percentage. It sets the project's status line, so ask the builder first.
 
+## Trunk mode: event and prototype
+
+When `studio.py show profile.integration.mode` is `trunk`, a leaf slice needs no pull request. Review moves to the checkpoint (`profile.review.timing` is `checkpoint`).
+
+1. **Land a slice.** On the integration branch: `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test), commits exactly those paths and pushes. Exit 11 means refused, with the reason: fix it, or, for a sensitive path, follow the seven steps below with a pull request.
+2. **Checkpoint.** Every 3 hours at an event (and at the rehearsal), daily in a prototype, and before a submission: `scripts/studio/land.py checkpoint`. Exit 12 prints the range since the last `checkpoint-N` tag and the lenses to run. Brief each lens with that base and the head commit, no pull request number; each records its verdict on the head. Run the checkpoint again: it records the findings as fix slices in `.product-studio/fix-slices.jsonl`, runs the smoke test, tags `checkpoint-N+1`, and prints the report. It never moves the default branch: the report's first question asks the builder to promote, with a recommendation.
+3. **Promote.** Only when the builder says yes: `scripts/studio/land.py promote`. In trunk mode it is not pre-approved: its permission prompt is the approval, and it fast-forwards the default branch to the last checkpoint tag.
+4. **Fix slices.** Each is a leaf slice for the next period. Land it like any other.
+
+Send the checkpoint report as it is: it asks at most 3 questions. Details: `references/merge-policy.md`.
+
 ## One task, seven steps
+
+In trunk mode these steps are for a sensitive change only.
 
 1. **Branch.** Never work on the default branch or the integration branch. `git switch -c <task> <integration>`, or a worktree. A task that builds on a stacked pull request branches from that pull request's branch. Label: ci-enforced by `guard_git`.
 2. **Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog.
@@ -66,10 +79,10 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | Lens | Question | Runs |
 |---|---|---|
 | `correctness` | does it do what the contracts and behaviors say | always |
-| `tests` | do the tests prove the behaviors it touches | always |
+| `tests` | do the tests prove the behaviors it touches | `production` |
 | `security` | can it be abused, can it leak | always |
-| `scope` | is it as small as the task allows | always |
-| `taste` | do the before and after screenshots meet the taste board and the completion bar | pull requests that touch UI |
+| `scope` | is it as small as the task allows | `production` |
+| `taste` | do the before and after screenshots meet the taste board and the completion bar | a pull request or a checkpoint range that touches UI |
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
 | `validation-impact` | does the change serve the validation question and its kill metric | `prototype` state |
 
@@ -92,8 +105,9 @@ Checklists, severities and false positives per lens: `references/lenses.md`.
 | `auto_on_approve` | merges when every required lens passed, with no open finding of medium severity or higher |
 | `auto_on_gates` | merges only when every condition below holds; otherwise holds |
 | `stack_on_doubt` | merges when every condition holds; otherwise stacks, and the session moves on |
+| `trunk_gate` | as `stack_on_doubt`; in trunk mode only a sensitive change opens a pull request |
 
-`event` and `prototype` default to `stack_on_doubt`. `production` defaults to `ask`.
+`event` and `prototype` default to `trunk_gate`. `production` defaults to `ask`.
 
 Every condition must hold for an automatic merge:
 
@@ -115,7 +129,7 @@ A stacked pull request carries the label `needs-human` and a block in its body: 
 - The next independent task branches from the integration branch. A task that needs the stacked work branches from the stacked branch and opens its pull request with that branch as base. That chain is the stack. Details: `references/stacking.md`.
 - **The person's change requests.** Read them with `gh pr view <n> --comments`. Fix them, push, run the lenses again on the new commit.
 - **The person's approval.** When they say in the conversation that a pull request is approved: `scripts/studio/land.py approved <n>`, bottom of the stack first. That command is deliberately not pre-approved: its permission prompt is the approval. An ask rule makes it prompt in auto mode too. The label `human-approved`, added by the person on GitHub, does the same for `land.py auto`, but only while the head is the commit that was stacked. After a later push the label holds the pull request: look again, then use `land.py approved <n>`.
-- **Promoting.** Work lands on the integration branch, and people look at the default branch. Before a submission or a release: `scripts/studio/land.py promote` opens the pull request from the integration branch into the default branch. It lands when the builder approves it, with `land.py approved <n>`. The integration branch is kept.
+- **Promoting.** Work lands on the integration branch, and people look at the default branch. Before a submission or a release: `scripts/studio/land.py promote` opens the pull request from the integration branch into the default branch. It lands when the builder approves it, with `land.py approved <n>`. The integration branch is kept. In trunk mode `promote` fast-forwards the default branch to the last checkpoint tag instead, and its permission prompt is the approval.
 
 Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix, `/code-review`) and which of them need what: `references/review-options.md`.
 
@@ -123,7 +137,7 @@ Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix,
 
 | Never | Held by | Label |
 |---|---|---|
-| Force-push a shared branch, or commit on one | `guard_git` | ci-enforced |
+| Force-push a shared branch, or commit on one (in trunk mode, only `land.py commit` commits on the integration branch) | `guard_git` | ci-enforced |
 | Merge with a failing check or untested code | the floor in `merge_policy.py` | enforced |
 | Merge any other way than `land.py` | `guard_merge` and a deny rule | ci-enforced |
 | Merge a pull request labelled `needs-human` without the person | `merge_policy.py`; `guard_merge` protects both labels | enforced |

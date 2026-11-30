@@ -16,7 +16,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | Agent definitions in this bundle carry `model` and `effort`, no `temperature` | enforced by `scripts/validate_bundle.py` | enforced |
 | The merge decision (every condition of the policy) | enforced by `merge_policy.py`; policy and test command are read from the base branch | enforced, if the agent runs `land.py` |
 | Only a review lens records a verdict; nothing writes the verdict store | ci-enforced: `guard_merge` hook | advisory |
-| The integration branch is promoted to the default branch only with a person's approval | enforced by `merge_policy.py` | enforced, if the agent runs `land.py` |
+| The integration branch is promoted to the default branch only with a person's approval: the promotion pull request (`pr` mode), or `land.py promote` to the last checkpoint tag behind an ask rule (trunk mode) | enforced by `merge_policy.py` and `land.py`; the ask rule is ci-enforced | enforced, if the agent runs `land.py` |
 | The first lines of a session: state, phase, what is due | ci-enforced: the plugin's session hook | advisory: the agent runs `studio.py show` |
 | A generator's brief holds no other list; the critic adds no idea; a lock has no empty field | enforced by `ideation.py` | enforced |
 | `land.py` is the only way to merge | ci-enforced against the direct routes: `guard_merge` hook and deny rules | advisory |

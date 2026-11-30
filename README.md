@@ -71,8 +71,13 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | For | a hackathon, a deadline with judges | a proof of concept that answers one validation question with real users | a product that will be maintained |
 | Done question | did the demo land? | the validation question and its kill metric | release health and user metrics |
 | Timebox | the event deadline | 14 days | none |
-| Merge policy | `stack_on_doubt` | `stack_on_doubt` | `ask` |
-| Review lenses | correctness, tests, security, scope, taste, demo impact | validation impact, correctness, security, taste | correctness, tests, security, scope, taste |
+| Integration | trunk: a leaf slice lands on the integration branch after the free gate, no pull request | trunk | a pull request per slice |
+| Pull request for | sensitive paths only | sensitive paths only | every slice |
+| Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
+| Merge policy | `trunk_gate` | `trunk_gate` | `ask` |
+| Review lenses | demo impact, correctness, security; taste on UI | validation impact, correctness, security; taste on UI | correctness, tests, security, scope, taste |
+| Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
+| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
 | CI | not required | not required | required |
@@ -106,6 +111,20 @@ task branch -> local gates (format, secrets, build and tests when the turn ends)
                  hold    the policy does not merge on its own
             -> scripts/studio/land.py summary     one message for you
             -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
+```
+
+In trunk mode (`event` and `prototype`) a leaf slice skips the pull request:
+
+```text
+integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
+                        the free gate: format, secrets, build, tests, smoke test; a sensitive path is refused
+                        and goes through the pull request loop above
+                   -> scripts/studio/land.py checkpoint
+                        one batch review of the range since the last checkpoint-N tag, findings become fix
+                        slices, smoke test, tag checkpoint-N+1, one report with at most 3 questions; the first asks
+                        you to promote the tag
+                   -> scripts/studio/land.py promote     the default branch to the last checkpoint tag; its
+                        permission prompt is your approval
 ```
 
 An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path touched, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.

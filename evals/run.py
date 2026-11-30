@@ -119,7 +119,7 @@ def policy() -> int:
 
 def units() -> int:
     code = 0
-    for command in ([sys.executable, "-m", "unittest", "discover", "-s", "tests"], [sys.executable, "scripts/validate_bundle.py", "--report"],
+    for command in ([sys.executable, "-m", "unittest", "discover", "-s", "tests"], [sys.executable, "scripts/validate_bundle.py", "--report", "--budget"],
                     ["claude", "plugin", "validate", ".", "--strict"]):
         print(f"$ {' '.join(command)}", flush=True)
         code |= subprocess.run(command, cwd=ROOT).returncode

@@ -173,7 +173,7 @@ docs/research/                  what was verified before version 2 was written, 
 
 ```sh
 python3 -m unittest discover -s tests          # every script and hook
-python3 scripts/validate_bundle.py --report    # frontmatter, sizes, links, agents, modules
+python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
 ```

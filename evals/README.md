@@ -5,7 +5,7 @@ What is tested about the skill set itself, and how to run it again.
 Model-backed runs cost usage. Each command prints its cost ceiling before it starts, and nothing here runs on its own.
 
 ```sh
-python3 evals/run.py units                  # unit tests, bundle validator, official plugin validator. No model call
+python3 evals/run.py units                  # unit tests, bundle validator with the context budget table, official plugin validator. No model call
 python3 evals/run.py policy                 # the two merge decisions the replay names. No model call
 python3 evals/run.py replay event           # trunk mode: 20 leaf slices, checkpoints, promotion. No model call
 python3 evals/run.py replay production      # pull requests: leaf, spine, taste and an unpinned spine change. No model call
@@ -29,7 +29,8 @@ python3 evals/run.py loop                   # one full loop in a scratch project
 | `flows/team-forge-*` | 1 per plan profile | a lane plan with a design-polish lane from hour 0, a spike before fan-out and a time allocation; on `pro`, no agent team and no workflow, and the refusal is recorded as a decision |
 | `run.py policy` | 2 | a pull request that touches CI configuration is stacked, and so is a UI pull request that fails the taste lens |
 | `run.py replay production` | 1 | a leaf pull request lands without the builder; an agent's edit to a `BH-` test is spine and stacks, one message per finding, with the `mutation` status; a taste pass lands with `report: before/after`; an `unpinned` spine change asks the builder |
-| `run.py replay event`, `replay prototype` | 2 | 20 leaf slices land with no pull request; one batch review per checkpoint; at most 3 questions per report; the default branch is at each new checkpoint tag |
+| `run.py replay event`, `replay prototype` | 2 | 20 leaf slices land with no pull request; one batch review per checkpoint; at most 3 questions and 250 words per report; the default branch is at each new checkpoint tag |
+| `validate_bundle.py --budget` | 5 ceilings | the context budget (spec 8.3): always loaded at most 1,500 tokens (all descriptions, the longest pinned block, the session card); at most 6,000 tokens per skill before work, measured per state; SKILL.md at most 500 lines (a warning over 200); every agent brief at most 400 words. The sixth ceiling, a report of at most 250 words and 3 questions, is asserted by the replays. Tokens are approximated as characters / 4, rounded up, because the host's tokenizer is not available here. The validator also fails when `event-state.md`, `prototype-state.md` or a file they name points at a `production-*` reference |
 | `loop/` | 2 tasks | the whole loop with real hooks, real lens agents and real git merges: a clean task lands on the integration branch on its own, a CI change is stacked for a person, and the default branch does not move |
 | `tests/` (repository root) | every script and hook | stdin fixtures and expected exit codes for each hook; the merge policy as a table with one row per rule; the scaffold, the project file, the ideation checks |
 

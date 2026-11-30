@@ -113,6 +113,14 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
     return repo, env
 
 
+SCREEN_WORDS, SCREEN_QUESTIONS = 250, 3  # spec 8.3: a report to the builder is one screen plus at most 3 questions
+
+
+def one_screen(report: str) -> tuple[int, int]:
+    """Words in a report, and the questions it asks: numbered lines under "Questions" in a checkpoint report, or in a summary."""
+    return len(report.split()), len(re.findall(r"^\s*\d+\. ", report, re.MULTILINE))
+
+
 def replay(state: str) -> int:
     if state == "production":
         return production()
@@ -166,6 +174,8 @@ def replay(state: str) -> int:
             check(default_branch() == before, f"{tag}: the checkpoint left the default branch where it was")
             check(f"1. Promote {tag} to main? Recommended: yes" in report.stdout, f"{tag}: the report asks to promote, and recommends it")
             check(questions <= 3, f"{tag}: {questions} question(s), at most 3")
+            words, _ = one_screen(report.stdout)
+            check(words <= SCREEN_WORDS, f"{tag}: the report is {words} words, at most {SCREEN_WORDS}")
             if checkpoints == 2:
                 more = WAITING + 1 - 3  # the promotion question comes first
                 check(questions == 3 and f"{more} more" in report.stdout, f"{tag}: {WAITING} waiting and the promotion, 3 asked, the rest named")
@@ -264,6 +274,14 @@ def production() -> int:
         print(f"--- #4 an unpinned spine change\n{done.stdout.strip()}")
         check(done.returncode == 11 and '"mutation": "unpinned"' in done.stdout and "Ask the builder" in done.stdout
               and not calls("pr", "merge", number=4), "#4 an unpinned spine change asks the builder")
+        (fake / "waiting.json").write_text(json.dumps([  # the two stacked pull requests wait for the builder
+            {"number": n, "title": f"Spine change {n}", "url": f"https://example.test/pr/{n}", "headRefName": f"b{n}", "baseRefName": "dev",
+             "createdAt": "2026-11-30T00:00:00Z"} for n in (2, 4)]))
+        summary = land("summary")
+        print(f"--- the summary\n{summary.stdout.strip()}")
+        words, questions = one_screen(summary.stdout)
+        check(summary.returncode == 0 and words <= SCREEN_WORDS and questions <= SCREEN_QUESTIONS,
+              f"the summary is {words} words and {questions} question(s), at most {SCREEN_WORDS} and {SCREEN_QUESTIONS}")
     print(f"replay production: {'passed' if not failures else f'{len(failures)} failed'}")
     return 1 if failures else 0
 

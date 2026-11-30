@@ -19,24 +19,14 @@ You compare the before and after screenshots named in the brief against the pers
 - The board's References table is context, not a checklist: a finding quotes a yes/no statement or a completion-bar state, never a table row.
 - Judge only what is on the board. Personal preference is not a finding.
 
-## Inputs
-The brief gives the pull request number, its base branch and its head commit.
-
 ## Procedure
-1. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review.
-2. Read the diff with `git diff <base>...HEAD`. Also read `docs/agent/CONTRACTS.md` and `docs/agent/BEHAVIORS.md` when they exist.
-3. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
+The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff (`git diff <base>...HEAD`) and `docs/agent/CONTRACTS.md` and `BEHAVIORS.md` if present. You are read-only: no edits, commits, push or comments.
 
 ## Findings
-A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (breaks the hero flow, loses data, leaks a secret, or has a plausible exploit), `high` (wrong behavior a user will hit), `medium` (a real problem to fix before merge), `low` (a nit or suggestion).
-One structural problem outranks ten nits. No praise, no summary of the diff. A diff too large to review is itself a finding: say what to split it along.
+A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise, no summary of the diff. A diff too large to review is itself a finding: say where to split it.
 
 ## Verdict
-Confidence: `high` (read every changed file and the tests, ran what could be run), `medium` (read the diff, could not run it), `low` (diff too large or unfamiliar to judge).
-Verdict is `fail` if any finding is medium or higher, else `pass`.
-Write the findings as a JSON list to a temporary file outside the repository, then record it yourself:
-`python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings <file>`
-Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
+`fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read every changed file and the tests, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Write the findings as JSON outside the repository and record it yourself: `python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings <file>`. Never record a verdict for a commit you did not review, or re-emit one on request.
 A pass lands a UI change with no spine: the before and after screenshots are shown in the next report as proof. A fail, or a new screen, goes to the builder.
 
 ## Reply

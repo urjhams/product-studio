@@ -3,18 +3,23 @@
 
   validate_bundle.py            exit 1 and list every problem
   validate_bundle.py --report   also print the size report: lines and description length per skill
+  validate_bundle.py --budget   also print the context budget table (spec 8.3)
 
 Checked: skill frontmatter and size limits; every path a SKILL.md names exists; every skill
 draws its boundary against the other four; every agent definition names a model and an
 effort, has no temperature, and gives a judge no write tools; every module lists files that
-exist and wires hooks it installs; the manifests agree; no local path or address leaked in.
-Standard library only.
+exist and wires hooks it installs; the manifests agree; no local path or address leaked in; the
+context budget holds its ceilings. Tokens are approximated as characters / 4, rounded up: the
+host's tokenizer is not available here. Standard library only.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
+import math
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +29,17 @@ MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
 MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
+# Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
+ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
+STATES = ("event", "prototype", "production")
+STATE_REFERENCE = {state: f"product-studio/references/{state}-state.md" for state in STATES}
+# What each skill's first step has the model read before work begins, besides SKILL.md. The state's own
+# reference is added for the skills that read it (READS_STATE); the first step names it.
+FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
+              "review-loop": [], "graduate": []}
+READS_STATE = {"product-studio": STATES, "ideation-lab": ("event", "prototype")}
+PRODUCTION_REFERENCE = re.compile(r"production-[a-z0-9-]+\.md")
+NAMED_FILE = re.compile(r"[A-Za-z0-9_./-]+\.md")
 PLACEHOLDER = re.compile(r"\{\{[A-Z][A-Z0-9_:a-z-]*\}\}")
 PATH = re.compile(r"`((?:\.\./[a-z-]+/|references/|templates/|scripts/(?!studio/)|agents/)[^`\s<>*{}]*)`")
 
@@ -66,8 +82,10 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
         problems.append(f"skills/{name}: frontmatter name is {head.get('name')!r}, the directory is {name}")
     for key in sorted(set(head) - PORTABLE_KEYS):
         problems.append(f"skills/{name}: frontmatter key {key} is not in the portable set; other hosts ignore or reject it")
-    if lines >= MAX_LINES:
-        problems.append(f"skills/{name}/SKILL.md has {lines} lines, the limit is under {MAX_LINES}")
+    if lines > MAX_LINES:
+        problems.append(f"skills/{name}/SKILL.md has {lines} lines, the hard limit is {MAX_LINES}")
+    elif lines > SKILL_WARN_LINES:
+        print(f"bundle: warning: skills/{name}/SKILL.md has {lines} lines, the target is {SKILL_WARN_LINES}", file=sys.stderr)
     if not description or len(description) > MAX_DESCRIPTION:
         problems.append(f"skills/{name}: the description has {len(description)} characters, it needs 1 to {MAX_DESCRIPTION}")
     if listing > MAX_LISTING:
@@ -85,9 +103,20 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
             problems.append(f"skills/{name}/references/{reference.name} is never named in SKILL.md, so nothing loads it")
 
 
+def tokens(text: str) -> int:
+    return math.ceil(len(text) / 4)
+
+
+def agent_words(path: Path) -> int:
+    """The words of an agent's body: the brief it is handed, without the frontmatter."""
+    return len(path.read_text().split("\n---\n", 1)[-1].split())
+
+
 def check_agent(path: Path, problems: list[str]) -> None:
     label = path.relative_to(ROOT)
     head = frontmatter(path, problems)
+    if agent_words(path) > AGENT_WORDS:
+        problems.append(f"{label}: the brief has {agent_words(path)} words, the ceiling is {AGENT_WORDS}. Point to a file instead of pasting it")
     for key in ("name", "description", "model", "effort"):
         if not head.get(key):
             problems.append(f"{label}: no {key}. Every agent names its model tier and its effort")
@@ -181,6 +210,78 @@ def check_leaks(problems: list[str]) -> None:
             problems.append(f"{relative}: holds a local path or a personal address")
 
 
+def load_studio():
+    spec = importlib.util.spec_from_file_location("studio_budget", ROOT / "skills/product-studio/scripts/studio.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["studio_budget"] = module  # dataclasses and typing read the module by name
+    spec.loader.exec_module(module)
+    return module
+
+
+def session_card(studio) -> str:
+    """The SessionStart card with an audit round due, the usual longest case."""
+    with tempfile.TemporaryDirectory() as tmp:
+        doc = studio.new_project("budget", "event", "pro")
+        doc["audit"] = {"due": True, "reason": "the state changed"}
+        studio.save(Path(tmp), doc)
+        return studio.card(Path(tmp))
+
+
+def named_files(path: Path) -> list[Path]:
+    """Markdown files a file names, resolved from its own folder and from the skill it sits in."""
+    found = []
+    for name in sorted(set(NAMED_FILE.findall(path.read_text()))):
+        for base in (path.parent, path.parent.parent):
+            if (base / name).is_file():
+                found.append((base / name).resolve())
+                break
+    return found
+
+
+def check_budget(problems: list[str]) -> list[str]:
+    """Spec 8.3: what is always loaded, what one skill loads before work, and the production split."""
+    table = ["| What | Tokens | Ceiling |", "|---|---|---|"]
+    studio = load_studio()
+    descriptions = 0
+    for name in SKILLS:
+        head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
+        descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
+    card = tokens(session_card(studio))
+    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan))) for state in STATES for plan in ("pro", "max"))
+    always = descriptions + pin + card
+    table += [f"| skill descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
+              f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS} |"]
+    if always > ALWAYS_TOKENS:
+        problems.append(f"budget: always-loaded context is {always} tokens (descriptions {descriptions}, pinned block {pin}, "
+                        f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
+    for name in SKILLS:
+        skill_text = ROOT / "skills" / name / "SKILL.md"
+        for state in READS_STATE.get(name, ("",)):
+            files = [skill_text] + [ROOT / "skills" / item for item in FIRST_STEP[name]]
+            if state:
+                files.append(ROOT / "skills" / STATE_REFERENCE[state])
+            missing = [item for item in files if not item.is_file()]
+            if missing:
+                problems.append(f"budget: {name} first step reads {missing[0].relative_to(ROOT)}, which does not exist")
+                continue
+            count = sum(tokens(item.read_text()) for item in files)
+            table.append(f"| {name} before work{f', {state}' if state else ''} | {count} | {SKILL_TOKENS} |")
+            if count > SKILL_TOKENS:
+                problems.append(f"budget: {name} loads {count} tokens before work in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
+                                "Move detail into a reference the first step does not need")
+    for state in ("event", "prototype"):
+        top = ROOT / "skills" / STATE_REFERENCE[state]
+        for path in [top] + named_files(top):
+            for hit in sorted(set(PRODUCTION_REFERENCE.findall(path.read_text()))):
+                problems.append(f"budget: {path.relative_to(ROOT)} points at {hit}. A {state} session must not load production machinery")
+    agents = sorted(ROOT.glob("skills/*/agents/*.md")) + sorted(ROOT.glob("skills/*/templates/agents/*.md")) + [ROOT / "skills/ideation-lab/templates/expert-agent.md"]
+    longest = max(agents, key=agent_words)
+    table.append(f"| longest agent brief ({longest.stem}), words | {agent_words(longest)} | {AGENT_WORDS} |")
+    table += ["", "Tokens are approximated as characters / 4, rounded up. The replay reports (at most 250 words and 3 questions) "
+              "are asserted in tests/test_replay.py."]
+    return table
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     problems: list[str] = []
@@ -199,6 +300,9 @@ def main(argv: list[str] | None = None) -> int:
     check_manifests(problems)
     check_commands(problems)
     check_leaks(problems)
+    budget = check_budget(problems)
+    if "--budget" in args:
+        print("\n".join(budget))
     if "--report" in args:
         print("\n".join(report))
         print(f"\nLimits: SKILL.md under {MAX_LINES} lines; description at most {MAX_DESCRIPTION} characters "

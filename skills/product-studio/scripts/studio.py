@@ -741,10 +741,10 @@ def landing(profile: dict[str, Any]) -> str:
     if profile.get("integration", {}).get("mode") == "trunk":
         return (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
                 "which runs the free gate; a sensitive or spine path goes through a pull request and `land.py auto`. "
-                "`land.py checkpoint` reviews the range since the last checkpoint and asks the builder to promote it. "
-                "The default branch moves only when a person approves: `land.py promote`, whose prompt is the approval.")
+                "`land.py checkpoint` reviews the range and asks to promote it. "
+                "The default branch moves only when a person approves: `land.py promote`.")
     return (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
-            "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.")
+            "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote`.")
 
 
 def render_pin(doc: dict[str, Any]) -> str:
@@ -764,15 +764,14 @@ def render_pin(doc: dict[str, Any]) -> str:
         "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`.",
         "",
         f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
-        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once. At {budget['guard_pct']}% of the usage window, stop fanning out and report.",
+        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% of the usage window, stop fanning out and report.",
         f"- Search: {search}",
-        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work, and whenever a general `design` skill is used.",
-        "- Agents: choose the model tier and the effort before writing the brief (`studio.py show capabilities.budget.roles`). Small for lookups, mid for building and review, strong only where judgment decides the result.",
-        "- A decision is written once (`studio.py decide`). It changes only with new data, as a new entry that supersedes the old one.",
-        "- Blocked twice by the same thing: stop working around it. Fix the cause with a rule, a hook or a setting (`studio.py friction`).",
+        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work.",
+        "- Agents: choose the model tier and the effort before the brief (`studio.py show capabilities.budget.roles`).",
+        "- A decision is written once (`studio.py decide`); new data supersedes it as a new entry.",
+        "- Blocked twice by the same thing: fix the cause with a rule, a hook or a setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
         landing(profile),
-        "- One command per call, absolute paths or `git -C`, no `cd a && b` chains. Quote any argument containing `?`, `*` or `[`.",
         "",
         "| Need | Skill |",
         "|---|---|",

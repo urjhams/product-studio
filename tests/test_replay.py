@@ -23,6 +23,9 @@ class TrunkReplayTests(unittest.TestCase):
             self.assertIn("ok   0 pull request(s) opened", text)
             self.assertIn(f"ok   {checkpoints} batch review(s) for {checkpoints} checkpoint(s)", text)
             self.assertNotIn("FAIL", text)
+            # spec 8.3: a report is one screen (250 words) and at most 3 questions
+            self.assertRegex(text, r"ok   checkpoint-1: the report is \d+ words, at most 250")
+            self.assertRegex(text, r"ok   checkpoint-2: 3 question\(s\), at most 3")
 
     def test_production_lands_a_leaf_stacks_a_spine_and_asks_when_unpinned(self):
         spec = importlib.util.spec_from_file_location("eval_run", ROOT / "evals/run.py")
@@ -37,6 +40,7 @@ class TrunkReplayTests(unittest.TestCase):
                      "#4 an unpinned spine change asks the builder"):
             self.assertIn(f"ok   {line}", text)
         self.assertNotIn("FAIL", text)
+        self.assertRegex(text, r"ok   the summary is \d+ words and 2 question\(s\), at most 250 and 3")
 
 
 if __name__ == "__main__":

@@ -123,6 +123,46 @@ class ValidatorFailureTests(unittest.TestCase):
         self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"].append({"add": {"permissions": {"allow": [rule]}}}))
         self.assert_fails(f"allow rule {rule} would pre-approve a merge")
 
+    # Context budget (spec 8.3): each ceiling fails the bundle's own gate.
+    def test_the_budget_table_names_every_ceiling_and_the_approximation(self):
+        done = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for needle in ("always loaded", "ideation-lab before work, prototype", "longest agent brief", "characters / 4, rounded up"):
+            self.assertIn(needle, done.stdout)
+
+    def test_an_always_loaded_sum_over_1500_tokens_fails(self):
+        self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 200,', 1))
+        self.assert_fails("always-loaded context is")
+
+    def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
+        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        done = self.validate()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("warning: skills/team-forge/SKILL.md has", done.stderr)
+        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.assert_fails("the hard limit is 500")
+
+    def test_an_agent_brief_over_400_words_fails(self):
+        self.rewrite(self.agent(), lambda text: text + "word " * 400)
+        self.assert_fails("the ceiling is 400")
+
+    def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
+        self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.assertIn("in prototype", done.stderr)
+        self.assertNotIn("in event", done.stderr)
+
+    def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
+        self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("must not load production machinery")
+
+    def test_a_file_a_state_reference_names_cannot_point_at_production_either(self):
+        self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "\nSee `house-rules.md`.\n")
+        self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("house-rules.md points at production-state.md")
+
 
 class EvalRunnerTests(unittest.TestCase):
     def runner(self):

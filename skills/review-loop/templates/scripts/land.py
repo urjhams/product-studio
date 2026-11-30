@@ -49,6 +49,7 @@ BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -
 EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12, "fix": 13}
 CHECKPOINT = "checkpoint-"
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
+RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 
@@ -114,6 +115,20 @@ def fix_rounds(number: Any) -> int:
         return int(json.loads((store() / "rounds" / f"{number}.json").read_text())["used"])
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return 0
+
+
+def trace(**fields: Any) -> None:
+    """Append one line to the run trace with what this script knows. A field it does not know is left out, never guessed."""
+    entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+             **{key: value for key, value in fields.items() if value not in (None, "", {})}}
+    path = root() / RUNS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def verdict_map(verdicts: list[dict[str, Any]]) -> dict[str, str]:
+    return {str(item.get("lens")): str(item.get("verdict")) for item in verdicts if item.get("lens")}
 
 
 def team_spine(text: str | None) -> list[str]:
@@ -327,6 +342,9 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         merge(info, project["profile"].get("merge", {}))
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
+    if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
+        trace(task=info.get("title"), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
+              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")})
     elif result["decision"] == "fix":
         print(f"next: the verifier checks each finding, then the fixer fixes what holds "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
@@ -439,15 +457,13 @@ def brief(item: dict[str, Any], number: int) -> list[str]:
 
 
 def human_load(waiting: list[dict[str, Any]], asked: list[dict[str, Any]], open_questions: list[dict[str, Any]],
-               rulings: list[dict[str, Any]], marker: str) -> list[str]:
-    """The six numbers of §3.4. A number with no data prints n/a."""
+               rulings: list[dict[str, Any]], marker: str, runs: list[dict[str, Any]]) -> list[str]:
+    """The six numbers of §3.4. A number with no data prints n/a. The auto-land rate is leaf runs landed over all leaf runs in the trace."""
     since = [item for item in asked if str(item.get("at", "")) > marker]
     waits = [m for m in (minutes_between(item.get("at", ""), found.get("at", "")) for item in asked
                          for found in [ruled(rulings, str(item["question"]))] if found) if m is not None and m >= 0]
-    heads = {folder.name for folder in (store() / "verdicts").glob("*") if folder.is_dir()}
-    stacked_heads = {record.get("head") for path in (store() / "stacked").glob("*.json")
-                     for record in [json.loads(path.read_text() or "{}")] if isinstance(record, dict)} & heads
-    rate = f"{100 * (len(heads) - len(stacked_heads)) / len(heads):.0f}%" if heads else "n/a"
+    leaf = [item for item in runs if item.get("class") == "leaf"]
+    rate = f"{100 * sum(1 for item in leaf if item.get('outcome') == 'landed') / len(leaf):.0f}%" if leaf else "n/a"
     ages = [m for m in (minutes_between(str(item.get("createdAt", "")).replace("Z", "+00:00"),
                                         dt.datetime.now(dt.timezone.utc).isoformat()) for item in waiting) if m is not None]
     return [f"interrupts since the last report: {sum(1 for item in since if item.get('interrupt'))}",
@@ -521,7 +537,7 @@ def summary(project: dict[str, Any]) -> int:
         print(f"Parked ({len(parked)}; each blocks only its own lane or slice):")
         for item in parked:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
-    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions + parked, rulings, marker)) + ".")
+    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions + parked, rulings, marker, read_jsonl(RUNS_FILE))) + ".")
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
             handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
@@ -625,6 +641,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     passed, note = free_gate(profile.get("gates", {}), files)
     if not passed:
         print(f"refused: the free gate failed: {note}\nNothing was committed.")
+        trace(task=message, outcome="failed", **{"class": change})
         return EXIT["hold"]
     git("add", "-A", "--", *paths)
     git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
@@ -633,6 +650,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         git("reset", "--soft", "HEAD^")
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
+    trace(task=message, outcome="landed", commit=git("rev-parse", "--short=12", "HEAD"), **{"class": change})
     print(f"landed {git('rev-parse', '--short=12', 'HEAD')} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
     return 0
 
@@ -754,6 +772,8 @@ def checkpoint(project: dict[str, Any]) -> int:
                  "No smoke test is set: studio.py set profile.gates.smoke_cmd=<command> (the demo path, or the hero flow).")
     asks: list[str] = []
     code = 0
+    trace(task=tag, verdicts={lens: str(item.get("verdict")) for lens, item in verdicts.items()},
+          outcome="landed" if smoked else "failed", commit=head[:12])
     if not smoked:
         lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
         code = EXIT["hold"]

@@ -73,6 +73,8 @@ In trunk mode these steps are for a sensitive or spine change only.
 
 When the run ends, or when a stack is ready: `scripts/studio/land.py summary`. It prints one message with every waiting pull request and the command to check out the tail. Send that one message, not one per pull request.
 
+Every `auto`, `approved`, `commit` and `checkpoint` decision appends one line to `.product-studio/runs.jsonl` (outcome, class, verdicts, commit, rework rounds), a git-ignored file. The auto-land rate of the report reads it. `studio.py runs --last n` prints it.
+
 ## Review lenses
 
 A lens is a reviewer with one question and a fresh context. It has not seen how the code was written.

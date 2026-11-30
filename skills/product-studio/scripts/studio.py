@@ -30,6 +30,9 @@ DECISIONS = Path("docs/agent/DECISIONS.md")
 OPEN_QUESTIONS = Path("docs/agent/OPEN_QUESTIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
+RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
+RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
+IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl")  # machine-local files
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
@@ -407,9 +410,11 @@ def save(root: Path, doc: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2) + "\n")
     ignore = path.parent / ".gitignore"
-    if not ignore.exists():
-        # The project file is shared; the friction log and the usage reading belong to one machine.
-        ignore.write_text("friction.jsonl\nusage.json\n")
+    # The project file is shared; the friction log, the usage reading and the run trace belong to one machine.
+    have = ignore.read_text() if ignore.exists() else ""
+    missing = [name for name in IGNORED if name not in have.splitlines()]
+    if missing:
+        ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + "".join(f"{name}\n" for name in missing))
 
 
 def card(root: Path) -> str:
@@ -873,6 +878,44 @@ def friction(root: Path) -> list[dict[str, Any]]:
     return report
 
 
+# --- run trace --------------------------------------------------------------------
+
+def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str], tokens: int | None,
+               duration: float | None, outcome: str | None) -> dict[str, Any]:
+    """Append what only the session knows. A field nobody gave is absent, never guessed; land.py writes the rest."""
+    if not task.strip():
+        raise ValueError("run needs a task")
+    if outcome is not None and outcome not in RUN_OUTCOMES:
+        raise ValueError(f"outcome is one of {', '.join(RUN_OUTCOMES)}, not {outcome}")
+    roles: dict[str, str] = {}
+    for pair in models:
+        role, _, model = pair.partition("=")
+        if not role.strip() or not model.strip():
+            raise ValueError(f"expected role=model id, got {pair}")
+        roles[role.strip()] = model.strip()
+    entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "task": task.strip(), "slice": slice_id,
+             "models": roles, "tokens": tokens, "duration_s": duration, "outcome": outcome}
+    entry = {key: value for key, value in entry.items() if value not in (None, "", {})}
+    path = root / RUNS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    return entry
+
+
+def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
+    path = root / RUNS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found[-last:] if last else found
+
+
 # --- command line -----------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -932,6 +975,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("definition", nargs="?")
     p.add_argument("--supersede", action="store_true", help="replace the definition of a term that already has one")
     p.add_argument("--list", action="store_true", help="print the terms")
+    p = sub.add_parser("run", help="add to the run trace what only the session knows: models, tokens, duration, outcome")
+    p.add_argument("task")
+    p.add_argument("--slice", dest="slice_id")
+    p.add_argument("--model", action="append", default=[], metavar="ROLE=ID")
+    p.add_argument("--tokens", type=int)
+    p.add_argument("--duration", type=float, help="seconds")
+    p.add_argument("--outcome", choices=RUN_OUTCOMES)
+    p = sub.add_parser("runs", help="print the run trace, one line per run")
+    p.add_argument("--last", type=int, help="only the last n")
     sub.add_parser("friction", help="list blocks that happened more than once")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
@@ -1012,6 +1064,13 @@ def main(argv: list[str] | None = None) -> int:
             if not args.term or not args.definition:
                 raise ValueError("term needs a term and a definition, or --list")
             print(f"{add_term(root, args.term, args.definition, supersede=args.supersede)}: {args.term.strip()}")
+            return 0
+        if args.command == "run":
+            print(json.dumps(record_run(root, args.task, slice_id=args.slice_id, models=args.model, tokens=args.tokens,
+                                        duration=args.duration, outcome=args.outcome)))
+            return 0
+        if args.command == "runs":
+            print("\n".join(json.dumps(item) for item in runs(root, args.last)))
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))

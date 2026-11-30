@@ -723,5 +723,47 @@ class FrictionTests(unittest.TestCase):
             self.assertNotIn("allow rule", report["rm -rf build"]["fix"])
 
 
+class RunTraceTests(unittest.TestCase):
+    """The run trace (spec 4.12): the lead adds what only the session knows; a field nobody gave is absent."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root).returncode, 0)
+
+    def lines(self) -> list[dict]:
+        return [json.loads(line) for line in (self.root / ".product-studio/runs.jsonl").read_text().splitlines()]
+
+    def test_run_records_the_given_fields_and_leaves_the_rest_out(self):
+        done = run("run", "Add scoring", "--slice", "S-3", "--model", "lead=opus", "--model", "builder=sonnet",
+                   "--tokens", "1200", "--duration", "42.5", "--outcome", "landed", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry = self.lines()[0]
+        self.assertEqual({key: entry[key] for key in entry if key != "time"},
+                         {"task": "Add scoring", "slice": "S-3", "models": {"lead": "opus", "builder": "sonnet"},
+                          "tokens": 1200, "duration_s": 42.5, "outcome": "landed"})
+        run("run", "Bare task", cwd=self.root)
+        self.assertEqual(set(self.lines()[1]), {"time", "task"}, "nothing is guessed")
+
+    def test_a_bad_outcome_or_model_pair_is_refused_and_writes_nothing(self):
+        self.assertNotEqual(run("run", "x", "--outcome", "done", cwd=self.root).returncode, 0)
+        self.assertNotEqual(run("run", "x", "--model", "lead", cwd=self.root).returncode, 0)
+        self.assertFalse((self.root / ".product-studio/runs.jsonl").exists())
+
+    def test_runs_prints_the_last_n(self):
+        for task in ("a", "b", "c"):
+            run("run", task, cwd=self.root)
+        done = run("runs", "--last", "2", cwd=self.root)
+        self.assertEqual([json.loads(line)["task"] for line in done.stdout.splitlines()], ["b", "c"])
+
+    def test_the_trace_is_git_ignored_even_in_a_project_made_before_it_existed(self):
+        ignore = self.root / ".product-studio/.gitignore"
+        self.assertIn("runs.jsonl", ignore.read_text().splitlines())
+        ignore.write_text("friction.jsonl\nusage.json\n")
+        run("set", "profile.licences=silent", cwd=self.root)
+        self.assertIn("runs.jsonl", ignore.read_text().splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

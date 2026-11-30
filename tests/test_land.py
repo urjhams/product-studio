@@ -596,6 +596,17 @@ class ReportTests(LandCase):
         return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.repo), *args],
                               capture_output=True, text=True)
 
+    def trace(self, **entry) -> None:
+        with (self.repo / ".product-studio/runs.jsonl").open("a") as handle:
+            handle.write(json.dumps(entry) + "\n")
+
+    def test_the_auto_land_rate_counts_leaf_runs_landed_in_the_trace(self):
+        self.trace(task="a", **{"class": "leaf"}, outcome="landed")
+        self.trace(task="b", **{"class": "leaf"}, outcome="stacked")
+        self.trace(task="c", **{"class": "spine"}, outcome="landed")
+        self.trace(task="d", outcome="landed")  # a line the lead added: no class, not a leaf run
+        self.assertIn("auto-land rate: 50%", self.script("land.py", "summary").stdout)
+
     def test_nothing_waiting_is_a_pass_and_unknown_numbers_say_n_a(self):
         done = self.script("land.py", "summary")
         self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
@@ -670,6 +681,7 @@ class ReportTests(LandCase):
             head = sh(self.repo, "git", "rev-parse", "HEAD")
             (self.repo / ".git/studio/verdicts" / head).mkdir(parents=True)
             (self.repo / ".git/studio/verdicts" / head / "tests.json").write_text(json.dumps({"lens": "tests", "verdict": "pass"}))
+            self.trace(task=f"slice {slice_number}", **{"class": "leaf"}, outcome="stacked" if slice_number % 10 == 0 else "landed")
             if slice_number % 10 == 0:  # three slices stack
                 (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
                 (self.repo / f".git/studio/stacked/{slice_number}.json").write_text(json.dumps({"pr": slice_number, "head": head}))
@@ -724,6 +736,20 @@ class TrunkTests(LandCase):
         self.assertEqual(self.remote("dev"), sh(self.repo, "git", "rev-parse", "HEAD"), "the slice is pushed")
         self.assertIn("A  Staged.swift", sh(self.repo, "git", "status", "--porcelain"), "other staged work stays staged")
         self.assertEqual(self.called("pr", "create"), [])
+
+    def trace_lines(self) -> list[dict]:
+        path = self.repo / ".product-studio/runs.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_trunk_commit_is_traced_as_a_leaf_landing_and_a_refused_one_is_not(self):
+        (self.repo / "Score.swift").write_text("let x = 1\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "Add the score", "--", "Score.swift").returncode, 0)
+        entry = self.trace_lines()[0]
+        self.assertEqual((entry["task"], entry["outcome"], entry["class"]), ("Add the score", "landed", "leaf"))
+        self.assertEqual(entry["commit"], sh(self.repo, "git", "rev-parse", "--short=12", "HEAD"))
+        (self.repo / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "Deps", "--", "Package.swift").returncode, 11)
+        self.assertEqual(len(self.trace_lines()), 1)
 
     def test_a_sensitive_path_is_refused_and_sent_to_a_pull_request(self):
         before = sh(self.repo, "git", "rev-parse", "HEAD")
@@ -826,6 +852,9 @@ class TrunkTests(LandCase):
         slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
         self.assertEqual([(item["id"], item["lens"], item["severity"]) for item in slices], [("FX-001", "security", "medium")])
         self.assertEqual(done.stdout.count("No smoke test is set"), 1)
+        checkpoints = [item for item in self.trace_lines() if item["task"] == "checkpoint-1"]
+        self.assertEqual([(item["outcome"], item["commit"]) for item in checkpoints], [("landed", head[:12])])
+        self.assertNotIn("class", checkpoints[0], "a checkpoint is not a leaf run")
         self.assertEqual(self.called("pr", "create"), [])
         again = self.script("land.py", "checkpoint")
         self.assertIn("Nothing landed since checkpoint-1. main is not at it", again.stdout)
@@ -873,6 +902,39 @@ class TrunkTests(LandCase):
         self.assertNotIn("Promote checkpoint", done.stdout)
         self.assertEqual(sh(self.repo, "git", "tag", "--list", "checkpoint-*"), "")
         self.assertEqual(self.remote("main"), main)
+
+
+class TraceTests(LandCase):
+    """Every decision land.py ends a run with is one line of the run trace (spec 4.12)."""
+
+    def lines(self) -> list[dict]:
+        path = self.repo / ".product-studio/runs.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_merge_is_traced_as_landed_with_its_verdicts_and_commit(self):
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        entry = self.lines()[0]
+        self.assertEqual((entry["task"], entry["outcome"], entry["class"], entry["commit"], entry["rework_rounds"]),
+                         ("Add scoring", "landed", "leaf", self.head[:12], 0))
+        self.assertEqual(entry["verdicts"]["tests"], "pass")
+        self.assertNotIn("tokens", entry, "a field land.py does not know is absent")
+        self.assertNotIn("models", entry)
+
+    def test_a_stack_is_traced_as_stacked_and_a_dry_run_or_a_wait_writes_nothing(self):
+        self.pr(files=[{"path": ".github/workflows/ci.yml"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.script("land.py", "status", "7")
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.assertEqual([item["outcome"] for item in self.lines()], ["stacked"])
+
+    def test_approved_is_traced_too(self):
+        self.pr(labels=[{"name": "needs-human"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.script("land.py", "approved", "7")
+        self.assertEqual([item["outcome"] for item in self.lines()], ["landed"])
 
 
 class VerdictTests(LandCase):

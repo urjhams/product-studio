@@ -57,6 +57,7 @@ STATE_ALIASES = {"mvp": "prototype"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
+CONSTRAINT_MODES = ("none", "floor", "interview")
 LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC or research-only asset (spec P2-14)
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 
@@ -128,8 +129,10 @@ UI_PATHS = (
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
             mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", citations: str = "off", sandbox: str = "recommended",
-            spine_paths: tuple[str, ...] = ()) -> dict[str, Any]:
+            spine_paths: tuple[str, ...] = (), constraints: str = "none") -> dict[str, Any]:
     return {
+        # CONSTRAINTS.md (spec P1-13): none (no file), floor (the defaults, no question), interview (four questions).
+        "constraints": constraints,
         "merge_policy": merge_policy,
         "licences": licences,
         "rubric": rubric,
@@ -179,6 +182,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
         leaf_doubt="verifier_fixer", verifier="medium", mutation="required", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
+        constraints="interview",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -210,6 +214,7 @@ PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness",
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
+PRESETS["prototype"]["constraints"] = "floor"
 # A prototype collects real user data at some point: from then on the sandbox and the allowlist hold.
 PRESETS["prototype"]["isolation"]["sandbox"] = "on_real_user_data"
 
@@ -322,6 +327,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     if profile["guardrails"] not in GUARDRAILS:
         raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
     check_isolation(profile["isolation"])
+    if profile["constraints"] not in CONSTRAINT_MODES:
+        raise ValueError(f"invalid constraints: {profile['constraints']} (expected one of {', '.join(CONSTRAINT_MODES)})")
     if profile["licences"] not in LICENCES:
         raise ValueError(f"invalid licences: {profile['licences']} (expected one of {', '.join(LICENCES)})")
     if sum(profile["time_allocation"].values()) != 100:
@@ -412,7 +419,7 @@ def load(root: Path) -> dict[str, Any]:
         doc["state"] = STATE_ALIASES[doc["state"]]
         recompile(doc)
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
-          or "isolation" not in doc["profile"]):
+          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"]):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -851,6 +858,144 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     return "removed" if remove else ("refreshed" if has else "written")
 
 
+# --- constraints ------------------------------------------------------------------
+# P1-13: the quality bar as numbers, decided once, enforced by checks. Answers: "an agent writes more in an afternoon
+# than you will read that week" (addy constraint-driven-development): a bar nobody checks is a wish.
+
+CONSTRAINTS = "CONSTRAINTS.md"
+CONSTRAINT_COLUMNS = ("id", "constraint", "number", "check command", "on_fail")
+ON_FAIL = ("block", "warn")
+# id, name, question (empty: no question), on_fail. The default number depends on the stack: see constraint_defaults.
+CONSTRAINT_ROWS = (
+    ("C-1", "coverage on new code", "What share of new lines must tests cover?", "block"),
+    ("C-2", "performance budget", "Which performance budget must hold?", "warn"),
+    ("C-3", "accessibility", "Which accessibility bar must hold?", "warn"),
+    ("C-4", "security scanning", "What must a security scan never find?", "block"),
+    ("C-5", "architecture boundaries", "", "warn"),
+)
+CONSTRAINT_TIMEOUT = 600
+
+
+def detect_stack(root: Path) -> dict[str, Any]:
+    """Stack, test runner, linters and CI, read from the files and the PATH. Never runs anything."""
+    def has(*names: str) -> bool:
+        return any((root / name).exists() or any(root.glob(name)) for name in names)
+    package = ""
+    if (root / "package.json").is_file():
+        package = (root / "package.json").read_text()
+    pyproject = (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else ""
+    if has("Package.swift", "*.xcodeproj", "*.xcworkspace"):
+        stack, runner = "swift", "swift test" if has("Package.swift") else "xcodebuild test"
+    elif package:
+        stack, runner = "node", "npm test"
+    elif pyproject or has("setup.py", "requirements*.txt", "pytest.ini", "tests"):
+        stack, runner = "python", "pytest"
+    elif has("go.mod"):
+        stack, runner = "go", "go test ./..."
+    elif has("Cargo.toml"):
+        stack, runner = "rust", "cargo test"
+    else:
+        stack, runner = "unknown", ""
+    linters = [name for name in ("swiftlint", "ruff", "eslint", "flake8", "golangci-lint", "clippy")
+               if shutil.which(name) or name in package or name in pyproject]
+    ci = "github-actions" if has(".github/workflows") else ("other" if has(".gitlab-ci.yml", ".circleci", "Jenkinsfile") else "none")
+    return {"stack": stack, "test_runner": runner, "linters": linters, "ci": ci}
+
+
+def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str]]:
+    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty."""
+    stack = found["stack"]
+    package = (root / "package.json").read_text() if (root / "package.json").is_file() else ""
+    coverage = "python3 -m pytest -q --cov --cov-fail-under=80" if stack == "python" and "pytest-cov" in (
+        (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else "") else ""
+    perf = ("launch under 2 s, memory under 200 MB, under 1% dropped frames" if stack == "swift"
+            else "p95 response under 300 ms")
+    access = "npx --no-install pa11y-ci" if "pa11y" in package else ""
+    security = ("npm audit --audit-level=high" if stack == "node" else
+                "gitleaks detect --no-banner" if shutil.which("gitleaks") else "")
+    return {"C-1": ("80% of new lines", coverage), "C-2": (perf, ""),
+            "C-3": ("no critical violation (WCAG 2.2 AA)", access),
+            "C-4": ("no high-severity vulnerability, no leaked secret", security),
+            "C-5": ("no import crosses a declared boundary", "")}
+
+
+def _cell(text: str) -> str:
+    return one_line(text, 300).replace("|", "\\|")
+
+
+def constraint_rows(root: Path) -> list[dict[str, str]]:
+    """The table of CONSTRAINTS.md. A row with a bad on_fail reads as block: the stricter reading."""
+    path = root / CONSTRAINTS
+    rows: list[dict[str, str]] = []
+    for line in (path.read_text().splitlines() if path.is_file() else []):
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if len(cells) != len(CONSTRAINT_COLUMNS) or cells[0] in ("id", "") or set(cells[0]) <= set("-: "):
+            continue
+        row = dict(zip(CONSTRAINT_COLUMNS, cells))
+        row["on_fail"] = row["on_fail"] if row["on_fail"] in ON_FAIL else "block"
+        rows.append(row)
+    return rows
+
+
+def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, str], on_fail: dict[str, str],
+                     commands: dict[str, str], force: bool = False) -> tuple[Path, list[str]]:
+    """Write CONSTRAINTS.md, detect first. Returns the path and the Q- ids parked for unanswered questions."""
+    if mode == "none":
+        raise ValueError("this state has no constraints file")
+    if mode == "floor" and not floor:
+        raise ValueError("this state applies the floor only, with no question: use --floor")
+    path = root / CONSTRAINTS
+    if path.exists() and not force:
+        raise ValueError(f"{CONSTRAINTS} exists: use --force to replace it")
+    ids = [row[0] for row in CONSTRAINT_ROWS]
+    for key in [*numbers, *on_fail, *commands]:
+        if key not in ids:
+            raise ValueError(f"unknown constraint id: {key} (expected one of {', '.join(ids)})")
+    for key, value in on_fail.items():
+        if value not in ON_FAIL:
+            raise ValueError(f"on_fail for {key} must be block or warn, not {value}")
+    found = detect_stack(root)
+    defaults = constraint_defaults(found, root)
+    lines = ["# Constraints", "",
+             "The quality bar as numbers. `studio.py constraints check` runs each check command; `land.py` puts the result in the merge facts.",
+             "A `block` stops a merge, a `warn` is a note, a row with no check command is `unchecked` and says so. A change to this file is a spine change.", "",
+             f"Detected at setup: stack {found['stack']}; test runner {found['test_runner'] or 'none'}; "
+             f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
+             "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
+    parked: list[str] = []
+    for cid, name, question, fail in CONSTRAINT_ROWS:
+        number, command = defaults[cid]
+        if cid in numbers:
+            number = numbers[cid]
+        elif question and floor and mode == "interview":
+            parked.append(f"{cid} {name}: {question} (floor applied: {number})")
+        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, commands.get(cid, command), on_fail.get(cid, fail))) + " |")
+    path.write_text("\n".join(lines) + "\n")
+    ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
+                  for text in parked]
+    return path, ids_parked
+
+
+def run_constraints(root: Path) -> list[dict[str, str]]:
+    """Run each check command in the project root: pass, warn, block or unchecked (no command: never a silent pass)."""
+    results = []
+    for row in constraint_rows(root):
+        if not row["check command"]:
+            status, detail = "unchecked", "no check command"
+        else:
+            try:
+                done = subprocess.run(row["check command"], shell=True, capture_output=True, text=True, cwd=root, timeout=CONSTRAINT_TIMEOUT)
+                tail = (done.stdout + done.stderr).strip().splitlines()[-1:]
+                ok, detail = done.returncode == 0, "" if done.returncode == 0 or not tail else one_line(tail[0], 160)
+            except subprocess.TimeoutExpired:
+                ok, detail = False, f"timed out after {CONSTRAINT_TIMEOUT} s"
+            status = "pass" if ok else row["on_fail"]
+        results.append({"id": row["id"], "constraint": row["constraint"], "number": row["number"], "status": status, "detail": detail})
+    return results
+
+
 # --- capability discovery ---------------------------------------------------------
 
 def discover(root: Path) -> dict[str, Any]:
@@ -1022,6 +1167,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outcome", choices=RUN_OUTCOMES)
     p = sub.add_parser("runs", help="print the run trace, one line per run")
     p.add_argument("--last", type=int, help="only the last n")
+    p = sub.add_parser("constraints", help="CONSTRAINTS.md: write it with init, run its checks with check")
+    p.add_argument("action", choices=("init", "check"))
+    p.add_argument("--floor", action="store_true", help="init: apply the defaults with no question (production parks a Q- per question)")
+    p.add_argument("--set", action="append", default=[], metavar="ID=NUMBER", help="init: the builder's answer for one row")
+    p.add_argument("--on-fail", action="append", default=[], metavar="ID=block|warn")
+    p.add_argument("--check", action="append", default=[], metavar="ID=COMMAND")
+    p.add_argument("--force", action="store_true", help="init: replace an existing file")
+    p.add_argument("--json", action="store_true", help="check: print the results as JSON")
     sub.add_parser("friction", help="list blocks that happened more than once")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
@@ -1113,6 +1266,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))
             return 0
+        if args.command == "constraints":
+            mode = load(root)["profile"]["constraints"]
+            if args.action == "init":
+                pairs = [dict(item.split("=", 1) for item in group if "=" in item) for group in (args.set, args.on_fail, args.check)]
+                path, parked = init_constraints(root, mode, floor=args.floor, numbers=pairs[0], on_fail=pairs[1], commands=pairs[2], force=args.force)
+                print(f"wrote {path.name}" + (f"; parked {', '.join(parked)}" if parked else ""))
+                return 0
+            if mode == "none" or not (root / CONSTRAINTS).is_file():
+                print("no constraints in this state" if mode == "none" else f"no {CONSTRAINTS}: run `studio.py constraints init`")
+                return 0
+            results = run_constraints(root)
+            print(json.dumps(results) if args.json else "\n".join(
+                f"{r['status']:9} {r['id']} {r['constraint']} ({r['number']})" + (f": {r['detail']}" if r["detail"] else "") for r in results))
+            return 1 if any(r["status"] == "block" for r in results) else 0
         if args.command == "discover" and not args.write:
             print(json.dumps(discover(root), indent=2))
             return 0

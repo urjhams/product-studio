@@ -21,6 +21,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
 | Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
+| Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 
 ## Spine, taste and leaf

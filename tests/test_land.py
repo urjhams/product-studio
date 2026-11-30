@@ -349,6 +349,36 @@ class LandTests(LandCase):
         self.assertIn("gate files in this checkout differ", done.stdout)
         self.assertEqual(self.called("pr", "merge"), [])
 
+    def constrain(self, table_rows: str) -> None:
+        """The task branch carries the project's studio.py and a CONSTRAINTS.md."""
+        (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())
+        (self.repo / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n" + table_rows)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "constraints")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def decision(self, done: subprocess.CompletedProcess[str]) -> dict:
+        return json.JSONDecoder().raw_decode(done.stdout)[0]
+
+    def test_a_failing_block_constraint_is_a_floor_reason_and_a_warn_is_a_note(self):
+        self.constrain("| C-1 | coverage | 80% | false | block |\n| C-2 | perf | p95 | false | warn |\n| C-5 | arch | x |  | warn |\n")
+        self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        result = self.decision(done)
+        self.assertEqual(result["decision"], "stack", done.stdout + done.stderr)
+        self.assertTrue(any("C-1" in reason for reason in result["floor"]))
+        self.assertEqual(len(result["notes"]), 2)
+        self.assertIn("**Notes**", self.called("pr", "edit")[0]["body"])
+
+    def test_the_event_state_never_runs_the_constraints(self):
+        self.change_base_project(lambda doc: doc["profile"].update(constraints="none"))
+        self.constrain("| C-1 | coverage | 80% | false | block |\n")
+        self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        result = self.decision(self.script("land.py", "auto", "7"))
+        self.assertEqual((result["floor"], result["notes"]), ([], []))
+
     def test_a_base_branch_without_a_project_file_is_a_doubt(self):
         sh(self.repo, "git", "switch", "-q", "dev")
         sh(self.repo, "git", "rm", "-q", ".product-studio/project.json")

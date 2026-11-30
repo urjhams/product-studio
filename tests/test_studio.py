@@ -800,5 +800,90 @@ class RunTraceTests(unittest.TestCase):
         self.assertIn("runs.jsonl", ignore.read_text().splitlines())
 
 
+class ConstraintsTests(unittest.TestCase):
+    def project(self, state: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        return root
+
+    def test_each_state_has_its_own_constraints_mode(self):
+        for state, mode in (("event", "none"), ("prototype", "floor"), ("production", "interview")):
+            self.assertEqual(studio.compile_profile(state)["constraints"], mode)
+
+    def test_a_profile_written_before_constraints_gets_the_default_when_loaded(self):
+        root = self.project("production")
+        path = root / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        del doc["profile"]["constraints"]
+        path.write_text(json.dumps(doc))
+        self.assertEqual(run("show", "profile.constraints", cwd=root).stdout.strip(), "interview")
+
+    def test_the_event_state_has_no_constraints_file(self):
+        root = self.project("event")
+        done = run("constraints", "init", "--floor", cwd=root)
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((root / "CONSTRAINTS.md").exists())
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)
+
+    def test_a_prototype_gets_the_floor_with_no_question_and_no_q(self):
+        root = self.project("prototype")
+        self.assertEqual(run("constraints", "init", cwd=root).returncode, 2)  # no interview in a prototype
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        self.assertEqual(len(studio.constraint_rows(root)), 5)
+        self.assertFalse((root / studio.OPEN_QUESTIONS).exists())
+
+    def test_production_floor_parks_one_q_per_unanswered_question_and_not_for_architecture(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--floor", "--set", "C-1=90% of new lines", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        parked = (root / studio.OPEN_QUESTIONS).read_text()
+        self.assertEqual(parked.count("\n## Q-"), 3)  # performance, accessibility, security
+        self.assertNotIn("C-1 coverage", parked)
+        self.assertNotIn("C-5", parked)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-1"]["number"], "90% of new lines")
+        self.assertEqual((rows["C-1"]["on_fail"], rows["C-5"]["on_fail"]), ("block", "warn"))
+
+    def test_the_interview_answers_park_nothing(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--on-fail", "C-2=block", "--check", "C-2=true | cat", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((root / studio.OPEN_QUESTIONS).exists())
+        row = {row["id"]: row for row in studio.constraint_rows(root)}["C-2"]
+        self.assertEqual((row["on_fail"], row["check command"]), ("block", "true | cat"))  # a pipe survives the table
+        self.assertEqual(run("constraints", "init", cwd=root).returncode, 2)  # never replaced without --force
+
+    def test_detection_fills_the_check_commands_before_anything_is_asked(self):
+        root = self.project("production")
+        (root / "package.json").write_text('{"devDependencies": {"eslint": "9", "pa11y-ci": "1"}}')
+        (root / ".github/workflows").mkdir(parents=True)
+        found = studio.detect_stack(root)
+        self.assertEqual((found["stack"], found["test_runner"], found["ci"]), ("node", "npm test", "github-actions"))
+        self.assertIn("eslint", found["linters"])
+        run("constraints", "init", cwd=root)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-3"]["check command"], "npx --no-install pa11y-ci")
+        self.assertEqual(rows["C-4"]["check command"], "npm audit --audit-level=high")
+
+    def test_check_prints_pass_warn_block_and_unchecked_and_exits_one_on_a_block(self):
+        root = self.project("production")
+        run("constraints", "init", "--check", "C-1=true", "--check", "C-2=false", "--check", "C-4=false",
+            "--on-fail", "C-4=block", "--check", "C-3=", cwd=root)
+        done = run("constraints", "check", "--json", cwd=root)
+        status = {item["id"]: item["status"] for item in json.loads(done.stdout)}
+        self.assertEqual(status, {"C-1": "pass", "C-2": "warn", "C-3": "unchecked", "C-4": "block", "C-5": "unchecked"})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("unchecked", run("constraints", "check", cwd=root).stdout)
+
+    def test_a_missing_file_says_so_and_a_hand_edited_on_fail_reads_as_block(self):
+        root = self.project("production")
+        self.assertIn("constraints init", run("constraints", "check", cwd=root).stdout)
+        (root / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n"
+                                             "| C-9 | x | 1 | false | maybe |\n")
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

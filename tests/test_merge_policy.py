@@ -369,6 +369,38 @@ class MergePolicyTests(unittest.TestCase):
                                      profile("production"))
         self.assertEqual(result["decision"], "fix")
 
+    def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
+        # (state, constraints fact): (decision, floor mentions, notes mention)
+        ran = lambda block=(), warn=(): {"status": "ran", "block": list(block), "warn": list(warn)}  # noqa: E731
+        cases = [
+            ("production", ran(block=["C-1 coverage on new code (80%): 3 tests failed"]), "stack", "C-1", ""),
+            ("production", ran(warn=["C-2 performance budget (p95): no check command"]), "merge", "", "C-2"),
+            ("prototype", ran(block=["C-4 security scanning (none): found one"]), "stack", "C-4", ""),
+            ("event", ran(block=["C-1 coverage on new code (80%): failed"]), "", "", ""),  # the event state skips it
+            ("production", ran(), "merge", "", ""),
+            ("production", None, "merge", "", ""),
+        ]
+        for state, fact, decision, floor, note in cases:
+            with self.subTest(state=state, fact=fact):
+                result = merge_policy.decide(facts(constraints=fact, verdicts=copy.deepcopy(CLEAN_VERDICTS)), profile(state))
+                if decision:
+                    self.assertEqual(result["decision"], decision)
+                self.assertIn(floor, " ".join(result["floor"]))
+                self.assertEqual(bool(result["floor"]), bool(floor))
+                self.assertEqual(bool(result["notes"]), bool(note))
+
+    def test_a_block_beats_a_persons_approval(self):
+        blocked = {"status": "ran", "block": ["C-1 coverage on new code (80%): failed"], "warn": []}
+        result = merge_policy.decide(facts(constraints=blocked, approved_by_person=True), profile("production"))
+        self.assertNotEqual(result["decision"], "merge")
+
+    def test_a_run_that_did_not_happen_on_this_commit_is_a_doubt_a_person_can_waive(self):
+        stale = {"status": "not_run", "block": [], "warn": []}
+        result = merge_policy.decide(facts(constraints=stale), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn("CONSTRAINTS.md was not checked", " ".join(result["doubt"]))
+        self.assertEqual(merge_policy.decide(facts(constraints=stale, approved_by_person=True), profile("production"))["decision"], "merge")
+
     def test_the_mutation_status_rides_on_every_decision(self):
         self.assertEqual(merge_policy.decide(facts(files=["db/schema.sql"]), profile("production"))["mutation"], "no_drill")
         pinned = merge_policy.decide(facts(files=["db/schema.sql"], mutation="pinned"), profile("production"))

@@ -134,3 +134,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice names `gate_failures`, `status`, `feature` and `riskiest` but not who writes them, how a task names its slice, or whether a lane at the stacked cap fails or warns.
 - **Chosen for now:** the lead edits them in `team.json`. A task cites a slice by its `id` as a whole word. A lane with 5 or more stacked pull requests fails the check. Active slices are counted per builder agent (the owner lane's `agent`, else its name).
 - **Settling act:** the builder reads the first production run with slices and says whether `land.py` or `studio.py run` should count gate failures itself.
+
+## Q-022 What the constraint defaults are and what an unchecked row means (2026-11-30, layer 20)
+
+- **Question:** the slice gives no numbers for the defaults, no check command per stack, and does not say whether a row with no check command may block.
+- **Chosen for now:** coverage 80% of new lines (block, checked only for Python with pytest-cov, a total and not a new-line figure), performance budget (iOS: launch under 2 s, memory under 200 MB, under 1% dropped frames; else p95 under 300 ms; warn), accessibility no critical WCAG 2.2 AA violation (warn, pa11y-ci when the project lists it), security no high-severity vulnerability or leaked secret (block, `npm audit` or gitleaks when found), architecture boundaries (warn). Every other check command is left empty. An unchecked row is a note in the merge facts, never a pass and never a block. A `Q-` parked for an unanswered question blocks `slice-0`, which no slice carries, because `park` needs a block target and a quality bar should not stop work.
+- **Settling act:** the builder reads the first production `CONSTRAINTS.md` and says which numbers, commands and on_fail values they want as the defaults, and whether an unchecked `block` row should stop a merge.

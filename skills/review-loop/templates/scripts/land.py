@@ -173,6 +173,24 @@ def mutation_status(head: str) -> str:
     return status if status in ("pinned", "unpinned", "no_drill", "skipped") else "no_drill"
 
 
+def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | None:
+    """CONSTRAINTS.md (spec P1-13): `studio.py constraints check` on the head commit. None when the state has no file
+    (the event state), or the project has none yet. block and warn hold one line per failing row; an unchecked row is a warn."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    if profile.get("constraints", "none") == "none" or not script.is_file() or not (root() / "CONSTRAINTS.md").is_file():
+        return None
+    if git("rev-parse", "HEAD") != head:
+        return {"status": "not_run", "block": [], "warn": []}
+    done = run(sys.executable, str(script), "--dir", str(root()), "constraints", "check", "--json", check=False)
+    try:
+        rows = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return {"status": "ran", "block": ["could not run the checks: " + (done.stdout + done.stderr).strip()[:200]], "warn": []}
+    line = lambda r: f"{r['id']} {r['constraint']} ({r['number']}): {r['detail'] or r['status']}"  # noqa: E731
+    return {"status": "ran", "block": [line(r) for r in rows if r["status"] == "block"],
+            "warn": [line(r) for r in rows if r["status"] in ("warn", "unchecked")]}
+
+
 def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:
     """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit. Off the spine: skipped."""
     head = info["headRefOid"]
@@ -274,6 +292,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
     checked = store() / "verifications" / head
     facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
+    facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
     return info, facts, notes, project or local
 
@@ -287,6 +306,8 @@ def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, A
         lines += ["", "**Gap against the taste board**"] + (gaps or ["- no taste verdict on this commit"])
     if result.get("class") == "spine" and result.get("mutation") == "unpinned":
         lines += ["", "**A question for you**", f"- Nothing pins this spine change. {merge_policy.UNPINNED_QUESTION}"]
+    if result.get("notes"):
+        lines += ["", "**Notes**"] + [f"- {note}" for note in result["notes"]]
     lines += ["", "**Check it out and run it**", "```sh", f"gh pr checkout {info['number']}"]
     lines += [command for command in (gates.get("build_cmd"), gates.get("test_cmd")) if command]
     lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved` "

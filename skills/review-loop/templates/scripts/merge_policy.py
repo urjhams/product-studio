@@ -29,6 +29,10 @@ Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. 
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
 
+Constraints (spec P1-13): `facts["constraints"]` comes from `studio.py constraints check`, run by land.py when
+`profile.constraints` is not `none` (never in the event state). A `block` is a floor reason, a `warn` or an unchecked
+row is a note, and a run that did not happen on this commit is a doubt. Answers: a quality bar nobody checks is a wish.
+
 `trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
 request, so a pull request that exists carries a sensitive path, and it is decided as under
 `stack_on_doubt`.
@@ -274,7 +278,15 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     elif checks == "none" and not facts.get("local_verify"):
         floor.append("no CI check exists and the tests did not pass on this exact commit")
 
+    notes: list[str] = []
+    constraints = facts.get("constraints") if profile.get("constraints", "none") != "none" else None
+    if constraints:
+        floor += [f"constraint {item}" for item in constraints.get("block", [])]
+        notes += [f"constraint {item}" for item in constraints.get("warn", [])]
+
     doubt: list[str] = []
+    if constraints and constraints.get("status") == "not_run":
+        doubt.append("CONSTRAINTS.md was not checked on this commit: check out the pull request head, then run land.py again")
     if not required:
         doubt.append("the profile requires no review lens, so nothing would review this change")
     if not facts.get("policy_from_base", True):
@@ -353,7 +365,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if change == "taste" and decision == "merge" else "",
-                "floor": list(floor), "doubt": list(doubt)}
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes)}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])

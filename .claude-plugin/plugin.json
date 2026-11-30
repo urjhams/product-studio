@@ -1,0 +1,33 @@
+{
+  "name": "product-studio",
+  "displayName": "Product Studio",
+  "version": "2.0.0",
+  "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
+  "author": {
+    "name": "Quân Đinh"
+  },
+  "repository": "https://github.com/urjhams/product-studio",
+  "license": "MIT",
+  "keywords": [
+    "hackathon",
+    "mvp",
+    "ideation",
+    "demo",
+    "agents",
+    "review",
+    "merge-policy",
+    "stacked-prs",
+    "ios"
+  ],
+  "agents": [
+    "./skills/ideation-lab/agents/idea-diverger.md",
+    "./skills/ideation-lab/agents/idea-critic.md",
+    "./skills/ideation-lab/agents/idea-completer.md"
+  ],
+  "network": {
+    "hosts": [
+      "github.com",
+      "api.github.com"
+    ]
+  }
+}

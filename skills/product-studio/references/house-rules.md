@@ -9,11 +9,22 @@ The rules that hold in every state. A state relaxes machinery; it never relaxes 
 | Rule | Mechanism | Label |
 |---|---|---|
 | Secrets stay out of the repository and out of demo output | `guard_secrets` hook; the `security` lens | ci-enforced |
+| No agent reads or writes a secret file: `.env`, `.env.*`, `~/.ssh/**`, keychains, `*.p12`, `*.mobileprovision`, `AuthKey_*.p8`, `.local/keys*` | `Read(...)` and `Edit(...)` deny rules in `.claude/settings.json`; `guard_secrets` on Bash, which reads the same rules | ci-enforced |
 | No install, download, extension or MCP server without asking | this rule, in every brief | advisory |
 | No force push to a shared branch, no work on the default branch | `guard_git` hook | ci-enforced |
 | Nothing merges with a failing check | `merge_policy.py`, a floor rule | enforced |
 | `needs-human` is never merged automatically | `merge_policy.py`; `guard_merge` protects the label | enforced |
 | Demo data is labelled as fake | the live demo script lists real versus mocked | advisory |
+
+## Isolation
+
+Secrets and irreversible actions are held by deny rules and the sandbox, not by a model's judgment: a model-based guard misses some (spec CV-10).
+
+- The deny rules hold in every state. A deny rule stops the Read and Edit tools but not a Bash subprocess, so `guard_secrets` also refuses a Bash command that names one of those paths. Only the sandbox stops every spelling.
+- `.env.example` and `.env.sample` stay readable through Bash. The `Read(**/.env.*)` rule also hides them from the Read tool: a deny rule wins over every allow rule.
+- The Bash sandbox follows `profile.isolation.sandbox`: `recommended`, `on_real_user_data` (on once the builder runs `studio.py set profile.isolation.real_user_data=true`) or `required`. When it applies, the scaffold writes `sandbox.enabled`, `sandbox.failIfUnavailable` and the network allowlist `sandbox.network.allowedDomains` from `profile.isolation.allowed_domains`: GitHub, the Apple developer endpoints and the registries of the manifests `studio.py discover --write` finds. Run the scaffold again after a change.
+- A new domain in the allowlist is the builder's. Nothing in code stops an agent from running `studio.py set profile.isolation.allowed_domains=...`, so never run it: ask with `studio.py ask "<question>" --interrupt irreversible`, and the builder runs it.
+- Keys reach scripts as environment variables, injected by the runner or a proxy, never as files an agent can read. The builder keeps them in a git-ignored file such as `.env` and loads it into the environment of the process that needs it (a shell profile, the CI secret store, a launch configuration). A script reads `os.environ["API_KEY"]` and fails with a clear message when it is missing; it never opens the file, and an agent never prints, copies or commits a key.
 
 ## Decisions
 

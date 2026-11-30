@@ -68,7 +68,7 @@ Every decision says the class of the change: `spine`, `taste` or `leaf`. `merge_
 
 1. **An intent file changed:** `docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`.
 2. **A `BH-` tagged test changed:** added, edited, deleted (a deleted file included) or skipped. A test is tagged by a `BH-###` in a comment or attribute directly above it (`// BH-012`, `# BH-012`, `@Test("BH-012 ...")`) or in its name (`testBH012EmptyState`, `test_BH_012_empty_state`, `it("BH-012 ...")`). A changed line outside every test in a file that holds a tagged test counts too: setup, a helper or a skip for the whole file changes what the tagged tests check. An untagged test beside a tagged one is not spine. Tests are found by their first line in Swift (XCTest and Swift Testing), Python, Go, Rust, Kotlin, Java and JavaScript. Markdown files are not read for tests. Answers: an agent "fixes" a failure by editing the test that pins the behaviour.
-3. **A spine path changed:** the irreversible classes, the how that `git revert` cannot undo: schema and data migrations, persistence and cache formats, auth and permissions, payments, a public API, an app-store-visible permission prompt. The defaults are in `studio.py show profile.merge.spine_paths`. Deletion of user data has no path of its own: the project adds its paths with `profile.merge.spine_paths`, and the team plan with `spine_paths` in `.product-studio/team.json`, read from the base branch like the policy.
+3. **A spine path changed:** the irreversible classes, the how that `git revert` cannot undo: schema and data migrations, persistence and cache formats, auth and permissions, payments, a public API, an app-store-visible permission prompt. The defaults are in `studio.py show profile.merge.spine_paths`; in `production` they include the dependency manifests and lock files, so a new package is spine. Deletion of user data has no path of its own: the project adds its paths with `profile.merge.spine_paths`, and the team plan with `spine_paths` in `.product-studio/team.json`, read from the base branch like the policy.
 
 When no spine rule fires and a file in `profile.merge.ui_paths` changed, the change is **taste**: the target is the same, the builder's taste is the bar. Every other change is a **leaf**.
 
@@ -94,7 +94,7 @@ The label is bound to a commit. When `land.py` stacks a pull request it records 
 
 ## Sensitive paths
 
-The default list covers: auth, payments and purchases, migrations and data models, CI configuration, secrets and keys, dependency manifests and lock files, infrastructure, entitlements and privacy manifests, and this loop's own files (`.claude/**`, `scripts/studio/**`, `.product-studio/project.json`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`). Print it with `studio.py show profile.merge.sensitive_paths`.
+The default list covers: auth, payments and purchases, migrations and data models, CI configuration, secrets and keys, dependency manifests and lock files, Xcode test plans (`*.xctestplan`, which can skip a `BH-` tagged test without touching its file), infrastructure, entitlements and privacy manifests, and this loop's own files (`.claude/**`, `scripts/studio/**`, `.product-studio/project.json`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`). Print it with `studio.py show profile.merge.sensitive_paths`.
 
 A change to a sensitive path is not forbidden. It is stacked, so a person looks at it. That is how "never edit a hook to get a merge through" is held: the edit cannot land by itself.
 

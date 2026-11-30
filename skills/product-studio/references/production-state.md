@@ -17,6 +17,8 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
 | Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
+| Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
+| Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 
 ## Spine, taste and leaf
 
@@ -31,6 +33,12 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 Answers: a leaf finding that reaches the person moves the review queue to them. In the version 2 eval, every one of 9 pull requests was stacked.
 
 Unchanged in every state: work happens on a task branch, never on the default branch; pull requests target the integration branch (`dev` by default); the default branch moves only when a person approves.
+
+## Isolation
+
+The scaffold of `review-loop` first checks that the Bash sandbox can start: `/usr/bin/sandbox-exec` on macOS, `bwrap` and `socat` on Linux (the bubblewrap and socat packages). When it cannot, the scaffold exits 2 and writes nothing: the builder installs the packages and runs it again. When it can, `.claude/settings.json` gets `sandbox.enabled`, `sandbox.failIfUnavailable` and `sandbox.network.allowedDomains`, so a command never runs unconfined and reaches only GitHub, the Apple developer endpoints and the project's package registries. Credentials are injected as environment variables, never read from a file (`house-rules.md`, Isolation).
+
+The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. Answers: spec P0-6.
 
 ## Done bar
 

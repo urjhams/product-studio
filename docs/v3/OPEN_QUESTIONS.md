@@ -81,3 +81,10 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** a tagged test can also be skipped outside its file: in a test plan (`.xctestplan`), a CI filter, or a test runner's configuration. Deletion of user data, an irreversible class, has no path of its own either.
 - **Chosen for now:** the classifier reads test files only. CI configuration is a sensitive path, so it stacks anyway; a test plan does not. Deletion of user data is left to the project's `spine_paths`.
 - **Settling act:** the builder names the test plan and data-deletion paths of the first production project, and they join the defaults.
+- Partly settled 2026-11-30 by layer 13: `**/*.xctestplan` is a sensitive path, so a test plan change stacks like CI configuration. A runner's own configuration and data-deletion paths stay open.
+
+## Q-014 `.env.example` and the `Read(**/.env.*)` deny rule (2026-11-30, layer 13)
+
+- **Question:** the slice keeps `.env.example` readable, but the decided rule `Read(**/.env.*)` matches it, and in Claude Code a deny rule wins over every allow rule, so no rule can exempt it.
+- **Chosen for now:** the decided rules, unchanged (the conservative side: the Read tool cannot open `.env.example` either). `guard_secrets` exempts `.env.example` and `.env.sample`, so `cat .env.example` through Bash works.
+- **Settling act:** the builder chooses between keeping the wide rule and naming the real files instead (`.env.local`, `.env.production`, ...), or Claude Code documents a negated pattern in permission rules.

@@ -42,7 +42,6 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 
 Machinery the prototype will have, held by later layers of the v3 plan and not built at this commit:
 - UI proof for the hero flow, on the simulator: layer 24.
-- A data guard that asks for the sandbox and an allowlist once real user data appears: the isolation floor (layer 13).
 - An overnight report each morning: the human loop (layer 10).
 
 ## Gates and review: on, in trunk mode
@@ -57,6 +56,10 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 - Smoke test: the hero flow, `profile.gates.smoke_cmd`. While it is empty, the report says so.
 - Light hooks: format, verify on stop, secrets guard, git guard, merge guard.
 - Work never happens on the default branch. It moves only when the builder runs `land.py promote`, forward to the last checkpoint tag.
+
+## Real user data
+
+The secret deny rules hold from the first day. The Bash sandbox waits for real user data (`profile.isolation.sandbox` is `on_real_user_data`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on Bash runs in the sandbox with `failIfUnavailable` and reaches only the allowlist (`house-rules.md`, Isolation), and tests use fake data only.
 
 ## Overnight runs
 

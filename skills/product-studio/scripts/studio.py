@@ -14,6 +14,7 @@ import argparse
 import collections
 import copy
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -53,6 +54,21 @@ SAFETY_FLOOR = (
     "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
 )
 PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
+# Dependency manifests and lock files: a sensitive path in every state, and spine in production, where a new package
+# is an irreversible-class change (spec P0-6). Each maps to the registries its packages come from: `discover` adds
+# those of the manifests it finds to the sandbox allowlist. The public default hosts; a mirror is the builder's to add.
+DEPENDENCY_REGISTRIES = {
+    "Package.swift": ("github.com",), "Package.resolved": ("github.com",),
+    "**/Podfile*": ("cdn.cocoapods.org", "github.com"),
+    "**/package.json": ("registry.npmjs.org",), "**/package-lock.json": ("registry.npmjs.org",),
+    "**/pnpm-lock.yaml": ("registry.npmjs.org",), "**/yarn.lock": ("registry.yarnpkg.com", "registry.npmjs.org"),
+    "**/requirements*.txt": ("pypi.org", "files.pythonhosted.org"), "**/pyproject.toml": ("pypi.org", "files.pythonhosted.org"),
+    "**/Cargo.toml": ("crates.io", "index.crates.io", "static.crates.io"), "**/Cargo.lock": ("crates.io", "index.crates.io", "static.crates.io"),
+    "**/go.mod": ("proxy.golang.org", "sum.golang.org"), "**/go.sum": ("proxy.golang.org", "sum.golang.org"),
+    "**/Gemfile*": ("rubygems.org",),
+    "**/build.gradle*": ("repo.maven.apache.org", "dl.google.com", "plugins.gradle.org"),
+}
+DEPENDENCY_MANIFESTS = tuple(DEPENDENCY_REGISTRIES)
 # A change under one of these never merges without a person: auth, payments, migrations,
 # CI, secrets, dependency manifests, infrastructure, and the gates themselves.
 SENSITIVE_PATHS = (
@@ -61,9 +77,9 @@ SENSITIVE_PATHS = (
     "**/migrations/**", "**/*migration*.*", "**/*.xcdatamodeld/**",
     ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "fastlane/**",
     "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
-    "Package.swift", "Package.resolved", "**/Podfile*", "**/package.json", "**/package-lock.json",
-    "**/pnpm-lock.yaml", "**/yarn.lock", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml",
-    "**/Cargo.lock", "**/go.mod", "**/go.sum", "**/Gemfile*", "**/build.gradle*", "**/project.pbxproj",
+    *DEPENDENCY_MANIFESTS, "**/project.pbxproj",
+    # A test plan can skip a BH- tagged test without touching its file (Q-013).
+    "**/*.xctestplan",
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
     ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
@@ -83,6 +99,13 @@ SPINE_PATHS = (
     "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
     "**/openapi*.*", "**/swagger*.*", "**/*.proto",
 )
+# The sandbox network allowlist every project starts with: GitHub and the Apple developer endpoints. The registries
+# of the dependency manifests `discover` finds are added to it.
+ALLOWED_DOMAINS = ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com")
+# recommended: written in the references, not in the settings. on_real_user_data: on once
+# profile.isolation.real_user_data is true. required: on, and the scaffold stops when it cannot start.
+SANDBOX_MODES = ("recommended", "on_real_user_data", "required")
+DOMAIN = re.compile(r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 UI_PATHS = (
     "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",
     "**/*.storyboard", "**/*.xib", "**/*.xcassets/**",
@@ -92,7 +115,8 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice") -> dict[str, Any]:
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", sandbox: str = "recommended",
+            spine_paths: tuple[str, ...] = ()) -> dict[str, Any]:
     return {
         "merge_policy": merge_policy,
         "licences": licences,
@@ -107,7 +131,10 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
-                  "sensitive_paths": [], "spine_paths": [], "ui_paths": list(UI_PATHS), "protected_branches": []},
+                  "sensitive_paths": [], "spine_paths": list(spine_paths), "ui_paths": list(UI_PATHS), "protected_branches": []},
+        # The isolation floor (spec P0-6). The secret deny rules hold in every state; this decides the Bash sandbox.
+        # real_user_data is the builder's to set; a new domain in the allowlist is the builder's to add.
+        "isolation": {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(ALLOWED_DOMAINS)},
         "time_allocation": {"build": 60, "eval": 15, "demo": 25},
         "pitch": {"default": "live-demo", "slides": "no", "video": video},
         "research": "required",
@@ -138,7 +165,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="verifier_fixer",
+        leaf_doubt="verifier_fixer", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -169,6 +196,8 @@ PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness",
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
+# A prototype collects real user data at some point: from then on the sandbox and the allowlist hold.
+PRESETS["prototype"]["isolation"]["sandbox"] = "on_real_user_data"
 
 MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 # Tier and effort per role. Strong only where judgment decides the result.
@@ -248,7 +277,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     # Floors go back in after the override, so an override can add and never remove.
     profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
     merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
-    merge["spine_paths"] = _union(SPINE_PATHS, merge["spine_paths"])
+    # The state's own spine paths (production: the dependency manifests) are part of its floor too.
+    merge["spine_paths"] = _union(SPINE_PATHS + tuple(PRESETS[name]["merge"]["spine_paths"]), merge["spine_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
     if profile["integration"]["mode"] not in INTEGRATION_MODES:
         raise ValueError(f"invalid integration.mode: {profile['integration']['mode']} (expected one of {', '.join(INTEGRATION_MODES)})")
@@ -271,12 +301,25 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("merge.method must be merge, squash or rebase")
     if profile["guardrails"] not in GUARDRAILS:
         raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
+    check_isolation(profile["isolation"])
     if profile["licences"] not in LICENCES:
         raise ValueError(f"invalid licences: {profile['licences']} (expected one of {', '.join(LICENCES)})")
     if sum(profile["time_allocation"].values()) != 100:
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
     return {**profile, "version": VERSION, "state": name}
+
+
+def check_isolation(isolation: dict[str, Any]) -> None:
+    if isolation.get("sandbox") not in SANDBOX_MODES:
+        raise ValueError(f"invalid isolation.sandbox: {isolation.get('sandbox')} (expected one of {', '.join(SANDBOX_MODES)})")
+    if not isinstance(isolation.get("real_user_data"), bool):
+        raise ValueError("isolation.real_user_data must be true or false")
+    domains = isolation.get("allowed_domains")
+    # A bare * would open the network to every host: the allowlist names hosts, with *. for subdomains at most.
+    bad = [d for d in domains if not (isinstance(d, str) and DOMAIN.fullmatch(d))] if isinstance(domains, list) else [domains]
+    if bad:
+        raise ValueError(f"isolation.allowed_domains must be a list of host names such as github.com or *.example.com, got: {bad}")
 
 
 def compile_budget(plan: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -309,6 +352,9 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     over = doc.setdefault("overrides", {})
     doc["profile"] = compile_profile(doc["state"], over.get("profile"))
     caps = doc["capabilities"]
+    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first.
+    isolation = doc["profile"]["isolation"]
+    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), list((caps.get("tools") or {}).get("registries", [])))
     caps["budget"] = compile_budget(caps["plan_profile"], over.get("budget"))
     doc["project"]["updated_at"] = now()
     return doc
@@ -345,7 +391,8 @@ def load(root: Path) -> dict[str, Any]:
         # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
         doc["state"] = STATE_ALIASES[doc["state"]]
         recompile(doc)
-    elif "integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {}):
+    elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
+          or "isolation" not in doc["profile"]):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -783,7 +830,21 @@ def discover(root: Path) -> dict[str, Any]:
         except (json.JSONDecodeError, AttributeError):
             servers = []
     return {"clis": clis, "gh_extensions": extensions, "project_mcp_servers": servers,
-            "stacking": "gh-stack" if any("gh-stack" in item for item in extensions) else "chained"}
+            "stacking": "gh-stack" if any("gh-stack" in item for item in extensions) else "chained",
+            "registries": registries(root)}
+
+
+def registries(root: Path) -> list[str]:
+    """The package registries of the dependency manifests in the project root and one folder down."""
+    found: list[str] = []
+    for path in [*root.glob("*"), *root.glob("*/*")]:
+        relative = path.relative_to(root).as_posix()
+        if not path.is_file() or relative.startswith((".", "node_modules/")):
+            continue
+        for pattern, hosts in DEPENDENCY_REGISTRIES.items():
+            if fnmatch.fnmatch(path.name, pattern.removeprefix("**/")):
+                found += [host for host in hosts if host not in found]
+    return found
 
 
 # --- friction ---------------------------------------------------------------------
@@ -998,6 +1059,7 @@ def main(argv: list[str] | None = None) -> int:
             doc["capabilities"]["tools"] = found
             doc["capabilities"]["stacking"] = found["stacking"]
             doc["capabilities"]["discovered_at"] = now()
+            recompile(doc)
             print(json.dumps(found, indent=2))
         doc["project"]["updated_at"] = now()
         save(root, doc)

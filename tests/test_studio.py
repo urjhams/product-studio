@@ -75,7 +75,9 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(state=state):
                 self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"],
                                   profile["review"]["leaf_doubt"]), expected)
-                self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS))
+                # Production adds the dependency manifests: a new package is spine there (spec P0-6).
+                extra = list(studio.DEPENDENCY_MANIFESTS) if state == "production" else []
+                self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
                 self.assertEqual(profile["gates"]["smoke_cmd"], "")
 
     def test_the_lenses_by_state(self):
@@ -124,7 +126,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_spine_paths_can_be_added_and_never_removed(self):
         profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
-        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + ["Sources/Ledger/**"])
+        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["Sources/Ledger/**"])
         self.assertEqual(studio.compile_profile("event", {"merge": {"spine_paths": []}})["merge"]["spine_paths"], list(studio.SPINE_PATHS))
         with self.assertRaisesRegex(ValueError, "review.leaf_doubt"):
             studio.compile_profile("production", {"review": {"leaf_doubt": "stack"}})
@@ -218,6 +220,59 @@ class ProfileTests(unittest.TestCase):
     def test_no_override_can_forge_the_state_or_the_version(self):
         profile = studio.compile_profile("event", {"state": "production", "version": "x"})
         self.assertEqual((profile["state"], profile["version"]), ("event", studio.VERSION))
+
+
+class IsolationTests(unittest.TestCase):
+    """The isolation floor in the profile (spec P0-6). The settings it compiles to are in test_modules.py."""
+
+    def test_each_state_has_its_sandbox_and_the_same_starting_allowlist(self):
+        for state, sandbox in (("event", "recommended"), ("prototype", "on_real_user_data"), ("production", "required")):
+            with self.subTest(state=state):
+                isolation = studio.compile_profile(state)["isolation"]
+                self.assertEqual(isolation, {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(studio.ALLOWED_DOMAINS)})
+        self.assertEqual(studio.ALLOWED_DOMAINS, ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com"))
+
+    def test_the_builder_sets_real_user_data_and_adds_a_domain(self):
+        doc = studio.new_project("Demo", "prototype", "pro")
+        studio.set_value(doc, "profile.isolation.real_user_data", "true")
+        studio.set_value(doc, "profile.isolation.allowed_domains", '["github.com", "*.sentry.io"]')
+        self.assertEqual(doc["profile"]["isolation"]["real_user_data"], True)
+        self.assertEqual(doc["profile"]["isolation"]["allowed_domains"], ["github.com", "*.sentry.io"])
+
+    def test_an_allowlist_that_opens_every_host_is_refused(self):
+        for value in ('["*"]', '["github.com", "*"]', '"github.com"', '["https://github.com"]', '["*.com/x"]'):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    studio.set_value(studio.new_project("Demo", "event", "pro"), "profile.isolation.allowed_domains", value)
+        for key, value in (("profile.isolation.sandbox", "off"), ("profile.isolation.real_user_data", '"yes"')):
+            with self.assertRaises(ValueError):
+                studio.set_value(studio.new_project("Demo", "event", "pro"), key, value)
+
+    def test_discover_adds_the_registries_of_the_manifests_it_finds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            (root / "Package.swift").write_text("// swift-tools-version:5.9\n")
+            (root / "web/package.json").write_text("{}")
+            (root / "ml").mkdir()
+            (root / "ml/requirements-dev.txt").write_text("")
+            self.assertEqual(studio.registries(root), ["github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+            studio.save(root, studio.new_project("Demo", "production", "pro"))
+            self.assertEqual(studio.main(["--dir", tmp, "discover", "--write"]), 0)
+            domains = studio.load(root)["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+
+    def test_a_project_file_from_before_the_isolation_floor_loads_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = studio.new_project("Old", "production", "max")
+            del doc["profile"]["isolation"]
+            doc["profile"]["merge"]["spine_paths"] = list(studio.SPINE_PATHS)
+            (root / ".product-studio").mkdir()
+            (root / ".product-studio/project.json").write_text(json.dumps(doc))
+            loaded = studio.load(root)
+        self.assertEqual(loaded["profile"]["isolation"]["sandbox"], "required")
+        self.assertIn("Package.resolved", loaded["profile"]["merge"]["spine_paths"])
 
 
 class BudgetTests(unittest.TestCase):

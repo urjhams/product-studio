@@ -23,6 +23,8 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | A person's approval is a prompt the agent cannot skip | ci-enforced: an ask rule on `land.py approved`, which prompts in auto mode too | advisory |
 | No work on a shared branch, no destructive git | ci-enforced against the direct routes: `guard_git` hook | advisory |
 | No secret written to a tracked file | ci-enforced: `guard_secrets` hook | advisory |
+| No agent reads or writes a secret file | ci-enforced: `Read(...)` and `Edit(...)` deny rules, and `guard_secrets` on Bash; a command that hides the path gets past the hook | advisory |
+| The Bash sandbox and its network allowlist, where the state applies it | ci-enforced by the host's sandbox; macOS has it built in, Linux needs bubblewrap and socat | advisory: nothing confines a command |
 | Tests pass before a turn ends | ci-enforced: `verify_on_stop` hook | advisory |
 | Format after an edit | ci-enforced: `format` hook | advisory |
 | The project's search tool is used when it is present | ci-enforced: `guard_search` hook | advisory |

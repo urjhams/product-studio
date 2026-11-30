@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ PROJECT_FILE = Path(".product-studio/project.json")
 MANIFEST = Path(".product-studio/scaffold.json")
 SETTINGS = Path(".claude/settings.json")
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*(?::[a-z0-9-]+)?)\}\}")
+LISTS = {"ALLOWED_DOMAINS"}  # placeholders whose value is a JSON list, filled as a list in settings
 
 
 def sha(path: Path) -> str:
@@ -45,9 +47,14 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 
 def applies(condition: dict[str, Any] | None, project: dict[str, Any]) -> bool:
-    """`{"field": "profile.merge_policy", "in": [...]}` or `{"field": ..., "not_in": [...]}`."""
+    """`{"field": "profile.merge_policy", "in": [...]}` or `{"field": ..., "not_in": [...]}`, or a list of
+    them under `"any"` or `"all"`."""
     if not condition:
         return True
+    if "any" in condition:
+        return any(applies(part, project) for part in condition["any"])
+    if "all" in condition:
+        return all(applies(part, project) for part in condition["all"])
     value = lookup(project, condition["field"])
     if "in" in condition:
         return value in condition["in"]
@@ -77,6 +84,8 @@ def values_from(project: dict[str, Any], extra: dict[str, str]) -> dict[str, str
         values[f"MODEL:{role}"] = entry["model"]
         values[f"EFFORT:{role}"] = entry["effort"]
     values.update(extra)
+    # After the command line on purpose: the sandbox allowlist comes from the profile only, so --set cannot widen it.
+    values["ALLOWED_DOMAINS"] = json.dumps((profile.get("isolation") or {}).get("allowed_domains", []))
     # The project file is a person's file: a number or a null there must fill like text.
     return {key: "" if value is None else str(value) for key, value in values.items()}
 
@@ -98,6 +107,9 @@ def fill(text: str, values: dict[str, str], broken: set[str] | None = None) -> t
 
 def fill_tree(node: Any, values: dict[str, str], missing: list[str], broken: set[str] | None = None) -> Any:
     """Fill every string inside parsed JSON. Filling the JSON text would let a quote in a value break it."""
+    whole = PLACEHOLDER.fullmatch(node) if isinstance(node, str) else None
+    if whole and whole.group(1) in LISTS:
+        return json.loads(values[whole.group(1)])  # a string that is only a list placeholder becomes the list
     if isinstance(node, str):
         text, absent = fill(node, values, broken)
         missing.extend(absent)
@@ -199,6 +211,17 @@ def settings_readable(dest: Path) -> bool:
     return False
 
 
+def sandbox_available() -> bool:
+    """Whether Claude Code's Bash sandbox can start here. macOS needs nothing extra. Linux needs the bubblewrap and
+    socat packages: the binary name `bwrap` is inferred from the bubblewrap package, the Claude Code docs name only
+    the packages. A test replaces this function."""
+    if sys.platform == "darwin":
+        return Path("/usr/bin/sandbox-exec").is_file()
+    if sys.platform.startswith("linux"):
+        return bool(shutil.which("bwrap") and shutil.which("socat"))
+    return False
+
+
 def inside(dest: Path, relative: str) -> bool:
     """True when the path stays inside the project, symlinks resolved. A placeholder value must not walk out of it."""
     try:
@@ -266,6 +289,13 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             pieces.append(fill_tree(part["add"], values, absent, broken))
             if absent:
                 unfilled[str(SETTINGS)] = sorted(set(unfilled.get(str(SETTINGS), []) + absent))
+    if (lookup(project, "profile.isolation.sandbox") == "required" and any("sandbox" in piece.get("set", {}) for piece in pieces)
+            and not sandbox_available()):
+        # Answers CV-10: with no sandbox, Bash runs unconfined and a deny rule does not stop a subprocess reading a key.
+        print("error: this state requires the Bash sandbox and it cannot start on this machine. macOS has it built in "
+              "(/usr/bin/sandbox-exec); Linux needs the bubblewrap and socat packages. Ask the builder to install them, "
+              "then run this again. Nothing was written.", file=sys.stderr)
+        return 2
     if broken:
         print(f"error: the value of {', '.join(sorted(broken))} has a line break: put it on one line, in the project file or with --set. Nothing was written.", file=sys.stderr)
         return 2
@@ -317,8 +347,13 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
     if fragment and not dry_run:
         settings_path = dest / SETTINGS
         settings = read_json(settings_path)
-        added = merge_settings(settings, fragment)
         previous = record.get("settings") or {"permissions": {}, "hooks": {}, "env": {}, "set": {}}
+        for key, value in fragment.get("set", {}).items():
+            # A key this module set and nobody changed since is still ours: a new value (a domain the builder added
+            # to the allowlist) replaces it. One a person changed stays theirs.
+            if key in previous.get("set", {}) and settings.get(key) == previous["set"][key] != value:
+                del settings[key]
+        added = merge_settings(settings, fragment)
         shared = shared_entries(fragment, [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != spec["name"]])
         for section in ("permissions", "hooks"):
             for found in (added[section], shared[section]):

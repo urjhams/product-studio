@@ -64,7 +64,7 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 - CI: not required.
 - Release process: none.
 
-The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path.
+The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`house-rules.md`, Isolation). The Bash sandbox is recommended, not required (`profile.isolation.sandbox` is `recommended`): to turn it on, `studio.py set profile.isolation.sandbox=required` and run the review-loop scaffold again.
 
 ## Pitch and rubric
 

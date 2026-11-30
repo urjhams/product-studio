@@ -117,7 +117,23 @@
       "add": {
         "permissions": {
           "deny": [
-            "Bash(gh pr merge:*)"
+            "Bash(gh pr merge:*)",
+            "Read(**/.env)",
+            "Read(**/.env.*)",
+            "Read(~/.ssh/**)",
+            "Read(~/Library/Keychains/**)",
+            "Read(**/*.p12)",
+            "Read(**/*.mobileprovision)",
+            "Read(**/AuthKey_*.p8)",
+            "Read(**/.local/keys*)",
+            "Edit(**/.env)",
+            "Edit(**/.env.*)",
+            "Edit(~/.ssh/**)",
+            "Edit(~/Library/Keychains/**)",
+            "Edit(**/*.p12)",
+            "Edit(**/*.mobileprovision)",
+            "Edit(**/AuthKey_*.p8)",
+            "Edit(**/.local/keys*)"
           ],
           "ask": [
             "Bash(scripts/studio/land.py approved:*)",
@@ -146,6 +162,15 @@
                 {
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_merge.py"
+                }
+              ]
+            },
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_secrets.py"
                 }
               ]
             },
@@ -239,6 +264,45 @@
               ]
             }
           ]
+        }
+      }
+    },
+    {
+      "when": {
+        "any": [
+          {
+            "field": "profile.isolation.sandbox",
+            "in": [
+              "required"
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "profile.isolation.sandbox",
+                "in": [
+                  "on_real_user_data"
+                ]
+              },
+              {
+                "field": "profile.isolation.real_user_data",
+                "in": [
+                  true
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "add": {
+        "set": {
+          "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "network": {
+              "allowedDomains": "{{ALLOWED_DOMAINS}}"
+            }
+          }
         }
       }
     },

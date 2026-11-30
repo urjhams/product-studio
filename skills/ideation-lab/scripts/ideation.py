@@ -295,6 +295,24 @@ def table(text: str, heading: str) -> list[list[str]]:
     return [row for row in cells if row and row[0] and not row[0].startswith("<")]
 
 
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def reference_problems(text: str) -> list[str]:
+    """A reference row must say what we take, carry tokens or "not verified", and a date (P2-13)."""
+    found = []
+    for row in table(text, "References"):
+        row = row + [""] * (4 - len(row))
+        source, take, tokens, date = row[:4]
+        if blank(take):
+            found.append(f"taste board reference {source} has no \"what we take\"")
+        if blank(tokens):
+            found.append(f"taste board reference {source} has no tokens: copy them from the source or write \"not verified\"")
+        if not DATE.search(date):
+            found.append(f"taste board reference {source} has no date in \"verified on\"")
+    return found
+
+
 def check(root: Path, lock: bool) -> int:
     folder = root / IDEATION
     ideas, problems = read_lists(root)
@@ -371,8 +389,11 @@ def check(root: Path, lock: bool) -> int:
                     problems.append("live-demo.md has no reset step (DS-00)")
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
-        if not filled(bank(root, "taste-board.md")):
+        board = bank(root, "taste-board.md")
+        if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")
+        else:
+            problems.extend(reference_problems(board.read_text()))
     for problem in problems:
         print(f"ideation: {problem}", file=sys.stderr)
     if problems:

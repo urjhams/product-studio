@@ -102,7 +102,7 @@ If fewer than two ideas pass, no gate is lowered. In this order:
 
 **5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the case against each finalist from the critic, do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one, with your reason, and let the builder pick. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
 
-**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief says a video is required. Decide the open lock choices in a grill round too (the spike's pass rule, the time allocation, a side challenge). Then run `python3 scripts/ideation.py check --lock`. It fails on a missing document, an empty field, a demo script without a reset step, or an empty taste board.
+**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief says a video is required. Decide the open lock choices in a grill round too (the spike's pass rule, the time allocation, a side challenge). Then run `python3 scripts/ideation.py check --lock`. It fails on a missing document, an empty field, a demo script without a reset step, an empty taste board, or a taste-board reference row with no "what we take", tokens or date.
 
 ## The field expert
 
@@ -121,6 +121,7 @@ The taste board is the builder's quality bar, written so it can be checked: thre
 
 - It lives in `~/.product-studio/taste-board.md` and is reused by every project. `python3 scripts/ideation.py start --personal` creates it from the template, once the builder agrees to a file in their home directory.
 - Ask the builder to fill it once. Help by asking what, where and compared to what, until each statement can be answered yes or no. A reference tool from `references/design-tools.md` can find the screens. The statements are the builder's.
+- It also holds a References table: `source | what we take | tokens (colour, type, radius, motion) | verified on`. Copy the tokens from the source, never from memory. If they cannot be read, write `not verified`. `ideation.py check --lock` fails a row with no "what we take", no tokens or no date. design-polish builds a `/kit` page from these rows in hour 1.
 - If it is empty when a UI decision comes up, ask the builder to fill it before any visual work is scored.
 
 ## States

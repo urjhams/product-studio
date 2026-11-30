@@ -237,6 +237,27 @@ class CheckTests(IdeationCase):
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         self.write(".product-studio/ideation/lock.md", f"# Lock\n\n## Decision\n\n{first_lines}\n")
 
+    def test_a_reference_row_needs_what_we_take_tokens_and_a_date(self):
+        board = "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n\n## References\n\n| source | what we take | tokens (colour, type, radius, motion) | verified on |\n|---|---|---|---|\n"
+        cases = [
+            ("| things.app | the spring on row reorder | #1a1a1a; Inter 15; 12px; 220ms ease-out | 2026-11-30 |", None),
+            ("| things.app | the spring on row reorder | not verified | 2026-11-30 |", None),
+            ("| <url> | <the one thing> | <tokens> | <YYYY-MM-DD> |", None),
+            ("| things.app | | #1a1a1a | 2026-11-30 |", 'has no "what we take"'),
+            ("| things.app | the spring | #1a1a1a | |", 'no date in "verified on"'),
+            ("| things.app | the spring | #1a1a1a | last week |", 'no date in "verified on"'),
+            ("| things.app | the spring | | 2026-11-30 |", "has no tokens"),
+        ]
+        for row, expected in cases:
+            with self.subTest(row=row):
+                self.two_lists_and_a_verdict()
+                self.lock_with("- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none")
+                self.write(".product-studio/taste-board.md", board + row + "\n")
+                if expected is None:
+                    self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+                else:
+                    self.assertIn(expected, self.problems("--lock"))
+
     def test_an_idea_that_failed_a_gate_is_never_locked_silently(self):
         self.two_lists_and_a_verdict()
         self.lock_with("- Idea in one sentence: queue slots\n- Idea ID: user-pain-2\n- Overruled gate: none")

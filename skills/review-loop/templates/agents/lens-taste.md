@@ -16,6 +16,7 @@ You compare the before and after screenshots named in the brief against the pers
 - Open each screenshot path from the brief. Compare after against before and against the board.
 - Each finding quotes the taste-board statement or completion-bar state it fails.
 - If the taste board is empty or no screenshots were given, do not guess: verdict `fail`, one finding saying what is missing.
+- The board's References table is context, not a checklist: a finding quotes a yes/no statement or a completion-bar state, never a table row.
 - Judge only what is on the board. Personal preference is not a finding.
 
 ## Inputs

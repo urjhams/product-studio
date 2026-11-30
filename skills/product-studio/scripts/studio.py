@@ -155,17 +155,23 @@ PLANS: dict[str, dict[str, Any]] = {
     },
 }
 
-# Commands a repeated block may be answered with an allow rule for. Read-only by construction.
+# Commands a repeated block may be answered with an allow rule for. No option of a listed command
+# runs another program or writes a file (rg --pre, git fetch --upload-pack and git log --output do, so they are not here).
 SAFE_PREFIXES = (
-    "git status", "git log", "git diff", "git show", "git rev-parse", "git ls-files", "git worktree list",
-    "git branch --show-current", "git fetch", "gh pr view", "gh pr diff", "gh pr list", "gh pr checks",
+    "git status", "git rev-parse", "git ls-files", "git worktree list",
+    "git branch --show-current", "gh pr view", "gh pr diff", "gh pr list", "gh pr checks",
     "gh repo view", "gh label list", "gh extension list", "gh issue view", "gh issue list",
-    "ls", "rg", "grep", "wc", "head", "tail", "claude --version", "claude mcp list", "claude plugin validate",
+    "ls", "wc", "head", "tail", "claude --version", "claude mcp list", "claude plugin validate",
     "python3 scripts/studio/studio.py show", "python3 scripts/studio/studio.py friction",
 )
 
 PIN_START = "<!-- product-studio:pin:start -->"
 PIN_END = "<!-- product-studio:pin:end -->"
+
+
+def one_line(value: Any, limit: int = 120) -> str:
+    """Text from the project file goes into prompts: one line, cut short, so it cannot add structure."""
+    return " ".join(str(value).split())[:limit]
 
 
 def now() -> str:
@@ -197,7 +203,10 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
-    unknown = [lens for lens in profile["review"]["lenses"] if lens not in LENSES]
+    lenses = profile["review"]["lenses"]
+    if not isinstance(lenses, list) or not lenses:
+        raise ValueError(f"profile.review.lenses must be a list with at least one of: {', '.join(LENSES)}")
+    unknown = [lens for lens in lenses if lens not in LENSES]
     if unknown:
         raise ValueError(f"unknown review lens: {', '.join(unknown)}")
     for key in ("max_diff_lines", "min_high_confidence"):
@@ -294,18 +303,18 @@ def card(root: Path) -> str:
     except (ValueError, OSError):
         return ""
     phase = doc.get("phase", {})
-    lines = [f"Product Studio project. State {doc['state']}, plan profile {doc['capabilities']['plan_profile']}, "
-             f"merge policy {doc['profile']['merge_policy']}. Phase: {phase.get('current') or 'not recorded'}"
-             + (f", next: {phase['next']}" if phase.get("next") else "") + "."]
+    lines = [f"Product Studio project. State {one_line(doc['state'])}, plan profile {one_line(doc['capabilities']['plan_profile'])}, "
+             f"merge policy {one_line(doc['profile']['merge_policy'])}. Phase: {one_line(phase.get('current')) or 'not recorded'}"
+             + (f", next: {one_line(phase['next'])}" if phase.get("next") else "") + "."]
     if doc.get("audit", {}).get("due"):
-        lines.append(f"An audit round is due ({doc['audit']['reason']}). Run it with the graduate skill before other work.")
+        lines.append(f"An audit round is due ({one_line(doc['audit']['reason'])}). Run it with the graduate skill before other work.")
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
     behind, default, integration = unpromoted(root, doc)
     if behind and doc["state"] == "event":
         # Judges open the default branch. Work that only reached the integration branch is invisible to them.
-        lines.append(f"{default} is {behind} commit(s) behind {integration}. Before submitting, promote it: "
+        lines.append(f"{one_line(default)} is {behind} commit(s) behind {one_line(integration)}. Before submitting, promote it: "
                      "`scripts/studio/land.py promote`, then the builder approves.")
     return "\n".join(lines)
 
@@ -329,7 +338,8 @@ def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
 
 def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
     # A command is text even when it parses as JSON: `true` is a shell command, not a boolean.
-    text_keys = key.endswith("_cmd") or key in ("state", "plan", "research", "design", "stacking")
+    last = key.rsplit(".", 1)[-1]
+    text_keys = last.endswith(("_cmd", "_branch")) or last == "method" or key in ("state", "plan", "research", "design", "stacking")
     try:
         value = raw if text_keys else json.loads(raw)
     except json.JSONDecodeError:
@@ -352,14 +362,30 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
             raise ValueError("stacking must be chained or gh-stack")
         caps["stacking"] = value
     elif key.split(".")[0] in ("profile", "budget"):
-        node = doc.setdefault("overrides", {})
         parts = key.split(".")
+        check_shape(doc["profile"] if parts[0] == "profile" else caps["budget"], parts[1:], value, key)
+        node = doc.setdefault("overrides", {})
         for part in parts[:-1]:
+            if not isinstance(node.get(part, {}), dict):
+                raise ValueError(f"cannot set {key}: {part} is not a section")
             node = node.setdefault(part, {})
         node[parts[-1]] = value
     else:
         raise ValueError(f"cannot set {key}: use state, plan, research, design, stacking, profile.* or budget.*")
     return recompile(doc)
+
+
+def check_shape(compiled: dict[str, Any], parts: list[str], value: Any, key: str) -> None:
+    """An override may not turn a section into a value, or dig below a value."""
+    node: Any = compiled
+    for part in parts:
+        if node is None:
+            return
+        if not isinstance(node, dict):
+            raise ValueError(f"cannot set {key}: {part} is under a value, not a section")
+        node = node.get(part)
+    if isinstance(node, dict) and not isinstance(value, dict):
+        raise ValueError(f"cannot set {key}: it is a section, set one of its keys instead")
 
 
 def lookup(doc: dict[str, Any], dotted: str) -> Any:
@@ -411,6 +437,7 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
 def render_pin(doc: dict[str, Any]) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
     budget, research = caps["budget"], caps["research"]
+    state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
     if research["provider"] == "builtin":
         search = "the built-in search and fetch tools."
     else:
@@ -423,15 +450,15 @@ def render_pin(doc: dict[str, Any]) -> str:
         "This project runs on Product Studio. State: `.product-studio/project.json`, written only by",
         "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`.",
         "",
-        f"- State **{doc['state']}**, merge policy `{profile['merge_policy']}`, guardrails `{profile['guardrails']}`, judged by {profile['rubric']}.",
-        f"- Plan profile **{budget['plan']}**: at most {budget['concurrency']} agents at once. At {budget['guard_pct']}% of the usage window, stop fanning out and report.",
+        f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
+        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once. At {budget['guard_pct']}% of the usage window, stop fanning out and report.",
         f"- Search: {search}",
-        f"- Design tool: {caps['design']['tool']}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work, and whenever a general `design` skill is used.",
+        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work, and whenever a general `design` skill is used.",
         "- Agents: choose the model tier and the effort before writing the brief (`studio.py show capabilities.budget.roles`). Small for lookups, mid for building and review, strong only where judgment decides the result.",
         "- A decision is written once (`studio.py decide`). It changes only with new data, as a new entry that supersedes the old one.",
         "- Blocked twice by the same thing: stop working around it. Fix the cause with a rule, a hook or a setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        f"- Never work on the default branch. Branch first; pull requests target `{profile['merge']['integration_branch']}` and land only through `scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.",
+        f"- Never work on the default branch. Branch first; pull requests target `{one_line(profile['merge']['integration_branch'])}` and land only through `scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.",
         "- One command per call, absolute paths or `git -C`, no `cd a && b` chains. Quote any argument containing `?`, `*` or `[`.",
         "",
         "| Need | Skill |",
@@ -450,6 +477,8 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     agents = root / "AGENTS.md"
     text = agents.read_text() if agents.is_file() else ""
     has = PIN_START in text and PIN_END in text
+    if has and text.index(PIN_END) < text.index(PIN_START):
+        raise ValueError("the Product Studio block in AGENTS.md is damaged (its end marker comes before its start): fix it by hand, nothing was changed")
     if has:
         head, rest = text.split(PIN_START, 1)
         tail = rest.split(PIN_END, 1)[1]
@@ -462,6 +491,9 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
         agents.unlink()
     # Claude Code reads AGENTS.md on its own only when no CLAUDE.md exists beside it.
     claude = root / "CLAUDE.md"
+    if remove and not agents.is_file() and claude.is_file():
+        kept = [line for line in claude.read_text().splitlines(keepends=True) if line.rstrip("\r\n") != "@AGENTS.md"]
+        claude.write_text("".join(kept))
     if not remove and claude.is_file() and "@AGENTS.md" not in claude.read_text():
         claude.write_text("@AGENTS.md\n\n" + claude.read_text())
     doc["pin"] = {"offered": True, "accepted": not remove}
@@ -559,7 +591,10 @@ def main(argv: list[str] | None = None) -> int:
     root = args.dir.resolve()
     if args.command == "card":
         # A session hook runs this in every project: it must stay silent and succeed when there is nothing to say.
-        text = card(root if (root / STATE).is_file() else Path(os.environ.get("CLAUDE_PROJECT_DIR") or root))
+        try:
+            text = card(root if (root / STATE).is_file() else Path(os.environ.get("CLAUDE_PROJECT_DIR") or root))
+        except Exception:  # noqa: BLE001 - a hook that fails blocks the session
+            text = ""
         if text:
             print(text)
         return 0
@@ -596,7 +631,10 @@ def main(argv: list[str] | None = None) -> int:
                 if "=" not in pair:
                     raise ValueError(f"expected key=value, got {pair}")
                 key, raw = pair.split("=", 1)
-                set_value(doc, key, raw)
+                try:
+                    set_value(doc, key, raw)
+                except (TypeError, KeyError, AttributeError) as error:
+                    raise ValueError(f"cannot set {key}: the value does not fit its place ({error!r})") from error
             if (root / ".product-studio/scaffold.json").is_file():
                 print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
                       "for each installed module, and `studio.py pin` if the project is pinned.")

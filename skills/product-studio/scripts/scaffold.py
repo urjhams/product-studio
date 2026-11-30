@@ -77,7 +77,8 @@ def values_from(project: dict[str, Any], extra: dict[str, str]) -> dict[str, str
         values[f"MODEL:{role}"] = entry["model"]
         values[f"EFFORT:{role}"] = entry["effort"]
     values.update(extra)
-    return values
+    # The project file is a person's file: a number or a null there must fill like text.
+    return {key: "" if value is None else str(value) for key, value in values.items()}
 
 
 def fill(text: str, values: dict[str, str]) -> tuple[str, list[str]]:
@@ -135,18 +136,44 @@ def merge_settings(settings: dict[str, Any], fragment: dict[str, Any]) -> dict[s
     return added
 
 
-def unmerge_settings(settings: dict[str, Any], added: dict[str, Any]) -> None:
+def held(others: list[dict[str, Any]], section: str, key: str, item: Any) -> bool:
+    """True when another installed module's record lists this entry too."""
+    for record in others:
+        listed = record.get(section, {})
+        if section in ("env", "set"):
+            if key in listed and listed[key] == item:
+                return True
+        elif item in listed.get(key, []):
+            return True
+    return False
+
+
+def shared_entries(fragment: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any]:
+    """The entries of this fragment that another module added first: this module needs them too."""
+    shared: dict[str, Any] = {"permissions": {}, "hooks": {}, "env": {}, "set": {}}
+    for section in ("permissions", "hooks"):
+        for key, items in fragment.get(section, {}).items():
+            kept = [item for item in items if held(others, section, key, item)]
+            if kept:
+                shared[section][key] = kept
+    for section in ("env", "set"):
+        shared[section] = {key: value for key, value in fragment.get(section, {}).items() if held(others, section, key, value)}
+    return shared
+
+
+def unmerge_settings(settings: dict[str, Any], added: dict[str, Any], others: list[dict[str, Any]] | None = None) -> None:
+    others = others or []
     for kind, rules in added.get("permissions", {}).items():
         current = settings.get("permissions", {}).get(kind, [])
-        settings.get("permissions", {})[kind] = [rule for rule in current if rule not in rules]
+        settings.get("permissions", {})[kind] = [rule for rule in current if rule not in rules or held(others, "permissions", kind, rule)]
     for event, groups in added.get("hooks", {}).items():
         current = settings.get("hooks", {}).get(event, [])
-        settings.get("hooks", {})[event] = [group for group in current if group not in groups]
+        settings.get("hooks", {})[event] = [group for group in current if group not in groups or held(others, "hooks", event, group)]
     for key, value in added.get("env", {}).items():
-        if settings.get("env", {}).get(key) == value:
+        if settings.get("env", {}).get(key) == value and not held(others, "env", key, value):
             del settings["env"][key]
     for key, value in added.get("set", {}).items():
-        if settings.get(key) == value:
+        if settings.get(key) == value and not held(others, "set", key, value):
             del settings[key]
     for section in ("permissions", "hooks"):
         for key in [key for key, value in settings.get(section, {}).items() if not value]:
@@ -286,11 +313,15 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
         settings = read_json(settings_path)
         added = merge_settings(settings, fragment)
         previous = record.get("settings") or {"permissions": {}, "hooks": {}, "env": {}, "set": {}}
+        shared = shared_entries(fragment, [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != spec["name"]])
         for section in ("permissions", "hooks"):
-            for key, items in added[section].items():
-                previous.setdefault(section, {}).setdefault(key, []).extend(items)
+            for found in (added[section], shared[section]):
+                for key, items in found.items():
+                    have = previous.setdefault(section, {}).setdefault(key, [])
+                    have.extend(item for item in items if item not in have)
         for section in ("env", "set"):
             previous.setdefault(section, {}).update(added[section])
+            previous[section].update(shared[section])
         try:
             settings_path.parent.mkdir(parents=True, exist_ok=True)
             settings_path.write_text(json.dumps(settings, indent=2) + "\n")
@@ -342,7 +373,7 @@ def uninstall(dest: Path, name: str) -> int:
     if record.get("settings"):
         settings_path = dest / SETTINGS
         settings = read_json(settings_path)
-        unmerge_settings(settings, record["settings"])
+        unmerge_settings(settings, record["settings"], [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != name])
         if settings:
             settings_path.write_text(json.dumps(settings, indent=2) + "\n")
         elif settings_path.is_file():

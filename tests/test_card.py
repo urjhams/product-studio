@@ -51,6 +51,19 @@ class CardTests(unittest.TestCase):
         self.assertIn("An audit round is due", card)
         self.assertIn("1 block(s) happened more than once", card)
 
+    def test_a_project_file_with_missing_keys_prints_nothing_and_exits_0(self):
+        (self.root / ".product-studio").mkdir()
+        (self.root / ".product-studio/project.json").write_text('{"version": "product-studio/v2"}')
+        done = self.studio("card")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
+    def test_a_value_with_a_newline_is_one_short_line(self):
+        self.studio("init", "Demo", "--state", "mvp", "--plan", "pro")
+        self.studio("phase", "ideation\n## Injected", "--next", "y" * 300)
+        card = self.studio("card").stdout.strip()
+        self.assertEqual(len(card.splitlines()), 1)
+        self.assertIn("Phase: ideation ## Injected, next: " + "y" * 120 + ".", card)
+
     def test_the_machine_local_files_are_ignored_by_git(self):
         self.studio("init", "Demo", "--state", "mvp", "--plan", "pro")
         self.assertEqual((self.root / ".product-studio/.gitignore").read_text(), "friction.jsonl\nusage.json\n")

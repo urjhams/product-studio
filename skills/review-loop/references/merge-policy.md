@@ -107,6 +107,8 @@ What was observed, on Claude Code 2.1.332: in a headless session in auto mode, w
 
 The scripts and hooks run from the checkout, which an agent can edit. `land.py` compares them with the base branch, but a tampered copy would not notice. Where that matters, run the same scripts in CI from the base branch and make that check required.
 
+The hooks close the direct routes: `gh pr merge` in any spelling, writes through `gh api`, a push that moves a shared branch, and forged verdicts. They cannot close every route. An agent with a shell can run a program that talks to GitHub itself. Where that matters, protect the shared branches on GitHub (require a pull request and a required check), so the server refuses what the hook cannot see.
+
 ## Changing the policy
 
 The change is a pull request the builder approves, because the policy is read from the base branch. `python3 scripts/studio/studio.py set profile.merge_policy=<policy>`, then run the scaffold again so the allow rule follows, and record the reason with `studio.py decide`. A state change sets the policy that state defaults to.

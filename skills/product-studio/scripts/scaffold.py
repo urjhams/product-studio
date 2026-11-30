@@ -81,12 +81,14 @@ def values_from(project: dict[str, Any], extra: dict[str, str]) -> dict[str, str
     return {key: "" if value is None else str(value) for key, value in values.items()}
 
 
-def fill(text: str, values: dict[str, str]) -> tuple[str, list[str]]:
+def fill(text: str, values: dict[str, str], broken: set[str] | None = None) -> tuple[str, list[str]]:
     missing: list[str] = []
 
     def swap(match: re.Match[str]) -> str:
         key = match.group(1)
         if key in values and values[key] != "":
+            if broken is not None and re.search(r"[\r\n]", values[key]):
+                broken.add(key)  # a line break in a value could add a line to agent frontmatter
             return values[key]
         missing.append(key)
         return match.group(0)
@@ -94,16 +96,16 @@ def fill(text: str, values: dict[str, str]) -> tuple[str, list[str]]:
     return PLACEHOLDER.sub(swap, text), missing
 
 
-def fill_tree(node: Any, values: dict[str, str], missing: list[str]) -> Any:
+def fill_tree(node: Any, values: dict[str, str], missing: list[str], broken: set[str] | None = None) -> Any:
     """Fill every string inside parsed JSON. Filling the JSON text would let a quote in a value break it."""
     if isinstance(node, str):
-        text, absent = fill(node, values)
+        text, absent = fill(node, values, broken)
         missing.extend(absent)
         return text
     if isinstance(node, list):
-        return [fill_tree(item, values, missing) for item in node]
+        return [fill_tree(item, values, missing, broken) for item in node]
     if isinstance(node, dict):
-        return {key: fill_tree(value, values, missing) for key, value in node.items()}
+        return {key: fill_tree(value, values, missing, broken) for key, value in node.items()}
     return node
 
 
@@ -228,11 +230,12 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
     plan: list[tuple[Path, str, bytes, bool]] = []
     unfilled: dict[str, list[str]] = {}
     skipped: list[str] = []
+    broken: set[str] = set()
     for entry in spec.get("files", []):
         if not applies(entry.get("when"), project):
             continue
         # A destination can carry a placeholder too: one builder agent per lane.
-        relative, missing = fill(entry["dst"], values)
+        relative, missing = fill(entry["dst"], values, broken)
         if missing:
             unfilled[entry["dst"]] = sorted(set(missing))
             continue
@@ -245,7 +248,7 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             return 2
         data = source.read_bytes()
         if entry.get("fill", True):
-            text, missing = fill(data.decode(), values)
+            text, missing = fill(data.decode(), values, broken)
             if missing:
                 unfilled[relative] = sorted(set(missing))
             data = text.encode()
@@ -260,9 +263,12 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
     for part in spec.get("settings", []):
         if applies(part.get("when"), project):
             absent: list[str] = []
-            pieces.append(fill_tree(part["add"], values, absent))
+            pieces.append(fill_tree(part["add"], values, absent, broken))
             if absent:
                 unfilled[str(SETTINGS)] = sorted(set(unfilled.get(str(SETTINGS), []) + absent))
+    if broken:
+        print(f"error: the value of {', '.join(sorted(broken))} has a line break: put it on one line, in the project file or with --set. Nothing was written.", file=sys.stderr)
+        return 2
     if unfilled:
         for path, keys in unfilled.items():
             print(f"error: {path} has unfilled placeholders: {', '.join(keys)}", file=sys.stderr)

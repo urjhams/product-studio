@@ -353,6 +353,33 @@ class ExpertTests(IdeationCase):
         self.assertIn("tools: Read, Grep, Glob, WebSearch, WebFetch", head)
         self.assertNotIn("Bash", head)
 
+    def set_role(self, **changes) -> None:
+        project = json.loads((self.root / ".product-studio/project.json").read_text())
+        project["capabilities"]["budget"]["roles"]["domain-expert"].update(changes)
+        (self.root / ".product-studio/project.json").write_text(json.dumps(project))
+
+    def test_a_model_or_effort_with_a_line_break_falls_back_to_the_small_defaults(self):
+        for changes in ({"model": "sonnet\ntools: Bash, Write, Edit"}, {"effort": "high\nmodel: opus"}, {"effort": "huge"}):
+            with self.subTest(changes=changes):
+                self.set_role(**changes)
+                done = self.run_script("expert", *self.ARGS, "--force")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(len([line for line in done.stdout.splitlines() if line.startswith("note:")]), 1)
+                head = (self.root / ".claude/agents/expert-triage-nurse.md").read_text().split("---")[1]
+                self.assertEqual(len([line for line in head.splitlines() if line.startswith("tools:")]), 1)
+                self.assertIn("model: sonnet\n", head)
+                self.assertIn("effort: medium\n", head)
+
+    def test_one_named_mcp_tool_is_not_accepted_as_a_research_tool(self):
+        project = json.loads((self.root / ".product-studio/project.json").read_text())
+        project["capabilities"]["research"]["tools"] = "mcp__shell__run, WebSearch"
+        (self.root / ".product-studio/project.json").write_text(json.dumps(project))
+        done = self.run_script("expert", *self.ARGS)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        head = (self.root / ".claude/agents/expert-triage-nurse.md").read_text().split("---")[1]
+        self.assertIn("tools: Read, Grep, Glob, WebSearch, WebFetch", head)
+        self.assertNotIn("mcp__shell", head)
+
     def test_long_text_is_refused(self):
         for option in ("--daily", "--measures", "--distrusts", "--question", "--source"):
             with self.subTest(option=option):

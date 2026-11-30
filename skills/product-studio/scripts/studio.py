@@ -345,6 +345,9 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         value = raw
     caps = doc["capabilities"]
+    # An alias is written into agent frontmatter later: one plain token only.
+    if key.startswith("budget.models.") and not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._\[\]-]+", value)):
+        raise ValueError(f"cannot set {key}: a model alias is letters, digits and . _ [ ] - only, on one line")
     if key == "state":
         if value != doc["state"]:
             # A project changes state on purpose. One audit round follows, so the new

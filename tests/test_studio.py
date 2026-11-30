@@ -227,6 +227,16 @@ class ProjectFileTests(unittest.TestCase):
             self.assertNotIn("Traceback", done.stderr)
             self.assertEqual(path.read_text(), before)
 
+    def test_a_model_alias_is_one_plain_token(self):
+        path = self.project()
+        before = path.read_text()
+        for bad in ("budget.models.mid=sonnet\ntools: Bash", "budget.models.mid=a b", "budget.models.mid=5"):
+            done = run("set", bad, cwd=self.root)
+            self.assertEqual(done.returncode, 2, bad)
+            self.assertIn("budget.models.mid", done.stderr)
+            self.assertEqual(path.read_text(), before)
+        self.assertEqual(run("set", "budget.models.mid=claude-sonnet-4.5[1m]", cwd=self.root).returncode, 0)
+
     def test_a_branch_named_like_a_number_stays_text(self):
         path = self.project()
         self.assertEqual(run("set", "profile.merge.integration_branch=2024", "profile.merge.method=squash", cwd=self.root).returncode, 0)

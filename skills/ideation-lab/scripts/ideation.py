@@ -36,7 +36,9 @@ BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no genera
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
-TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__[A-Za-z0-9_*.-]+")
+TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__\*")  # the wildcard form only: one named tool is not what the writer produces
+MODEL = re.compile(r"[A-Za-z0-9._\[\]-]+")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 UNSAFE = re.compile(r"[:#\"'{}\[\]|>&*!%@`\\]")
 
 
@@ -189,15 +191,20 @@ def expert(root: Path, args: argparse.Namespace) -> int:
     tools = caps.get("research", {}).get("tools", "WebSearch, WebFetch")
     # The project file is not trusted: a tool name written into the agent file grants that tool.
     if not isinstance(tools, str) or not tools.strip() or not all(TOOL.fullmatch(t.strip()) for t in tools.split(",")):
-        print("note: the research tools in the project file are not WebSearch, WebFetch or mcp__<server>__ names: using WebSearch, WebFetch")
+        print("note: the research tools in the project file are not WebSearch, WebFetch or mcp__<server>__* names: using WebSearch, WebFetch")
         tools = "WebSearch, WebFetch"
+    model, effort = role.get("model", "sonnet"), role.get("effort", "medium")
+    # Both land in the frontmatter: a line break in either would add a line to the agent file.
+    if not (isinstance(model, str) and MODEL.fullmatch(model) and effort in EFFORTS):
+        print("note: the model or effort for domain-expert in the project file is not valid: using sonnet, medium")
+        model, effort = "sonnet", "medium"
     values = {
         "SLUG": slug, "FIELD": args.field.strip(), "ROLE_TITLE": args.role.strip(), "YEARS": str(args.years),
         "DAILY_WORK": args.daily.strip(), "MEASURES": args.measures.strip(), "DISTRUSTS": args.distrusts.strip(),
         "QUESTIONS": "\n".join(f"{n}. {q.strip()}" for n, q in enumerate(args.question, 1)),
         "SOURCES": "\n".join(f"- {s.strip()}" for s in args.source),
         # With no project file, the small defaults: never assume the large plan.
-        "MODEL": role.get("model", "sonnet"), "EFFORT": role.get("effort", "medium"),
+        "MODEL": model, "EFFORT": effort,
         "RESEARCH_TOOLS": tools,
     }
     text = re.sub(r"\{\{([A-Z_]+)\}\}", lambda match: values[match.group(1)], (TEMPLATES / "expert-agent.md").read_text())

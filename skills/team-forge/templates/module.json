@@ -1,0 +1,109 @@
+{
+  "name": "team",
+  "about": "Team documents, role agents, the plan check and the task hooks. Installed by the team-forge skill.",
+  "needs": [
+    "review-loop"
+  ],
+  "files": [
+    {
+      "src": "docs/TEAM.md",
+      "dst": "docs/agent/TEAM.md"
+    },
+    {
+      "src": "docs/CONTRACTS.md",
+      "dst": "docs/agent/CONTRACTS.md",
+      "fill": false
+    },
+    {
+      "src": "docs/BEHAVIORS.md",
+      "dst": "docs/agent/BEHAVIORS.md",
+      "fill": false
+    },
+    {
+      "src": "agents/lead.md",
+      "dst": ".claude/agents/lead.md"
+    },
+    {
+      "src": "agents/eval.md",
+      "dst": ".claude/agents/eval.md"
+    },
+    {
+      "src": "agents/design-polish.md",
+      "dst": ".claude/agents/design-polish.md"
+    },
+    {
+      "src": "agents/researcher.md",
+      "dst": ".claude/agents/researcher.md"
+    },
+    {
+      "src": "scripts/team_check.py",
+      "dst": "scripts/studio/team_check.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/task_admission.py",
+      "dst": ".claude/hooks/studio/task_admission.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/task_done.py",
+      "dst": ".claude/hooks/studio/task_done.py",
+      "exec": true,
+      "fill": false
+    },
+    {
+      "src": "hooks/teammate_idle.py",
+      "dst": ".claude/hooks/studio/teammate_idle.py",
+      "exec": true,
+      "fill": false
+    }
+  ],
+  "settings": [
+    {
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(python3 scripts/studio/team_check.py:*)"
+          ]
+        },
+        "hooks": {
+          "TaskCreated": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/task_admission.py",
+                  "timeout": 30
+                }
+              ]
+            }
+          ],
+          "TaskCompleted": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/task_done.py",
+                  "timeout": 900
+                }
+              ]
+            }
+          ],
+          "TeammateIdle": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/teammate_idle.py",
+                  "timeout": 30
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

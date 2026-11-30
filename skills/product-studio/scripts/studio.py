@@ -727,6 +727,38 @@ def find_ruling(root: Path, question: str) -> dict[str, Any] | None:
     return None
 
 
+def unknown_terms(root: Path, *texts: str) -> list[str]:
+    """Capitalised terms in a brief that GLOSSARY.md does not hold. Empty when there is no glossary.
+    A word that only starts a sentence is not a term. A note, never a failure."""
+    if not (root / GLOSSARY).is_file():
+        return []
+    held = {name.lower() for name in glossary_terms(root)}
+    found: list[str] = []
+    for text in texts:
+        for match in re.finditer(r"\b[A-Z][A-Za-z0-9]*(?:\s[A-Z][A-Za-z0-9]*)*", text):
+            term = match.group(0)
+            if re.search(r"(^|[.!?:]\s+)$", text[:match.start()]):
+                term = term.partition(" ")[2]  # the capital that starts a sentence is not a term
+            if term and term.lower() not in held and term not in found:
+                found.append(term)
+    return found
+
+
+def brief_text(item: dict[str, Any], root: Path | None = None) -> str:
+    """One brief: the decision, the recommendation and reason, the proof, what each answer does. land.py prints the same shape."""
+    lines = [f"Decision: {item['question']}",
+             f"Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
+             f"Proof: {item.get('proof') or 'n/a'}"]
+    if item.get("options"):
+        lines.append(f"Options: {item['options']}")
+    else:
+        lines.append(f"If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+    unknown = unknown_terms(root, *(str(item.get(key) or "") for key in ("question", "recommendation", "why", "on_yes", "on_no", "options"))) if root else []
+    if unknown:
+        lines.append(f"Note: not in GLOSSARY.md: {', '.join(unknown)}. Use a glossary term, or add one with studio.py term.")
+    return "\n".join(lines)
+
+
 def queued(root: Path) -> list[dict[str, Any]]:
     """Questions asked and not yet ruled, oldest first."""
     path = root / QUESTIONS
@@ -742,12 +774,12 @@ def queued(root: Path) -> list[dict[str, Any]]:
 
 
 def enqueue(root: Path, question: str, recommend: str, why: str, *, interrupt: str = "", proof: str = "",
-            on_yes: str = "", on_no: str = "") -> dict[str, Any]:
+            on_yes: str = "", on_no: str = "", options: str = "") -> dict[str, Any]:
     """Record one asked question. An interrupt carries its class; without one it waits for the next report."""
     if interrupt and interrupt not in INTERRUPT_CLASSES:
         raise ValueError(f"interrupt class must be one of: {', '.join(INTERRUPT_CLASSES)}")
     item = {"question": question.strip(), "recommendation": recommend.strip(), "why": why.strip(), "proof": proof.strip(),
-            "on_yes": on_yes.strip(), "on_no": on_no.strip(), "interrupt": interrupt, "at": now()}
+            "on_yes": on_yes.strip(), "on_no": on_no.strip(), "options": options.strip(), "interrupt": interrupt, "at": now()}
     path = root / QUESTIONS
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
@@ -1140,8 +1172,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--interrupt", choices=INTERRUPT_CLASSES, help="stop the builder now: one of the four classes. "
                    "Without it the question is queued for the next report")
     p.add_argument("--proof", default="", help="a link to the test, screenshot pair, number or diff")
-    p.add_argument("--yes", default="", help="what happens on a yes")
-    p.add_argument("--no", default="", help="what happens on a no")
+    p.add_argument("--on-yes", default="", help="what happens on a yes (with --on-no; required unless --options)")
+    p.add_argument("--on-no", default="", help="what happens on a no")
+    p.add_argument("--options", default="", help="for a question that is not yes or no: each answer and what it does")
     p = sub.add_parser("park", help="park an open question that blocks one lane or slice, or close one with --close")
     p.add_argument("question", nargs="?")
     p.add_argument("--settle", default="", help="the act that would settle it (required)")
@@ -1233,9 +1266,12 @@ def main(argv: list[str] | None = None) -> int:
             if any(_norm(str(item["question"])) == _norm(args.question) for item in queued(root)):
                 print("already queued: it waits for the next report; do not ask it again")
                 return 3
-            enqueue(root, args.question, args.recommend, args.why, interrupt=args.interrupt or "", proof=args.proof,
-                    on_yes=args.yes, on_no=args.no)
-            print(f"Question: {args.question.strip()}\nRecommendation: {args.recommend.strip()}\nWhy: {args.why.strip()}")
+            if not args.proof.strip() or not ((args.on_yes.strip() and args.on_no.strip()) or args.options.strip()):
+                raise ValueError("a brief carries its proof (a path, link or number) and what happens on each answer: "
+                                 "--proof and --on-yes with --on-no, or --options")
+            item = enqueue(root, args.question, args.recommend, args.why, interrupt=args.interrupt or "", proof=args.proof,
+                           on_yes=args.on_yes, on_no=args.on_no, options=args.options)
+            print(brief_text(item, root))
             if args.interrupt:
                 print(f"Interrupt ({args.interrupt}): stop and put this to the builder now.")
             else:

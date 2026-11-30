@@ -140,3 +140,15 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice gives no numbers for the defaults, no check command per stack, and does not say whether a row with no check command may block.
 - **Chosen for now:** coverage 80% of new lines (block, checked only for Python with pytest-cov, a total and not a new-line figure), performance budget (iOS: launch under 2 s, memory under 200 MB, under 1% dropped frames; else p95 under 300 ms; warn), accessibility no critical WCAG 2.2 AA violation (warn, pa11y-ci when the project lists it), security no high-severity vulnerability or leaked secret (block, `npm audit` or gitleaks when found), architecture boundaries (warn). Every other check command is left empty. An unchecked row is a note in the merge facts, never a pass and never a block. A `Q-` parked for an unanswered question blocks `slice-0`, which no slice carries, because `park` needs a block target and a quality bar should not stop work.
 - **Settling act:** the builder reads the first production `CONSTRAINTS.md` and says which numbers, commands and on_fail values they want as the defaults, and whether an unchecked `block` row should stop a merge.
+
+## Q-023 How a comment is told from a hedge, and who is the builder (2026-11-30, layer 21)
+
+- **Question:** the slice says a hedged comment is asked once more and a change request is a fix task, but not how the two differ, or how the agent's own comments are told from the builder's when both use one GitHub account.
+- **Chosen for now:** only "yes", "approve", "go", "ship it", "lgtm" and similar, said alone, are approved (the `studio.py` words). A plain no, or a comment holding a change word (change, fix, rename, remove, add, use, make, should, must, needs, instead, wrong, revert, do not), is a change request. Everything else, and anything with a question mark, is hedged. A comment containing `<!-- studio:agent -->` or the stack block is the agent's; only a builder comment newer than every agent comment is read. An approved issue prints a `studio.py rule` command, not a merge command.
+- **Settling act:** the builder reads the first production `land.py inbox` output that sorted a comment wrongly and says which words should move.
+
+## Q-024 Glossary note rule (2026-11-30, layer 21)
+
+- **Question:** the slice says a brief that uses a capitalised term the glossary does not hold prints a note, but not which capitals count.
+- **Chosen for now:** a run of capitalised words that does not start a sentence and is not a glossary term (case-insensitive, whole phrase). Product and file names (GitHub, Xcode) also print a note; it never fails. `studio.py ask` and `land.py` print it the same way.
+- **Settling act:** the builder reads the first brief with a note they did not want and says whether a stop list is needed.

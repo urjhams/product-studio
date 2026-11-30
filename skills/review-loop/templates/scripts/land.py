@@ -6,6 +6,8 @@
   land.py status <pr>          print the decision, change nothing
   land.py summary              the report: PASS / ISSUES / BLOCKED, quoted proof, at most 3 questions, the
                                six human-load numbers
+  land.py inbox                read the builder's comments on needs-human pull requests and issues and
+                               print what the next run does: it never merges on a comment and never waits
   land.py promote              open the pull request that brings the integration branch into the
                                default branch; a person approves it, then `approved` lands it.
                                In trunk mode: the person's act; it moves the default branch forward
@@ -308,6 +310,7 @@ def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, A
         lines += ["", "**A question for you**", f"- Nothing pins this spine change. {merge_policy.UNPINNED_QUESTION}"]
     if result.get("notes"):
         lines += ["", "**Notes**"] + [f"- {note}" for note in result["notes"]]
+    lines += ["", "**Brief**"] + [f"- {line}" for line in brief(pr_brief(info["number"], info.get("title", ""), info.get("headRefOid")))]
     lines += ["", "**Check it out and run it**", "```sh", f"gh pr checkout {info['number']}"]
     lines += [command for command in (gates.get("build_cmd"), gates.get("test_cmd")) if command]
     lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved` "
@@ -501,14 +504,46 @@ def quote_proof(head: str | None) -> str:
     return f"{len(verdicts)} lens verdict(s) at {head[:12]}, none with a finding" if verdicts and head else "n/a"
 
 
-def brief(item: dict[str, Any], number: int) -> list[str]:
-    """One question as a brief: the decision, the recommendation and reason, the proof, each answer."""
-    lines = [f"{number}. Decision: {item['question']}",
-             f"   Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
-             f"   Proof: {item.get('proof') or 'n/a'}"]
-    if item.get("on_yes") or item.get("on_no"):
-        lines.append(f"   If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+def unknown_terms(*texts: str) -> list[str]:
+    """Capitalised terms GLOSSARY.md does not hold (the same rule as studio.py). Empty with no glossary."""
+    path = root() / "GLOSSARY.md"
+    if not path.is_file():
+        return []
+    held = {name.lower() for name in re.findall(r"^- \*\*(.+?)\*\*: ", path.read_text(), re.MULTILINE)}
+    found: list[str] = []
+    for text in texts:
+        for match in re.finditer(r"\b[A-Z][A-Za-z0-9]*(?:\s[A-Z][A-Za-z0-9]*)*", text):
+            term = match.group(0)
+            if re.search(r"(^|[.!?:]\s+)$", text[:match.start()]):
+                term = term.partition(" ")[2]  # the capital that starts a sentence is not a term
+            if term and term.lower() not in held and term not in found:
+                found.append(term)
+    return found
+
+
+def brief(item: dict[str, Any], number: int | None = None) -> list[str]:
+    """One question as a brief, the shape of studio.py ask: the decision, the recommendation and reason, the proof, each answer."""
+    first, pad = (f"{number}. ", "   ") if number else ("", "")
+    lines = [f"{first}Decision: {item['question']}",
+             f"{pad}Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
+             f"{pad}Proof: {item.get('proof') or 'n/a'}"]
+    if item.get("options"):
+        lines.append(f"{pad}Options: {item['options']}")
+    else:
+        lines.append(f"{pad}If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+    unknown = unknown_terms(*(str(item.get(key) or "") for key in ("question", "recommendation", "why", "on_yes", "on_no", "options")))
+    if unknown:
+        lines.append(f"{pad}Note: not in GLOSSARY.md: {', '.join(unknown)}.")
     return lines
+
+
+def pr_brief(number: Any, title: str, head: str | None) -> dict[str, Any]:
+    """The decision on a waiting pull request. The proof is one quoted line from the lens verdicts (CV-2: proof, not the diff)."""
+    proof = quote_proof(head)
+    quoted = proof.startswith('"')
+    return {"question": f"Land #{number} {title}?", "recommendation": "hold" if quoted else "land",
+            "why": "a lens quoted a finding" if quoted else "no lens quoted a finding", "proof": proof,
+            "on_yes": "land it, bottom-up", "on_no": "it stays stacked"}
 
 
 def human_load(waiting: list[dict[str, Any]], asked: list[dict[str, Any]], open_questions: list[dict[str, Any]],
@@ -557,11 +592,10 @@ def summary(project: dict[str, Any]) -> int:
     spine = [item for item in waiting if production and stacked(item["number"]).get("class") == "spine"]
     spine_questions = []
     for item in spine:  # one question per spine finding: the builder rules on it (CV-2: proof, not the diff)
-        proof = quote_proof(stacked_head(item["number"]))
-        spine_questions.append({"question": f"Land #{item['number']} {item['title']}? A spine change: your ruling.",
-                      "recommendation": "hold" if proof.startswith('"') else "land",
-                      "why": "a spine change is never merged without a person" + (" and a lens quoted a finding" if proof.startswith('"') else ""),
-                      "proof": proof, "on_yes": "land it, bottom-up", "on_no": "it stays stacked"})
+        asked_pr = pr_brief(item["number"], item["title"], stacked_head(item["number"]))
+        asked_pr["question"] = asked_pr["question"] + " A spine change: your ruling."
+        asked_pr["why"] = "a spine change is never merged without a person" + (" and a lens quoted a finding" if asked_pr["proof"].startswith('"') else "")
+        spine_questions.append(asked_pr)
     shown = blocking[:MAX_QUESTIONS] + queue[:max(0, MAX_QUESTIONS - len(blocking))] + spine_questions
     status = "BLOCKED" if blocking else "ISSUES" if waiting or queue or spine_questions else "PASS"
     print(status)
@@ -578,7 +612,8 @@ def summary(project: dict[str, Any]) -> int:
         print(f"{len(waiting)} pull request(s) wait for you.")
         for item in sorted(waiting, key=lambda entry: entry["number"]):
             print(f"- #{item['number']} {item['title']} ({item['baseRefName']} <- {item['headRefName']}) {item['url']}")
-            print(f"  proof: {quote_proof(stacked_head(item['number']))}")
+            if item not in spine:  # a spine pull request is a numbered question below
+                print("\n".join("  " + line for line in brief(pr_brief(item["number"], item["title"], stacked_head(item["number"])))))
         for tail in tails:
             commands = [f"gh pr checkout {tail['number']}"] + [c for c in (gates.get("build_cmd"), gates.get("test_cmd")) if c]
             print(f"Check out the tail and run it: {' && '.join(commands)}")
@@ -596,6 +631,71 @@ def summary(project: dict[str, Any]) -> int:
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
             handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
+    return 0
+
+
+# --- asynchronous re-entry (spec P1-14) ---------------------------------------------
+# Answers: a run that waits in a session for the builder wastes the builder's wait (CV-9). The builder answers on the
+# pull request or issue; the next run reads it here. Nothing in this section merges, labels or waits.
+
+AGENT_MARK = "<!-- studio:agent -->"  # the agent puts this in each comment it posts, so it is not read as the builder
+CHANGE_WORDS = re.compile(r"\b(change|fix|rename|remove|replace|add|use|make|should|must|needs?|instead|wrong|broken|revert|don't|do not)\b", re.I)
+APPROVALS = {"yes", "y", "approve", "approved", "go", "ship it", "lgtm"}  # the same words as studio.py parse_approval
+REFUSALS = {"no", "n", "nope", "reject", "rejected", "stop"}
+
+
+def approval_of(text: str) -> str:
+    """"approved", "no", "change" or "hedged". Only a plain yes is approved. A hedge ("looks fine") is never a yes."""
+    if "?" in text:
+        return "hedged"
+    said = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    if said in APPROVALS:
+        return "approved"
+    if said in REFUSALS or CHANGE_WORDS.search(text):
+        return "change"
+    return "hedged"
+
+
+def newest_builder_comment(comments: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest comment that is not the agent's, and only when no agent comment came after it (that one is answered)."""
+    ordered = sorted(comments, key=lambda item: str(item.get("createdAt", "")))
+    newest = ordered[-1] if ordered else None
+    mine = newest is not None and (AGENT_MARK in str(newest.get("body", "")) or BLOCK_START in str(newest.get("body", "")))
+    return None if mine else newest
+
+
+def next_step(kind: str, number: Any, comment: dict[str, Any] | None) -> str:
+    """What the next run does with this item. It prints a command; the person's own commands stay the person's."""
+    if comment is None:
+        return "no answer yet: keep working on other lanes"
+    body = str(comment.get("body", "")).strip()
+    said = approval_of(body)
+    if said == "approved":
+        if kind == "pr":
+            return f"approved: this needs the person to run: python3 scripts/studio/land.py approved {number}"
+        return f'approved: record it with: python3 scripts/studio/studio.py rule "<the question>" "{body}" --approval'
+    if said == "change":
+        return f"change request: add a fix task for #{number}: {one_line(body)}"
+    ask_again = f"gh {kind} comment {number} --body \"{AGENT_MARK} Please answer with yes or no only. Yes lands it, no keeps it stacked.\""
+    return f"hedged ({one_line(body)}): that is not an approval. Ask once more with yes/no: {ask_again}"
+
+
+def one_line(text: str, limit: int = 80) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[:limit - 3] + "..."
+
+
+def inbox() -> int:
+    """Read the builder's comments on needs-human pull requests and issues and print what the next run does."""
+    found = 0
+    for kind in ("pr", "issue"):
+        items = gh_json(kind, "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,comments") or []
+        for item in sorted(items, key=lambda entry: entry["number"]):
+            found += 1
+            print(f"#{item['number']} {kind} {item.get('title', '')}: " + next_step(kind, item["number"], newest_builder_comment(item.get("comments") or [])))
+    if not found:
+        print("Nothing labelled needs-human.")
+    print("Nothing was merged or changed: a comment alone never merges.")
     return 0
 
 
@@ -943,13 +1043,15 @@ def checkpoint(project: dict[str, Any]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "promote", "commit", "checkpoint"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "promote", "commit", "checkpoint"))
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
     parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
     args = parser.parse_args()
     project = load_project()
     if args.command == "summary":
         return summary(project)
+    if args.command == "inbox":
+        return inbox()
     if args.command == "promote":
         return promote(project)
     if args.command == "commit":

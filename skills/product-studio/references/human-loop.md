@@ -33,7 +33,7 @@ Stop the builder between reports for one of four reasons, and no other:
 3. `security`: a leaked secret, a guard bypass.
 4. `critical-path`: a `Q-` on the critical path with no parallel work left in any lane.
 
-`studio.py ask "<question>" --recommend "<what>" --why "<reason>" --interrupt <class>` stops the builder now. Without `--interrupt` the same command queues the question in `.product-studio/questions.jsonl` and says it waits for the next report. A question already ruled, or already queued, is refused: never ask it again.
+`studio.py ask "<question>" --recommend "<what>" --why "<reason>" --proof "<path>" --on-yes "<x>" --on-no "<y>" --interrupt <class>` stops the builder now. Without `--interrupt` the same command queues the question in `.product-studio/questions.jsonl` and says it waits for the next report. A question already ruled, or already queued, is refused: never ask it again.
 
 ## Parking
 
@@ -50,7 +50,11 @@ What reaches the builder is a brief, never raw output. Each item has four parts.
 - the decision needed (the question);
 - the recommendation and its reason (`--recommend`, `--why`);
 - the proof: a link to the test, a screenshot pair, a number or a diff (`--proof`). The builder checks proof, not code (CV-2);
-- what happens on each answer (`--yes`, `--no`).
+- what happens on each answer (`--on-yes` and `--on-no`, or `--options` for a question that is not yes or no).
+
+`ask` refuses a question with no proof or no answers. It prints the brief: Decision, Recommend, Proof, If yes and If no. `land.py summary` and the stack message print the same shape. When `GLOSSARY.md` exists, a capitalised term it does not hold prints a note; the note never fails.
+
+In a prototype or production, the builder may answer on the pull request or issue instead. `land.py inbox` reads the newest builder comment on each `needs-human` item (the agent marks its own comments with `<!-- studio:agent -->`). A plain yes prints `land.py approved <n>`, which only the person runs; a hedge is not an approval, so ask once more with yes or no as a comment; a change request becomes a fix task. It never merges on a comment and never waits.
 
 ## Answers
 

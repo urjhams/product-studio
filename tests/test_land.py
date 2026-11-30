@@ -39,6 +39,8 @@ elif args[:2] == ["pr", "create"]:
 elif args[:2] == ["pr", "edit"] and os.path.exists(os.path.join(home, "edit-fails")):
     print("could not edit", file=sys.stderr)
     sys.exit(1)
+elif args[:2] == ["issue", "list"]:
+    print(fixture("issues.json", []))
 elif args[:2] == ["pr", "list"] and "--head" in args:
     print(fixture("below.json", []))
 elif args[:2] == ["pr", "list"] and "--base" in args:
@@ -212,6 +214,8 @@ class LandTests(LandCase):
         self.assertIn("sensitive paths touched: .github/workflows/ci.yml", edit["body"])
         self.assertIn("gh pr checkout 7", edit["body"])
         self.assertIn("What it does: scoring.", edit["body"])
+        for part in ("Decision: Land #7 Add scoring?", "Recommend: land, because", "Proof: ", "If yes: ", "If no: "):
+            self.assertIn(part, edit["body"], "the stack message is a brief")
 
     def test_a_ui_change_that_fails_the_taste_lens_is_stacked_with_the_gap(self):
         self.pr(files=[{"path": "App/Views/HomeView.swift"}])
@@ -704,7 +708,7 @@ class ReportTests(LandCase):
     def test_the_report_shows_at_most_three_briefs_with_both_answers(self):
         for number in range(5):
             self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", f"reason {number}", "--proof", "p.png",
-                        "--yes", "go on", "--no", "drop it")
+                        "--on-yes", "go on", "--on-no", "drop it")
         done = self.script("land.py", "summary")
         self.assertEqual(done.stdout.splitlines()[0], "ISSUES")
         self.assertIn("Questions (3 of 5", done.stdout)
@@ -717,7 +721,7 @@ class ReportTests(LandCase):
         self.assertLess(len(done.stdout.split("Questions (")[0].split()), 250)
 
     def test_an_open_interrupt_blocks_and_a_ruling_clears_it(self):
-        self.studio("ask", "Drop the table?", "--recommend", "no", "--why", "no backup", "--interrupt", "irreversible")
+        self.studio("ask", "Drop the table?", "--recommend", "no", "--why", "no backup", "--interrupt", "irreversible", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
         self.assertEqual(self.script("land.py", "summary").stdout.splitlines()[0], "BLOCKED")
         self.studio("rule", "Drop the table?", "no", "--approval")  # a plain no is a ruling
         done = self.script("land.py", "summary")
@@ -732,7 +736,8 @@ class ReportTests(LandCase):
         (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task",
                                                              "baseRefName": "dev", "createdAt": "2020-01-01T00:00:00Z"}]))
         done = self.script("land.py", "summary")
-        self.assertIn('proof: "the score can go negative" (security, high, Score.swift:3)', done.stdout)
+        self.assertIn('Proof: "the score can go negative" (security, high, Score.swift:3)', done.stdout)
+        self.assertIn("If yes: land it, bottom-up. If no: it stays stacked.", done.stdout)
         self.assertRegex(done.stdout, r"oldest stacked PR: [\d.]+ d")
 
     def test_a_production_spine_finding_adds_a_question(self):
@@ -742,7 +747,7 @@ class ReportTests(LandCase):
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
         (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task", "baseRefName": "dev"}]))
         for number in range(3):
-            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", "r")
+            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", "r", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
         done = self.script("land.py", "summary")
         self.assertIn("Questions (4 of 4", done.stdout)
         self.assertIn("Land #7 Add scoring? A spine change", done.stdout)
@@ -762,7 +767,7 @@ class ReportTests(LandCase):
             if slice_number % 10 == 0:  # three slices stack
                 (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
                 (self.repo / f".git/studio/stacked/{slice_number}.json").write_text(json.dumps({"pr": slice_number, "head": head}))
-            args = ["ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b"]
+            args = ["ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop"]
             if slice_number in classes:
                 args += ["--interrupt", classes[slice_number]]
             self.assertEqual(self.studio(*args).returncode, 0)
@@ -775,6 +780,85 @@ class ReportTests(LandCase):
         self.assertIn("interrupts since the last report: 3", done.stdout)
         self.assertIn("questions asked: 30", done.stdout)
         self.assertIn("auto-land rate: 90%", done.stdout)
+
+
+class InboxTests(LandCase):
+    """Asynchronous re-entry (P1-14): the builder answers on the pull request or issue; the next run reads it."""
+
+    def studio(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.repo), *args],
+                              capture_output=True, text=True)
+
+    def comments(self, pr_comments=(), issue_comments=()):
+        build = lambda number, kind, comments: {"number": number, "title": f"{kind} {number}", "comments": [
+            {"body": body, "createdAt": f"2026-11-30T10:0{n}:00Z"} for n, body in enumerate(comments)]}
+        (self.fake / "waiting.json").write_text(json.dumps([build(7, "pr", pr_comments)] if pr_comments else []))
+        (self.fake / "issues.json").write_text(json.dumps([build(12, "issue", issue_comments)] if issue_comments else []))
+
+    def inbox(self) -> str:
+        done = self.script("land.py", "inbox")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_a_plain_yes_prints_the_person_command_and_merges_nothing(self):
+        self.comments(pr_comments=["<!-- studio:stack:start --> waiting", "  Yes  "])
+        out = self.inbox()
+        self.assertIn("approved: this needs the person to run: python3 scripts/studio/land.py approved 7", out)
+        self.assertEqual(self.called("pr", "merge"), [])
+        self.assertEqual(self.called("pr", "edit"), [])
+
+    def test_a_hedge_is_not_an_approval_and_asks_once_more(self):
+        for text in ("looks fine", "I guess so", "probably ok", "yes?"):
+            self.comments(pr_comments=[text])
+            out = self.inbox()
+            self.assertIn("hedged", out, text)
+            self.assertNotIn("land.py approved", out, text)
+            self.assertIn("gh pr comment 7", out)
+            self.assertIn("yes or no", out)
+
+    def test_a_change_request_becomes_a_fix_task(self):
+        self.comments(pr_comments=["Please rename the score field to points"])
+        self.assertIn("change request: add a fix task for #7", self.inbox())
+
+    def test_an_issue_answer_is_read_the_same_way_without_a_merge_command(self):
+        self.comments(issue_comments=["lgtm"])
+        out = self.inbox()
+        self.assertIn("#12 issue", out)
+        self.assertIn('studio.py rule "<the question>" "lgtm" --approval', out)
+        self.assertNotIn("land.py approved", out)
+
+    def test_an_agent_comment_after_the_builder_means_no_new_answer(self):
+        self.comments(pr_comments=["yes", "<!-- studio:agent --> Please answer with yes or no only."])
+        self.assertIn("no answer yet", self.inbox())
+
+    def test_nothing_labelled_prints_so(self):
+        self.comments()
+        self.assertIn("Nothing labelled needs-human.", self.inbox())
+
+    def test_a_question_without_proof_or_answers_is_refused_and_a_complete_one_prints_the_brief(self):
+        base = ("ask", "Ship the badge?", "--recommend", "yes", "--why", "tests pass")
+        self.assertEqual(self.studio(*base).returncode, 2)
+        self.assertEqual(self.studio(*base, "--proof", "tests/a.py", "--on-yes", "ship").returncode, 2)
+        done = self.studio(*base, "--proof", "tests/a.py", "--options", "A: ship now. B: wait a day.")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Decision: Ship the badge?", done.stdout)
+        self.assertIn("Options: A: ship now. B: wait a day.", done.stdout)
+
+    def test_a_term_the_glossary_lacks_is_noted_and_never_fails(self):
+        self.assertEqual(self.studio("term", "Badge", "a small award").returncode, 0)
+        done = self.studio("ask", "Ship the Badge and the Ribbon?", "--recommend", "yes", "--why", "r", "--proof", "p",
+                           "--on-yes", "a", "--on-no", "b")
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("not in GLOSSARY.md: Ribbon", done.stdout)
+        self.assertNotIn("Badge.", done.stdout.split("Note:")[1])
+        self.assertIn("Note: not in GLOSSARY.md: Ribbon", "\n".join(land_brief(self, {"question": "Ship the Ribbon?"})))
+
+
+def land_brief(case, item):
+    """The same note from land.py: its brief reads the glossary of the repository it runs in."""
+    code = ("import sys; sys.path.insert(0, 'scripts/studio'); import land; "
+            f"print('\\n'.join(land.brief({item!r})))")
+    return subprocess.run([sys.executable, "-c", code], cwd=case.repo, capture_output=True, text=True).stdout.splitlines()
 
 
 class TrunkTests(LandCase):

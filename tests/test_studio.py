@@ -613,15 +613,23 @@ class RulingTests(unittest.TestCase):
     def test_ask_needs_a_recommendation_and_a_reason(self):
         for extra in ([], ["--recommend", "x"], ["--why", "y"]):
             self.assertEqual(run("ask", "New question?", *extra, cwd=self.root).returncode, 2, extra)
-        ok = run("ask", "New question?", "--recommend", "x", "--why", "y", cwd=self.root)
+        ok = run("ask", "New question?", "--recommend", "x", "--why", "y", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
         self.assertEqual(ok.returncode, 0)
-        self.assertIn("Recommendation: x", ok.stdout)
+        self.assertIn("Recommend: x, because y", ok.stdout)
+
+    def test_a_brief_notes_a_capitalised_term_the_glossary_lacks(self):
+        self.assertEqual(studio.unknown_terms(self.root, "Ship the Ribbon"), [], "no glossary, no note")
+        studio.add_term(self.root, "Badge", "a small award")
+        table = {"Ship the Badge": [], "Ship the Ribbon today": ["Ribbon"], "Yes. Ribbon Kit is next": ["Kit"],
+                 "Start with the Badge. Then Ribbon": ["Ribbon"]}
+        for text, expected in table.items():
+            self.assertEqual(studio.unknown_terms(self.root, text), expected, text)
 
     def test_a_hedged_approval_is_not_approved_and_is_asked_again(self):
         done = run("rule", "Approve the plan?", "looks fine", "--approval", cwd=self.root)
         self.assertIn("NOT approved", done.stdout)
         self.assertFalse(json.loads((self.root / ".product-studio/rulings.jsonl").read_text())["approved"])
-        again = run("ask", "Approve the plan?", "--recommend", "yes", "--why", "tests pass", cwd=self.root)
+        again = run("ask", "Approve the plan?", "--recommend", "yes", "--why", "tests pass", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
         self.assertEqual(again.returncode, 0)
         run("rule", "Approve the plan?", "yes", "--approval", cwd=self.root)
         self.assertEqual(run("ask", "Approve the plan?", "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
@@ -638,7 +646,7 @@ class RulingTests(unittest.TestCase):
 
     def test_an_interrupt_names_one_of_four_classes(self):
         for name in studio.INTERRUPT_CLASSES:
-            done = run("ask", f"Delete the {name} data?", "--recommend", "no", "--why", "r", "--interrupt", name, cwd=self.root)
+            done = run("ask", f"Delete the {name} data?", "--recommend", "no", "--why", "r", "--interrupt", name, "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(f"Interrupt ({name})", done.stdout)
         self.assertEqual(studio.INTERRUPT_CLASSES, ("irreversible", "money", "security", "critical-path"))
@@ -647,7 +655,7 @@ class RulingTests(unittest.TestCase):
 
     def test_an_ask_with_no_class_is_queued_and_a_repeat_is_refused(self):
         done = run("ask", "Blue or green?", "--recommend", "green", "--why", "contrast", "--proof", "shots/a.png",
-                   "--yes", "use green", "--no", "keep blue", cwd=self.root)
+                   "--on-yes", "use green", "--on-no", "keep blue", cwd=self.root)
         self.assertIn("waits for the next report", done.stdout)
         line = json.loads((self.root / ".product-studio/questions.jsonl").read_text())
         self.assertEqual((line["interrupt"], line["recommendation"], line["proof"], line["on_yes"]),

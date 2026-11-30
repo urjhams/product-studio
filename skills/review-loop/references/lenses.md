@@ -46,6 +46,15 @@ A verdict says "this exact code is fine". Any new commit makes it say nothing ab
 - Nobody asks a lens to re-emit an old verdict, and no lens does.
 - The round limit stops a fix and review loop that does not converge. When it is hit, the pull request is stacked for a person.
 
+## The verifier
+
+One fresh read-only agent per finding of medium severity or higher, in production (`profile.review.verifier` is `medium`; event and prototype have none and install no agent file). Failure it answers: a wrong finding sends the fixer to change good code (spec P1-5).
+
+- The brief gives the lens, the finding's position in that lens's list (from 0), the finding and the head commit. The verifier tries to refute the claim from the code, then runs `python3 scripts/studio/verdict.py verify --lens <lens> --finding <n> --result confirmed|refuted --reason "<why>"`. Only the verifier agent can record it, and a hook holds that.
+- The result belongs to one commit, like a verdict. A new commit has none.
+- Leaf: only a confirmed finding counts toward the decision `fix`. A lens whose findings are all refuted no longer fails. A finding with no result gives `wait`. The taste lens is not verified: taste is the builder's to judge.
+- Spine: the result is attached to the finding as advice in the message to the person. It filters nothing.
+
 ## Rules every lens follows
 
 - Read-only in the repository, and no comments on the pull request.

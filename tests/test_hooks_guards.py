@@ -145,6 +145,17 @@ class MergeGuardTests(GuardCase):
             ('git commit -m "record the verdict.py change"', 0),
         ])
 
+    def test_only_the_verifier_records_a_verifier_result(self):
+        verify = 'python3 scripts/studio/verdict.py verify --lens scope --finding 0 --result refuted --reason "no"'
+        for agent, expected in ((None, 2), ("general-purpose", 2), ("fixer", 2), ("lens-scope", 2), ("verifier", 0), ("product-studio:verifier", 0)):
+            with self.subTest(agent=agent):
+                extra = {"agent_type": agent} if agent else {}
+                self.assertEqual(self.run_hook("guard_merge.py", verify, **extra).returncode, expected)
+        self.assert_table("guard_merge.py", [
+            ("grep verify scripts/studio/verdict.py", 0),
+            ("rm -rf .git/studio/verifications", 2),
+        ])
+
     def test_nothing_touches_the_verdict_store_directly(self):
         self.assert_table("guard_merge.py", [
             ("rm -rf .git/studio/verdicts", 2),

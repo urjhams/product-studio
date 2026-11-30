@@ -65,6 +65,15 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
+    def test_the_verifier_is_on_in_production_only_and_has_a_role(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["verifier"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "off", "production": "medium"})
+        for plan in ("max", "pro"):
+            role = studio.compile_budget(plan)["roles"]["verifier"]
+            self.assertEqual((role["tier"], role["effort"]), ("mid", "medium"))
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+        self.assertEqual(studio.compile_profile("production", old)["review"]["verifier"], "medium", "a version 2 file gets the default")
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

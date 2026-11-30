@@ -243,6 +243,18 @@ class InstallTests(ModuleCase):
         self.assertTrue((dest / ".claude/agents/fixer.md").is_file())
         self.assertTrue((dest / "scripts/studio/land.py").is_file())
 
+    def test_only_a_state_with_a_verifier_installs_its_agent(self):
+        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state=state):
+                dest = self.project(state)
+                self.everything(dest)
+                path = dest / ".claude/agents/verifier.md"
+                self.assertEqual(path.is_file(), installed)
+                if installed:
+                    head = dict(line.split(": ", 1) for line in path.read_text().split("---")[1].strip().splitlines())
+                    self.assertEqual((head["model"], head["effort"]), ("sonnet", "medium"))
+                    self.assertFalse({"Edit", "Write", "Agent"} & set(re.split(r",\s*", head["tools"])), "a verifier does not write")
+
     def test_a_lane_needs_its_three_values(self):
         dest = self.project()
         self.install(dest, REVIEW)

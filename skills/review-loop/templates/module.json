@@ -103,6 +103,16 @@
       "dst": ".claude/agents/lens-security-scope.md"
     },
     {
+      "src": "agents/verifier.md",
+      "dst": ".claude/agents/verifier.md",
+      "when": {
+        "field": "profile.review.verifier",
+        "in": [
+          "medium"
+        ]
+      }
+    },
+    {
       "src": "agents/fixer.md",
       "dst": ".claude/agents/fixer.md"
     },

@@ -253,6 +253,8 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
             notes.append(note)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+    checked = store() / "verifications" / head
+    facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
     return info, facts, notes, project or local
 

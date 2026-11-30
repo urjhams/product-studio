@@ -109,3 +109,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** unchanged. `promote` in trunk mode is an ask rule, so the builder's permission prompt still stands between such a checkpoint and the default branch.
 - **Settling act:** the builder decides whether the trunk commands read the branch name from the default branch's project file instead.
 - Settled 2026-11-30 in layer 15a by the orchestrator: the project file on `origin/<integration>` must name that same branch as `merge.integration_branch`, and the integration branch is never the default branch, or the trunk commands refuse.
+
+## Q-018 Verifier: unchecked findings, the taste lens and the severity cut (2026-11-30, layer 16)
+
+- **Question:** the slice does not say what a leaf finding with no verifier result yet becomes, whether the taste lens's findings are verified, or what `review.verifier: medium` filters on.
+- **Chosen for now:** a finding with no result gives the decision `wait` (exit 12) with the findings named, never `fix` and never `stack`; the taste lens is not verified (a taste fail still goes to the builder); `medium` is the lowest severity checked, matching the severity at which a lens fails.
+- **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.

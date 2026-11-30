@@ -1071,6 +1071,24 @@ class VerdictTests(LandCase):
         self.assertEqual((shown[0]["lens"], shown[0]["sha"]), ("tests", self.head))
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
 
+    def test_a_verifier_result_is_recorded_for_the_commit_and_read_by_the_policy(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "security", "tests")
+        self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the score ignores ties"}])
+        waiting = self.script("land.py", "auto", "7")
+        self.assertEqual(waiting.returncode, 12, waiting.stdout + waiting.stderr)
+        self.assertIn("the verifier has not checked these findings yet", waiting.stdout)
+        bad = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "3", "--result", "confirmed", "--reason", "x")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("has 1 finding(s)", bad.stderr)
+        done = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "refuted", "--reason", "ties are handled")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("refuted", done.stdout)
+        refuted = self.script("land.py", "auto", "7")
+        self.assertEqual(refuted.returncode, 0, refuted.stdout + refuted.stderr)
+        self.assertIn('"decision": "merge"', refuted.stdout)
+
     def test_fixer_rounds_stop_at_the_limit(self):
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)

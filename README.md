@@ -75,6 +75,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Pull request for | a spine change or a sensitive path only | a spine change or a sensitive path only | every slice |
 | Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
 | Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
+| Verifier (`review.verifier`): a fresh read-only agent checks each finding of medium or higher before the fixer | off | off | `medium`: only a confirmed leaf finding reaches the fixer; on spine its result is advice |
 | Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the verifier, then the fixer; no person |
 | Spine change (an intent file such as `BEHAVIORS.md` or `CONTRACTS.md`, a `BH-` tagged test, or an irreversible class: a schema, a migration, auth, payments) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message, plus the revert-and-rerun status; a dependency manifest (a new package) is spine too |
 | Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint | lands; the taste lens judges it at the checkpoint | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
@@ -108,6 +109,7 @@ Every agent definition names a model and an effort. The tier is chosen before th
 task branch -> local gates (format, secrets, build and tests when the turn ends)
             -> pull request into the integration branch
             -> review lenses, each in a fresh context, each recording a verdict for the exact commit
+            -> verifier, one fresh agent per finding (production)
             -> fixer, at most two rounds
             -> scripts/studio/land.py auto <pr>
                  merge   every condition holds

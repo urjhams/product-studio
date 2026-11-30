@@ -19,7 +19,11 @@ person, with one finding per message and the lens verdicts as advice. A leaf dou
 `review.leaf_doubt` is `verifier_fixer`: the decision is `fix`, never `stack`. Every other doubt on a leaf (the policy
 source, the gate files, the file list, the base, a sensitive path, the size, the confidence, a missing lens) still
 stacks: those guard the decision itself. Answers: a leaf finding that reaches the human moves the review queue to them
-(glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). A taste change (no spine rule fires, a UI file
+(glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). The verifier (spec P1-5): when `review.verifier` is not `off`, a leaf finding of medium severity or higher counts toward
+`fix` only once the verifier confirmed it on this commit. A refuted finding counts for nothing, and a failed lens whose
+findings are all refuted no longer fails. A finding with no result yet makes the decision `wait`: run the verifier. On a
+spine change the result is attached to the finding as advice and filters nothing. Answers: a leaf finding that is wrong
+sends the fixer to change good code (glendonize L.8). A taste change (no spine rule fires, a UI file
 changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
 
 `trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
@@ -63,6 +67,12 @@ def matching(paths: list[str], patterns: list[str]) -> list[str]:
 def current_verdicts(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """One verdict per lens, and only those earned on this exact commit."""
     return {item["lens"]: item for item in facts.get("verdicts", []) if item.get("sha") == facts.get("head")}
+
+
+def current_verifications(facts: dict[str, Any]) -> dict[tuple[str, int], dict[str, Any]]:
+    """The verifier's result per (lens, finding position), only those earned on this exact commit."""
+    return {(item["lens"], item["finding"]): item for item in facts.get("verifications", [])
+            if item.get("sha") == facts.get("head")}
 
 
 def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
@@ -218,13 +228,17 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> t
 def spine_messages(facts: dict[str, Any]) -> list[str]:
     """One message per finding on this commit, any severity, each with its lens verdict as advice."""
     messages = []
+    checked = current_verifications(facts)
     for lens, verdict in sorted(current_verdicts(facts).items()):
-        for item in verdict.get("findings", []):
+        for index, item in enumerate(verdict.get("findings", [])):
+            result = checked.get((lens, index))
+            seen = (f" The verifier says {result['result']}: {result.get('reason', '')} Advice only: it filters nothing."
+                    if result else "")
             where = f" at {item['path']}" + (f":{item['line']}" if item.get("line") else "") if item.get("path") else ""
             fix = f" Suggested fix: {item['fix']}." if item.get("fix") else ""
             messages.append(f"{lens} ({item.get('severity', 'unrated')}): {item.get('summary', '')}{where}.{fix} "
                             f"The {lens} lens says {verdict.get('verdict')} with {verdict.get('confidence')} confidence: "
-                            "advice only, the ruling on a spine change is yours.")
+                            "advice only, the ruling on a spine change is yours." + seen)
     return messages
 
 
@@ -265,15 +279,31 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append("the diff could not be read on this commit, so a change to a BH- tagged test could hide")
     missing = [lens for lens in required if lens not in verdicts]
     failed = [lens for lens in required if verdicts.get(lens, {}).get("verdict") == "fail"]
-    findings = [(lens, item) for lens, verdict in verdicts.items() for item in verdict.get("findings", [])
+    blocking = [(lens, index, item) for lens, verdict in verdicts.items() for index, item in enumerate(verdict.get("findings", []))
                 if item.get("severity") in BLOCKING_SEVERITIES]
+    # The verifier filters a change that is not spine. The taste lens is exempt: taste is the builder's to judge.
+    verifying = review.get("verifier", "off") != "off" and change != "spine"
+    checked = current_verifications(facts)
+    results = {(lens, index): checked.get((lens, index), {}).get("result") for lens, index, _ in blocking}
+    if verifying:
+        results = {key: (result or "") if key[0] != "taste" else "confirmed" for key, result in results.items()}
+    findings = [(lens, item) for lens, index, item in blocking if not verifying or results[(lens, index)] == "confirmed"]
+    unchecked = [f"{lens}: {item.get('summary', '')}" for lens, index, item in blocking if verifying and not results[(lens, index)]]
+    if verifying:
+        # A lens whose every finding of medium or higher was refuted no longer fails.
+        for lens in list(failed):
+            ours = [results[(name, index)] for name, index, _ in blocking if name == lens]
+            if ours and all(result == "refuted" for result in ours):
+                failed.remove(lens)
     if missing:
         doubt.append(f"no verdict on this commit from: {', '.join(missing)}")
     lens_doubt: list[str] = []  # what a fixer can answer; every other doubt guards the decision itself
     if failed:
         lens_doubt.append(f"lens did not pass: {', '.join(failed)}")
     if findings:
-        lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+        lens_doubt.append(f"{len(findings)} {'confirmed' if verifying else 'open'} finding(s) of medium severity or higher")
+    if unchecked:
+        lens_doubt.append(f"{len(unchecked)} finding(s) of medium severity or higher not yet checked by the verifier")
     doubt += lens_doubt
     if change == "spine":
         doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(why)}): a person rules on it")
@@ -340,6 +370,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if not doubt:
         return answer("merge", ["every condition holds"])
     if policy in STACKING and change != "spine" and not taste_doubt and review.get("leaf_doubt") == "verifier_fixer" and set(doubt) <= set(lens_doubt):
+        if unchecked:
+            return answer("wait", doubt + [named("the verifier has not checked these findings yet", unchecked),
+                                           "run one verifier per finding (python3 scripts/studio/verdict.py verify), then land.py auto again"])
         used, limit = int(facts.get("fix_rounds", 0)), int(review.get("fixer_rounds", 2))
         if used >= limit:
             return answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the leaf doubt remains: "

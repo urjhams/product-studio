@@ -22,7 +22,7 @@ python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile
 |---|---|
 | `scripts/studio/land.py`, `merge_policy.py`, `verdict.py` | the one way to merge, the decision as a pure function, and the verdict record |
 | `.claude/hooks/studio/` | `guard_git`, `guard_merge`, `guard_secrets`, `guard_search`, `format`, `verify_on_stop`, `friction_log` |
-| `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, and the `fixer` |
+| `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, the `fixer`, and the `verifier` when `profile.review.verifier` is not `off` |
 | `.claude/settings.json` | the hooks, a deny rule for `gh pr merge`, deny rules for reading and editing secret files (`.env`, keys, keychains), the Bash sandbox and its network allowlist where the state applies it (`profile.isolation`), allow rules for the project's own read-only scripts, one allow rule for `scripts/studio/land.py auto` when the merge policy merges on its own, and in trunk mode allow rules for `land.py commit` and `land.py checkpoint` and an ask rule for `land.py promote` |
 | `docs/agent/pr-body.md` | the pull request body |
 
@@ -60,7 +60,7 @@ In trunk mode these steps are for a sensitive or spine change only.
 3. **Local gates.** The hooks run on their own: format after each edit, secrets guard before each write, and build plus tests when the turn ends (`verify_on_stop`, which skips itself on a second stop so it cannot loop). On a host without hooks, run the build and test commands yourself before going on.
 4. **Push and open the pull request.** Base: the integration branch, or the branch below in a stack. Body: `docs/agent/pr-body.md`, filled, with before and after screenshots for a UI change.
 5. **Review lenses.** See below. Each lens records its own verdict for the exact head commit.
-6. **Fix.** If a lens fails: `python3 scripts/studio/verdict.py round --pr <n>`. Exit 0 means a fixer round is allowed: spawn the `fixer` with the findings, push, and run the lenses again on the new commit. Exit 1 means the rounds are used up (two by default): stop fixing.
+6. **Verify, then fix.** When `studio.py show profile.review.verifier` is `medium`, spawn one fresh `verifier` per finding of medium severity or higher, with the lens, the finding's position, the finding and the head commit. It records `confirmed` or `refuted` for that commit; only confirmed leaf findings go to the fixer (spine: advice only). Details: `references/lenses.md`. Then, if a lens fails: `python3 scripts/studio/verdict.py round --pr <n>`. Exit 0 means a fixer round is allowed: spawn the `fixer` with the findings, push, and run the lenses again on the new commit. Exit 1 means the rounds are used up (two by default): stop fixing.
 7. **Decide.** `scripts/studio/land.py auto <n>`. Nothing else merges.
 
 | Exit | Meaning | Next |

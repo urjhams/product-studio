@@ -23,6 +23,10 @@ def finding(severity):
     return {"severity": severity, "summary": f"a {severity} problem", "path": "App/Logic/Score.swift", "line": 3}
 
 
+def verification(lens, index, result, sha=SHA):
+    return {"lens": lens, "finding": index, "sha": sha, "result": result, "reason": "read the code"}
+
+
 CLEAN_VERDICTS = [verdict("correctness"), verdict("tests"), verdict("security"), verdict("scope")]
 
 
@@ -229,7 +233,7 @@ TABLE = [
     # leaf: under verifier_fixer a lens doubt goes to the fixer, never to the stack
     ("production merges a clean leaf change", facts(), profile("production"), "merge", "every condition holds"),
     ("a leaf with a failed lens goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 1 of 2"),
-    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])]), profile("production"), "fix", "never to the stack"),
+    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])], verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "never to the stack"),
     ("the second fixer round", facts(fix_rounds=1, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 2 of 2"),
     ("a leaf doubt left after the fixer rounds is held to be parked", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "hold", "park it as a Q- (an open question that blocks only this branch) or as a fix slice"),
     ("the fixer rounds come from the profile", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", review={"fixer_rounds": 3}), "fix", "fixer round 3 of 3"),
@@ -247,7 +251,48 @@ TABLE = [
 ]
 
 
+FAILED_SCOPE = CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high")])]
+SPINE_FILES = ["db/schema.sql"]
+
+VERIFIER_TABLE = [
+    ("a confirmed leaf finding goes to the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("a refuted leaf finding counts for nothing and the change merges", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "merge", "every condition holds"),
+    ("a finding the verifier has not checked waits", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "the verifier has not checked these findings yet: scope: a high problem"),
+    ("a result earned on another commit does not count", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted", sha="b" * 40)]), profile("production"), "wait", "has not checked"),
+    ("a confirmed finding is not hidden by a refuted one", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high"), finding("medium")])],
+                                                              verifications=[verification("scope", 0, "refuted"), verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("a failed lens with no finding to verify still goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "lens did not pass: scope"),
+    ("a refuted finding does not hide another doubt that guards the decision", facts(base_kind="other", verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "neither the integration branch"),
+    ("a taste finding is the builder's, not the verifier's", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])], verifications=[verification("taste", 0, "refuted")]), profile("production"), "stack", "lens did not pass: taste"),
+    ("with the verifier off a finding goes straight to the fixer", facts(verdicts=FAILED_SCOPE), profile("production", review={"verifier": "off"}), "fix", "1 open finding(s)"),
+    # spine: the result is advice and filters nothing
+    ("a refuted finding on a spine change still stacks", facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "lens did not pass: scope"),
+]
+
+
 class MergePolicyTests(unittest.TestCase):
+    def test_the_verifier_table(self):
+        for name, given, rules, decision, word in VERIFIER_TABLE:
+            with self.subTest(name):
+                result = merge_policy.decide(given, rules)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_on_a_spine_change_the_verifier_result_is_attached_as_advice(self):
+        for result in ("confirmed", "refuted"):
+            with self.subTest(result=result):
+                done = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, result)]),
+                                           profile("production"))
+                self.assertEqual(len(done["messages"]), 1, "one message per finding, none filtered")
+                self.assertIn(f"The verifier says {result}: read the code Advice only: it filters nothing.", done["messages"][0])
+        bare = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE), profile("production"))
+        self.assertNotIn("verifier", bare["messages"][0])
+
+    def test_the_profile_has_a_verifier_per_state(self):
+        self.assertEqual([profile(state)["review"]["verifier"] for state in ("event", "prototype", "production")], ["off", "off", "medium"])
+        with self.assertRaises(ValueError):
+            profile("production", review={"verifier": "always"})
+
     def test_table(self):
         for name, given, rules, decision, word in TABLE:
             with self.subTest(name):

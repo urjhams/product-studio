@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -1146,6 +1147,111 @@ def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
     return found[-last:] if last else found
 
 
+# --- human-load metrics -----------------------------------------------------------
+
+LEAF_LAND_TARGET = 60  # percent; at or under this on leaf slices is below target (spec 3.4)
+
+
+def _jsonl(path: Path) -> list[dict[str, Any]]:
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def _minutes(first: Any, second: Any) -> float | None:
+    try:
+        return (dt.datetime.fromisoformat(str(second)) - dt.datetime.fromisoformat(str(first))).total_seconds() / 60
+    except ValueError:
+        return None
+
+
+def _spoken(minutes: float) -> str:
+    return f"{minutes:.0f} min" if minutes < 120 else f"{minutes / 60:.1f} h" if minutes < 2880 else f"{minutes / 1440:.1f} d"
+
+
+def stacked_records(root: Path, only: list[str] | None = None) -> list[dict[str, Any]]:
+    """What land.py wrote when it stacked a pull request, from the verdict store under the git directory. An older record
+    has no "at": its file time stands in. `only` keeps the pull requests still open (land.py knows them; this script has no gh)."""
+    out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root, capture_output=True, text=True)
+    folder = Path(out.stdout.strip()) / "studio" / "stacked" if out.returncode == 0 else None
+    found = []
+    for path in sorted(folder.glob("*.json")) if folder and folder.is_dir() else []:
+        try:
+            item = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(item, dict) and (only is None or str(item.get("pr", path.stem)) in only):
+            at = item.get("at") or dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).replace(microsecond=0).isoformat()
+            found.append({"pr": item.get("pr", path.stem), "at": at})
+    return found
+
+
+def parked_open(root: Path) -> int:
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else ""
+    return sum(1 for entry in re.split(r"^(?=## Q-\d+ )", body, flags=re.MULTILINE)
+               if entry.startswith("## Q-") and re.search(r"^- Status: open$", entry, re.MULTILINE))
+
+
+def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | None = None) -> dict[str, Any]:
+    """The six numbers of spec 3.4, the one place they are computed. Reads the question queue, the rulings, the run trace,
+    the stacking records and the parked questions; writes nothing. A number with no data is None."""
+    at = at or dt.datetime.now(dt.timezone.utc)
+    lines = _jsonl(root / QUESTIONS)
+    marks = sorted(str(item["reported"]) for item in lines if item.get("reported"))
+    marker = marks[-1] if marks else ""
+    asked = [item for item in lines if item.get("question")]
+    since = [item for item in asked if str(item.get("at", "")) > marker]
+    waits = []
+    for item in asked:
+        found = find_ruling(root, str(item["question"]))
+        minutes = _minutes(item.get("at"), found.get("at")) if found else None
+        if minutes is not None and minutes >= 0:
+            waits.append(minutes)
+    leaf = [item for item in runs(root) if item.get("class") == "leaf"]
+    rate = round(100 * sum(1 for item in leaf if item.get("outcome") == "landed") / len(leaf)) if leaf else None
+    ages = [(_minutes(item["at"], at.isoformat()), item["at"]) for item in stacked_records(root, open_prs)]
+    ages = [(minutes, stamp) for minutes, stamp in ages if minutes is not None]
+    # A stacked pull request that was already there at the last report has outlived one report cycle.
+    overdue = [stamp for _, stamp in ages if marker and stamp < marker]
+    result: dict[str, Any] = {
+        "interrupts_since_report": sum(1 for item in since if item.get("interrupt")),
+        "questions_asked": len(since),
+        "median_minutes_to_ruling": statistics.median(waits) if waits else None,
+        "auto_land_rate": rate,
+        "oldest_stacked_minutes": max(minutes for minutes, _ in ages) if ages else None,
+        "open_questions": len(queued(root)) + parked_open(root),
+        "stacked_over_one_cycle": len(overdue),
+    }
+    below = []
+    if rate is not None and rate <= LEAF_LAND_TARGET:
+        below.append(f"auto-land rate {rate}% on leaf slices")
+    if overdue:
+        below.append(f"{len(overdue)} stacked pull request(s) older than one report cycle")
+    result["below_target"] = below
+    return result
+
+
+def metrics_text(found: dict[str, Any]) -> str:
+    wait, age, rate = found["median_minutes_to_ruling"], found["oldest_stacked_minutes"], found["auto_land_rate"]
+    text = ("Human load: " + "; ".join([
+        f"interrupts since the last report: {found['interrupts_since_report']}",
+        f"questions asked: {found['questions_asked']}",
+        f"median time to a ruling: {_spoken(wait) if wait is not None else 'n/a'}",
+        f"auto-land rate: {f'{rate}%' if rate is not None else 'n/a'} (target above {LEAF_LAND_TARGET}%)",
+        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: under one report cycle)",
+        f"open Q- items: {found['open_questions']}"]) + ".")
+    if found["below_target"]:
+        text += f"\nBelow target: {'; '.join(found['below_target'])}. The retro must name why."
+    return text
+
+
 # --- command line -----------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -1215,6 +1321,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outcome", choices=RUN_OUTCOMES)
     p = sub.add_parser("runs", help="print the run trace, one line per run")
     p.add_argument("--last", type=int, help="only the last n")
+    p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
     p = sub.add_parser("constraints", help="CONSTRAINTS.md: write it with init, run its checks with check")
     p.add_argument("action", choices=("init", "check"))
     p.add_argument("--floor", action="store_true", help="init: apply the defaults with no question (production parks a Q- per question)")
@@ -1313,6 +1422,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "runs":
             print("\n".join(json.dumps(item) for item in runs(root, args.last)))
+            return 0
+        if args.command == "metrics":
+            found = metrics(root, open_prs=[n for n in args.open.split(",") if n] if args.open is not None else None)
+            print(json.dumps(found, indent=2) if args.json else metrics_text(found))
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))

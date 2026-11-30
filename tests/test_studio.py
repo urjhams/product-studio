@@ -1,6 +1,7 @@
 """Tests for the project file compiler: states, plan profiles, decisions, the pin."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import subprocess
 import sys
@@ -828,6 +829,75 @@ class RunTraceTests(unittest.TestCase):
         ignore.write_text("friction.jsonl\nusage.json\n")
         run("set", "profile.licences=silent", cwd=self.root)
         self.assertIn("runs.jsonl", ignore.read_text().splitlines())
+
+
+class MetricsTests(unittest.TestCase):
+    """Human-load metrics (spec P1-9), on synthetic logs: the one place the six numbers are computed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / ".product-studio").mkdir()
+        self.now = dt.datetime(2026, 1, 10, 12, 0, tzinfo=dt.timezone.utc)
+
+    def lines(self, name: str, *items: dict) -> None:
+        with (self.root / ".product-studio" / name).open("a") as handle:
+            handle.writelines(json.dumps(item) + "\n" for item in items)
+
+    def stack(self, number: int, at: str) -> None:
+        folder = self.root / ".git/studio/stacked"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{number}.json").write_text(json.dumps({"pr": number, "at": at}))
+
+    def test_no_data_gives_none_and_nothing_below_target(self):
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["auto_land_rate"], found["median_minutes_to_ruling"], found["oldest_stacked_minutes"]), (None, None, None))
+        self.assertEqual((found["questions_asked"], found["open_questions"], found["below_target"]), (0, 0, []))
+        self.assertNotIn("retro", studio.metrics_text(found))
+
+    def test_questions_rulings_and_the_last_report_marker(self):
+        self.lines("questions.jsonl",
+                   {"question": "Old?", "at": "2026-01-01T00:00:00+00:00", "interrupt": "irreversible"},
+                   {"reported": "2026-01-05T00:00:00+00:00"},
+                   {"question": "New A?", "at": "2026-01-06T00:00:00+00:00", "interrupt": "irreversible"},
+                   {"question": "New B?", "at": "2026-01-06T01:00:00+00:00"})
+        self.lines("rulings.jsonl", {"question": "New A?", "answer": "go", "at": "2026-01-06T00:30:00+00:00"},
+                   {"question": "Old?", "answer": "go", "at": "2026-01-01T01:30:00+00:00"})
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["questions_asked"], found["interrupts_since_report"]), (2, 1))
+        self.assertEqual(found["median_minutes_to_ruling"], 60)  # 30 and 90 minutes
+        self.assertEqual(found["open_questions"], 1)  # New B? is still open
+
+    def test_the_auto_land_rate_is_leaf_runs_only_and_at_or_under_sixty_is_below_target(self):
+        self.lines("runs.jsonl", *[{"task": str(n), "class": "leaf", "outcome": "landed" if n < 3 else "stacked"} for n in range(5)],
+                   {"task": "s", "class": "spine", "outcome": "landed"})
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual(found["auto_land_rate"], 60)
+        self.assertEqual(len(found["below_target"]), 1)
+        self.assertIn("The retro must name why.", studio.metrics_text(found))
+        self.lines("runs.jsonl", {"task": "z", "class": "leaf", "outcome": "landed"})
+        self.assertEqual(studio.metrics(self.root, at=self.now)["below_target"], [])  # 4 of 6
+
+    def test_a_stacked_pull_request_older_than_one_report_cycle_is_below_target(self):
+        self.lines("questions.jsonl", {"reported": "2026-01-08T00:00:00+00:00"})
+        self.stack(1, "2026-01-07T00:00:00+00:00")  # was stacked before the last report
+        self.stack(2, "2026-01-09T00:00:00+00:00")
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["stacked_over_one_cycle"], found["oldest_stacked_minutes"]), (1, 5040))
+        self.assertIn("older than one report cycle", studio.metrics_text(found))
+        only_new = studio.metrics(self.root, open_prs=["2"], at=self.now)  # pull request 1 was merged since
+        self.assertEqual((only_new["stacked_over_one_cycle"], only_new["oldest_stacked_minutes"]), (0, 60 * 36))
+
+    def test_parked_questions_count_as_open_items_and_the_command_prints_json(self):
+        (self.root / "docs/agent").mkdir(parents=True)
+        (self.root / "docs/agent/OPEN_QUESTIONS.md").write_text(
+            "## Q-001 · now · One?\n- Status: open\n\n## Q-002 · now · Two?\n- Status: closed\n")
+        done = subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.root), "metrics", "--json"],
+                              capture_output=True, text=True)
+        self.assertEqual(json.loads(done.stdout)["open_questions"], 1, done.stderr)
+        self.assertFalse((self.root / ".product-studio/questions.jsonl").exists(), "metrics writes no log")
 
 
 class ConstraintsTests(unittest.TestCase):

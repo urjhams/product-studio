@@ -22,7 +22,7 @@ Facts are the agent's job. Decisions are the builder's. Every question carries t
 | `prototype` | daily |
 | `production` | after each batch, and for each release approval |
 
-`python3 scripts/studio/land.py summary` is the report. It prints the status, quoted proof, at most 3 queued questions (production adds one per spine finding), and six numbers: interrupts since the last report, questions asked, median time to a ruling, auto-land rate (leaf runs landed over all leaf runs in `.product-studio/runs.jsonl`, `n/a` with none), age of the oldest stacked pull request, open `Q-` items. A number with no data says `n/a`. Below 60% auto-land on leaf slices, or with a stacked pull request older than one report, the retro names why.
+`python3 scripts/studio/land.py summary` is the report. It prints the status, quoted proof, at most 3 queued questions (production adds one per spine finding), and six numbers, computed by `python3 scripts/studio/studio.py metrics [--json]` (the one place; it reads the queue, the rulings, `runs.jsonl` and the stacking records, and writes nothing): interrupts since the last report, questions asked, median time to a ruling, auto-land rate (leaf runs landed over all leaf runs in `.product-studio/runs.jsonl`, `n/a` with none), age of the oldest stacked pull request (older than one report cycle means it was already stacked at the last report), open `Q-` items. A number with no data says `n/a`. Below 60% auto-land on leaf slices, or with a stacked pull request older than one report, the output says "The retro must name why."
 
 ## Interrupt classes
 

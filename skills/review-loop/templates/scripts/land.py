@@ -40,7 +40,6 @@ import json
 import os
 import re
 import shlex
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -340,7 +339,8 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
     record = store() / "stacked" / f"{number}.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     again = stacked_head(number) == info["headRefOid"]
-    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf")}) + "\n")
+    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf"),
+                              "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
     # A spine finding reaches the person one per message. Stacking the same commit again posts nothing new.
     for message in [] if again else result.get("messages", []):
@@ -485,17 +485,6 @@ def ruled(rulings: list[dict[str, Any]], question: str) -> dict[str, Any] | None
     return None
 
 
-def minutes_between(first: str, second: str) -> float | None:
-    try:
-        return (dt.datetime.fromisoformat(second) - dt.datetime.fromisoformat(first)).total_seconds() / 60
-    except (TypeError, ValueError):
-        return None
-
-
-def spoken(minutes: float) -> str:
-    return f"{minutes:.0f} min" if minutes < 120 else f"{minutes / 60:.1f} h" if minutes < 2880 else f"{minutes / 1440:.1f} d"
-
-
 def head_verdicts(head: str | None) -> list[dict[str, Any]]:
     folder = store() / "verdicts" / (head or "-")
     return [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
@@ -553,22 +542,11 @@ def pr_brief(number: Any, title: str, head: str | None) -> dict[str, Any]:
             "on_yes": "land it, bottom-up", "on_no": "it stays stacked"}
 
 
-def human_load(waiting: list[dict[str, Any]], asked: list[dict[str, Any]], open_questions: list[dict[str, Any]],
-               rulings: list[dict[str, Any]], marker: str, runs: list[dict[str, Any]]) -> list[str]:
-    """The six numbers of §3.4. A number with no data prints n/a. The auto-land rate is leaf runs landed over all leaf runs in the trace."""
-    since = [item for item in asked if str(item.get("at", "")) > marker]
-    waits = [m for m in (minutes_between(item.get("at", ""), found.get("at", "")) for item in asked
-                         for found in [ruled(rulings, str(item["question"]))] if found) if m is not None and m >= 0]
-    leaf = [item for item in runs if item.get("class") == "leaf"]
-    rate = f"{100 * sum(1 for item in leaf if item.get('outcome') == 'landed') / len(leaf):.0f}%" if leaf else "n/a"
-    ages = [m for m in (minutes_between(str(item.get("createdAt", "")).replace("Z", "+00:00"),
-                                        dt.datetime.now(dt.timezone.utc).isoformat()) for item in waiting) if m is not None]
-    return [f"interrupts since the last report: {sum(1 for item in since if item.get('interrupt'))}",
-            f"questions asked: {len(since)}",
-            f"median time to a ruling: {spoken(statistics.median(waits)) if waits else 'n/a'}",
-            f"auto-land rate: {rate} (target above 60%)",
-            f"oldest stacked PR: {spoken(max(ages)) if ages else 'n/a'} (target: under one report cycle)",
-            f"open Q- items: {len(open_questions)}"]
+def human_load(waiting: list[dict[str, Any]]) -> str:
+    """The six numbers of spec 3.4 come from `studio.py metrics`, the one place they are computed."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    done = run(sys.executable, str(script), "--dir", str(root()), "metrics", "--open", ",".join(str(item["number"]) for item in waiting), check=False)
+    return done.stdout.strip() or "Human load: unavailable (studio.py metrics failed: " + done.stderr.strip()[:120] + ")."
 
 
 def parked_questions() -> list[dict[str, str]]:
@@ -594,7 +572,6 @@ def summary(project: dict[str, Any]) -> int:
     open_questions = [item for item in asked if not ruled(rulings, str(item["question"]))]
     blocking = [item for item in open_questions if item.get("interrupt")]
     queue = [item for item in open_questions if not item.get("interrupt")]
-    marker = max((str(item["reported"]) for item in read_jsonl(QUESTIONS_FILE) if item.get("reported")), default="")
     production = project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
     spine = [item for item in waiting if production and stacked(item["number"]).get("class") == "spine"]
     spine_questions = []
@@ -634,7 +611,7 @@ def summary(project: dict[str, Any]) -> int:
         print(f"Parked ({len(parked)}; each blocks only its own lane or slice):")
         for item in parked:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
-    print("Human load: " + "; ".join(human_load(waiting, asked, open_questions + parked, rulings, marker, read_jsonl(RUNS_FILE))) + ".")
+    print(human_load(waiting))
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
             handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")

@@ -96,6 +96,7 @@ class LandCase(unittest.TestCase):
         (self.repo / "scripts/studio").mkdir(parents=True)
         for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
+        (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())  # land.py summary asks it for the numbers
         (self.repo / ".claude/hooks/studio").mkdir(parents=True)
         for name in ("_common.py", "guard_secrets.py"):  # land.py commit reads the secret patterns from the installed guard
             (self.repo / ".claude/hooks/studio" / name).write_text((HOOKS / name).read_text())
@@ -749,7 +750,7 @@ class ReportTests(LandCase):
         self.pr(files=[{"path": "Score.swift"}])
         self.record("security", verdict="fail", findings=[{"severity": "high", "summary": "the score can go negative", "path": "Score.swift", "line": 3}])
         (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
-        (self.repo / ".git/studio/stacked/7.json").write_text(json.dumps({"pr": 7, "head": self.head, "class": "leaf"}))
+        (self.repo / ".git/studio/stacked/7.json").write_text(json.dumps({"pr": 7, "head": self.head, "class": "leaf", "at": "2020-01-01T00:00:00+00:00"}))
         (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task",
                                                              "baseRefName": "dev", "createdAt": "2020-01-01T00:00:00Z"}]))
         done = self.script("land.py", "summary")

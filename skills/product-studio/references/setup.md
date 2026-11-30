@@ -43,6 +43,10 @@ How the choice is enforced: the `guard_search` hook blocks the built-in search w
 
 **Design skills.** Look at the skills this session lists. If `design-taste-frontend` is there, say so: every design step loads it first, and so does any use of a general `design` skill. The pinned block carries this rule into later sessions.
 
+## Event: the day before
+
+In an empty repository, `python3 scripts/studio.py --dir <project> prepare --event --partners a,b,c` writes the project file, `.env.example` with one key name per partner, `scripts/studio/check_keys.py` and prints a dry run of the gate. It refuses when product code exists, and it makes no network call. Every check in `check_keys.py` is a stub that prints `not wired` and exits non-zero: fill in one free call per partner, then run it with the keys exported. It never prints a key. Rule: `references/event-state.md`.
+
 ## 3. Write and record
 
 ```sh

@@ -985,5 +985,59 @@ class ConstraintsTests(unittest.TestCase):
         self.assertEqual(run("constraints", "check", cwd=root).returncode, 1)
 
 
+class EventKitTests(unittest.TestCase):
+    def kit(self, *extra: str, files: dict[str, str] | None = None):
+        root = Path(tempfile.mkdtemp())
+        for name, text in (files or {}).items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        return root, run("prepare", "--event", *extra, cwd=root)
+
+    def test_it_writes_the_kit_in_an_empty_repository(self):
+        root, done = self.kit("--partners", "Acme Cloud,Beta")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads((root / ".product-studio/project.json").read_text())["state"], "event")
+        self.assertEqual((root / ".env.example").read_text().splitlines()[1:], ["ACME_CLOUD_API_KEY=", "BETA_API_KEY="])
+        self.assertIn(".env", (root / ".gitignore").read_text().splitlines())
+        self.assertIn("gate dry run", done.stdout)
+        self.assertIn("test: not set", done.stdout)
+
+    def test_the_key_check_is_a_stub_that_fails_and_never_prints_a_key(self):
+        root, _ = self.kit("--partners", "acme")
+        script = root / "scripts/studio/check_keys.py"
+        env = {"PATH": "/usr/bin:/bin"}
+        missing = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("acme: missing", missing.stdout)
+        stub = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                              env={**env, "ACME_API_KEY": "sk-secret-123"})
+        self.assertEqual(stub.returncode, 1)
+        self.assertIn("acme: not wired", stub.stdout)
+        self.assertNotIn("sk-secret-123", stub.stdout + stub.stderr)
+
+    def test_a_repository_with_product_code_is_refused_and_left_alone(self):
+        root, done = self.kit("--partners", "acme", files={"src/app.py": "print(1)\n"})
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("product code", done.stderr)
+        self.assertFalse((root / ".product-studio").exists() or (root / ".env.example").exists())
+
+    def test_harness_files_do_not_count_as_product_code(self):
+        root, done = self.kit("--partners", "acme", files={"README.md": "x", "docs/notes.md": "x", ".claude/settings.json": "{}"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_second_run_keeps_the_project_file(self):
+        root, _ = self.kit("--partners", "acme")
+        run("set", "profile.gates.test_cmd=true", cwd=root)
+        again = run("prepare", "--event", "--partners", "acme,beta", cwd=root)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("test: true", again.stdout)
+        self.assertIn("BETA_API_KEY=", (root / ".env.example").read_text())
+
+    def test_prepare_needs_the_event_flag_and_distinct_partner_names(self):
+        root = Path(tempfile.mkdtemp())
+        self.assertNotEqual(run("prepare", cwd=root).returncode, 0)
+        self.assertEqual(run("prepare", "--event", "--partners", "a b,a-b", cwd=root).returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

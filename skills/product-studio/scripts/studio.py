@@ -1252,6 +1252,86 @@ def metrics_text(found: dict[str, Any]) -> str:
     return text
 
 
+# --- event kit ---------------------------------------------------------------------
+
+# What an empty event repository may already hold: the harness, and the files a new repository starts with.
+HARNESS_TOP = {".git", ".product-studio", ".claude", ".github", ".gitignore", ".env.example", "AGENTS.md", "CLAUDE.md",
+               "README.md", "LICENSE"}
+
+
+def product_code(root: Path) -> list[str]:
+    """Paths outside the harness. Any one of them means the repository is not empty, so the from-scratch rule is gone."""
+    found = []
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if rel.parts[0] in HARNESS_TOP or rel.parts[:2] == ("scripts", "studio") or rel.parts[0] == "docs" or path.is_dir():
+            continue
+        found.append(rel.as_posix())
+    return found
+
+
+def key_name(partner: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "_", partner.upper()).strip("_") + "_API_KEY"
+
+
+def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
+    """What the free gate would run, step by step, without running any of it. A step with no command is named."""
+    gates = profile["gates"]
+    steps = [("secrets guard", "on" if gates.get("secrets_guard", True) else ""),
+             ("format", gates.get("format_cmd") if gates.get("format") else ""),
+             ("build", gates.get("build_cmd")), ("test", gates.get("test_cmd")), ("smoke", gates.get("smoke_cmd"))]
+    lines = [f"gate dry run, {profile['integration']['mode']} mode: nothing was run"]
+    lines += [f"  {name}: {command if command else 'not set'}" for name, command in steps]
+    if not (root / "scripts/studio/land.py").is_file():
+        lines.append("  land.py: not installed: run the review-loop scaffold before the event")
+    if not gates.get("test_cmd"):
+        lines.append("  the gate would refuse every commit: set profile.gates.test_cmd")
+    return lines
+
+
+def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list[str]:
+    """The day-before kit: project file, .env.example, key check, gate dry run. Writes no secret and makes no call."""
+    root.mkdir(parents=True, exist_ok=True)
+    code = product_code(root)
+    if code:
+        shown = ", ".join(code[:3]) + (f" and {len(code) - 3} more" if len(code) > 3 else "")
+        raise ValueError(f"not an empty repository: found product code ({shown}). The event kit starts from scratch")
+    names = [p.strip() for p in partners if p.strip()]
+    keys = [key_name(p) for p in names]
+    if len(set(keys)) != len(keys) or any(key == "_API_KEY" for key in keys):
+        raise ValueError("each partner needs a distinct name made of letters or digits")
+    template = Path(__file__).resolve().parent.parent / "templates/event/check_keys.py"
+    if not template.is_file():
+        raise ValueError("run prepare from the skill's own scripts/studio.py: the key-check template is not in this copy")
+    out = []
+    if (root / STATE).exists():
+        doc = load(root)
+        if doc["state"] != "event":
+            raise ValueError(f"the project is in state {doc['state']}: the event kit is for an event")
+        out.append(f"kept {STATE}")
+    else:
+        doc = new_project(root.name, "event", plan)
+        save(root, doc)
+        out.append(f"created {STATE} (state event, plan {plan})")
+    local = root / "scripts/studio/studio.py"
+    if Path(__file__).resolve() != local.resolve():
+        local.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__).resolve(), local)
+    env = ["# Partner keys. Copy to .env, fill in, never commit .env. The demo runs with none of them."]
+    env += [f"{key}=" for key in keys]
+    (root / ".env.example").write_text("\n".join(env) + "\n")
+    check = root / "scripts/studio/check_keys.py"
+    check.parent.mkdir(parents=True, exist_ok=True)
+    pairs = "[" + ", ".join(f"({p!r}, {k!r})" for p, k in zip(names, keys)) + "]"
+    check.write_text(template.read_text().replace("__PARTNERS__", pairs))
+    ignore = root / ".gitignore"
+    have = ignore.read_text() if ignore.exists() else ""
+    if ".env" not in have.splitlines():
+        ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + ".env\n")
+    out += [f"wrote .env.example ({len(keys)} key name(s)), scripts/studio/check_keys.py (every check is a stub: not wired)"]
+    return out + gate_dry_run(root, doc["profile"])
+
+
 # --- command line -----------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -1336,6 +1416,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
+    p = sub.add_parser("prepare", help="the day before an event: .env.example, key check, gate dry run, in an empty repository")
+    p.add_argument("--event", action="store_true", required=True)
+    p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
+    p.add_argument("--plan", default="pro", choices=sorted(PLANS))
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
@@ -1359,6 +1443,9 @@ def main(argv: list[str] | None = None) -> int:
                 local.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(Path(__file__).resolve(), local)
             print(f"created {STATE} (state {doc['state']}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            return 0
+        if args.command == "prepare":
+            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan)))
             return 0
         if args.command == "decide":
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",

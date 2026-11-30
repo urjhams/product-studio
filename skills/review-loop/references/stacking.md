@@ -29,7 +29,7 @@ A native stack cannot be merged with `gh pr merge`, which is what `land.py` runs
 
 ## Building a stack
 
-1. `scripts/studio/land.py auto <n>` returned 10: the pull request is labelled `needs-human`.
+1. `scripts/studio/land.py auto <n>` returned 10: the pull request is labelled `needs-human`, and `land.py` recorded its head commit in `<git dir>/studio/stacked/<n>.json`.
 2. An independent task: branch from the integration branch, base the pull request on it. It can land on its own.
 3. A task that needs the stacked work: `git switch -c <next> <stacked-branch>`, then `gh pr create --base <stacked-branch>`. The policy stacks it too, because its base is another open pull request.
 4. Keep a stack short. Three layers is already a lot to review at once. Prefer independent tasks.
@@ -45,6 +45,8 @@ gh pr checkout <tail>      # the top of the stack contains everything below it
 ```
 
 ## Landing a stack
+
+The person approves a layer in the conversation, or with the label `human-approved` on GitHub. The label counts only while the head is still the commit that was stacked. If the agent pushed after the label, `land.py auto` holds the pull request (exit 11) and says it changed after it was stacked: look again, then use `land.py approved <n>`. Layers above a changed one are not affected: each pull request has its own record.
 
 Bottom first, after the person approved: `scripts/studio/land.py approved <bottom> <next> <top>`. The script stops at the first one that does not merge.
 

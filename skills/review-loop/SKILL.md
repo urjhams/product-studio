@@ -30,6 +30,12 @@ Run the scaffold again after `studio.py set` changes the state, the plan or the 
 
 Create the integration branch if it does not exist: `git branch <integration> <default>`, then `git push -u origin <integration>`. Its name is `studio.py show profile.merge.integration_branch` (`dev` by default).
 
+Then land the generated files themselves:
+
+1. Commit `.product-studio/`, `scripts/studio/`, `.claude/`, `docs/agent/` and `AGENTS.md` (if pinned) on a branch, open a pull request into the integration branch, and ask the builder to approve it. It lands with `scripts/studio/land.py approved <n>`.
+
+The policy is read from the base branch, so until this lands every pull request is stacked. A later change to these files lands the same way.
+
 **Auto mode.** Claude Code's auto mode blocks merging a pull request no person approved. The allow rule for `scripts/studio/land.py auto` is resolved before that check, so the policy script runs. The script, not the session, decides. Every other merge path stays blocked. If a merge is still refused, print the snippet in `references/merge-policy.md` for the builder to add to their own user settings. Never write user settings yourself: auto mode reads its rules from user or managed settings only, by design.
 
 **Optional: the budget guard.** `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/budget` blocks new agent spawns at the plan profile's guard percentage. It sets the project's status line, so ask the builder first.
@@ -96,9 +102,10 @@ Every condition must hold for an automatic merge:
 - no sensitive path is touched: auth, payments, migrations, CI configuration, secrets, dependency manifests, infrastructure, and the hooks, settings and scripts of this loop;
 - at least two lenses report high confidence;
 - on a UI pull request, the taste lens passed;
-- the base is the integration branch. The default branch moves only when a person approves.
+- the base is the integration branch. The default branch moves only when a person approves;
+- the policy was read from the base branch's `.product-studio/project.json`, the gate files in this checkout match the base branch, and the list of changed files is complete.
 
-A failing check, a draft and untested code are a floor: nothing waives them, a person's approval included. The rest are doubts, and a person can waive a doubt. The table, the tuning and the sensitive paths: `references/merge-policy.md`.
+A failing check, a draft and untested code are a floor: nothing waives them, a person's approval included. The rest are doubts, and a person can waive a doubt. An empty list of required lenses is a doubt under every policy, and so are the last three conditions above. The table, the tuning and the sensitive paths: `references/merge-policy.md`.
 
 ## Stacks, and what waits for a person
 
@@ -106,7 +113,7 @@ A stacked pull request carries the label `needs-human` and a block in its body: 
 
 - The next independent task branches from the integration branch. A task that needs the stacked work branches from the stacked branch and opens its pull request with that branch as base. That chain is the stack. Details: `references/stacking.md`.
 - **The person's change requests.** Read them with `gh pr view <n> --comments`. Fix them, push, run the lenses again on the new commit.
-- **The person's approval.** When they say in the conversation that a pull request is approved: `scripts/studio/land.py approved <n>`, bottom of the stack first. That command is deliberately not pre-approved: its permission prompt is the approval. The label `human-approved`, added by the person on GitHub, does the same for `land.py auto`.
+- **The person's approval.** When they say in the conversation that a pull request is approved: `scripts/studio/land.py approved <n>`, bottom of the stack first. That command is deliberately not pre-approved: its permission prompt is the approval. The label `human-approved`, added by the person on GitHub, does the same for `land.py auto`, but only while the head is the commit that was stacked. After a later push the label holds the pull request: look again, then use `land.py approved <n>`.
 - **Promoting.** Work lands on the integration branch, and people look at the default branch. Before a submission or a release: `scripts/studio/land.py promote` opens the pull request from the integration branch into the default branch. It lands when the builder approves it, with `land.py approved <n>`. The integration branch is kept.
 
 Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix, `/code-review`) and which of them need what: `references/review-options.md`.
@@ -120,7 +127,7 @@ Other ways to review and to pick up comments (the GitHub Action, cloud auto-fix,
 | Merge any other way than `land.py` | `guard_merge` and a deny rule | ci-enforced |
 | Merge a pull request labelled `needs-human` without the person | `merge_policy.py`; `guard_merge` protects both labels | enforced |
 | Record a verdict for code you wrote, or touch the verdict store | `guard_merge` | ci-enforced |
-| Disable or edit a hook, a verdict or the policy to get a merge through | they are sensitive paths, so the change itself is stacked; `land.py` also compares the gate files with the base branch | enforced |
+| Disable or edit a hook, a verdict or the policy to get a merge through | they are sensitive paths, so the change itself is stacked; `land.py` reads the policy from the base branch and compares the gate files with it under every policy | enforced |
 | Approve a pull request as the agent | `guard_merge` | ci-enforced |
 
 On a host without hooks the script rules still hold whenever `land.py` is used, and the hook rules are advisory. Say so once, and move what matters into CI.

@@ -9,6 +9,14 @@ What the merge decision checks, how to tune it, and how it sits next to Claude C
 
 Replay a decision from files: `python3 scripts/studio/merge_policy.py facts.json profile.json`. See a live one without changing anything: `scripts/studio/land.py status <pr>`.
 
+## Where the policy is read from
+
+A decision on a pull request reads `.product-studio/project.json` from the base branch, not from the checkout: `git show origin/<base>:.product-studio/project.json`, after the base was fetched. An agent that edits the file in its own branch changes nothing about its own pull request. The test command, the lenses, the sensitive paths and the policy all come from there.
+
+- The base branch has no project file: the checkout's copy is used, and that is a doubt.
+- The checkout's project file differs from the base branch: that is a doubt too, because it is one of the gate files below.
+- `land.py summary` and `promote` merge nothing and read the checkout's copy.
+
 ## The floor and the doubts
 
 A reason is one of two kinds.
@@ -20,6 +28,7 @@ A reason is one of two kinds.
 
 | Doubt | Rule | Tune with `studio.py set` |
 |---|---|---|
+| No lens required | the list of required lenses is not empty; an empty list reviews nothing | `profile.review.lenses` |
 | A lens is missing | every required lens has a verdict on the head commit | `profile.review.lenses` |
 | A lens failed, or a finding is open | no verdict is a fail; no finding of medium severity or higher | none |
 | Size | additions plus deletions are at most 400 | `profile.merge.max_diff_lines=600` |
@@ -27,9 +36,15 @@ A reason is one of two kinds.
 | Confidence | at least two lenses passed with high confidence | `profile.merge.min_high_confidence` |
 | Taste | on a UI pull request (`profile.merge.ui_paths`), the taste lens is required | `profile.merge.ui_paths` |
 | Base | the base is the integration branch | `profile.merge.integration_branch`, `profile.merge.auto_to_default` |
-| Gate files | `scripts/studio`, `.claude/hooks/studio` and `.claude/settings.json` in this checkout match the base branch | none |
+| Gate files | `scripts/studio`, `.claude/hooks/studio`, `.claude/settings.json` and `.product-studio/project.json` in this checkout match the base branch | none |
+| Policy source | the base branch has a project file to read the policy from | none |
+| File list | every changed file is known (see below) | none |
 
-`auto_on_approve` checks the lenses and the findings only. It skips size, paths, confidence and base. The two gated policies check everything.
+`auto_on_approve` skips size, paths, confidence and base. It still checks the lenses, the findings, and the four rows that guard the decision itself: no lens required, gate files, policy source and file list. The two gated policies check everything.
+
+### The file list
+
+`gh pr view --json files` returns at most 100 files and only the new path of a rename. So `land.py` also asks git, once the head commit is available locally: it fetches the head branch quietly (a failure is ignored) and runs `git diff --name-only --no-renames origin/<base>...<head>`. The policy sees the union of both lists. If `changedFiles` is larger than the number of distinct paths known, the file list is incomplete and that is a doubt. A missing `changedFiles` counts as "all listed".
 
 ## Outcomes
 
@@ -42,7 +57,9 @@ A reason is one of two kinds.
 | No doubt | hold | hold | merge | merge | merge |
 | A doubt | hold | hold | hold | hold | stack |
 
-"A person approved" means the label `human-approved` on the pull request, or `land.py approved <pr>` run after the person said so in the conversation.
+"A person approved" means `land.py approved <pr>` run after the person said so in the conversation, or the label `human-approved` on the stacked commit.
+
+The label is bound to a commit. When `land.py` stacks a pull request it records the head commit in `<git dir>/studio/stacked/<pr>.json`, next to the verdicts. The label counts only when that record equals the current head. A label on any other commit, or on a pull request that was never stacked here, is a hold: the pull request changed after it was stacked, so a person must look again, then run `scripts/studio/land.py approved <pr>`. A stale label never leads to a new stack, so the record is not refreshed behind the person's back. `land.py approved` is bound to the head by `--match-head-commit`.
 
 ## Sensitive paths
 
@@ -86,6 +103,10 @@ Print it for them. Do not write it.
 
 What was observed, on Claude Code 2.1.332: in a headless session in auto mode, with a local stand-in for GitHub, `land.py auto` ran and merged with no denial. Not verified: the same against real GitHub in auto mode, and whether auto mode keeps the project's allow rule on every version. If it does not, the merge becomes a prompt or a denial, which is the safe direction.
 
+## Limits
+
+The scripts and hooks run from the checkout, which an agent can edit. `land.py` compares them with the base branch, but a tampered copy would not notice. Where that matters, run the same scripts in CI from the base branch and make that check required.
+
 ## Changing the policy
 
-`python3 scripts/studio/studio.py set profile.merge_policy=<policy>`, then run the scaffold again so the allow rule follows, and record the reason with `studio.py decide`. A state change sets the policy that state defaults to.
+The change is a pull request the builder approves, because the policy is read from the base branch. `python3 scripts/studio/studio.py set profile.merge_policy=<policy>`, then run the scaffold again so the allow rule follows, and record the reason with `studio.py decide`. A state change sets the policy that state defaults to.

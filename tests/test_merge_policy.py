@@ -40,6 +40,12 @@ def profile(state="mvp", **overrides):
     return studio.compile_profile(state, overrides)
 
 
+def without_lenses(**overrides):
+    rules = profile(**overrides)  # compile_profile refuses an empty list, a hand-edited file may hold one
+    rules["review"]["lenses"] = []
+    return rules
+
+
 UI = ["App/Views/HomeView.swift"]
 # name, facts, profile, decision, a word the reasons must contain
 TABLE = [
@@ -89,9 +95,26 @@ TABLE = [
     ("on top of another open pull request", facts(base_kind="stacked"), profile(), "stack", "another open pull request"),
     ("on an unknown base branch", facts(base_kind="other"), profile(), "stack", "neither the integration branch"),
     ("gate files changed in this checkout", facts(gates_intact=False), profile(), "stack", "gate files"),
+    ("gate files changed under auto_on_approve", facts(gates_intact=False), profile(merge_policy="auto_on_approve"), "hold", "gate files"),
+    ("the policy came from the checkout, not the base branch", facts(policy_from_base=False), profile(), "stack", "base branch has no .product-studio/project.json"),
+    ("the policy came from the checkout under auto_on_approve", facts(policy_from_base=False), profile(merge_policy="auto_on_approve"), "hold", "policy comes from this checkout"),
+    # the file list
+    ("an incomplete file list", facts(files_missing=50), profile(), "stack", "file list is incomplete"),
+    ("an incomplete file list under auto_on_approve", facts(files_missing=1), profile(merge_policy="auto_on_approve"), "hold", "file list is incomplete"),
+    ("a complete file list says nothing", facts(files_missing=0), profile(), "merge", "every condition"),
+    # an empty lens list reviews nothing
+    ("no required lens", facts(verdicts=[]), without_lenses(), "stack", "requires no review lens"),
+    ("no required lens under auto_on_approve", facts(verdicts=[]), without_lenses(merge_policy="auto_on_approve"), "hold", "requires no review lens"),
+    ("no required lens under auto_on_gates", facts(verdicts=[]), without_lenses(merge_policy="auto_on_gates"), "hold", "requires no review lens"),
     # people
     ("needs-human is never merged automatically", facts(labels=["needs-human"]), profile(), "hold", "waits for a person"),
-    ("a person's label lands it and waives the doubts", facts(labels=["needs-human", "human-approved"], files=[".github/workflows/ci.yml"]), profile(), "merge", "a person approved"),
+    ("a person's label lands it and waives the doubts", facts(labels=["needs-human", "human-approved"], stacked_head=SHA, files=[".github/workflows/ci.yml"]), profile(), "merge", "a person approved"),
+    ("the label on the stacked head merges under auto_on_gates too", facts(labels=["human-approved"], stacked_head=SHA, base_kind="default"), profile(merge_policy="auto_on_gates"), "merge", "waived"),
+    ("the label on another commit than the stacked one holds", facts(labels=["human-approved"], stacked_head="b" * 40, files=[".github/workflows/ci.yml"]), profile(), "hold", "changed after it was stacked"),
+    ("the label on a pull request never stacked here holds", facts(labels=["human-approved"], files=[".github/workflows/ci.yml"]), profile(), "hold", "scripts/studio/land.py approved 7"),
+    ("a stale label does not wait for a clean change either", facts(labels=["human-approved"], stacked_head="b" * 40), profile(merge_policy="ask"), "hold", "look again"),
+    ("a stale label never stacks, so the record is not refreshed", facts(labels=["human-approved"], stacked_head="b" * 40, checks="failing"), profile(), "hold", "changed after it was stacked"),
+    ("a person's go in the conversation covers a stale label", facts(labels=["human-approved"], stacked_head="b" * 40, approved_by_person=True), profile(), "merge", "a person approved"),
     ("approval in the conversation does the same", facts(approved_by_person=True, base_kind="default", additions=900), profile(), "merge", "waived"),
     ("approval does not get past a failing check", facts(approved_by_person=True, checks="failing"), profile(), "stack", "check is failing"),
     ("approval does not get past untested code", facts(approved_by_person=True, checks="none"), profile(merge_policy="ask"), "hold", "exact commit"),

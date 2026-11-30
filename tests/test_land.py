@@ -771,6 +771,25 @@ class ReportTests(LandCase):
         self.assertIn("Land #7 Add scoring? A spine change", done.stdout)
         self.assertIn('"a column without an index" (security, low, db/schema.sql:4)', done.stdout)
 
+    def test_the_report_offers_one_lesson_and_one_explain_back_on_the_spine_question(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("security")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task", "baseRefName": "dev"}]))
+        self.assertNotIn("why would you choose it", self.script("land.py", "summary").stdout, "no signals yet: nothing")
+        for decision, concept in (("D-001", "indexes"), ("D-002", "indexes"), ("D-003", "indexes"), ("D-003", "indexes"), ("D-004", "joins")):
+            self.assertEqual(self.studio("signal", "wait-what", "--concept", concept, "--decision", decision).returncode, 0)
+        self.studio("ask", "Question?", "--recommend", "yes", "--why", "r", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
+        done = self.script("land.py", "summary").stdout
+        self.assertEqual(done.count("Optional, before you rule on 2: why would you choose it?"), 1, done)
+        self.assertEqual(done.count("Lesson offer:"), 1)
+        self.assertIn("Lesson offer: indexes", done)
+        self.studio("learning", "off")
+        done = self.script("land.py", "summary").stdout
+        self.assertNotIn("Lesson offer", done)
+        self.assertNotIn("why would you choose it", done)
+
     def test_thirty_slices_give_at_most_three_interrupts_and_a_rate(self):
         """The human-load test (spec eval 4): every interrupt names a class, a repeat is refused, the rate is printed."""
         classes = {4: "irreversible", 13: "money", 22: "security"}

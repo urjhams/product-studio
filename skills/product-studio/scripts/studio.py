@@ -33,7 +33,7 @@ FRICTION = Path(".product-studio/friction.jsonl")
 RULINGS = Path(".product-studio/rulings.jsonl")
 RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
 RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
-IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl")  # machine-local files
+IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "learning/")  # machine-local files; learning/ holds the builder's own answers
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
@@ -60,6 +60,7 @@ SOURCES = ("off", "required")
 # review.ui_proof: a screenshot or recording under docs/agent/proof/<BH-id>/ for a UI flow (spec P1-21). `hero` asks it
 # only for behaviours marked hero in BEHAVIORS.md. Answers: a taste lens that judges a description, not the screen.
 UI_PROOFS = ("off", "hero", "on")
+LEARNING_MODES = ("on", "off")  # the growth loop (spec 3.6): off during an event, on after it
 REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
@@ -139,8 +140,10 @@ UI_PATHS = (
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
             mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "recommended",
-            spine_paths: tuple[str, ...] = (), constraints: str = "none") -> dict[str, Any]:
+            spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off") -> dict[str, Any]:
     return {
+        # The growth loop (spec P1-15): lesson offers and explain-back prompts in the report. One setting switches it off.
+        "learning": learning,
         # CONSTRAINTS.md (spec P1-13): none (no file), floor (the defaults, no question), interview (four questions).
         "constraints": constraints,
         "merge_policy": merge_policy,
@@ -192,7 +195,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
         leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
-        constraints="interview",
+        constraints="interview", learning="on",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -225,6 +228,8 @@ PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness",
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
 PRESETS["prototype"]["constraints"] = "floor"
+# An event has no time to learn; a prototype is where the builder starts to own the decisions.
+PRESETS["prototype"]["learning"] = "on"
 # A prototype collects real user data at some point: from then on the sandbox and the allowlist hold.
 PRESETS["prototype"]["isolation"]["sandbox"] = "on_real_user_data"
 
@@ -345,6 +350,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     check_isolation(profile["isolation"])
     if profile["constraints"] not in CONSTRAINT_MODES:
         raise ValueError(f"invalid constraints: {profile['constraints']} (expected one of {', '.join(CONSTRAINT_MODES)})")
+    if profile["learning"] not in LEARNING_MODES:
+        raise ValueError(f"invalid learning: {profile['learning']} (expected on or off)")
     if profile["licences"] not in LICENCES:
         raise ValueError(f"invalid licences: {profile['licences']} (expected one of {', '.join(LICENCES)})")
     if sum(profile["time_allocation"].values()) != 100:
@@ -435,7 +442,7 @@ def load(root: Path) -> dict[str, Any]:
         doc["state"] = STATE_ALIASES[doc["state"]]
         recompile(doc)
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
-          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"]):
+          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -904,6 +911,134 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
         claude.write_text("@AGENTS.md\n\n" + claude.read_text())
     doc["pin"] = {"offered": True, "accepted": not remove}
     return "removed" if remove else ("refreshed" if has else "written")
+
+
+# --- growth loop ----------------------------------------------------------------
+# P1-15, spec 3.6. Answers: delegating the work must not mean losing the understanding; the builder should be able to
+# explain every spine decision afterwards (from matt `teach`). The scores read the builder's own answers, never a guess.
+
+SIGNALS = Path(".product-studio/learning/signals.jsonl")  # git-ignored with the rest of learning/; never leaves the repo
+# Weight toward "gap" per event (spec 3.6). A later wait-what on the same decision is the second clarification: also +1.
+SIGNAL_WEIGHTS = {
+    "wait-what": 1,       # /wait-what, or a "what does X mean" follow-up on a brief
+    "explain-off": 2,     # an explain-back the agent rated off
+    "you-decide": 1,      # "you decide" or no reason, counted only on a concept already at +2 or more
+    "reversed": 2,        # a ruling reversed later for a reason the original brief contained
+    "explain-right": -2,  # an explain-back rated right, without help
+    "override": -3,       # an override with a correct reason the agent did not give
+}
+SIGNAL_EVENTS = (*SIGNAL_WEIGHTS, "lesson")  # `lesson`: the agent wrote a lesson on the concept
+GAP, WINDOW, OWNED_DAYS, SILENCE_DAYS, LESSON_DAYS, SKIPS = 4, 10, 7, 30, 7, 3
+
+
+def signals(root: Path) -> list[dict[str, Any]]:
+    return _jsonl(root / SIGNALS)
+
+
+def _day(item: dict[str, Any]) -> dt.date:
+    try:
+        return dt.date.fromisoformat(str(item.get("at", ""))[:10])
+    except ValueError:
+        return dt.date.min
+
+
+def concept_scores(events: list[dict[str, Any]], today: dt.date) -> dict[str, dict[str, Any]]:
+    """Every tracked concept: its score over its last 10 tagged decisions, and whether it is a gap, owned or silenced.
+    Pure: the same log and day give the same answer."""
+    found: dict[str, dict[str, Any]] = {}
+    for concept in dict.fromkeys(str(item.get("concept") or "") for item in events):
+        if not concept:
+            continue
+        mine = [(number, item) for number, item in enumerate(events, 1) if item.get("concept") == concept]
+        decisions = list(dict.fromkeys(str(item["decision"]) for _, item in mine if item.get("decision")))
+        window = set(decisions[-WINDOW:])
+        scored = [(number, item) for number, item in mine
+                  if item.get("event") in SIGNAL_WEIGHTS and str(item.get("decision") or "") in window]
+        unclear = {str(item["decision"]) for _, item in scored if item["event"] == "wait-what"}
+        score, behind = 0, []
+        for number, item in scored:
+            if item["event"] == "wait-what" and len(unclear) < 2:
+                continue  # asking is never penalised as such: only confusion that repeats across decisions counts
+            if item["event"] == "you-decide" and score < 2:
+                continue  # a click alone is never counted against the builder
+            score += SIGNAL_WEIGHTS[item["event"]]
+            behind.append(number)
+        rights = sorted(_day(item) for _, item in mine if item.get("event") == "explain-right")
+        declines = [_day(item) for _, item in mine if item.get("event") == "declined"]
+        owned = len(rights) >= 2 and (rights[-1] - rights[0]).days >= OWNED_DAYS  # storage strength, not fluency
+        silenced = len(declines) >= 2 and (today - declines[-1]).days < SILENCE_DAYS
+        found[concept] = {"score": score, "events": behind, "decisions": len(window),
+                          "unclear": len({str(events[n - 1]["decision"]) for n in behind if SIGNAL_WEIGHTS[events[n - 1]["event"]] > 0}),
+                          "owned": owned, "silenced": silenced, "gap": score >= GAP and not owned}
+    return found
+
+
+def lesson_offer(events: list[dict[str, Any]], today: dt.date) -> str:
+    """At most one line: the lesson offer for the highest gap, or the one-time question about the cadence."""
+    outcomes = [item for item in events if item.get("event") in ("lesson", "declined", "cadence-asked")]
+    if any(item["event"] == "lesson" and (today - _day(item)).days < LESSON_DAYS for item in outcomes):
+        return ""  # at most one lesson a week
+    if outcomes and outcomes[-1]["event"] == "cadence-asked":
+        return ""  # asked once after the skips; no more offers until the builder asks for a lesson
+    if len(outcomes) >= SKIPS and all(item["event"] == "declined" for item in outcomes[-SKIPS:]):
+        return (f"You declined the last {SKIPS} lesson offers. Fewer offers? `studio.py learning off` stops them; "
+                "asking for a lesson starts them again.")
+    gaps = [(found["score"], concept, found) for concept, found in concept_scores(events, today).items()
+            if found["gap"] and not found["silenced"]]
+    if not gaps:
+        return ""
+    _, concept, found = max(gaps, key=lambda gap: gap[0])
+    return (f"Lesson offer: {concept} was unclear on {found['unclear']} of the last {found['decisions']} decisions that rest on it. "
+            f"A 10-minute lesson? Say yes, or `studio.py learning decline {concept}`.")
+
+
+def learning_report(root: Path, doc: dict[str, Any], *, explain: str = "", today: dt.date | None = None) -> list[str]:
+    """What the report adds: at most one explain-back prompt and one lesson offer. Nothing when off or with no signals."""
+    events = signals(root)
+    if doc["profile"].get("learning") != "on" or not events:
+        return []
+    lines = [f"Optional, before you rule on {explain}: why would you choose it? One or two lines; "
+             "the agent says where it agrees or differs. It never blocks the ruling."] if explain else []
+    offer = lesson_offer(events, today or dt.date.today())
+    if offer.startswith("You declined"):
+        log_signal(root, "cadence-asked", "")  # asked once, then never again
+    return lines + ([offer] if offer else [])
+
+
+def log_signal(root: Path, event: str, concept: str, decision: str = "") -> dict[str, Any]:
+    concept = re.sub(r"\s+", " ", concept).strip().lower()
+    if event in SIGNAL_WEIGHTS and not (concept and decision.strip()):
+        raise ValueError(f"{event} needs --concept and --decision: only concepts tagged on spine decisions are tracked")
+    item = {"event": event, "concept": concept, "decision": one_line(decision), "at": now()}
+    path = root / SIGNALS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
+
+
+def learning_show(root: Path, doc: dict[str, Any], today: dt.date | None = None) -> str:
+    events = signals(root)
+    lines = [f"Growth loop: {doc['profile'].get('learning')}. {len(events)} event(s) in {SIGNALS}."]
+    for concept, found in concept_scores(events, today or dt.date.today()).items():
+        state = "owned" if found["owned"] else "gap" if found["gap"] else "tracked"
+        lines.append(f"{concept}: score {found['score']}, {state}" + (", silenced" if found["silenced"] else "")
+                     + f" (events {', '.join(map(str, found['events'])) or 'none counted'})")
+    lines += [f"{number}. {str(item.get('at', ''))[:10]} {item.get('event')} {item.get('concept') or '-'} {item.get('decision') or ''}".rstrip()
+              for number, item in enumerate(events, 1)]
+    if events:
+        lines.append("Delete an event with `studio.py learning forget <n>`.")
+    return "\n".join(lines)
+
+
+def forget_signal(root: Path, number: int) -> dict[str, Any]:
+    path = root / SIGNALS
+    events = signals(root)
+    if not 1 <= number <= len(events):
+        raise ValueError(f"no event {number}: `studio.py learning show` numbers them from 1 to {len(events)}")
+    gone = events.pop(number - 1)
+    path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in events))
+    return gone
 
 
 # --- constraints ------------------------------------------------------------------
@@ -1420,6 +1555,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--event", action="store_true", required=True)
     p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
     p.add_argument("--plan", default="pro", choices=sorted(PLANS))
+    p = sub.add_parser("signal", help="log one growth-loop event on a concept a spine decision rests on")
+    p.add_argument("event", choices=SIGNAL_EVENTS)
+    p.add_argument("--concept", required=True, help="a short tag, for example quantization")
+    p.add_argument("--decision", default="", help="the D- id or question the event belongs to")
+    p = sub.add_parser("learning", help="the growth loop: show, off, on, forget <n>, decline <concept>; report is what land.py prints")
+    p.add_argument("action", choices=("show", "off", "on", "forget", "decline", "report"))
+    p.add_argument("target", nargs="?", default="", help="forget: the event number; decline: the concept")
+    p.add_argument("--explain", default="", help="report: the number of the spine question to offer an explain-back on")
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
@@ -1539,6 +1682,30 @@ def main(argv: list[str] | None = None) -> int:
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))
             return 0
+        if args.command == "signal":
+            if doc["profile"]["learning"] != "on":
+                print("learning is off: nothing logged")
+                return 0
+            print(json.dumps(log_signal(root, args.event, args.concept, args.decision)))
+            return 0
+        if args.command == "learning" and args.action not in ("off", "on"):
+            if args.action == "show":
+                print(learning_show(root, doc))
+            elif args.action == "report":
+                lines = learning_report(root, doc, explain=args.explain)
+                if lines:
+                    print("\n".join(lines))
+            elif args.action == "forget":
+                if not args.target.isdigit():
+                    raise ValueError("forget needs the event number from `studio.py learning show`")
+                gone = forget_signal(root, int(args.target))
+                print(f"forgot event {args.target}: {gone.get('event')} {gone.get('concept')}")
+            else:
+                if not args.target.strip():
+                    raise ValueError("decline needs the concept")
+                log_signal(root, "declined", args.target)
+                print(f"declined: {args.target.strip()}. Declined twice, it is not offered for {SILENCE_DAYS} days")
+            return 0
         if args.command == "licences":
             mode, risky = doc["profile"]["licences"], risky_licences(root)
             if mode == "silent" or not risky:
@@ -1557,6 +1724,9 @@ def main(argv: list[str] | None = None) -> int:
             if (root / ".product-studio/scaffold.json").is_file():
                 print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
                       "for each installed module, and `studio.py pin` if the project is pinned.")
+        elif args.command == "learning":
+            set_value(doc, "profile.learning", args.action)
+            print(f"learning {args.action}" + (": no signal is logged and no lesson is offered" if args.action == "off" else ""))
         elif args.command == "audit":
             if args.done:
                 doc["audit"] = {"due": False, "reason": ""}

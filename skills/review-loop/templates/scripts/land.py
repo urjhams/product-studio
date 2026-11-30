@@ -549,6 +549,15 @@ def human_load(waiting: list[dict[str, Any]]) -> str:
     return done.stdout.strip() or "Human load: unavailable (studio.py metrics failed: " + done.stderr.strip()[:120] + ")."
 
 
+def learning(explain: int | None) -> list[str]:
+    """The growth loop (spec 3.6) from `studio.py learning report`: at most one explain-back prompt, on the spine question
+    numbered `explain`, and at most one lesson offer. Silent when it fails: growth must not become noise."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    done = run(sys.executable, str(script), "--dir", str(root()), "learning", "report",
+               *(["--explain", str(explain)] if explain else []), check=False)
+    return done.stdout.strip().splitlines() if done.returncode == 0 else []
+
+
 def parked_questions() -> list[dict[str, str]]:
     """Open Q- entries from docs/agent/OPEN_QUESTIONS.md (written by studio.py park): id, blocks, settling act."""
     path = root() / "docs/agent/OPEN_QUESTIONS.md"
@@ -611,6 +620,8 @@ def summary(project: dict[str, Any]) -> int:
         print(f"Parked ({len(parked)}; each blocks only its own lane or slice):")
         for item in parked:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
+    for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
+        print(line)
     print(human_load(waiting))
     if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
         with (root() / QUESTIONS_FILE).open("a") as handle:
@@ -1089,6 +1100,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     lines += [f"  {index}. {text}" for index, text in enumerate(asks[:MAX_QUESTIONS], 1)]
     if len(asks) > MAX_QUESTIONS:
         lines.append(f"  {len(asks) - MAX_QUESTIONS} more: scripts/studio/land.py summary")
+    spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
+    lines += learning(spine[0] if spine else None)
     print("\n".join(lines))
     return code
 

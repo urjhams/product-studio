@@ -100,3 +100,4 @@ Every rule in this bundle is labelled `enforced` (a script exits non-zero), `ci-
 | `references/host-capabilities.md` | before calling a rule enforced, and on any host that is not Claude Code |
 | `commands/wait-what.md` at the bundle root (the plugin loads it as `/wait-what`) | the builder did not follow your last message: re-pitch it in plain words with the `GLOSSARY.md` terms. Terms are added with `studio.py term` |
 | `templates/submission/` | an event submission: README skeleton, partner technology table, checklist |
+| `references/growth-loop.md` | `profile.learning` is `on`: concept tags, explain-back, lesson offers, `studio.py signal` and `learning`. Templates in `templates/learning/` |

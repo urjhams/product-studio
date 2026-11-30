@@ -91,6 +91,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Isolation | secret deny rules; the Bash sandbox recommended | secret deny rules; the Bash sandbox and a network allowlist once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
 | Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note |
+| Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |
 | Pitch | live demo, no slides; a video only if required | live walk-through, no video | none |
 | Exit | `graduate` | `graduate` with the validation evidence: Continue, Redirect, Cut or Stop | none |

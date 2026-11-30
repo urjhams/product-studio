@@ -40,9 +40,7 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 | Done bar | the demo landed | the validation evidence is written down |
 | Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
 
-Machinery the prototype will have, held by later layers of the v3 plan and not built at this commit:
-- UI proof for the hero flow, on the simulator: layer 24.
-- An overnight report each morning: the human loop (layer 10).
+Growth loop (`profile.learning`): `on`. The report may offer one lesson and one explain-back; `studio.py learning off` stops it (`growth-loop.md`).
 
 ## Gates and review: on, in trunk mode
 

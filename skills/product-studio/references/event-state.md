@@ -65,8 +65,8 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
 - Licence check: `studio.py licences` is silent. An `NC` or `research-only` asset is allowed and recorded in `docs/ATTRIBUTION.md`.
-- CI: not required.
-- Release process: none.
+- CI and a release process: none.
+- Growth loop: `off` until `graduate`.
 
 The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`house-rules.md`, Isolation). The Bash sandbox is recommended, not required (`profile.isolation.sandbox` is `recommended`): to turn it on, `studio.py set profile.isolation.sandbox=required` and run the review-loop scaffold again.
 

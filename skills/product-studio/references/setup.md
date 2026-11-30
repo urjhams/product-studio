@@ -75,6 +75,10 @@ Detect first: `constraints init` reads the stack, test runner, linters and CI an
 
 `constraints check` runs each command and prints pass, warn, block or unchecked. A row with no check command is unchecked and is reported, never passed. `land.py` puts the result in the merge facts: a block is a floor reason, a warn is a note. Commit the file; a later change to it is a spine change.
 
+## Growth loop
+
+In a prototype or production project, follow `references/growth-loop.md`: add the learning mission as one optional question to the setup message and write `docs/learning/MISSION.md`. An event skips it.
+
 ## 4. The pin
 
 Offer it once, right after the project file exists. `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.

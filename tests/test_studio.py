@@ -1039,5 +1039,121 @@ class EventKitTests(unittest.TestCase):
         self.assertEqual(run("prepare", "--event", "--partners", "a b,a-b", cwd=root).returncode, 2)
 
 
+class GrowthLoopTests(unittest.TestCase):
+    """The growth loop (spec P1-15, 3.6; eval 8): scores from the builder's own answers, at most one offer per report."""
+
+    TODAY = dt.date(2026, 11, 30)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root).returncode, 0)
+
+    @staticmethod
+    def event(kind: str, concept: str, decision: str = "", day: str = "2026-11-29") -> dict:
+        return {"event": kind, "concept": concept, "decision": decision, "at": f"{day}T10:00:00+00:00"}
+
+    def write(self, *events: dict) -> None:
+        path = self.root / studio.SIGNALS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(item) + "\n" for item in events))
+
+    def report(self, explain: str = "") -> list[str]:
+        return studio.learning_report(self.root, studio.load(self.root), explain=explain, today=self.TODAY)
+
+    def test_the_weights_and_thresholds_are_the_spec_table(self):
+        self.assertEqual(studio.SIGNAL_WEIGHTS, {"wait-what": 1, "explain-off": 2, "you-decide": 1, "reversed": 2,
+                                                 "explain-right": -2, "override": -3})
+        self.assertEqual((studio.GAP, studio.WINDOW, studio.OWNED_DAYS, studio.SILENCE_DAYS), (4, 10, 7, 30))
+
+    def test_wait_what_on_three_decisions_offers_one_lesson_on_that_concept_only(self):
+        self.write(self.event("wait-what", "quantization", "D-001"), self.event("wait-what", "lora rank", "D-001"),
+                   self.event("wait-what", "quantization", "D-002"), self.event("wait-what", "quantization", "D-003"),
+                   self.event("wait-what", "quantization", "D-003"), self.event("explain-off", "lora rank", "D-004"))
+        scores = studio.concept_scores(studio.signals(self.root), self.TODAY)
+        self.assertEqual((scores["quantization"]["score"], scores["quantization"]["gap"]), (4, True))
+        self.assertFalse(scores["lora rank"]["gap"])
+        lines = self.report()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("Lesson offer: quantization was unclear on 3 of the last 3 decisions", lines[0])
+        self.assertNotIn("lora", lines[0])
+
+    def test_first_time_questions_with_no_repeats_offer_nothing(self):
+        concepts = ("quantization", "lora rank", "actor isolation", "metal", "core ml", "swiftdata")
+        self.write(*(self.event("wait-what", concept, f"D-00{n}") for n, concept in enumerate(concepts)),
+                   *(self.event("wait-what", "quantization", "D-000") for _ in range(4)))  # many questions, one decision
+        self.assertEqual({found["score"] for found in studio.concept_scores(studio.signals(self.root), self.TODAY).values()}, {0})
+        self.assertEqual(self.report(), [])
+
+    def test_two_declines_silence_the_concept_for_thirty_days(self):
+        gap = [self.event("explain-off", "quantization", "D-001"), self.event("explain-off", "quantization", "D-002")]
+        self.write(*gap, self.event("declined", "quantization"))
+        self.assertTrue(self.report(), "one decline does not silence")
+        self.write(*gap, self.event("declined", "quantization"), self.event("declined", "quantization", day="2026-11-29"))
+        self.assertEqual(self.report(), [])
+        self.assertEqual(studio.lesson_offer(studio.signals(self.root), dt.date(2026, 12, 29)).split(":")[0], "Lesson offer")
+
+    def test_explain_back_at_most_once_and_off_leaves_no_lesson_task(self):
+        self.write(self.event("explain-off", "quantization", "D-001"), self.event("explain-off", "quantization", "D-002"))
+        lines = self.report(explain="2")
+        self.assertEqual(sum("why would you choose it" in line for line in lines), 1)
+        self.assertEqual(sum(line.startswith("Lesson offer") for line in lines), 1)
+        self.assertEqual(run("learning", "off", cwd=self.root).returncode, 0)
+        self.assertEqual(run("learning", "report", "--explain", "2", cwd=self.root).stdout, "")
+        done = run("signal", "wait-what", "--concept", "metal", "--decision", "D-003", cwd=self.root)
+        self.assertIn("learning is off: nothing logged", done.stdout)
+        self.assertEqual(len(studio.signals(self.root)), 2)
+        run("learning", "on", cwd=self.root)
+        self.assertIn("Lesson offer", run("learning", "report", cwd=self.root).stdout)
+
+    def test_it_is_on_after_an_event_and_says_nothing_until_signals_exist(self):
+        self.assertEqual({state: studio.compile_profile(state)["learning"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "on", "production": "on"})
+        self.assertEqual(self.report(explain="1"), [])
+        self.assertIn("learning/", (self.root / ".product-studio/.gitignore").read_text().splitlines())
+        doc = json.loads((self.root / studio.STATE).read_text())
+        del doc["profile"]["learning"]  # a file written before the growth loop existed
+        (self.root / studio.STATE).write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["learning"], "on")
+
+    def test_a_click_counts_only_on_a_concept_already_at_two_and_ownership_needs_spacing(self):
+        self.write(self.event("you-decide", "metal", "D-001"), self.event("explain-off", "metal", "D-002"),
+                   self.event("you-decide", "metal", "D-003"))
+        self.assertEqual(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["score"], 3)
+        rights = [self.event("explain-right", "metal", "D-004", "2026-11-20"), self.event("explain-right", "metal", "D-005", "2026-11-26")]
+        self.write(*rights)
+        self.assertFalse(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["owned"], "6 days is fluency")
+        self.write(*rights, self.event("explain-right", "metal", "D-006", "2026-11-27"))
+        self.assertTrue(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["owned"])
+
+    def test_one_lesson_a_week_and_three_skips_ask_once_about_the_cadence(self):
+        gap = [self.event("explain-off", "metal", "D-001"), self.event("explain-off", "metal", "D-002")]
+        self.write(*gap, self.event("lesson", "metal", day="2026-11-27"))
+        self.assertEqual(self.report(), [])
+        self.write(*gap, *(self.event("declined", concept) for concept in ("a", "b", "c")))
+        self.assertIn("declined the last 3 lesson offers", self.report()[0])
+        self.assertEqual(self.report(), [], "asked once, then silent")
+
+    def test_show_lists_scores_and_events_and_forget_deletes_one(self):
+        self.write(self.event("explain-off", "metal", "D-001"), self.event("override", "swiftdata", "D-002"))
+        shown = run("learning", "show", cwd=self.root).stdout
+        self.assertIn("metal: score 2, tracked (events 1)", shown)
+        self.assertIn("swiftdata: score -3", shown)
+        self.assertIn("2. 2026-11-29 override swiftdata D-002", shown)
+        self.assertEqual(run("learning", "forget", "1", cwd=self.root).returncode, 0)
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["override"])
+        self.assertEqual(run("learning", "forget", "9", cwd=self.root).returncode, 2)
+
+    def test_a_scored_signal_needs_its_concept_and_decision(self):
+        self.assertEqual(run("signal", "wait-what", "--concept", "metal", cwd=self.root).returncode, 2)
+        done = run("signal", "wait-what", "--concept", " Actor  Isolation ", "--decision", "D-007", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(studio.signals(self.root)[0]["concept"], "actor isolation")
+        self.assertEqual(run("signal", "lesson", "--concept", "metal", cwd=self.root).returncode, 0)
+        self.assertEqual(run("learning", "decline", "metal", cwd=self.root).returncode, 0)
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["wait-what", "lesson", "declined"])
+
+
 if __name__ == "__main__":
     unittest.main()

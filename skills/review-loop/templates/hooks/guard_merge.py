@@ -3,23 +3,29 @@
 
 A pull request lands only through `scripts/studio/land.py`, which runs the merge
 policy first. This hook blocks every other route: `gh pr merge`, approving a pull
-request, the merge endpoints of the API, and changing the two labels that carry a
-person's decision (`needs-human` and `human-approved`).
+request, every write through `gh api` (an agent reads through it), and changing the two
+labels that carry a person's decision (`needs-human` and `human-approved`).
 
 The policy reads review verdicts, so those are guarded too: only a lens agent
 (`agent_type` starting with `lens-`) may run `verdict.py record`, and nothing
-touches the verdict store directly. A session that could record its own pass
+touches the verdict store directly, not even by asking git where its directory is or by working from inside it. A session that could record its own pass
 would be reviewing its own work.
 """
 from __future__ import annotations
 
 import re
 
-from _common import block, command_key, named, profile, project_root, read_input, segments
+from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
 
 HUMAN_LABELS = ("needs-human", "human-approved")
 STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked)\b")
+GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
+STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked)(?![\w.-])")
+WRITING_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
 VALUE_FLAGS = {"-R", "--repo", "--hostname"}
+API_VALUE_FLAGS = {"--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--cache", "--preview", "--hostname"}
+READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET with no fields) and changes "
+             "pull requests only through gh pr commands and scripts/studio/land.py")
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
              "Spawn the lens agent (lens-<name>) and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
@@ -50,6 +56,42 @@ def subcommand(args: list[str]) -> list[str]:
     return path
 
 
+def api_reason(args: list[str]) -> str:
+    """gh api is an allowlist: a GET with no fields passes. A graphql query with fields passes while it is no mutation."""
+    rest = args[args.index("api") + 1:]
+    method, fields, upload, endpoint = "", False, False, ""
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        index += 1
+        name, equals, value = word.partition("=")
+        if word.startswith("--"):
+            if name == "--method":
+                method = value if equals else (rest[index] if index < len(rest) else "")
+            fields = fields or name in ("--field", "--raw-field")
+            upload = upload or name == "--input"
+            if not equals and name in API_VALUE_FLAGS:
+                index += 1
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], 1):
+                if letter in "fFXqtHp":  # these take a value: the rest of the word, or the next word
+                    value = word[position + 1:].lstrip("=") if letter == "X" else word[position + 1:]
+                    if not value:
+                        value = rest[index] if index < len(rest) else ""
+                        index += 1
+                    fields = fields or letter in "fF"
+                    method = value if letter == "X" else method
+                    break
+        elif not endpoint:
+            endpoint = word
+    if method.upper() not in ("", "GET") or upload:
+        return READ_ONLY
+    if fields and (endpoint.strip("/") != "graphql" or any(
+            "mutation" in arg.lower() or re.search(r"query=[$@]", arg) for arg in rest)):
+        return READ_ONLY  # a query read from a file or a variable could hide a mutation
+    return ""
+
+
 def records_a_verdict(words: list[str]) -> bool:
     """`record` beside a word that names the verdict script or store, glob spellings included."""
     return "record" in words and any(
@@ -65,22 +107,23 @@ def check(words: list[str]) -> str:
         return "a direct `gh pr merge` skips the merge policy"
     if path[:2] == ["pr", "review"] and any(word in ("--approve", "-a") for word in args):
         return "an agent does not approve a pull request"
-    if path[:2] in (["pr", "edit"], ["issue", "edit"]):
+    if path[:2] in (["pr", "edit"], ["issue", "edit"], ["pr", "create"], ["issue", "create"]):
         for index, word in enumerate(args):
             name, _, value = word.partition("=")
-            if name in ("--add-label", "--remove-label"):
+            if name in ("--add-label", "--remove-label", "--label", "-l"):
                 labels = value or (args[index + 1] if index + 1 < len(args) else "")
-                touched = [label for label in HUMAN_LABELS if label in labels.split(",")]
+                touched = [label for label in HUMAN_LABELS if label in {item.strip().lower() for item in labels.split(",")}]
                 if "human-approved" in touched or (name == "--remove-label" and "needs-human" in touched):
                     return f"the label {touched[0]} records a person's decision; only a person changes it"
-    if path[:2] in (["alias", "set"], ["alias", "import"]) and re.search(r"merge|pulls/", " ".join(args), re.IGNORECASE):
-        return "an alias that merges skips the merge policy"
+    if path[:2] in (["label", "delete"], ["label", "edit"]) and any(arg.strip().lower() in HUMAN_LABELS for arg in args):
+        return "the labels needs-human and human-approved record a person's decision; deleting or renaming one erases it"
+    if path[:2] == ["auth", "token"] or (path[:2] == ["auth", "status"] and any(arg in ("-t", "--show-token") for arg in args)):
+        return "gh auth token prints a token that makes every other route around this guard possible"
+    if path[:2] in (["alias", "set"], ["alias", "import"]) and (
+            re.search(r"merge|pulls/|\bapi\b|label", " ".join(args), re.IGNORECASE) or any(arg.startswith("!") for arg in args)):
+        return "an alias that merges, calls the API, edits a label or runs a shell skips the merge policy"
     if path[:1] == ["api"]:
-        text = " ".join(args)
-        if re.search(r"/pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge|/pulls/\d+/reviews\b", text):
-            return "merging or approving through the API skips the merge policy"
-        if re.search(r"/labels\b", text) and any(label in text for label in HUMAN_LABELS):
-            return "the labels needs-human and human-approved record a person's decision"
+        return api_reason(args)
     return ""
 
 
@@ -89,13 +132,21 @@ def main() -> None:
     tool_input = data.get("tool_input") or {}
     command = str(tool_input.get("command") or "")
     target = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-    if not any(key in (command + target).lower() for key in ("gh", "verd", "studio", "merge")):
+    tool = str(data.get("tool_name") or "Bash")
+    # The store lives in the git directory: a session working from inside it needs no path to reach it.
+    inside = tool in WRITING_TOOLS and git(hook_cwd(data), "rev-parse", "--is-inside-git-dir") == "true"
+    hidden = "sh" in command and reads_stdin_shell(command)
+    if not (inside or hidden) and not any(key in (command + target).lower() for key in ("gh", "verd", "studio", "merge", "rounds", "stacked")):
         return
     root = project_root(data)
     if profile(root).get("gates", {}).get("merge_guard") is False:
         return
-    tool = str(data.get("tool_name") or "Bash")
-    if STORE.search(command) or STORE.search(target):
+    if inside:
+        block("Blocked by the merge guard: the verdict store is in the git directory. Leave the git directory "
+              "(cd back to the project root) before you run a command or edit a file.", root=root, tool=tool, key="inside .git")
+    if hidden:
+        block(f"Blocked by the merge guard: {STDIN_SHELL_REASON}.", root=root, tool=tool, key=command_key(command))
+    if STORE.search(command) or STORE.search(target) or (GIT_DIR_ASKED.search(command) and STORE_PART.search(command)):
         block("Blocked by the merge guard: the verdict store is written only by scripts/studio/verdict.py. "
               "Read it with `python3 scripts/studio/verdict.py show`.", root=root, tool=tool, key="verdict store")
     # A plugin agent reports `plugin:name`; the name is what counts.

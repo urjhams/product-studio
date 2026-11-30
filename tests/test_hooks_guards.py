@@ -39,6 +39,9 @@ class GuardCase(unittest.TestCase):
         return subprocess.run([sys.executable, str(HOOKS / script)], input=json.dumps(payload), text=True,
                               capture_output=True, env={**os.environ, "PYTHONPATH": str(HOOKS)})
 
+    def sha(self, ref: str = "HEAD") -> str:
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", ref], check=True, capture_output=True, text=True).stdout.strip()
+
     def assert_table(self, script: str, table: list[tuple[str, int]]):
         for command, expected in table:
             with self.subTest(command=command):
@@ -66,7 +69,7 @@ class MergeGuardTests(GuardCase):
             ("echo 7 | xargs gh pr merge", 2),
             ('bash -c "gh pr merge 7"', 2),
             ('echo "$(gh pr merge 7)"', 2),
-            ("x=\`gh pr merge 7\`", 2),
+            ("x=\\`gh pr merge 7\\`", 2),
             ("gh pr view 7\ngh pr merge 7", 2),
             ('gh pr merge 7 "', 2),
             ("/opt/homebrew/bin/gh pr merge 5", 2),
@@ -166,6 +169,113 @@ class MergeGuardTests(GuardCase):
                               capture_output=True, env={**os.environ, "PYTHONPATH": str(HOOKS)})
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_gh_api_is_an_allowlist_and_only_reads_pass(self):
+        self.assert_table("guard_merge.py", [
+            ("gh api -X PATCH repos/o/r/issues/5 -f 'labels[]=human-approved'", 2),
+            ("gh api repos/o/r/merges -f base=main -f head=feat", 2),
+            ("gh api repos/o/r/contents/x -X PUT -f branch=main -f message=m -f content=eA==", 2),
+            ("gh api repos/o/r/git/refs/heads/main -X PATCH -f sha=abc", 2),
+            ("gh api graphql -f query='mutation { addLabelsToLabelable(input: {}) { clientMutationId } }'", 2),
+            ("gh api graphql -f query='MUTATION { a }'", 2),
+            ("gh api graphql -F query=@change.graphql", 2),
+            ("gh api graphql -f query=\"$QUERY\"", 2),
+            ("gh api -XPATCH repos/o/r/issues/5", 2),
+            ("gh api --method=PATCH repos/o/r/issues/5", 2),
+            ("gh api --method PATCH repos/o/r/issues/5", 2),
+            ("gh api repos/o/r/issues/5 -fstate=closed", 2),
+            ("gh api repos/o/r/issues/5 -Fstate=closed", 2),
+            ("gh api repos/o/r/issues/5 --field state=closed", 2),
+            ("gh api repos/o/r/issues/5 --raw-field=state=closed", 2),
+            ("gh api repos/o/r/issues/5 --input body.json", 2),
+            ("gh api repos/o/r/issues/5 --input=body.json", 2),
+            ("gh api -X DELETE repos/o/r/git/refs/heads/x", 2),
+            ("gh api repos/o/r/pulls/7", 0),
+            ("gh api repos/o/r/pulls/7/comments --paginate", 0),
+            ("gh api -X GET repos/o/r/pulls/7 -q .title", 0),
+            ("gh api graphql -f query='query { viewer { login } }'", 0),
+            ("gh api graphql -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }' -F o=acme", 0),
+        ])
+        self.assertIn("gh pr commands", self.run_hook("guard_merge.py", "gh api repos/o/r/merges -f base=main").stderr)
+
+    def test_the_human_labels_are_judged_in_any_case_and_beside_commas(self):
+        self.assert_table("guard_merge.py", [
+            ('gh pr edit 5 --add-label "Human-Approved"', 2),
+            ('gh pr edit 5 --add-label "bug, human-approved"', 2),
+            ("gh pr edit 5 --add-label=Bug,HUMAN-APPROVED", 2),
+            ('gh pr edit 5 --remove-label " Needs-Human"', 2),
+            ("gh pr create --title t --label human-approved", 2),
+            ("gh label delete needs-human --yes", 2),
+            ("gh label delete Human-Approved", 2),
+            ("gh label edit NEEDS-HUMAN --name other", 2),
+            ("gh label list", 0),
+            ("gh label create needs-human --force", 0),
+            ("gh label delete stale", 0),
+            ("gh pr edit 7 --add-label needs-human", 0),
+            ("gh pr create --title t --label needs-human", 0),
+            ("gh auth token", 2),
+            ("gh auth status --show-token", 2),
+            ("gh auth status", 0),
+            ("gh alias set ok 'api -X PATCH repos/o/r/issues/5 -f state=closed'", 2),
+            ("gh alias set ok '!sh -c x'", 2),
+        ])
+
+    def test_a_shell_that_reads_standard_input_hides_its_commands(self):
+        for script in ("guard_merge.py", "guard_git.py"):
+            with self.subTest(script=script):
+                self.assert_table(script, [
+                    ('echo "gh pr merge 5" | sh', 2),
+                    ('bash <<< "gh pr merge 5"', 2),
+                    ("cat <<EOF | bash\nls\nEOF", 2),
+                    ("bash <<EOF\nls\nEOF", 2),
+                    ("echo ls | sudo /bin/zsh -s", 2),
+                    ("echo ls | (dash)", 2),
+                    ("echo ls | env FOO=1 bash -l", 2),
+                    ("sh < script.sh", 2),
+                    ("bash < commands.txt", 2),
+                    ("zsh <commands.txt", 2),
+                    ("dash 0< commands.txt", 2),
+                    ("true && bash < commands.txt", 2),
+                    ("bash script.sh < input.txt", 0),
+                    ("sh -c 'cat' < input.txt", 0),
+                    ("cat < notes.txt", 0),
+                    ("cat < sh", 0),
+                    ("sh -c 'echo ls | sh'", 2),
+                    ("bash scripts/build.sh", 0),
+                    ("bash", 0),
+                    ("sh -c 'echo hi'", 0),
+                    ("echo hi | bash -c 'cat'", 0),
+                    ("echo hi | bash scripts/build.sh", 0),
+                    ("cat notes.txt | grep merge", 0),
+                    ("ssh host <<EOF\nls\nEOF", 0),
+                ])
+        self.assertIn("standard input", self.run_hook("guard_merge.py", 'echo "gh pr merge 5" | sh').stderr)
+
+    def test_the_verdict_store_is_not_reached_through_the_git_directory(self):
+        self.assert_table("guard_merge.py", [
+            ("S=$(git rev-parse --git-common-dir)/studio; echo {} > $S/verdicts/x.json", 2),
+            ("D=$(git rev-parse --git-dir); rm -rf $D/stu*/rounds", 2),
+            ("cd $(git rev-parse --absolute-git-dir)/studio/stacked", 2),
+            ("git rev-parse --git-common-dir", 0),
+            ("git rev-parse --git-dir", 0),
+            ("python3 scripts/studio/verdict.py show", 0),
+            ("python3 scripts/studio/verdict.py round --pr 7", 0),
+        ])
+
+    def test_nothing_runs_while_the_working_directory_is_inside_the_git_directory(self):
+        inside = str(self.repo / ".git")
+        for tool, key in (("Bash", "command"), ("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+            with self.subTest(tool=tool):
+                value = "ls" if tool == "Bash" else str(self.repo / "notes.md")
+                done = self.run_hook("guard_merge.py", "", tool_name=tool, cwd=inside, tool_input={key: value})
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn("git directory", done.stderr)
+                done = self.run_hook("guard_merge.py", "", tool_name=tool, tool_input={key: value})
+                self.assertEqual(done.returncode, 0, done.stderr)
+        # A lens agent is held to it as well.
+        record = "python3 scripts/studio/verdict.py record --lens tests --verdict pass"
+        self.assertEqual(self.run_hook("guard_merge.py", record, cwd=inside, agent_type="lens-tests").returncode, 2)
+        self.assertEqual(self.run_hook("guard_merge.py", record, agent_type="lens-tests").returncode, 0)
+
     def test_a_block_is_logged_as_friction(self):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {}}}))
@@ -254,6 +364,148 @@ class GitGuardTests(GuardCase):
             ("git push origin feat", 0),
         ])
         self.assertIn("land.py", self.run_hook("guard_git.py", "git push").stderr)
+
+    def put_main_one_ahead_of_its_remote_copy(self):
+        """Local main holds one commit that origin/main lacks, as a fast-forward merge with no pull request leaves it."""
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.sha())
+        (self.repo / "b.txt").write_text("b\n")
+        git(self.repo, "add", "b.txt")
+        git(self.repo, "commit", "-q", "-m", "second")
+
+    def test_a_push_that_can_carry_a_shared_branch_is_judged_by_the_state_of_every_shared_branch(self):
+        self.put_main_one_ahead_of_its_remote_copy()
+        for branch in ("main", "feat"):
+            git(self.repo, "switch", "-q", branch)
+            with self.subTest(branch=branch):
+                self.assert_table("guard_git.py", [
+                    ("git push --all origin", 2),
+                    ("git push --all", 2),
+                    ("git push origin 'refs/heads/*:refs/heads/*'", 2),
+                    ("git push origin 'ma*'", 2),
+                    ("git push", 2),
+                    ("git push origin", 2),
+                    ("git push -u origin feat", 0),
+                    ("git push origin feat", 0),
+                    ("git status", 0),
+                ])
+        git(self.repo, "switch", "-q", "main")
+        self.assert_table("guard_git.py", [("git push origin HEAD", 2), ("git push -u origin HEAD", 2), ("git push origin @", 2),
+                                           ("git push origin HEAD:main", 2), ("git push origin @:refs/heads/main", 2)])
+        reason = self.run_hook("guard_git.py", "git push --all origin").stderr
+        for text in ("main", "scripts/studio/land.py", "task branch", "remote copy"):
+            self.assertIn(text, reason)
+
+    def test_a_shared_branch_that_is_equal_to_or_behind_its_remote_copy_lets_every_push_pass(self):
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.sha())
+        self.assert_table("guard_git.py", [
+            ("git push -u origin feat", 0),
+            ("git push origin HEAD", 0),
+            ("git push", 0),
+            ("git push --all origin", 0),
+            ("git push origin 'refs/heads/*:refs/heads/*'", 0),
+            ("git fetch origin", 0),
+            ("git status && git push -u origin feat", 0),
+        ])
+        (self.repo / "b.txt").write_text("b\n")
+        git(self.repo, "add", "b.txt")
+        git(self.repo, "commit", "-q", "-m", "second")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.sha())
+        # Local main is now behind the remote copy: that is fine.
+        self.assert_table("guard_git.py", [("git push --all origin", 0), ("git push", 0), ("git push origin HEAD", 0)])
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.sha())
+        self.assert_table("guard_git.py", [("git push", 0), ("git push origin HEAD", 0), ("git push -u origin HEAD", 0)])
+
+    def test_a_mirror_or_a_prune_push_is_always_blocked(self):
+        self.assert_table("guard_git.py", [
+            ("git push --mirror origin", 2),
+            ("git push --mirr origin", 2),
+            ("git push --mirror", 2),
+            ("git push --prune origin feat", 2),
+            ("git push --pru origin feat", 2),
+            ("git push --prune", 2),
+            ("git push --progress origin feat", 0),
+            ("git push -u origin feat", 0),
+        ])
+
+    def test_a_shared_branch_goes_back_to_its_own_remote_copy_and_nowhere_else(self):
+        sha = self.sha()
+        for ref in ("origin/main", "origin/dev", "upstream/main"):
+            git(self.repo, "update-ref", f"refs/remotes/{ref}", sha)
+        git(self.repo, "remote", "add", "origin", "https://example.invalid/r.git")  # @{u} needs the remote to map main to origin/main
+        git(self.repo, "config", "branch.main.remote", "origin")
+        git(self.repo, "config", "branch.main.merge", "refs/heads/main")
+        # From another branch, `git branch -f` may move a shared branch onto its own remote copy.
+        self.assert_table("guard_git.py", [
+            ("git branch -f main origin/main", 0),
+            ("git branch --force main upstream/main", 0),
+            ("git branch -f main refs/remotes/origin/main", 0),
+            ("git branch -f main feat", 2),
+            ("git branch -f main origin/dev", 2),
+            ("git branch -f main origin/main~1", 2),
+            ("git branch -f main " + sha, 2),
+            ("git branch -f main", 2),
+            ("git branch -M main origin/main", 2),
+            ("git branch -f dev origin/main", 2),
+            ("git branch -f main @{u}", 2),
+        ])
+        git(self.repo, "switch", "-q", "main")
+        self.assert_table("guard_git.py", [
+            ("git reset --hard origin/main", 0),
+            ("git reset --hard upstream/main", 0),
+            ("git reset --hard refs/remotes/origin/main", 0),
+            ("git reset --hard @{u}", 0),
+            ("git reset --hard @{upstream}", 0),
+            ("git reset --hard feat", 2),
+            ("git reset --hard origin/dev", 2),
+            ("git reset --hard origin/main~1", 2),
+            ("git reset --hard HEAD~1", 2),
+            ("git reset --hard " + sha, 2),
+            ("git reset --hard", 2),
+            ("git reset --hard origin/main -- a.txt", 2),
+            ("git branch -f main origin/main", 2),
+        ])
+
+    def test_the_way_out_of_the_state_rule_works_command_by_command(self):
+        self.put_main_one_ahead_of_its_remote_copy()
+        reason = self.run_hook("guard_git.py", "git push").stderr
+        for text in ("git branch <task-branch>", "git reset --hard origin/main", "git branch -f main origin/main"):
+            self.assertIn(text, reason)
+        self.assert_table("guard_git.py", [("git branch task", 0), ("git reset --hard origin/main", 0)])
+        git(self.repo, "branch", "task")
+        git(self.repo, "reset", "-q", "--hard", "origin/main")
+        self.assert_table("guard_git.py", [("git push", 0), ("git push -u origin task", 0), ("git push --all origin", 0)])
+
+    def test_git_option_and_ref_spellings_do_not_walk_past_the_push_rules(self):
+        self.assert_table("guard_git.py", [
+            ("git push -uf origin main", 2),
+            ("git push --del origin main", 2),
+            ("git push origin feat:heads/main", 2),
+            ("git push origin feat:refs/heads/main", 2),
+            ("git push -u origin feat", 0),
+        ])
+
+    def test_a_push_is_judged_on_the_state_it_will_push(self):
+        self.assert_table("guard_git.py", [
+            ("git checkout main && git merge feat && git push origin main", 2),
+            ("git switch main; git push", 2),
+            ("git commit -m x && git push -u origin feat", 2),
+            ("git push -u origin feat || git reset --hard", 2),
+            ("git fetch origin && git push", 2),
+            ("git stash && git push", 2),
+            ("sh -c 'git pull && git push'", 2),
+            ("git -C . rebase main && git push origin feat", 2),
+            ("git status && git push -u origin feat", 0),
+            ("git log --oneline | head && git push -u origin feat", 0),
+            ("gh pr checkout 5 && git push -u origin feat", 2),
+            ("gh pr -R o/r checkout 5; git push", 2),
+            ("git push -u origin feat && /usr/bin/gh pr checkout 5", 2),
+            ("gh pr view 5 && git push -u origin feat", 0),
+            ("git fetch origin", 0),
+            ("git push -u origin feat", 0),
+        ])
+        self.assertIn("own command", self.run_hook("guard_git.py", "git switch main; git push").stderr)
 
     def test_a_remote_given_as_a_url_or_a_path_is_judged_by_every_tracking_ref(self):
         git(self.repo, "switch", "-q", "main")

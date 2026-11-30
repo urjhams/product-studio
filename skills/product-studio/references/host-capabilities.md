@@ -14,7 +14,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | The state compiles to a profile; the plan to a budget | enforced | enforced |
 | Decisions are appended once and superseded, never edited | enforced by `studio.py decide` | enforced |
 | Agent definitions in this bundle carry `model` and `effort`, no `temperature` | enforced by `scripts/validate_bundle.py` | enforced |
-| The merge decision (every condition of the policy) | enforced by `merge_policy.py` | enforced, if the agent runs `land.py` |
+| The merge decision (every condition of the policy) | enforced by `merge_policy.py`; policy and test command are read from the base branch | enforced, if the agent runs `land.py` |
 | Only a review lens records a verdict; nothing writes the verdict store | ci-enforced: `guard_merge` hook | advisory |
 | The integration branch is promoted to the default branch only with a person's approval | enforced by `merge_policy.py` | enforced, if the agent runs `land.py` |
 | The first lines of a session: state, phase, what is due | ci-enforced: the plugin's session hook | advisory: the agent runs `studio.py show` |

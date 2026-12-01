@@ -555,10 +555,21 @@ class LandTests(LandCase):
 
     def leaf_doubt_goes_to_the_fixer(self) -> None:
         """Production's setting on the base branch, where the policy is read."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
+        self.assertEqual(self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "confirmed", "--reason", "x").returncode, 0)
+
+    def test_a_hand_edited_fixer_with_no_verifier_stacks(self):
+        """D-004: the project file is read as it is, so the policy stacks the pair compile_profile refuses."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="off"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("only after the verifier confirms it", done.stdout)
 
     def test_a_leaf_doubt_goes_to_the_fixer_and_is_never_stacked(self):
         self.leaf_doubt_goes_to_the_fixer()
@@ -592,6 +603,52 @@ class LandTests(LandCase):
         self.assertEqual(json.loads(self.stacked_record().read_text())["class"], "spine")
         self.script("land.py", "auto", "7")  # the same commit, stacked again
         self.assertEqual(len(self.called("pr", "comment")), 2, "nothing is posted twice")
+
+    def test_a_spine_change_posts_a_low_finding_and_one_outside_the_diff(self):
+        """D-004: on a spine change no filter applies; every finding reaches the builder, one per message."""
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a nit", "path": "db/schema.sql"},
+                                       {"severity": "high", "summary": "elsewhere", "path": "App/Other.swift"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(sorted(call["args"][-1].split(":")[0] for call in self.called("pr", "comment")), ["scope (high)", "scope (low)"])
+        self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
+        self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
+
+    def test_a_low_finding_goes_to_the_retro_log_once_per_commit(self):
+        """D-004: a low finding never reaches the fixer; land.py logs it for the retro."""
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift", "line": 1}])
+        for _ in range(2):
+            done = self.script("land.py", "auto", "7")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = (self.repo / ".product-studio/retro-log.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1, "the same commit and finding are logged once")
+        entry = json.loads(lines[0])
+        self.assertEqual({key: entry[key] for key in ("lens", "summary", "path", "commit")},
+                         {"lens": "scope", "summary": "a long name", "path": "Score.swift", "commit": self.head})
+        self.assertRegex(entry["date"], r"^\d{4}-\d{2}-\d{2}$")
+        shown = subprocess.run([sys.executable, str(self.repo / "scripts/studio/studio.py"), "--dir", str(self.repo), "retro"],
+                               capture_output=True, text=True, env=self.env)
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        self.assertIn("scope: a long name (Score.swift", shown.stdout)
+
+    def test_a_finding_outside_the_diff_becomes_a_ticket_and_the_command_is_printed_not_run(self):
+        """D-004: a finding outside the pull request's own diff is a new ticket, never a fix in this pull request."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the parser drops a field", "path": "App/Parser.swift", "line": 9}])
+        runs = [self.script("land.py", "auto", "7") for _ in range(2)]
+        self.assertEqual([done.returncode for done in runs], [0, 0], runs[0].stdout + runs[0].stderr)
+        self.assertEqual([done.stdout.count("ticket: gh issue create --label needs-triage") for done in runs], [1, 0])
+        self.assertEqual(self.called("issue"), [], "the command is printed, never run")
+        lines = (self.repo / ".product-studio/tickets.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1, "the same commit and finding are recorded once")
+        self.assertEqual({key: json.loads(lines[0])[key] for key in ("lens", "summary", "path", "commit")},
+                         {"lens": "scope", "summary": "the parser drops a field", "path": "App/Parser.swift", "commit": self.head})
 
     def test_the_team_plan_on_the_base_branch_adds_spine_paths(self):
         sh(self.repo, "git", "switch", "-q", "dev")
@@ -1391,7 +1448,7 @@ class VerdictTests(LandCase):
 
 class ReleaseGateTests(LandCase):
     """The release gate (spec P1-19): promote needs a filled release plan in production, and release answers from its numbers."""
-    MODE = LandCase.MODE + (("profile.review.leaf_doubt", "verifier_fixer"),)
+    MODE = LandCase.MODE + (("profile.review.verifier", "medium"), ("profile.review.leaf_doubt", "verifier_fixer"))
     FILLED = (ROOT / "skills/review-loop/templates/release.md").read_text()
 
     def fill(self, advance: str = "99.5", rollback: str = "99.0") -> None:

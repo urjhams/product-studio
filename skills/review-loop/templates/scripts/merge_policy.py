@@ -81,6 +81,12 @@ def matching(paths: list[str], patterns: list[str]) -> list[str]:
     return sorted(path for path in paths if any(glob_match(path, pattern) for pattern in patterns))
 
 
+def finding_path(path: Any) -> str:
+    """A finding's path as the file list writes it: a leading "./" and a trailing ":line" or ":line:column" removed,
+    nothing else. Answers: a dot-file judged outside the diff would stop its lens failing (D-004 must never merge a change)."""
+    return re.sub(r":\d+(?::\d+)?$", "", re.sub(r"^(?:\./)+", "", str(path)))
+
+
 def current_verdicts(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """One verdict per lens, and only those earned on this exact commit."""
     return {item["lens"]: item for item in facts.get("verdicts", []) if item.get("sha") == facts.get("head")}
@@ -333,8 +339,18 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append("the diff could not be read on this commit, so a change to a BH- tagged test could hide")
     missing = [lens for lens in required if lens not in verdicts]
     failed = [lens for lens in required if verdicts.get(lens, {}).get("verdict") == "fail"]
-    blocking = [(lens, index, item) for lens, verdict in verdicts.items() for index, item in enumerate(verdict.get("findings", []))
-                if item.get("severity") in BLOCKING_SEVERITIES]
+    every = [(lens, index, item) for lens, verdict in verdicts.items() for index, item in enumerate(verdict.get("findings", []))]
+    # D-004 (Q-007, Q-008), off the spine: a low finding goes to the retro log and one outside the diff (a finding with no
+    # path is inside) to a ticket; neither reaches the fixer, and an outside finding fails no lens. land.py writes both.
+    # A taste finding is the builder's to judge wherever it points.
+    routed = change != "spine"
+    retro = [{"lens": lens, **item} for lens, _, item in every if routed and item.get("severity") not in BLOCKING_SEVERITIES]
+    inside = lambda lens, item: not routed or lens == "taste" or not item.get("path") or finding_path(item["path"]) in files  # noqa: E731
+    tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]
+    blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
+    for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails
+        if any(name == lens for name, _, item in every if item.get("severity") in BLOCKING_SEVERITIES) and lens not in {name for name, _, _ in blocking}:
+            failed.remove(lens)
     # The verifier filters a change that is not spine. The taste lens is exempt: taste is the builder's to judge.
     verifying = review.get("verifier", "off") != "off" and change != "spine"
     checked = current_verifications(facts)
@@ -359,6 +375,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if unchecked:
         lens_doubt.append(f"{len(unchecked)} finding(s) of medium severity or higher not yet checked by the verifier")
     doubt += lens_doubt
+    if lens_doubt and change != "spine" and review.get("leaf_doubt") == "verifier_fixer" and review.get("verifier", "off") == "off":
+        # A hand-edited project file: compile_profile refuses this pair, land.py reads the file as it is.
+        doubt.append("review.leaf_doubt is verifier_fixer but review.verifier is off: by D-004 a finding reaches the fixer only after the verifier confirms it")
     if change == "spine":
         doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(why)}): a person rules on it")
         if mutation == "unpinned":
@@ -402,7 +421,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if change == "taste" and decision == "merge" else "",
-                "floor": list(floor), "doubt": list(doubt), "notes": list(notes)}
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])

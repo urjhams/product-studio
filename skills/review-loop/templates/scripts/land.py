@@ -63,6 +63,7 @@ CHECKPOINT = "checkpoint-"
 CHECKPOINT_TAG = re.compile(r"checkpoint-([1-9][0-9]*)")  # exactly: checkpoint-008 is not a checkpoint
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
+RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets.jsonl"  # D-004: low findings, findings outside the diff
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 
@@ -138,6 +139,24 @@ def trace(**fields: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
+
+
+def route(name: str, head: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """D-004: append each finding to `name` once per commit and finding; return the new entries."""
+    path = root() / name
+    seen = {(item.get("commit"), item.get("lens"), item.get("summary"), item.get("path")) for item in read_jsonl(name)}
+    added = []
+    for item in findings:
+        entry = {"lens": item["lens"], "severity": item.get("severity"), "summary": item.get("summary", ""), "path": item.get("path", ""),
+                 "commit": head, "date": dt.date.today().isoformat()}
+        if (head, entry["lens"], entry["summary"], entry["path"]) not in seen:
+            seen.add((head, entry["lens"], entry["summary"], entry["path"]))
+            added.append(entry)
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.writelines(json.dumps(entry) + "\n" for entry in added)
+    return added
 
 
 def task_type(labels: list[str]) -> str | None:
@@ -410,6 +429,11 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
         return 0
+    route(RETRO_LOG, info["headRefOid"], result["retro"])
+    for item in route(TICKETS, info["headRefOid"], result["tickets"]):  # printed for the builder, never run
+        print("ticket: " + shlex.join(["gh", "issue", "create", "--label", "needs-triage", "--title", f"{item['lens']}: {item['summary']}",
+                                      "--body", f"Found by the {item['lens']} lens on #{info['number']} at {item['commit'][:12]}, "
+                                                f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
     if result["decision"] == "merge":
         merge(info, project["profile"].get("merge", {}))

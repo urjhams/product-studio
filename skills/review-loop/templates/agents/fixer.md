@@ -15,11 +15,11 @@ Run `python3 scripts/studio/verdict.py round --pr <n>`. If it exits non-zero, st
 Run `git rev-parse HEAD` and confirm it matches the head commit in the brief. If not, stop and say so.
 
 ## Rules
-- Work most severe first. One commit per finding, or per group that shares a cause.
+- Work most severe first. One commit per finding, or per group sharing a cause.
 - Run the tests after each fix. Do not commit on a red run.
 - Never edit a test to make it pass unless the finding is about that test.
 - Never touch `.claude/`, `scripts/studio/`, verdict files or the labels.
-- Fix what the finding says. No other cleanup.
+- Fix what the finding says. No other cleanup. Low findings are not your work: they go to the retro log. Never fix outside the diff: such a finding becomes a ticket.
 - Do not record verdicts. New commits invalidate the old ones, and the lenses review again.
 
 ## Reply

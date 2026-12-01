@@ -341,6 +341,9 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
     if profile["review"]["verifier"] not in VERIFIERS:
         raise ValueError(f"invalid review.verifier: {profile['review']['verifier']} (expected one of {', '.join(VERIFIERS)})")
+    if profile["review"]["leaf_doubt"] == "verifier_fixer" and profile["review"]["verifier"] == "off":
+        # D-004: a finding reaches the fixer only after the verifier confirmed it.
+        raise ValueError("review.leaf_doubt verifier_fixer needs the verifier, but review.verifier is off: set review.verifier=medium first")
     if profile["review"]["mutation"] not in MUTATIONS:
         raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
     if profile["review"]["doubt"] not in DOUBTS:
@@ -617,6 +620,7 @@ def risky_licences(root: Path) -> list[str]:
 # marks the old one superseded. The retro runs on about 1 session in 5 and makes one change at most.
 
 NOTES = Path("docs/agent/notes")
+RETRO_LOG = Path(".product-studio/retro-log.jsonl")  # land.py: low findings, kept from the fixer (D-004)
 RETRO = Path(".product-studio/retro.json")  # the session counter and the changes made: one machine's, git-ignored
 RETRO_EVERY = 5
 RETRO_CHANGES = ("add", "move", "remove")  # a mechanism added, prose moved into a check, or a mechanism removed
@@ -688,9 +692,19 @@ def retro_due(root: Path, doc: dict[str, Any]) -> str:
     if not due:
         return "no retro this session"
     return (f"Retro due (checkpoint {window + 1}" + (", friction came first" if fresh else "") + "). Read friction.jsonl "
-            "(studio.py friction), the human-load numbers (studio.py metrics) and the gate history (studio.py runs). "
+            "(studio.py friction), the low findings (studio.py retro), the human-load numbers (studio.py metrics) and the gate history (studio.py runs). "
             f"Look at: {RETRO_LOOKS}. Make one change at most: add a mechanism, move prose into a check, or remove "
             "one. Record it with studio.py decide, citing the failure it answers, then studio.py retro --done <D- id> --change <add|move|remove>.")
+
+
+def retro_log(root: Path) -> str:
+    """D-004: the low findings land.py logged instead of sending them to the fixer, one line each."""
+    path = root / RETRO_LOG
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+    if not rows:
+        return "no low findings logged"
+    return "\n".join(f"{row.get('date', '')} {str(row.get('commit', ''))[:12]} {row.get('lens', '')}: {row.get('summary', '')} "
+                     f"({row.get('path') or 'no path'})" for row in rows)
 
 
 def retro_done(root: Path, doc: dict[str, Any], decision: str, change: str) -> str:
@@ -2181,7 +2195,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("title")
     p.add_argument("text")
     p.add_argument("--supersedes", default="", help="the id of the note this one replaces (N-###)")
-    p = sub.add_parser("retro", help="--due: is this session the retro; --done <D- id>: record its one change")
+    p = sub.add_parser("retro", help="no flag: the low findings logged; --due: is this session the retro; --done <D- id>: record its one change")
     p.add_argument("--due", action="store_true")
     p.add_argument("--done", default="", metavar="D-ID")
     p.add_argument("--change", default="", help="with --done: add, move (prose into a check) or remove")
@@ -2335,7 +2349,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.due:
                 print(retro_due(root, doc))
             else:
-                raise ValueError("retro needs --due, --done <D- id> or --patch \"<what>\"")
+                print(retro_log(root))
             return 0
         if args.command == "consolidate":
             print(consolidate(root, doc))

@@ -264,13 +264,68 @@ VERIFIER_TABLE = [
     ("a failed lens with no finding to verify still goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "lens did not pass: scope"),
     ("a refuted finding does not hide another doubt that guards the decision", facts(base_kind="other", verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "neither the integration branch"),
     ("a taste finding is the builder's, not the verifier's", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])], verifications=[verification("taste", 0, "refuted")]), profile("production"), "stack", "lens did not pass: taste"),
-    ("with the verifier off a finding goes straight to the fixer", facts(verdicts=FAILED_SCOPE), profile("production", review={"verifier": "off"}), "fix", "1 open finding(s)"),
     # spine: the result is advice and filters nothing
     ("a refuted finding on a spine change still stacks", facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "lens did not pass: scope"),
 ]
 
 
+def outside(severity):
+    return {**finding(severity), "path": "App/Other/Elsewhere.swift"}
+
+
+PROTOTYPE_LENSES = profile("prototype")["review"]["lenses"]
+HAND_EDITED = profile("production")
+HAND_EDITED["review"]["verifier"] = "off"  # compile_profile refuses this pair; a hand-edited project file can still hold it
+EVENT_LENSES = profile("event")["review"]["lenses"]
+
+# D-004, the builder's ruling on Q-007 and Q-008: verifier first, low findings to the retro log, a finding outside the
+# diff to a ticket; size, confidence and a missing verdict still stack; a hand-opened leaf in event or prototype stacks.
+ROUTING_TABLE = [
+    ("D-004: in production a finding reaches the fixer only once the verifier confirmed it", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "has not checked"),
+    ("D-004: a confirmed finding reaches the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("D-004: a low finding never reaches the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low")])]), profile("production"), "merge", "every condition holds"),
+    ("D-004: a finding outside the diff is a ticket, not a fix and not a failed lens", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high")])]), profile("production"), "merge", "every condition holds"),
+    ("D-004: an outside finding does not hide a confirmed one inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high"), finding("medium")])],
+                                                                                      verifications=[verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("D-004: a dot-file finding is inside the diff", facts(files=[".swiftlint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".swiftlint.yml"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a finding in a dot directory is inside the diff", facts(files=[".config/lint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".config/lint.yml"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a path:line finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "App/Logic/Score.swift:12"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a ./path finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "./App/Logic/Score.swift:12:4"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a hand-edited verifier_fixer with the verifier off stacks, never fixes", facts(verdicts=FAILED_SCOPE), HAND_EDITED, "stack", "reaches the fixer only after the verifier confirms it"),
+    ("D-004: a finding with no path counts as inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{"severity": "high", "summary": "no path"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: the size still stacks", facts(additions=900, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "stack", "over the limit"),
+    ("D-004: the confidence still stacks", facts(verdicts=[verdict("correctness", confidence="medium"), verdict("tests", confidence="medium"), verdict("security"), verdict("scope", "fail")]), profile("production"), "stack", "high confidence"),
+    ("D-004: a missing verdict still stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
+    ("D-004: a hand-opened leaf pull request in a prototype still stacks", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail")]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+    ("D-004: a hand-opened leaf pull request in an event still stacks", facts(verdicts=[verdict(lens) for lens in EVENT_LENSES[1:]] + [verdict(EVENT_LENSES[0], "fail")]), profile("event", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+]
+
+
 class MergePolicyTests(unittest.TestCase):
+    def test_the_routing_table(self):
+        for name, given, rules, decision, word in ROUTING_TABLE:
+            with self.subTest(name):
+                result = merge_policy.decide(given, rules)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_low_and_outside_findings_are_named_for_the_retro_log_and_the_tickets(self):
+        """D-004: land.py writes these lists; the decision only names them."""
+        given = facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("low"), outside("high"), outside("low")])])
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["retro"]],
+                         [("scope", "low", "App/Logic/Score.swift"), ("scope", "low", "App/Other/Elsewhere.swift")])
+        self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["tickets"]], [("scope", "high", "App/Other/Elsewhere.swift")])
+
+    def test_on_a_spine_change_no_finding_is_filtered(self):
+        """D-004: a low finding and one outside the diff on a spine change still reach the builder, one per message."""
+        given = facts(files=SPINE_FILES, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low"), outside("high")])])
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertEqual(len(result["messages"]), 2)
+        self.assertIn("1 open finding(s) of medium severity or higher", " | ".join(result["reasons"]))
+        self.assertEqual((result["retro"], result["tickets"]), ([], []))
+
     def test_the_verifier_table(self):
         for name, given, rules, decision, word in VERIFIER_TABLE:
             with self.subTest(name):
@@ -292,6 +347,13 @@ class MergePolicyTests(unittest.TestCase):
         self.assertEqual([profile(state)["review"]["verifier"] for state in ("event", "prototype", "production")], ["off", "off", "medium"])
         with self.assertRaises(ValueError):
             profile("production", review={"verifier": "always"})
+
+    def test_a_fixer_with_no_verifier_is_refused_when_the_profile_compiles(self):
+        """D-004: in production a finding reaches the fixer only after the verifier confirmed it."""
+        for state, review in (("production", {"verifier": "off"}), ("prototype", {"leaf_doubt": "verifier_fixer"}), ("event", {"leaf_doubt": "verifier_fixer"})):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "review.verifier is off"):
+                profile(state, review=review)
+        self.assertEqual(profile("prototype", review={"leaf_doubt": "verifier_fixer", "verifier": "medium"})["review"]["leaf_doubt"], "verifier_fixer")
 
     def test_table(self):
         for name, given, rules, decision, word in TABLE:

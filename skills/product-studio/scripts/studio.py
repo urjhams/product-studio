@@ -1691,7 +1691,7 @@ def discover(root: Path) -> dict[str, Any]:
 def registries(root: Path) -> list[str]:
     """The package registries of the dependency manifests in the project root and one folder down."""
     found: list[str] = []
-    for path in [*root.glob("*"), *root.glob("*/*")]:
+    for path in sorted([*root.glob("*"), *root.glob("*/*")]):  # sorted: a file system gives no order (D-019)
         relative = path.relative_to(root).as_posix()
         if not path.is_file() or relative.startswith((".", "node_modules/")):
             continue

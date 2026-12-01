@@ -558,11 +558,11 @@ class IsolationTests(unittest.TestCase):
             (root / "web/package.json").write_text("{}")
             (root / "ml").mkdir()
             (root / "ml/requirements-dev.txt").write_text("")
-            self.assertEqual(studio.registries(root), ["github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+            self.assertEqual(studio.registries(root), ["github.com", "pypi.org", "files.pythonhosted.org", "registry.npmjs.org"])  # by path: ml/ before web/
             studio.save(root, studio.new_project("Demo", "production", "pro"))
             self.assertEqual(studio.main(["--dir", tmp, "discover", "--write"]), 0)
             domains = studio.load(root)["profile"]["isolation"]["allowed_domains"]
-        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"])
 
     def test_a_project_file_from_before_the_isolation_floor_loads_with_it(self):
         with tempfile.TemporaryDirectory() as tmp:

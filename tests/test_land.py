@@ -531,6 +531,12 @@ class LandTests(LandCase):
         self.assertIn("nothing to promote", done.stdout)
         self.assertEqual(self.called("pr", "create"), [])
 
+    def test_the_summary_says_how_to_get_a_missing_studio_py_back(self):
+        (self.repo / "scripts/studio/studio.py").unlink()
+        out = self.script("land.py", "summary").stdout
+        self.assertIn("scripts/studio/studio.py is missing; `studio.py init` copies it back", out)
+        self.assertNotIn("can't open file", out)
+
     def test_the_summary_says_when_the_default_branch_is_behind(self):
         self.advance_dev()
         done = self.script("land.py", "summary")

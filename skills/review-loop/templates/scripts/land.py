@@ -646,6 +646,8 @@ def pr_brief(number: Any, title: str, head: str | None) -> dict[str, Any]:
 def human_load(waiting: list[dict[str, Any]]) -> str:
     """The six numbers of spec 3.4 come from `studio.py metrics`, the one place they are computed."""
     script = Path(__file__).resolve().parent / "studio.py"
+    if not script.is_file():  # 2026-12-01: a project that lost its copy got a raw interpreter error
+        return "Human load: unavailable (scripts/studio/studio.py is missing; `studio.py init` copies it back)."
     done = run(sys.executable, str(script), "--dir", str(root()), "metrics", "--open", ",".join(str(item["number"]) for item in waiting), check=False)
     return done.stdout.strip() or "Human load: unavailable (studio.py metrics failed: " + done.stderr.strip()[:120] + ")."
 

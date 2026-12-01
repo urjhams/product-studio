@@ -99,8 +99,10 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
         studio.set_value(doc, "profile.gates.smoke_cmd", "test -f app/hero.txt")
     studio.save(repo, doc)
     (repo / "scripts/studio").mkdir(parents=True)
+    # studio.py is installed the way a real project gets it (`studio.py init`), because land.py summary asks it for the Human load numbers.
     for name in ("land.py", "merge_policy.py", "verdict.py") + (("mutation_check.py",) if state == "production" else ()):
         shutil.copy(SCRIPTS / name, repo / "scripts/studio" / name)
+    shutil.copy(ROOT / "skills/product-studio/scripts/studio.py", repo / "scripts/studio/studio.py")
     (repo / ".claude/hooks/studio").mkdir(parents=True)
     for name in ("_common.py", "guard_secrets.py"):
         shutil.copy(HOOKS / name, repo / ".claude/hooks/studio" / name)
@@ -115,6 +117,8 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
     return repo, env
 
 
+HUMAN_LOAD_NUMBERS = ("interrupts since the last report", "questions asked", "median time to a ruling", "auto-land rate",
+                      "oldest stacked PR", "open Q- items")  # the six numbers of spec 3.4, by the names studio.py metrics prints
 SCREEN_WORDS, SCREEN_QUESTIONS = 250, 3  # spec 8.3: a report to the builder is one screen plus at most 3 questions
 
 
@@ -173,6 +177,7 @@ def replay(state: str) -> int:
             questions = len(re.findall(r"^  \d+\. ", report.stdout, re.MULTILINE))
             print(f"--- {tag} report\n{report.stdout.strip()}")
             check(report.returncode == 0, f"{tag}: the checkpoint completes")
+            check("Human load: unavailable" not in report.stdout, f"{tag}: the report does not say the Human load is unavailable")
             check(sh(repo, "git", "rev-parse", "-q", "--verify", f"{tag}^{{commit}}", check=False).stdout.strip() == head, f"{tag}: tagged")
             check(default_branch() == before, f"{tag}: the checkpoint left the default branch where it was")
             check(f"1. Promote {tag} to main? Recommended: yes" in report.stdout, f"{tag}: the report asks to promote, and recommends it")
@@ -294,6 +299,8 @@ def production() -> int:
         summary = land("summary")
         print(f"--- the summary\n{summary.stdout.strip()}")
         words, questions = one_screen(summary.stdout)
+        check("Human load: unavailable" not in summary.stdout and all(name in summary.stdout for name in HUMAN_LOAD_NUMBERS),
+              "the summary holds all six Human load numbers, by name")
         check(summary.returncode == 0 and words <= SCREEN_WORDS and questions <= SCREEN_QUESTIONS,
               f"the summary is {words} words and {questions} question(s), at most {SCREEN_WORDS} and {SCREEN_QUESTIONS}")
     print(f"replay production: {'passed' if not failures else f'{len(failures)} failed'}")

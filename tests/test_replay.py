@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class TrunkReplayTests(unittest.TestCase):
             # spec 8.3: a report is one screen (250 words) and at most 3 questions
             self.assertRegex(text, r"ok   checkpoint-1: the report is \d+ words, at most 250")
             self.assertRegex(text, r"ok   checkpoint-2: 3 question\(s\), at most 3")
+            self.assertRegex(text, r"ok   checkpoint-1: the report does not say the Human load is unavailable")
 
     def test_production_lands_a_leaf_stacks_a_spine_and_asks_when_unpinned(self):
         spec = importlib.util.spec_from_file_location("eval_run", ROOT / "evals/run.py")
@@ -42,6 +44,16 @@ class TrunkReplayTests(unittest.TestCase):
             self.assertIn(f"ok   {line}", text)
         self.assertNotIn("FAIL", text)
         self.assertRegex(text, r"ok   the summary is \d+ words and 2 question\(s\), at most 250 and 3")
+        self.assertIn("ok   the summary holds all six Human load numbers, by name", text)
+
+    @unittest.skipUnless(Path("/usr/bin/python3").exists(), "no system python3")
+    def test_the_replays_pass_on_the_system_python(self):
+        """The floor is Python 3.9: land.py and studio.py run under the interpreter the replay is started with."""
+        for state in ("event", "prototype", "production"):
+            with self.subTest(state=state):
+                done = subprocess.run(["/usr/bin/python3", str(ROOT / "evals/run.py"), "replay", state], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertNotIn("Human load: unavailable", done.stdout)
 
 
 if __name__ == "__main__":

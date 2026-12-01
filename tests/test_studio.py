@@ -1534,5 +1534,42 @@ class PaidAndPrivateTests(unittest.TestCase):
         self.assertIn("tests/test_a.py", done.stderr)
 
 
+class BenchTests(unittest.TestCase):
+    def project(self, n: int) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "production", "--plan", "pro", cwd=root).returncode, 0)
+        for i in range(n):
+            big = i % 2 == 0
+            outcome = "landed" if big or i % 4 == 1 else "failed"
+            run("run", f"task {i}", "--slice", f"s{i}", "--model", f"builder={'opus' if big else 'sonnet'}",
+                "--tokens", "1000", "--outcome", outcome, cwd=root)
+        return root
+
+    def test_it_refuses_below_thirty_slices(self):
+        done = run("bench", cwd=self.project(29))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("not enough runs", done.stderr)
+
+    def test_the_table_counts_and_calls_ties_by_margin(self):
+        root = self.project(30)
+        rows = {r["model"]: r for r in studio.bench_table(studio.bench_slices(root))}
+        self.assertEqual((rows["opus"]["landed"], rows["sonnet"]["landed"], rows["sonnet"]["failed"]), (15, 8, 7))
+        self.assertTrue(rows["opus"]["tied"])
+        self.assertFalse(rows["sonnet"]["tied"])
+        self.assertTrue(all(r["tied"] for r in studio.bench_table(studio.bench_slices(root), margin=7)))
+        self.assertIn("behind", run("bench", cwd=root).stdout)
+
+    def test_plan_stops_at_the_money_interrupt_and_changes_nothing(self):
+        root = self.project(30)
+        before = (root / ".product-studio/project.json").read_text()
+        done = run("bench", "--plan", "builder=sonnet", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Slices to replay: 15 of 30. Token estimate: 15000", done.stdout)
+        self.assertIn("money", done.stdout)
+        self.assertEqual((root / ".product-studio/project.json").read_text(), before)
+        self.assertFalse((root / "docs/agent/budget_ledger.md").exists())
+
 if __name__ == "__main__":
     unittest.main()

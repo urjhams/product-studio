@@ -196,3 +196,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** the Write and Edit tools ask before touching the marker (a permission rule); a Bash write to it is not blocked. A spend that would pass the cap is refused before anything is written, so the ledger holds only money that was allowed. The guard denies any command with a word that names a labelled script, even an `echo`.
 - **Settled (2026-12-01, orchestrator review):** the marker half. `guard_paid_run` denies any Bash command that names the marker, and the generated settings deny Write and Edit on it. The ledger half stays as chosen.
 - **Settling act:** the builder says whether a refused spend should leave a row marked refused.
+
+## Q-032 What counts as a recorded slice, and the tokens per role (2026-12-01, layer 35)
+
+- **Question:** the slice does not say which trace lines are slices, nor how to charge tokens to a role when the trace holds one token count per run.
+- **Chosen for now:** a slice is a trace line with a model per role and an outcome (lines of `studio.py run`; the landing lines of `land.py` carry no models); lines with the same slice id merge. Rework rounds come from `rework_rounds` when that line has it. A row's tokens are the whole slice's tokens for each role in it. A model counts as tied when its landed count is within the margin of the best model of its role, whatever the sample sizes.
+- **Settling act:** the builder runs `bench` on the first 30 real slices and says whether the rows mean what they expected, and whether `land.py` should write the models too.

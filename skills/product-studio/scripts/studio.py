@@ -1624,6 +1624,79 @@ def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
     return found[-last:] if last else found
 
 
+# --- model bench ---------------------------------------------------------------------
+
+# Answers: a model mix chosen from a benchmark post rather than from this project's own runs (spec P2-17).
+# Counts, not percentages, and two mixes are tied when their landed counts are close: the rule of the builder's model evals.
+BENCH_MIN_SLICES, BENCH_MARGIN = 30, 2
+
+
+def bench_slices(root: Path) -> list[dict[str, Any]]:
+    """The recorded slices: trace lines that name a model per role and an outcome, so a landing line from land.py
+    (no models) is not one. Lines that share a slice id are one slice; a later field wins."""
+    merged: dict[str, dict[str, Any]] = {}
+    for number, item in enumerate(runs(root)):
+        if item.get("models") and item.get("outcome"):
+            key = str(item.get("slice") or f"line-{number}")
+            merged[key] = {**merged.get(key, {}), **item}
+    return list(merged.values())
+
+
+def bench_table(slices: list[dict[str, Any]], margin: int = BENCH_MARGIN) -> list[dict[str, Any]]:
+    """One row per (role, model): counts only. Tokens are those of the whole slice, as the trace holds no tokens per role.
+    "tied" marks the models of a role whose landed count is within the margin of that role's best."""
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in slices:
+        for role, model in sorted(item["models"].items()):
+            row = rows.setdefault((role, str(model)), {"role": role, "model": str(model), "slices": 0, "landed": 0,
+                                                       "stacked": 0, "failed": 0, "rework_rounds": 0, "tokens": 0})
+            row["slices"] += 1
+            if item["outcome"] in ("landed", "stacked", "failed"):
+                row[item["outcome"]] += 1
+            row["rework_rounds"] += int(item.get("rework_rounds") or 0)
+            row["tokens"] += int(item.get("tokens") or 0)
+    best: dict[str, int] = {}
+    for row in rows.values():
+        best[row["role"]] = max(best.get(row["role"], 0), row["landed"])
+    for row in rows.values():
+        peers = [other for other in rows.values() if other["role"] == row["role"]]
+        row["tied"] = len(peers) > 1 and row["landed"] >= best[row["role"]] - margin
+    return sorted(rows.values(), key=lambda row: (row["role"], -row["landed"], row["model"]))
+
+
+def bench_text(root: Path, margin: int = BENCH_MARGIN, plan: list[str] | None = None) -> str:
+    """The cost against quality table, or the replay plan for a mix. It never replays: that is paid model work."""
+    slices = bench_slices(root)
+    if len(slices) < BENCH_MIN_SLICES:
+        raise ValueError(f"not enough runs: {len(slices)} recorded slices, {BENCH_MIN_SLICES} needed. "
+                         f"Record each with studio.py run (it needs --model role=id and --outcome).")
+    rows = bench_table(slices, margin)
+    out = [f"Bench over {len(slices)} recorded slices (counts; two models are tied when their landed counts differ by at most {margin}).",
+           "role | model | slices | landed | stacked | failed | rework rounds | tokens | tie"]
+    out += [f"{r['role']} | {r['model']} | {r['slices']} | {r['landed']} | {r['stacked']} | {r['failed']} | {r['rework_rounds']} | "
+            f"{r['tokens']} | {'tied' if r['tied'] else 'behind'}" for r in rows]
+    mix: dict[str, str] = {}
+    for pair in plan or []:
+        role, _, model = pair.partition("=")
+        if not role.strip() or not model.strip():
+            raise ValueError(f"expected role=model, got {pair}")
+        mix[role.strip()] = model.strip()
+    if mix:
+        replay = [item for item in slices if any(str(item["models"].get(role)) != model for role, model in mix.items())]
+        estimate = sum(int(item.get("tokens") or 0) for item in replay)
+        out += ["", "Replay plan: " + ", ".join(f"{role}={model}" for role, model in sorted(mix.items())),
+                f"Slices to replay: {len(replay)} of {len(slices)}. Token estimate: {estimate} (the recorded tokens of those slices).",
+                "The replay is paid model work, so this command stops here. It is a `money` interrupt: ask the builder with "
+                "studio.py ask \"<question>\" --interrupt money, then record the cost with studio.py spend."]
+    best = [r for r in rows if r["tied"]]
+    if best:
+        out += ["", "A plan-profile default changes only through a decision that cites this table, for example:",
+                f"studio.py decide \"Plan-profile default for {best[0]['role']}: {best[0]['model']}\" "
+                f"--why \"bench table of {len(slices)} slices: landed {best[0]['landed']}, rework {best[0]['rework_rounds']}\"",
+                "This command changes nothing."]
+    return "\n".join(out)
+
+
 # --- instruction audit on model change ---------------------------------------------
 
 AUDITED = Path(".product-studio/audited.json")  # model pairs already audited: a second call for the same change prints nothing
@@ -2010,6 +2083,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outcome", choices=RUN_OUTCOMES)
     p = sub.add_parser("runs", help="print the run trace, one line per run")
     p.add_argument("--last", type=int, help="only the last n")
+    p = sub.add_parser("bench", help=f"cost against quality per role and model from the run trace; needs {BENCH_MIN_SLICES} recorded slices")
+    p.add_argument("--margin", type=int, default=BENCH_MARGIN, help="two models are tied when their landed counts differ by at most this")
+    p.add_argument("--plan", nargs="+", metavar="ROLE=MODEL", help="print the replay plan and token estimate for another mix; replays nothing")
     p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
     p.add_argument("--json", action="store_true")
     p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
@@ -2153,6 +2229,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "runs":
             print("\n".join(json.dumps(item) for item in runs(root, args.last)))
+            return 0
+        if args.command == "bench":
+            print(bench_text(root, args.margin, args.plan))
             return 0
         if args.command == "metrics":
             found = metrics(root, open_prs=[n for n in args.open.split(",") if n] if args.open is not None else None)

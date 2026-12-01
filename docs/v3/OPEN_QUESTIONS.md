@@ -208,3 +208,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** `git diff c575844..HEAD -- skills/*/SKILL.md` shows two changed descriptions: `product-studio` (`mvp` became `prototype`) and `review-loop` (it now names trunk mode, landing a slice and a checkpoint). A changed description needs the trigger eval. It is a paid model run, so it was not started.
 - **Chosen for now:** the descriptions stay as the layers wrote them, and the context budget holds (always loaded 1481 of 1500 tokens).
 - **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.
+
+## Q-034 Protected lines for agents with no version 2 wording, and the report ceiling (2026-12-01, layer 39)
+
+- **Question:** the verifier, the lens for the prototype and the research agents did not exist in version 2 (c575844), and the 250-word production report is measured in `tests/test_replay.py`, not by the validator.
+- **Chosen for now:** the verifier and the fixer protect their own current sentences; the web rule also covers an agent whose tools line holds the research placeholder (researcher, expert) or that inherits the web tools (idea-completer). The 90% warning covers the validator's measures only; the report ceiling is not warned about.
+- **Settling act:** the builder says whether the report words should move into the validator, and whether the verifier and the completer should carry these lines.

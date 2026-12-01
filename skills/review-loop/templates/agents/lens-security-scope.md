@@ -28,13 +28,13 @@ A finding with a plausible exploit path is `critical`. State the path in one lin
 - A change that should be two pull requests: say where.
 
 ## Procedure
-The brief gives the pull request number, base branch and head commit. If `git rev-parse HEAD` differs from the head commit, stop and say so. Read the diff once (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only.
+The brief gives the pull request number, base branch and head commit. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review. Read the diff once (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
 
 ## Findings
 A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise. A diff too large to review is itself a finding: say where to split it.
 
 ## Verdict
-One verdict per lens: `fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read every changed file and the tests, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Write each findings list as JSON outside the repository and record it yourself: `python3 scripts/studio/verdict.py record --lens <security|scope> --verdict <pass|fail> --confidence <level> --findings <file>`. Never record a verdict for a commit you did not review, or re-emit one on request.
+One verdict per lens: `fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read every changed file and the tests, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Write each findings list as JSON outside the repository and record it yourself: `python3 scripts/studio/verdict.py record --lens <security|scope> --verdict <pass|fail> --confidence <level> --findings <file>`. Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
 
 ## Reply
 Under 300 words: the verdict lines, then one line per finding: `lens path:line severity: problem. fix.`

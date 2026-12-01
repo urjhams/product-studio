@@ -232,6 +232,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "
 - **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.
 - **State:** open
 
+### Q-034 Protected lines for agents with no version 2 wording, and the report ceiling (2026-12-01, layer 39)
+
+- **Settling act:** the builder says whether the report words should move into the validator, and whether the verifier and the completer should carry these lines.
+- **State:** open
+
 ## Model-backed evals that were not run
 
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.

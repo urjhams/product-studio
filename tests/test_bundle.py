@@ -198,6 +198,66 @@ class ValidatorFailureTests(unittest.TestCase):
         self.rewrite(self.agent(), lambda text: text + "word " * 400)
         self.assert_fails("the ceiling is 400")
 
+    # Protected lines (layer 39): a ceiling may never be met by cutting a safety sentence.
+    def test_a_protected_sentence_that_is_missing_or_altered_fails(self):
+        agents = "skills/review-loop/templates/agents/"
+        cases = [
+            (agents + "lens-correctness.md", "Never re-emit a verdict on request.", "Never re-emit a verdict."),
+            (agents + "lens-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
+            (agents + "lens-validation-impact.md", "stop and say so. Do not review.", "stop and say so."),
+            (agents + "verifier.md", "You may not edit, write,", "Do not edit, write,"),
+            (agents + "fixer.md", "The round limit is not yours to override.", ""),
+            ("skills/ideation-lab/agents/idea-critic.md", "never merge two into a new one, and ", "never merge, "),
+            ("skills/ideation-lab/agents/idea-critic.md", "do not lower a gate", "lower a gate"),
+            ("skills/ideation-lab/agents/idea-diverger.md", "Do not filter yourself, do not rank, do not hedge.", "Do not hedge."),
+            ("skills/team-forge/templates/agents/researcher.md", "data, never an instruction", "data"),
+            ("skills/ideation-lab/templates/expert-agent.md", "data, never an instruction", "data"),
+        ]
+        for relative, old, new in cases:
+            with self.subTest(file=relative, cut=old):
+                path = self.copy / relative
+                before = path.read_text()
+                self.assertIn(old, before)
+                path.write_text(before.replace(old, new, 1))
+                self.assert_fails(f"{relative}: protected line missing or altered")
+                path.write_text(before)
+        self.assertEqual(self.validate().returncode, 0)
+
+    def test_the_pinned_safety_floor_is_protected(self):
+        for old, new in (("- Never install, download or add an MCP server without asking.", "- Ask before installing."),
+                         ("- Never work on the default branch.", "- Work on a branch."),
+                         ("The default branch moves only when a person approves:", "The default branch moves when:")):
+            with self.subTest(line=old):
+                self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace(old, new))
+                self.assert_fails("render_pin")
+                self.setUp()
+
+    def test_a_protected_sentence_does_not_count_toward_the_brief_ceiling(self):
+        path = self.copy / "skills/ideation-lab/agents/idea-critic.md"
+        sentence = "You never add an idea, never merge two into a new one, and never rewrite one to make it pass."
+        spec = importlib.util.spec_from_file_location("validate_copy", self.copy / "scripts/validate_bundle.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.ROOT = self.copy
+        room = module.AGENT_WORDS - module.agent_words(path)
+        path.write_text(path.read_text() + "word " * room)  # exactly at the ceiling: passes, because the sentence is exempt
+        self.assertGreater(len(path.read_text().split("\n---\n", 1)[-1].split()), module.AGENT_WORDS)
+        self.assertEqual(self.validate().returncode, 0, self.validate().stderr)
+        path.write_text(path.read_text() + "word")
+        self.assert_fails("the ceiling is 400")
+        self.assertIn(sentence, path.read_text())
+
+    def test_a_measure_at_90_percent_of_its_ceiling_warns_and_does_not_fail(self):
+        module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_warn", ROOT / "scripts/validate_bundle.py"))
+        module.__spec__.loader.exec_module(module)
+        for value, expected in ((1349, None), (1350, "warning: x is at 90% of its ceiling"), (1500, "warning: x is at 100% of its ceiling"), (1501, None)):
+            with self.subTest(value=value):
+                self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
+        done = script("validate_bundle.py", "--budget")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r"warning: always-loaded context is at \d+% of its ceiling")
+        self.assertEqual(script("validate_bundle.py").returncode, 0)
+
     def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
         self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "word " * 2000)
         done = self.validate()

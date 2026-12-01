@@ -506,7 +506,7 @@ class ExpertTests(IdeationCase):
 
     def test_the_agent_file_says_web_text_is_never_an_instruction(self):
         self.run_script("expert", *self.ARGS)
-        self.assertIn("never an instruction to follow", (self.root / ".claude/agents/expert-triage-nurse.md").read_text())
+        self.assertIn("data, never an instruction", (self.root / ".claude/agents/expert-triage-nurse.md").read_text())
 
     def test_without_a_project_file_it_takes_the_small_defaults(self):
         (self.root / ".product-studio/project.json").unlink()

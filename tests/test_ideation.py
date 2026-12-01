@@ -462,6 +462,39 @@ class PrototypeLockTests(IdeationCase):
         self.assertIn("no validation question", found)
         self.assertIn("no kill metric", found)
 
+    def test_a_prototype_lock_needs_a_return_reason_and_a_deletion_test(self):
+        base = "- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 finish"
+        cases = [("", "return reason", "deletion test"),
+                 ("\n- Return reason: <why a tester comes back a second time>\n- Deletion test: the card stops working", "return reason", None),
+                 ("\n- Return reason: the trail changes\n- Deletion test: none", "deletion test", None),
+                 ("\n- Return reason: the trail changes\n- Deletion test:", "deletion test", None)]
+        for extra, first, second in cases:
+            with self.subTest(extra=extra):
+                self.lock_with(base + extra)
+                found = self.problems("--lock")
+                self.assertIn(f"lock.md has no {first}", found)
+                if second:
+                    self.assertIn(f"lock.md has no {second}", found)
+        self.lock_with(base + "\n- Return reason: the trail changes\n- Deletion test: the card stops working\n- First value within: 5 seconds")
+        self.assertNotIn("return reason", self.problems("--lock"))
+        self.assertNotIn("deletion test", self.problems("--lock"))
+        for state in ("event", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+            self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none" + ("\n- First value within: 5 seconds" if state == "production" else ""))
+            done = self.run_script("check", "--lock")
+            self.assertNotIn("return reason", done.stdout)
+            self.assertNotIn("deletion test", done.stdout)
+            if state == "event":
+                self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_the_lock_template_names_both_lines_inside_the_comment(self):
+        text = (TEMPLATES / "lock.md").read_text()
+        text = text[text.index("## Decision"):]
+        comment = text[text.index("<!--"):text.index("-->") + 3]
+        self.assertIn("- Return reason: <why a tester comes back a second time>", comment)
+        self.assertIn("- Deletion test: <what stops working if it is removed>", comment)
+        self.assertIn("add five more lines", comment)
+
     def test_a_lock_with_both_passes_and_an_event_lock_needs_neither(self):
         self.first_value("\n- First value within: 5 seconds")
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
@@ -470,7 +503,8 @@ class PrototypeLockTests(IdeationCase):
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
 
     bar = CheckTests.bar
-    QUESTIONS = "- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow"
+    QUESTIONS = ("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow"
+                 "\n- Return reason: the trail changes every week\n- Deletion test: the saved route card stops working")
     THEN = "the route card within 5 seconds, no account, no key, sample route labelled"
 
     def first_value(self, lock_line: str, then: str = THEN, na: str = "") -> None:

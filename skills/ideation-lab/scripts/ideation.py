@@ -451,11 +451,13 @@ def check(root: Path, lock: bool) -> int:
             problems.append("lock.md has no first value within: prototype and production lock the seconds from first launch "
                             "to visible value, as \"- First value within: 5 seconds\", which BH-001's Then repeats")
         if text and project(root).get("state") in PROTOTYPE:
-            for label in ("Validation question", "Kill metric"):
+            asks = {"Validation question": "the one question testers answer", "Kill metric": "the number that ends the prototype",
+                    "Return reason": "why a tester comes back a second time", "Deletion test": "what stops working if it is removed"}
+            for label, ask in asks.items():
                 found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
                 value = found.group(1).strip() if found else ""
                 if not value or value.startswith("<") or value.lower() in EMPTY_WORDS:
-                    problems.append(f"lock.md has no {label.lower()}: a prototype is locked with one")
+                    problems.append(f"lock.md has no {label.lower()} ({ask}): a prototype is locked with one")
         for name in LOCK_FILES:
             path = folder / name
             if not path.is_file():

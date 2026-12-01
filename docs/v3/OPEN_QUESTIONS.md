@@ -25,6 +25,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice gives production "all six" lenses. Production compiles five (correctness, tests, security, scope, taste); the other two in `LENSES` are demo-impact and validation-impact, which belong to the event and the prototype.
 - **Chosen for now:** production keeps its five lenses, unchanged.
 - **Settling act:** the builder names the sixth lens for production, or confirms the five.
+- Settled 2026-12-01 by the builder: see D-003.
 
 ## Q-005 The checkpoint promotes without a person (2026-11-30, layer 08)
 

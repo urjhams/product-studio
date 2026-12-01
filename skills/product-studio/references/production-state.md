@@ -24,7 +24,8 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
 | Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
-| Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note |
+| Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
+| Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |
 | Paid calls and private data | `guard_paid_run` denies a script labelled `# studio:paid <usd>` unless `.product-studio/paid-ok` names it; `guard_private_paths` guards `profile.merge.private_paths`; `studio.py private-check` fails the gate on a test that reads them |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 | Trust ramp | leaf landings are audited after the fact, 1 in 5 per task type, 1 in 10 after 20 clean ones; `studio.py trust --escaped <pr> --type <t>` resets a type and prints the check to write (a `D-`). The report lists samples as proof, never as blockers |

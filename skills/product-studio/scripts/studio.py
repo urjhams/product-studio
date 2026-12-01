@@ -1407,6 +1407,7 @@ CONSTRAINT_ROWS = (
     ("C-5", "architecture boundaries", "", "warn"),
 )
 CONSTRAINT_TIMEOUT = 600
+NO_NUMBER = ("", "not set")  # a row with one of these as its number is a note, not a promise
 
 
 def detect_stack(root: Path) -> dict[str, Any]:
@@ -1436,7 +1437,8 @@ def detect_stack(root: Path) -> dict[str, Any]:
 
 
 def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str]]:
-    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty."""
+    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty.
+    init writes the number only together with a command (Q-004: every number has a check)."""
     stack = found["stack"]
     package = (root / "package.json").read_text() if (root / "package.json").is_file() else ""
     coverage = "python3 -m pytest -q --cov --cov-fail-under=80" if stack == "python" and "pytest-cov" in (
@@ -1493,18 +1495,23 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
     defaults = constraint_defaults(found, root)
     lines = ["# Constraints", "",
              "The quality bar as numbers. `studio.py constraints check` runs each check command; `land.py` puts the result in the merge facts.",
-             "A `block` stops a merge, a `warn` is a note, a row with no check command is `unchecked` and says so. A change to this file is a spine change.", "",
+             "A `block` stops a merge, a `warn` is a note. A row with a number must have a check command, or `check` fails and names it; a row with no number and no command is `unchecked`, a note. A change to this file is a spine change.", "",
              f"Detected at setup: stack {found['stack']}; test runner {found['test_runner'] or 'none'}; "
              f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
              "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
     parked: list[str] = []
     for cid, name, question, fail in CONSTRAINT_ROWS:
         number, command = defaults[cid]
+        command = commands.get(cid, command)
         if cid in numbers:
             number = numbers[cid]
+            if not command:
+                raise ValueError(f"{cid} has a number and no check command: add --check {cid}=<command>, or leave the number out")
         elif question and floor and mode == "interview":
-            parked.append(f"{cid} {name}: {question} (floor applied: {number})")
-        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, commands.get(cid, command), on_fail.get(cid, fail))) + " |")
+            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else "no check command for this stack, so not set") + ")")
+        if not command:
+            number = "not set"
+        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, fail))) + " |")
     path.write_text("\n".join(lines) + "\n")
     ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
                   for text in parked]
@@ -1516,7 +1523,9 @@ def run_constraints(root: Path) -> list[dict[str, str]]:
     results = []
     for row in constraint_rows(root):
         if not row["check command"]:
-            status, detail = "unchecked", "no check command"
+            numbered = row["number"].lower() not in NO_NUMBER
+            status = "no_check" if numbered else "unchecked"
+            detail = f"no check for {row['id']}: add its check command or remove the number" if numbered else "no number and no check command"
         else:
             try:
                 done = subprocess.run(row["check command"], shell=True, capture_output=True, text=True, cwd=root, timeout=CONSTRAINT_TIMEOUT)
@@ -2307,8 +2316,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             results = run_constraints(root)
             print(json.dumps(results) if args.json else "\n".join(
+                r["detail"] if r["status"] == "no_check" else
                 f"{r['status']:9} {r['id']} {r['constraint']} ({r['number']})" + (f": {r['detail']}" if r["detail"] else "") for r in results))
-            return 1 if any(r["status"] == "block" for r in results) else 0
+            return 1 if any(r["status"] in ("block", "no_check") for r in results) else 0
         if args.command == "discover" and not args.write:
             print(json.dumps(discover(root), indent=2))
             return 0

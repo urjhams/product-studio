@@ -30,8 +30,8 @@ asks the builder in the stack message; when `review.mutation` is `required`, a s
 (`no_drill`, `skipped`) says so in its reasons.
 
 Constraints (spec P1-13): `facts["constraints"]` comes from `studio.py constraints check`, run by land.py when
-`profile.constraints` is not `none` (never in the event state). A `block` is a floor reason, a `warn` or an unchecked
-row is a note, and a run that did not happen on this commit is a doubt. Answers: a quality bar nobody checks is a wish.
+`profile.constraints` is not `none` (never in the event state). A `block` and a numbered row with no check
+command (`no_check`, Q-004) are floor reasons, a `warn` or an unchecked row (no number) is a note, and a run that did not happen on this commit is a doubt. Answers: a quality bar nobody checks is a wish.
 
 `trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
 request, so a pull request that exists carries a sensitive path, and it is decided as under
@@ -315,6 +315,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     constraints = facts.get("constraints") if profile.get("constraints", "none") != "none" else None
     if constraints:
         floor += [f"constraint {item}" for item in constraints.get("block", [])]
+        floor += list(constraints.get("no_check", []))
         notes += [f"constraint {item}" for item in constraints.get("warn", [])]
 
     doubt: list[str] = []

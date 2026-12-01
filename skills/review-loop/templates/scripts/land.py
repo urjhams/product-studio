@@ -187,20 +187,22 @@ def mutation_status(head: str) -> str:
 
 def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | None:
     """CONSTRAINTS.md (spec P1-13): `studio.py constraints check` on the head commit. None when the state has no file
-    (the event state), or the project has none yet. block and warn hold one line per failing row; an unchecked row is a warn."""
+    (the event state), or the project has none yet. block and warn hold one line per failing row; an unchecked row (no number) is a warn;
+    no_check holds a numbered row with no check command (Q-004), which merge_policy reads as a floor reason."""
     script = Path(__file__).resolve().parent / "studio.py"
     if profile.get("constraints", "none") == "none" or not script.is_file() or not (root() / "CONSTRAINTS.md").is_file():
         return None
     if git("rev-parse", "HEAD") != head:
-        return {"status": "not_run", "block": [], "warn": []}
+        return {"status": "not_run", "block": [], "warn": [], "no_check": []}
     done = run(sys.executable, str(script), "--dir", str(root()), "constraints", "check", "--json", check=False)
     try:
         rows = json.loads(done.stdout)
     except json.JSONDecodeError:
-        return {"status": "ran", "block": ["could not run the checks: " + (done.stdout + done.stderr).strip()[:200]], "warn": []}
+        return {"status": "ran", "block": ["could not run the checks: " + (done.stdout + done.stderr).strip()[:200]], "warn": [], "no_check": []}
     line = lambda r: f"{r['id']} {r['constraint']} ({r['number']}): {r['detail'] or r['status']}"  # noqa: E731
     return {"status": "ran", "block": [line(r) for r in rows if r["status"] == "block"],
-            "warn": [line(r) for r in rows if r["status"] in ("warn", "unchecked")]}
+            "warn": [line(r) for r in rows if r["status"] in ("warn", "unchecked")],
+            "no_check": [r["detail"] for r in rows if r["status"] == "no_check"]}
 
 
 def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:

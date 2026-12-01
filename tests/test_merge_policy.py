@@ -415,12 +415,14 @@ class MergePolicyTests(unittest.TestCase):
 
     def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
         # (state, constraints fact): (decision, floor mentions, notes mention)
-        ran = lambda block=(), warn=(): {"status": "ran", "block": list(block), "warn": list(warn)}  # noqa: E731
+        ran = lambda block=(), warn=(), no_check=(): {"status": "ran", "block": list(block), "warn": list(warn), "no_check": list(no_check)}  # noqa: E731
         cases = [
             ("production", ran(block=["C-1 coverage on new code (80%): 3 tests failed"]), "stack", "C-1", ""),
             ("production", ran(warn=["C-2 performance budget (p95): no check command"]), "merge", "", "C-2"),
             ("prototype", ran(block=["C-4 security scanning (none): found one"]), "stack", "C-4", ""),
             ("event", ran(block=["C-1 coverage on new code (80%): failed"]), "", "", ""),  # the event state skips it
+            ("production", ran(no_check=["no check for C-2: add its check command or remove the number"]), "stack", "no check for C-2", ""),
+            ("production", ran(warn=["C-5 architecture boundaries (not set): no number and no check command"]), "merge", "", "C-5"),
             ("production", ran(), "merge", "", ""),
             ("production", None, "merge", "", ""),
         ]

@@ -384,13 +384,14 @@ class LandTests(LandCase):
         return json.JSONDecoder().raw_decode(done.stdout)[0]
 
     def test_a_failing_block_constraint_is_a_floor_reason_and_a_warn_is_a_note(self):
-        self.constrain("| C-1 | coverage | 80% | false | block |\n| C-2 | perf | p95 | false | warn |\n| C-5 | arch | x |  | warn |\n")
+        self.constrain("| C-1 | coverage | 80% | false | block |\n| C-2 | perf | p95 | false | warn |\n| C-5 | arch | not set |  | warn |\n| C-3 | a11y | AA |  | warn |\n")
         self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
         self.record("correctness", "tests", "security", "scope")
         done = self.script("land.py", "auto", "7")
         result = self.decision(done)
         self.assertEqual(result["decision"], "stack", done.stdout + done.stderr)
         self.assertTrue(any("C-1" in reason for reason in result["floor"]))
+        self.assertTrue(any("no check for C-3" in reason for reason in result["floor"]))
         self.assertEqual(len(result["notes"]), 2)
         self.assertIn("**Notes**", self.called("pr", "edit")[0]["body"])
 

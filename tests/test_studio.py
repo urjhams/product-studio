@@ -1011,7 +1011,7 @@ class ConstraintsTests(unittest.TestCase):
 
     def test_production_floor_parks_one_q_per_unanswered_question_and_not_for_architecture(self):
         root = self.project("production")
-        done = run("constraints", "init", "--floor", "--set", "C-1=90% of new lines", cwd=root)
+        done = run("constraints", "init", "--floor", "--set", "C-1=90% of new lines", "--check", "C-1=true", cwd=root)
         self.assertEqual(done.returncode, 0, done.stderr)
         parked = (root / studio.OPEN_QUESTIONS).read_text()
         self.assertEqual(parked.count("\n## Q-"), 3)  # performance, accessibility, security
@@ -1048,9 +1048,44 @@ class ConstraintsTests(unittest.TestCase):
             "--on-fail", "C-4=block", "--check", "C-3=", cwd=root)
         done = run("constraints", "check", "--json", cwd=root)
         status = {item["id"]: item["status"] for item in json.loads(done.stdout)}
-        self.assertEqual(status, {"C-1": "pass", "C-2": "warn", "C-3": "unchecked", "C-4": "block", "C-5": "unchecked"})
+        self.assertEqual(status, {"C-1": "pass", "C-2": "warn", "C-3": "unchecked", "C-4": "block", "C-5": "unchecked"})  # not set: a note
         self.assertEqual(done.returncode, 1)
         self.assertIn("unchecked", run("constraints", "check", cwd=root).stdout)
+
+    def test_init_writes_a_number_only_with_a_check_command(self):
+        root = self.project("production")
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        for row in studio.constraint_rows(root):  # an empty project: no check can be filled
+            self.assertEqual((row["number"], row["check command"]), ("not set", ""), row)
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)  # a note, not a failure
+        self.assertEqual(len((root / studio.OPEN_QUESTIONS).read_text().split("\n## Q-")) - 1, 4)  # C-5 has no question
+        (root / "package.json").write_text("{}")
+        run("constraints", "init", "--force", "--check", "C-2=true", cwd=root)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-2"]["number"], "p95 response under 300 ms")
+        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability, no leaked secret", "npm audit --audit-level=high"))
+        self.assertEqual(rows["C-3"]["number"], "not set")
+
+    def test_a_number_given_with_no_check_is_refused(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--set", "C-1=90% of new lines", cwd=root)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--check C-1=", done.stderr)
+        self.assertFalse((root / "CONSTRAINTS.md").exists())
+
+    def test_check_names_each_numbered_row_with_no_check_and_fails(self):
+        root = self.project("production")
+        (root / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n"
+                                             "| C-1 | coverage | 80% |  | block |\n| C-2 | perf | 5 s |  | warn |\n"
+                                             "| C-3 | a11y | not set |  | warn |\n| C-4 | sec |  |  | block |\n| C-5 | arch | 1 | true | warn |\n")
+        done = run("constraints", "check", cwd=root)
+        self.assertEqual(done.returncode, 1)
+        for cid in ("C-1", "C-2"):
+            self.assertIn(f"no check for {cid}: add its check command or remove the number", done.stdout)
+        self.assertNotIn("no check for C-3", done.stdout)
+        self.assertNotIn("no check for C-4", done.stdout)
+        status = {item["id"]: item["status"] for item in json.loads(run("constraints", "check", "--json", cwd=root).stdout)}
+        self.assertEqual(status, {"C-1": "no_check", "C-2": "no_check", "C-3": "unchecked", "C-4": "unchecked", "C-5": "pass"})
 
     def test_a_missing_file_says_so_and_a_hand_edited_on_fail_reads_as_block(self):
         root = self.project("production")

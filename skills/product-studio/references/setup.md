@@ -73,7 +73,7 @@ Detect first: `constraints init` reads the stack, test runner, linters and CI an
 | prototype | `python3 scripts/studio/studio.py constraints init --floor`: the defaults, no question, no `Q-` |
 | production | ask the four questions in one message, each with its default (coverage on new code, performance budget, accessibility, security scanning), then `constraints init --set C-1=<number> --on-fail C-1=<block\|warn> --check C-1=<command>` for what was answered. Architecture boundaries (C-5) is a row with default `warn` and no question. With no live builder: `constraints init --floor` applies the defaults and parks one `Q-` per unanswered question |
 
-`constraints check` runs each command and prints pass, warn, block or unchecked. A row with no check command is unchecked and is reported, never passed. `land.py` puts the result in the merge facts: a block is a floor reason, a warn is a note. Commit the file; a later change to it is a spine change.
+`constraints init` writes a number only with a check command. A default it cannot check for the stack is written as `not set` (and `--floor` parks a `Q-`); `--set` needs a `--check` with it. `constraints check` runs each command and prints pass, warn or block. A row with no number and no command is unchecked, a note. A row with a number and no command fails the check: `no check for <id>: add its check command or remove the number`. `land.py` puts the result in the merge facts: a block or a number with no check is a floor reason, a warn is a note. Commit the file; a later change to it is a spine change.
 
 ## Growth loop
 

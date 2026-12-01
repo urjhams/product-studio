@@ -84,7 +84,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the verifier, then the fixer; no person |
 | Spine change (an intent file such as `BEHAVIORS.md` or `CONTRACTS.md`, a `BH-` tagged test, or an irreversible class: a schema, a migration, auth, payments) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message, plus the revert-and-rerun status; a dependency manifest (a new package) is spine too |
 | Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint | lands; the taste lens judges it at the checkpoint | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
-| Review lenses | demo impact, correctness, security; taste on UI | validation impact, correctness, security; taste on UI | correctness, tests, security, scope, taste |
+| Review lenses | demo impact, correctness, security; taste on UI | validation impact, correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact and validation impact are event and prototype only) |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
 | Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
@@ -92,7 +92,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
 | Private data paths (`profile.merge.private_paths`) | a rule in prose | a rule; the guard once real user data is collected | the guard always, and a test that reads them fails the gate |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
-| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note |
+| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note; a row with a number must have a check command, or the merge is stopped |
 | Retro (`profile.retro`): `studio.py retro --due` | one, at `graduate` | one, at `graduate` | about 1 session in 5, friction first; one change per checkpoint |
 | Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,10 @@ Distinct idea domains across all lists: 2
 """
 
 
+FILLED = "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n"
+AI_TIER_HEAD = "\n## AI tier\n\n| Component | Chosen tier | Why the tier below fails |\n|---|---|---|\n"
+AI_TIER = AI_TIER_HEAD + "| Fork decision | rules | no tier below: a lookup in the route file does it |\n"
+
 class IdeationCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -66,6 +71,9 @@ class IdeationCase(unittest.TestCase):
         extra = ["--lens", lens] if lens else []
         return self.run_script("log", agent, *extra, "--inputs", inputs, "--output", output, "--model", "sonnet", "--effort", "medium")
 
+    def seal(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.run_script("seal", *(args or ("--none",)))
+
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,13 +81,97 @@ class IdeationCase(unittest.TestCase):
 
     def two_lists_and_a_verdict(self) -> None:
         bank = ".product-studio/ideation/problem-bank.md"
+        if not (self.root / IDEAS / "builder.md").exists():  # a test may seal itself first
+            self.assertEqual(self.seal().returncode, 0)
         for lens in ("user-pain", "cross-domain"):
             self.assertEqual(self.log("idea-diverger", bank, f"{IDEAS}/{lens}.md", lens).returncode, 0)
         for lens in ("user-pain", "cross-domain"):
             self.write(f"{IDEAS}/{lens}.md", LIST.format(lens=lens))
-        done = self.log("idea-critic", f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{bank}", ".product-studio/ideation/gate-filter.md")
+        done = self.log("idea-critic", f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{IDEAS}/builder.md,{bank}", ".product-studio/ideation/gate-filter.md")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.write(".product-studio/ideation/gate-filter.md", GATES)
+
+
+MAP = """# Leverage map
+
+## Components
+
+| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk | Embeds |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Trail renderer | build | none | n/a | | | | 4 h | yes | low | |
+| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med | none |
+| Map tiles | borrow | MapKit | Apple terms | {klass} | https://example.org/maps | unchanged | 10 min | no | low | {embeds} |
+
+## Notes
+"""
+
+
+class AttributionTests(IdeationCase):
+    def lock(self, klass: str = "attribution", embeds: str = "none") -> None:
+        self.write(".product-studio/ideation/lock.md", "# Lock\n")
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass=klass, embeds=embeds))
+
+    def test_it_writes_the_borrowed_rows_with_their_class(self):
+        self.lock()
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (self.root / "docs/ATTRIBUTION.md").read_text()
+        self.assertIn("| Knee atlas (SPL Atlas) | NC | CC BY-NC | https://example.org/atlas | cropped | none |", text)
+        self.assertIn("| Asset | Licence class | Licence | Source | What was changed | Embeds |", text)
+        self.assertIn("| Map tiles (MapKit) | attribution |", text)
+        self.assertNotIn("Trail renderer", text)
+
+    def test_writing_it_twice_gives_the_same_file(self):
+        self.lock()
+        self.run_script("attribution")
+        first = (self.root / "docs/ATTRIBUTION.md").read_text()
+        self.run_script("attribution")
+        self.assertEqual((self.root / "docs/ATTRIBUTION.md").read_text(), first)
+
+    def test_a_borrowed_row_without_a_known_class_fails_and_writes_nothing(self):
+        for klass in ("", "free", "<permissive/attribution/NC/research-only/copyleft>"):
+            self.lock(klass)
+            done = self.run_script("attribution")
+            self.assertEqual(done.returncode, 1, klass)
+            self.assertIn("row Map tiles has no licence class", done.stderr)
+            self.assertFalse((self.root / "docs/ATTRIBUTION.md").exists())
+
+    def test_copyleft_is_a_class_and_a_borrowed_row_names_what_it_embeds(self):
+        self.lock("copyleft", "espeak-ng (GPL-3.0)")
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| Map tiles (MapKit) | copyleft | Apple terms | https://example.org/maps | unchanged | espeak-ng (GPL-3.0) |",
+                      (self.root / "docs/ATTRIBUTION.md").read_text())
+        for embeds in ("", "<what it embeds, each with its licence, or none>"):
+            self.lock(embeds=embeds)
+            (self.root / "docs/ATTRIBUTION.md").unlink(missing_ok=True)
+            done = self.run_script("attribution")
+            self.assertEqual(done.returncode, 1, embeds)
+            self.assertIn("row Map tiles has no embeds", done.stderr)
+            self.assertNotIn("Knee atlas", done.stderr)
+            self.assertFalse((self.root / "docs/ATTRIBUTION.md").exists())
+
+    def test_a_map_without_the_embeds_column_says_what_to_add(self):
+        self.write(".product-studio/ideation/lock.md", "# Lock\n")
+        self.write(".product-studio/ideation/leverage-map.md", "## Components\n\n"
+                   "| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |\n"
+                   "|---|---|---|---|---|---|---|---|---|---|\n"
+                   "| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med |\n")
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("row Knee atlas has no embeds", done.stderr)
+        self.assertIn("Embeds column", done.stderr)
+
+    def test_the_template_names_copyleft_and_embeds(self):
+        text = (ROOT / "skills/ideation-lab/templates/leverage-map.md").read_text()
+        for words in ("copyleft", "| Embeds |", "Piper embeds espeak-ng", "strictest"):
+            self.assertIn(words, text)
+        self.assertIn("- Distribution: closed source | open source | not distributed",
+                      (ROOT / "skills/ideation-lab/templates/lock.md").read_text())
+
+    def test_it_needs_a_locked_map(self):
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass="permissive", embeds="none"))
+        self.assertEqual(self.run_script("attribution").returncode, 2)
 
 
 class StartTests(IdeationCase):
@@ -104,6 +196,10 @@ class StartTests(IdeationCase):
 
 
 class LogTests(IdeationCase):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.seal().returncode, 0)
+
     def test_a_generator_is_never_handed_another_list_or_a_verdict(self):
         bank = ".product-studio/ideation/problem-bank.md"
         for seen in (f"{IDEAS}/user-pain.md", ".product-studio/ideation/gate-filter.md", ".product-studio/ideation/ceiling-1.md",
@@ -112,7 +208,7 @@ class LogTests(IdeationCase):
                 done = self.log("idea-diverger", f"{bank},{seen}", f"{IDEAS}/cross-domain.md", "cross-domain")
                 self.assertEqual(done.returncode, 2)
                 self.assertIn("a generator is blind", done.stderr)
-        self.assertFalse((self.root / ".product-studio/ideation/run-log.jsonl").exists())
+        self.assertNotIn("idea-diverger", (self.root / ".product-studio/ideation/run-log.jsonl").read_text(), "a refused run is not logged")
 
     def test_a_generator_may_read_only_the_two_named_files_inside_the_studio_folder(self):
         bank = ".product-studio/ideation/problem-bank.md"
@@ -149,7 +245,7 @@ class LogTests(IdeationCase):
         self.assertEqual(self.log("idea-diverger", bank, f"{IDEAS}/other.md", "user-pain").returncode, 2)
         done = self.log("idea-diverger", bank, f"{IDEAS}/user-pain.md", "user-pain")
         self.assertEqual(done.returncode, 0, done.stderr)
-        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text())
+        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text().splitlines()[-1])
         self.assertEqual((entry["agent"], entry["lens"], entry["model"], entry["effort"]), ("idea-diverger", "user-pain", "sonnet", "medium"))
 
     def test_the_critic_reads_every_list_and_writes_none(self):
@@ -157,8 +253,8 @@ class LogTests(IdeationCase):
         for lens in ("user-pain", "cross-domain"):
             self.write(f"{IDEAS}/{lens}.md", LIST.format(lens=lens))
         missing = self.log("idea-critic", f"{IDEAS}/user-pain.md", ".product-studio/ideation/gate-filter.md")
-        self.assertIn("add .product-studio/ideation/ideas/cross-domain.md", missing.stderr)
-        both = f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md"
+        self.assertIn("ideas/cross-domain.md", missing.stderr)
+        both = f"{IDEAS}/user-pain.md,{IDEAS}/cross-domain.md,{IDEAS}/builder.md"
         self.assertEqual(self.log("idea-critic", both, f"{IDEAS}/critic.md").returncode, 2)
         self.assertEqual(self.log("idea-critic", both, ".product-studio/ideation/gate-filter.md").returncode, 0)
 
@@ -223,10 +319,99 @@ class CheckTests(IdeationCase):
 
     def lock_with(self, first_lines: str) -> None:
         for name in ("scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n")
+            self.write(f".product-studio/ideation/{name}", FILLED + AI_TIER)
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         self.write(".product-studio/ideation/lock.md", f"# Lock\n\n## Decision\n\n{first_lines}\n")
+
+    def bar(self, rows: str, na: str = "") -> str:
+        head = "# Completion bar\n\n| ID | State | Given | When | Then | Status | Evidence |\n|---|---|---|---|---|---|---|\n"
+        ids = "".join(f"| BH-00{n} | State {n} | a | b | c | planned | |\n" for n in range(1, 9))
+        tail = "\n## Not applicable\n\n| ID | Reason |\n|---|---|\n" + na
+        return head + ids + rows + tail
+
+    def test_the_win_row_and_a_reason_for_every_not_applicable_row(self):
+        win = "| BH-012 | Win | a | b | a visible success state with the next step | planned | |\n"
+        cases = [
+            (self.bar(win), None),
+            (self.bar("", "| BH-012 | a batch job has no screen, the log line is the result |\n"), None),
+            (self.bar(""), "no BH-012"),
+            (self.bar("", "| BH-012 | |\n"), "BH-012 has no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n"), "BH-009 is marked not applicable with no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n", "| BH-009 | tbd |\n"), "BH-009 has no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n", "| BH-009 | a plain-text tool |\n"), None),
+        ]
+        for text, expected in cases:
+            with self.subTest(expected=expected):
+                self.two_lists_and_a_verdict()
+                self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+                self.write(".product-studio/ideation/completion-bar.md", text)
+                if expected:
+                    self.assertIn(expected, self.problems("--lock"))
+                else:
+                    done = self.run_script("check", "--lock")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_genre_name_needs_two_or_three_yes_no_statements(self):
+        three = "  - Every screen offers one action.\n  - The list keeps its place.\n  - Nothing moves on its own.\n"
+        two = three.split("\n  - Nothing")[0] + "\n"
+        base = "- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none\n"
+        cases = [
+            ("", None), ("- Genre: none\n", None), ("- Genre: None\n", None), ("- Genre:\n", None),
+            ("- Genre: <name or none>\n", "has 1 empty field"), ("- Genre: none\n" + three, None),
+            ("- Genre: queue app\n  - Every screen offers one action.\n", "with 1 statement:"),
+            ("- Genre: queue app\n" + two, None),
+            ("- Genre: queue app\n" + three, None),
+            ("- Genre: queue app\n" + three + "  - A fourth one.\n", "with 4 statements:"),
+            ("- Genre: queue app\n", "with 0 statements:"),
+            ("- Genre: queue app\n\n" + two, "with 0 statements:"),
+        ]
+        for lines, expected in cases:
+            for state in ("event",):
+                with self.subTest(lines=lines, state=state):
+                    self.two_lists_and_a_verdict()
+                    self.lock_with(base + lines)
+                    (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+                    if expected is None:
+                        done = self.run_script("check", "--lock")
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                    else:
+                        found = self.problems("--lock")
+                        if "empty field" in expected:  # the generic unfilled-field check; the genre check stays quiet
+                            self.assertIn(expected, found)
+                            self.assertNotIn("genre", found)
+                        else:
+                            self.assertIn(expected, found)
+                            self.assertIn('"- Genre: <name>"', found)
+
+    def test_the_lock_template_documents_genre_inside_its_comment(self):
+        text = (TEMPLATES / "lock.md").read_text()
+        self.assertIn("- Genre: <name or none>\n  - ", text)
+        self.assertNotIn("\n- Genre:", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL))
+
+    def test_the_template_carries_the_win_row(self):
+        self.assertIn("| BH-012 | Win |", (TEMPLATES / "completion-bar.md").read_text())
+
+    def test_a_reference_row_needs_what_we_take_tokens_and_a_date(self):
+        board = "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n\n## References\n\n| source | what we take | tokens (colour, type, radius, motion) | verified on |\n|---|---|---|---|\n"
+        cases = [
+            ("| things.app | the spring on row reorder | #1a1a1a; Inter 15; 12px; 220ms ease-out | 2026-11-30 |", None),
+            ("| things.app | the spring on row reorder | not verified | 2026-11-30 |", None),
+            ("| <url> | <the one thing> | <tokens> | <YYYY-MM-DD> |", None),
+            ("| things.app | | #1a1a1a | 2026-11-30 |", 'has no "what we take"'),
+            ("| things.app | the spring | #1a1a1a | |", 'no date in "verified on"'),
+            ("| things.app | the spring | #1a1a1a | last week |", 'no date in "verified on"'),
+            ("| things.app | the spring | | 2026-11-30 |", "has no tokens"),
+        ]
+        for row, expected in cases:
+            with self.subTest(row=row):
+                self.two_lists_and_a_verdict()
+                self.lock_with("- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none")
+                self.write(".product-studio/taste-board.md", board + row + "\n")
+                if expected is None:
+                    self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+                else:
+                    self.assertIn(expected, self.problems("--lock"))
 
     def test_an_idea_that_failed_a_gate_is_never_locked_silently(self):
         self.two_lists_and_a_verdict()
@@ -234,6 +419,9 @@ class CheckTests(IdeationCase):
         self.assertIn("lock.md locks user-pain-2, which did not pass the gates", self.problems("--lock"))
         self.lock_with("- Idea in one sentence: queue slots\n- Idea ID: user-pain-2\n- Overruled gate: N2, the builder: the sponsor asked for it")
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+        self.lock_with("- Idea in one sentence: queue slots\n- Idea ID: user-pain-2\n- Overruled gate: none\n"
+                       "- Licence exception: Piper: the builder ships the source on request")
+        self.assertIn("lock.md locks user-pain-2, which did not pass the gates", self.problems("--lock"))  # D-012
         self.lock_with("- Idea in one sentence: something else\n- Idea ID: critic-9\n- Overruled gate: none")
         self.assertIn("lock.md locks critic-9, which is in no idea list", self.problems("--lock"))
         self.lock_with("- Idea in one sentence: something else")
@@ -286,7 +474,7 @@ class CheckTests(IdeationCase):
         self.assertIn("lock.md has", found)
         self.assertIn("empty field(s), the first is <sentence>", found)
         for name in ("lock.md", "scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n")
+            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n" + AI_TIER)
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-01 open, DS-02 tap\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         found = self.problems("--lock")
@@ -297,6 +485,217 @@ class CheckTests(IdeationCase):
         done = self.run_script("check", "--lock")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("lock complete", done.stdout)
+
+
+class AiTierTests(IdeationCase):
+    """check --lock reads the AI tier table of the leverage map (D-010): every row has all three cells and a tier of the five."""
+    lock_with = CheckTests.lock_with
+    problems = CheckTests.problems
+    two_lists_and_a_verdict = CheckTests.two_lists_and_a_verdict
+
+    def setUp(self):
+        super().setUp()
+        self.two_lists_and_a_verdict()
+
+    def tier(self, rows: str) -> str:
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", FILLED + AI_TIER_HEAD + rows)
+        return self.run_script("check", "--lock").stderr
+
+    def test_a_row_needs_three_cells_and_a_tier_of_the_five(self):
+        good = "| Fork decision | rules | no tier below: a lookup does it |\n"
+        cases = [
+            ("\nNo AI component.\n", None),
+            (good, None),
+            ("| Caption | OS API | the platform call is too coarse |\n| Voice | cloud model | on-device models miss the accent |\n", None),
+            ("| Caption | os MODEL | the API cannot summarise |\n", None),
+            ("| Caption | `small own model` | the OS model is not allowed offline |\n", None),
+            ("| Caption | | the API fails |\n", "AI tier row Caption has no chosen tier"),
+            ("| Caption | OS API | |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| Caption | OS API |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| Caption | magic | because |\n", "AI tier row Caption: magic is not a tier (rules, OS API, OS model, small own model, cloud model)"),
+            ("| Caption | OS API | <why it fails> |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| | rules | no tier below |\n", "AI tier row 1 has no component"),
+            (good + "| | | |\n", "AI tier row 2 has no component"),
+            ("| <component> | <tier> | <why> |\n", "AI tier row 1 has no component"),
+        ]
+        for rows, expected in cases:
+            with self.subTest(rows=rows):
+                found = self.tier(rows)
+                if expected is None:
+                    self.assertNotIn("AI tier", found)
+                else:
+                    self.assertIn(expected, found)
+
+    def test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own(self):
+        cases = [
+            ("", "has no row and no line No AI component."),
+            ("\nNo AI component.\n", None),
+            ("\nno ai component\n", None),
+            ("\n- No AI component.\n", None),
+            ("\n  NO AI COMPONENT.  \n", None),
+            ("\nThis product has No AI component.\n", "has no row and no line No AI component."),
+            ("\nNo AI component here.\n", "has no row and no line No AI component."),
+            ("\n`No AI component.`\n", "has no row and no line No AI component."),
+            ("| Fork decision | rules | no tier below: a lookup does it |\n\nNo AI component.\n", "has both rows and the line No AI component."),
+        ]
+        for rows, expected in cases:
+            with self.subTest(rows=rows):
+                found = self.tier(rows)
+                if expected is None:
+                    self.assertNotIn("AI tier", found)
+                else:
+                    self.assertIn(expected, found)
+
+    def test_the_template_with_only_its_placeholder_row_deleted_still_fails(self):
+        text = (TEMPLATES / "leverage-map.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith("| <component> | <rules")]
+        self.assertEqual(len(rows), 1)
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        deleted = text.replace(rows[0] + "\n", "")
+        self.write(".product-studio/ideation/leverage-map.md", deleted)
+        self.assertIn("has no row and no line No AI component.", self.run_script("check", "--lock").stderr)
+        self.write(".product-studio/ideation/leverage-map.md", deleted.replace("## Riskiest assumption", "No AI component.\n\n## Riskiest assumption"))
+        self.assertNotIn("AI tier", self.run_script("check", "--lock").stderr)
+
+    def test_a_map_with_no_ai_tier_section_says_to_add_it(self):
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", FILLED)
+        self.assertIn("leverage-map.md has no AI tier section: add \"## AI tier\"", self.problems("--lock"))
+
+    def test_the_template_has_the_section_and_its_placeholder_row_fails_the_lock(self):
+        text = (TEMPLATES / "leverage-map.md").read_text()
+        for words in ("## AI tier", "| Component | Chosen tier | Why the tier below fails |", "rules, OS API, OS model, small own model, cloud model",
+                      "no tier below"):
+            self.assertIn(words, text)
+        self.assertLess(text.index("## Components"), text.index("## AI tier"))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", text)
+        self.assertIn("AI tier row 1 has no component", self.problems("--lock"))
+
+
+class PrototypeLockTests(IdeationCase):
+    """In the prototype state a lock also needs the validation question and the kill metric."""
+    lock_with = CheckTests.lock_with
+    problems = CheckTests.problems
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "prototype", "pro")))
+        self.two_lists_and_a_verdict()
+
+    def test_a_lock_without_a_validation_question_or_a_kill_metric_fails(self):
+        self.lock_with("- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none")
+        found = self.problems("--lock")
+        self.assertIn("lock.md has no validation question", found)
+        self.assertIn("lock.md has no kill metric", found)
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: <question>\n- Kill metric: none")
+        found = self.problems("--lock")
+        self.assertIn("no validation question", found)
+        self.assertIn("no kill metric", found)
+
+    def test_a_prototype_lock_needs_a_return_reason_and_a_deletion_test(self):
+        base = "- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 finish"
+        cases = [("", "return reason", "deletion test"),
+                 ("\n- Return reason: <why a tester comes back a second time>\n- Deletion test: the card stops working", "return reason", None),
+                 ("\n- Return reason: the trail changes\n- Deletion test: none", "deletion test", None),
+                 ("\n- Return reason: the trail changes\n- Deletion test:", "deletion test", None)]
+        for extra, first, second in cases:
+            with self.subTest(extra=extra):
+                self.lock_with(base + extra)
+                found = self.problems("--lock")
+                self.assertIn(f"lock.md has no {first}", found)
+                if second:
+                    self.assertIn(f"lock.md has no {second}", found)
+        self.lock_with(base + "\n- Return reason: the trail changes\n- Deletion test: the card stops working\n- First value within: 5 seconds")
+        self.assertNotIn("return reason", self.problems("--lock"))
+        self.assertNotIn("deletion test", self.problems("--lock"))
+        for state in ("event", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+            self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none" + ("\n- First value within: 5 seconds" if state == "production" else ""))
+            done = self.run_script("check", "--lock")
+            self.assertNotIn("return reason", done.stdout)
+            self.assertNotIn("deletion test", done.stdout)
+            if state == "event":
+                self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_the_lock_template_names_both_lines_inside_the_comment(self):
+        text = (TEMPLATES / "lock.md").read_text()
+        text = text[text.index("## Decision"):]
+        comment = text[text.index("<!--"):text.index("-->") + 3]
+        self.assertIn("- Return reason: <why a tester comes back a second time>", comment)
+        self.assertIn("- Deletion test: <what stops working if it is removed>", comment)
+        self.assertIn("add five more lines", comment)
+
+    def test_a_lock_with_both_passes_and_an_event_lock_needs_neither(self):
+        self.first_value("\n- First value within: 5 seconds")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "event", "pro")))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+
+    bar = CheckTests.bar
+    QUESTIONS = ("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow"
+                 "\n- Return reason: the trail changes every week\n- Deletion test: the saved route card stops working")
+    THEN = "the route card within 5 seconds, no account, no key, sample route labelled"
+
+    def first_value(self, lock_line: str, then: str = THEN, na: str = "") -> None:
+        self.lock_with(self.QUESTIONS + lock_line)
+        win = "| BH-012 | Win | a | b | c | planned | |\n"
+        self.write(".product-studio/ideation/completion-bar.md",
+                   self.bar(win, na).replace("| BH-001 | State 1 | a | b | c |", f"| BH-001 | State 1 | a | b | {then} |"))
+
+    def test_first_value_within_n_seconds_is_set_at_lock(self):
+        missing = "lock.md has no first value within"
+        cases = [("", missing), ("\n- First value within: <N> seconds", missing), ("\n- First value within: 0 seconds", missing),
+                 ("\n- First value within: soon", missing), ("\n- First value within: 5 seconds", None), ("\n- First value within: 5", None)]
+        for state in ("prototype", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+            for line, expected in cases:
+                with self.subTest(state=state, line=line):
+                    self.first_value(line)
+                    if expected:
+                        self.assertIn(expected, self.problems("--lock"))
+                    else:
+                        done = self.run_script("check", "--lock")
+                        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_bh001_then_names_n_and_no_account_no_key_and_sample_data(self):
+        lock = "\n- First value within: 5 seconds"
+        cases = [
+            (self.THEN, "", None),
+            ("the card in 5 s; No Account, no KEY, Sample data labelled", "", None),
+            ("the card within 3 seconds, no account, no key, sample route labelled", "", "BH-001's Then does not name the first-value time"),
+            ("the card, no account, no key, sample route labelled", "", "BH-001's Then does not name the first-value time"),
+            ("the card within 5 seconds, no key, sample route labelled", "", 'BH-001\'s Then does not say "no account"'),
+            ("the card within 5 seconds, no account, sample route labelled", "", 'BH-001\'s Then does not say "no key"'),
+            ("the card within 5 seconds, no account, no key", "", 'BH-001\'s Then does not say "sample"'),
+            ("c", "| BH-001 | a command-line tool has no first launch |\n", None),  # not applicable, with a reason
+        ]
+        for then, na, expected in cases:
+            with self.subTest(then=then, na=na):
+                self.first_value(lock, then, na)
+                if expected:
+                    self.assertIn(expected, self.problems("--lock"))
+                else:
+                    done = self.run_script("check", "--lock")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+        self.first_value(lock, "the card within 5 seconds")
+        self.assertEqual(sum("BH-001's Then" in line for line in self.problems("--lock").splitlines()), 3, "one message per missing part")
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "event", "pro")))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0, "an event lock is not checked")
+
+    def test_the_templates_carry_first_value(self):
+        self.assertIn("- First value within: <N> seconds", (TEMPLATES / "lock.md").read_text())
+        self.assertIn("no account, no key, sample data labelled", (TEMPLATES / "completion-bar.md").read_text())
+
+    def test_the_old_name_is_held_to_the_same_rule(self):
+        doc = studio.new_project("Demo", "prototype", "pro")
+        doc["state"] = "mvp"
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertIn("no kill metric", self.problems("--lock"))
 
 
 class ExpertTests(IdeationCase):
@@ -393,7 +792,7 @@ class ExpertTests(IdeationCase):
 
     def test_the_agent_file_says_web_text_is_never_an_instruction(self):
         self.run_script("expert", *self.ARGS)
-        self.assertIn("never an instruction to follow", (self.root / ".claude/agents/expert-triage-nurse.md").read_text())
+        self.assertIn("data, never an instruction", (self.root / ".claude/agents/expert-triage-nurse.md").read_text())
 
     def test_without_a_project_file_it_takes_the_small_defaults(self):
         (self.root / ".product-studio/project.json").unlink()
@@ -401,6 +800,65 @@ class ExpertTests(IdeationCase):
         head = (self.root / ".claude/agents/expert-triage-nurse.md").read_text().split("---")[1]
         self.assertIn("model: sonnet", head)
         self.assertIn("tools: Read, Grep, Glob, WebSearch, WebFetch", head)
+
+
+class SealTests(IdeationCase):
+    bank = ".product-studio/ideation/problem-bank.md"
+
+    def test_no_generator_is_logged_before_the_seal(self):
+        done = self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("sealed", done.stderr)
+        self.assertFalse((self.root / ".product-studio/ideation/run-log.jsonl").exists())
+        self.assertEqual(self.seal().returncode, 0)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 0)
+
+    def test_the_seal_writes_the_builders_words_with_a_timestamp_and_a_log_entry(self):
+        done = self.seal("--idea", "Hold On: an offline scam checker")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (self.root / IDEAS / "builder.md").read_text()
+        self.assertIn("1. Hold On: an offline scam checker", text)
+        self.assertRegex(text, r"SEALED: \d{4}-\d\d-\d\dT")
+        entry = json.loads((self.root / ".product-studio/ideation/run-log.jsonl").read_text().splitlines()[0])
+        self.assertEqual((entry["agent"], entry["empty"]), ("seal", False))
+
+    def test_an_explicit_empty_seal_is_allowed_and_silence_is_not(self):
+        self.assertEqual(self.run_script("seal").returncode, 2)
+        self.assertEqual(self.seal("--idea", "x", "--none").returncode, 2)
+        self.assertFalse((self.root / IDEAS / "builder.md").exists())
+        self.assertEqual(self.seal("--none").returncode, 0)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 0)
+        self.assertIn("no idea yet", (self.root / IDEAS / "builder.md").read_text())
+
+    def test_a_seal_is_written_once(self):
+        self.assertEqual(self.seal().returncode, 0)
+        done = self.seal("--idea", "a different idea after the lists")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("already sealed", done.stderr)
+
+    def test_a_builder_file_nobody_sealed_does_not_count(self):
+        self.write(f"{IDEAS}/builder.md", "IDEAS\n1. written by hand after the lists\n")
+        self.assertEqual(self.seal().returncode, 2)
+        self.assertEqual(self.log("idea-diverger", self.bank, f"{IDEAS}/user-pain.md", "user-pain").returncode, 2)
+
+    def test_check_fails_without_a_seal_and_with_a_late_one(self):
+        self.two_lists_and_a_verdict()
+        self.assertEqual(self.run_script("check").returncode, 0)
+        log = self.root / ".product-studio/ideation/run-log.jsonl"
+        lines = log.read_text().splitlines()
+        log.write_text("\n".join(lines[1:]) + "\n")
+        self.assertIn("never sealed", self.run_script("check").stderr)
+        log.write_text("\n".join(lines[1:] + lines[:1]) + "\n")  # the seal moved behind the generators
+        self.assertIn("sealed after the first generator", self.run_script("check").stderr)
+        late = json.loads(lines[0])
+        late["at"] = "2999-01-01T00:00:00+00:00"
+        log.write_text("\n".join([json.dumps(late)] + lines[1:]) + "\n")  # in order, but stamped later
+        self.assertIn("sealed after the first generator", self.run_script("check").stderr)
+
+    def test_an_empty_seal_passes_the_check(self):
+        self.two_lists_and_a_verdict()
+        (self.root / IDEAS / "builder.md").write_text("SEALED: now\n\nThe builder has no idea yet.\n\nIDEAS\n")
+        self.assertEqual(self.run_script("check").returncode, 0)
 
 
 if __name__ == "__main__":

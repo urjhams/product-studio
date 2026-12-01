@@ -39,6 +39,7 @@ How to tell: read the skills this session lists. A skill that is not listed is n
 - The taste lens needs the screenshot-and-critique loop: take simulator screenshots (XcodeBuildMCP) or browser screenshots (Playwright MCP or Chrome DevTools MCP), critique them against the taste board, then change the code.
 - These three need no account and power that loop.
 - SF Symbols and Icon Composer have no agent interface. They are manual; the agent can name symbols but cannot drive the apps.
+- A reference's tokens come from its own source: a website's CSS, a design file, a running app. When a tool cannot read them, the row says `not verified`.
 - Image generation is optional asset work, never a build dependency.
 
 ## Not verified

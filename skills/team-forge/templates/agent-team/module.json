@@ -13,6 +13,8 @@
   },
   "settings": [
     {
+      "name": "agent teams flag",
+      "answers": "seen here: with agent teams on, every named subagent started as a background teammate and its result never came back inline; 2026-11; friction.md, Blocks already known",
       "add": {
         "env": {
           "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"

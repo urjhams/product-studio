@@ -38,8 +38,19 @@ Screenshots (stored locally): <path>
 
 Copy the block above.
 
+## References
+
+<!-- Answers: a taste board that says "like Linear" and nothing else, so each build guesses the colours, type and motion again (P2-13, the Diaphana recipes). -->
+
+One row per reference. Copy the tokens from the source itself (its CSS, its design file, its app) and write the date you read them. A row with no "what we take" or no date fails `ideation.py check --lock`. If the tokens could not be read from the source, write `not verified` in that cell and still date the row.
+
+| source | what we take | tokens (colour, type, radius, motion) | verified on |
+|---|---|---|---|
+| <url or app name> | <the one thing worth copying> | <colour #hex; type family and sizes; radius px; motion ms and easing> | <YYYY-MM-DD> |
+
 ## How the board is used
 
 - The taste lens compares before and after screenshots of a pull request against these statements and reports each as met or not met.
 - If the board is empty when a UI decision comes up, ask the builder to fill it before scoring any visual work.
+- The References table is not scored. It feeds the `/kit` page (or SwiftUI preview) that design-polish builds in hour 1.
 - Add a statement whenever a review finds a visual flaw the board did not name.

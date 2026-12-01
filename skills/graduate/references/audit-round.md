@@ -12,7 +12,7 @@ An agent treats the codebase as its source of truth. Every anti-pattern, dead br
 
 | Level | Default for | What is installed |
 |---|---|---|
-| `off` | `event`, `mvp` | Nothing. No linter, no ban list, no size cap. |
+| `off` | `event`, `prototype` | Nothing. No linter, no ban list, no size cap. |
 | `standard` | `production` | Lint with hazard bans, an empty or baselined debt ratchet, an `AGENTS.md` cap of 100 lines, a golden-reference pointer, lint in CI. |
 | `strict` | by override only | Standard plus tighter size and complexity limits, property-based tests on pure logic, state-machine tests on critical flows, a command-query-separation review axis. |
 
@@ -37,6 +37,10 @@ A stack with no template gets the written rules and nothing else; add its templa
 ## Ratchet, not baseline
 
 Record existing violations per rule in a committed file. A count may fall, never rise, and a fall must be recorded so it cannot come back. A stale entry fails loudly. This works with any linter. Ceiling: moving a violation to another file keeps the count, so review still reads the diff. `--baseline` is the only command that may raise a count; `--update` only tightens.
+
+## Licences
+
+Before the round closes, run `python3 scripts/studio/studio.py licences`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset, or a `copyleft` one in a closed-source distributed app that no Licence exception line names with the builder's reason, in lock.md as landed on the integration branch (`origin/<integration>`, local ref): replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. In production a change to `docs/ATTRIBUTION.md` is a pull request for the builder, and a row on the integration branch counts until the change that drops it has landed. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
 
 ## Close the round
 

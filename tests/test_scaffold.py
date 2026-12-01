@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
@@ -37,7 +38,7 @@ class ScaffoldTests(unittest.TestCase):
             ],
             "settings": [
                 {"add": {"permissions": {"deny": ["Bash(gh pr merge:*)"]}, "hooks": {"PreToolUse": [GROUP]}}},
-                {"when": {"field": "profile.merge_policy", "in": ["auto_on_gates", "stack_on_doubt"]},
+                {"when": {"field": "profile.merge_policy", "in": ["auto_on_gates", "stack_on_doubt", "trunk_gate"]},
                  "add": {"permissions": {"allow": ["Bash(scripts/studio/land.py:*)"]}}},
             ],
         }))
@@ -163,6 +164,65 @@ class ScaffoldTests(unittest.TestCase):
         (self.module / "agent.md").write_text("{{INTEGRATION_BRANCH}} {{TEST_CMD}} {{LANE}}\n")
         self.assertEqual(self.install("LANE=ui"), 0)
         self.assertEqual((self.dest / ".claude/agents/builder.md").read_text(), "2024 7 ui\n")
+
+
+    def test_a_condition_can_combine_others_with_any_and_all(self):
+        project = {"profile": {"isolation": {"sandbox": "on_real_user_data", "real_user_data": False}}}
+        on_data = {"all": [{"field": "profile.isolation.sandbox", "in": ["on_real_user_data"]},
+                           {"field": "profile.isolation.real_user_data", "in": [True]}]}
+        condition = {"any": [{"field": "profile.isolation.sandbox", "in": ["required"]}, on_data]}
+        self.assertFalse(scaffold.applies(condition, project))
+        project["profile"]["isolation"]["real_user_data"] = True
+        self.assertTrue(scaffold.applies(condition, project))
+        project["profile"]["isolation"] = {"sandbox": "required", "real_user_data": False}
+        self.assertTrue(scaffold.applies(condition, project))
+
+    def sandbox_module(self) -> None:
+        spec = json.loads((self.module / "module.json").read_text())
+        spec["settings"].append({"add": {"set": {"sandbox": {"enabled": True, "network": {"allowedDomains": "{{ALLOWED_DOMAINS}}"}}}}})
+        (self.module / "module.json").write_text(json.dumps(spec))
+
+    def domains(self) -> list[str]:
+        return json.loads((self.dest / ".claude/settings.json").read_text())["sandbox"]["network"]["allowedDomains"]
+
+    def test_the_allowlist_fills_as_a_list_from_the_profile_and_the_command_line_cannot_widen_it(self):
+        self.sandbox_module()
+        self.assertEqual(self.install("LANE=ui", 'ALLOWED_DOMAINS=["*"]'), 0)
+        self.assertEqual(self.domains(), list(studio.ALLOWED_DOMAINS))
+
+    def test_a_setting_this_module_wrote_takes_the_new_value_and_one_a_person_changed_stays(self):
+        self.sandbox_module()
+        self.install("LANE=ui")
+        path = self.dest / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        studio.set_value(doc, "profile.isolation.allowed_domains", '["github.com", "api.example.com"]')
+        path.write_text(json.dumps(doc))
+        self.assertEqual(self.install("LANE=ui"), 0)
+        self.assertEqual(self.domains(), ["github.com", "api.example.com"])
+        settings_path = self.dest / ".claude/settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["sandbox"]["network"]["allowedDomains"] = ["mine.example.com"]
+        settings_path.write_text(json.dumps(settings))
+        self.install("LANE=ui")
+        self.assertEqual(self.domains(), ["mine.example.com"])
+
+    def test_an_on_sandbox_that_cannot_start_warns_and_installs(self):
+        self.sandbox_module()
+        with mock.patch.object(scaffold, "sandbox_available", return_value=False):
+            self.assertEqual(self.install("LANE=ui"), 0)
+        self.assertEqual(self.domains(), list(studio.ALLOWED_DOMAINS))
+
+    def test_a_required_sandbox_that_cannot_start_stops_the_install_before_anything_is_written(self):
+        self.sandbox_module()
+        path = self.dest / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        studio.set_value(doc, "profile.isolation.sandbox", "required")
+        path.write_text(json.dumps(doc))
+        with mock.patch.object(scaffold, "sandbox_available", return_value=False):
+            self.assertEqual(self.install("LANE=ui"), 2)
+        self.assertFalse((self.dest / ".claude").exists())
+        with mock.patch.object(scaffold, "sandbox_available", return_value=True):
+            self.assertEqual(self.install("LANE=ui"), 0)
 
 
 if __name__ == "__main__":

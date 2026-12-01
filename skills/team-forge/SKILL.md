@@ -55,7 +55,7 @@ Write the plan to `.product-studio/team.json`. The scripts and the hooks read th
 }
 ```
 
-`owner` is `agent` or a person's name. `mechanism` is one of `inline`, `subagent`, `agent-team`, `workflow`, `session`, `person`. A project with no UI sets `"no_ui_reason"` in place of a design-polish lane.
+Slices go in `"slices"`: `{"id", "behaviour" (one sentence), "check", "est_min" (10 to 40), "owner" (a lane), "depends_on" (slice ids), "kept_by_builder"}`, plus optional `feature`, `riskiest`, `status` (`active` while a builder agent works on it) and `gate_failures`. `team_check.py` fails a slice with no check, a bad `est_min`, a non-lane owner, more than 10 slices in a feature or two active slices for one builder agent, and warns when the first slice is not the riskiest. `--stacked <lane>=<n>` fails a lane at 5 stacked pull requests. Task admission refuses a slice with `gate_failures` of 3 or more. `owner` of a lane is `agent` or a person's name. `mechanism` is one of `inline`, `subagent`, `agent-team`, `workflow`, `session`, `person`. A project with no UI sets `"no_ui_reason"` in place of a design-polish lane. A path whose change `git revert` cannot undo (a schema, a migration, auth, payments, deletion of user data), and that the default spine paths miss, goes in `"spine_paths"` (a list of globs) and in the Spine section of `TEAM.md`.
 
 ## 3. Choose the mechanism for each lane
 
@@ -166,6 +166,8 @@ The full text is in `references/protocols.md`. The short form:
 | Read | When |
 |---|---|
 | `references/mechanisms.md` | before choosing a mechanism |
+| `references/roles.md` | slicing, spawning an agent, an agent that is stuck, or people on the team |
 | `references/protocols.md` | writing the checkpoints, and whenever a decision or a contract changes |
+| `references/decision-map.md` | large unclear work, before any code. In production, also fill `docs/agent/FACTORY.md`: all five answers for each task |
 | `../product-studio/references/plan-profile.md` | before spawning anything |
 | `../review-loop/SKILL.md` | how a task is delivered once the lanes exist |

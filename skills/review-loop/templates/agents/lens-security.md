@@ -27,8 +27,7 @@ The brief gives the pull request number, its base branch and its head commit.
 
 ## Procedure
 1. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review.
-2. Read the diff with `git diff <base>...HEAD`. Also read `docs/agent/CONTRACTS.md` and `docs/agent/BEHAVIORS.md` when they exist.
-3. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
+2. Read the diff with `git diff <base>...HEAD`. Also read `docs/agent/CONTRACTS.md`, `BEHAVIORS.md` and `CODING_STANDARDS.md` when they exist.3. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
 
 ## Findings
 A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (breaks the hero flow, loses data, leaks a secret, or has a plausible exploit), `high` (wrong behavior a user will hit), `medium` (a real problem to fix before merge), `low` (a nit or suggestion).

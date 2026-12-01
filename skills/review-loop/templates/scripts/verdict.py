@@ -7,6 +7,7 @@ again. The lens that did the review records its own verdict; nobody records one 
 a commit they did not review.
 
   verdict.py record --lens tests --verdict pass --confidence high [--findings findings.json]
+  verdict.py verify --lens correctness --finding 0 --result confirmed|refuted --reason "..."
   verdict.py show [--sha <sha>]
   verdict.py round --pr 12        # counts fixer rounds; exits 1 when the limit is used up
 """
@@ -19,8 +20,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
 SEVERITIES = ("low", "medium", "high", "critical")
+RESULTS = ("confirmed", "refuted")
 
 
 def git(*args: str) -> str:
@@ -42,6 +44,11 @@ def main() -> int:
     p.add_argument("--verdict", required=True, choices=("pass", "fail"))
     p.add_argument("--confidence", required=True, choices=("high", "medium", "low"))
     p.add_argument("--findings", help="a JSON file holding a list of findings, or - for stdin")
+    p = sub.add_parser("verify", help="the verifier's result for one finding of a lens, on this commit")
+    p.add_argument("--lens", required=True, choices=LENSES)
+    p.add_argument("--finding", required=True, type=int, help="the position of the finding in that lens's list, from 0")
+    p.add_argument("--result", required=True, choices=RESULTS)
+    p.add_argument("--reason", required=True)
     p = sub.add_parser("show")
     p.add_argument("--sha")
     p = sub.add_parser("round")
@@ -70,6 +77,22 @@ def main() -> int:
             "findings": findings, "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         }, indent=2) + "\n")
         print(f"{args.lens}: {args.verdict} ({args.confidence}) on {sha[:12]}")
+        return 0
+    if args.command == "verify":
+        sha = git("rev-parse", "HEAD")
+        recorded = store() / "verdicts" / sha / f"{args.lens}.json"
+        if not recorded.is_file():
+            raise SystemExit(f"error: no {args.lens} verdict on {sha[:12]}: nothing to verify")
+        count = len(json.loads(recorded.read_text()).get("findings", []))
+        if not 0 <= args.finding < count:
+            raise SystemExit(f"error: the {args.lens} verdict on {sha[:12]} has {count} finding(s), numbered from 0")
+        target = store() / "verifications" / sha / f"{args.lens}-{args.finding}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({
+            "lens": args.lens, "finding": args.finding, "sha": sha, "result": args.result, "reason": args.reason,
+            "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        }, indent=2) + "\n")
+        print(f"{args.lens} finding {args.finding}: {args.result} on {sha[:12]}")
         return 0
     if args.command == "show":
         sha = args.sha or git("rev-parse", "HEAD")

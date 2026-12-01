@@ -3,6 +3,8 @@
 
   run.py units                                  unit tests, the bundle validator, the official plugin validator
   run.py policy                                 the two merge decisions the replay names, from fixtures, no model call
+  run.py replay event|prototype                 trunk mode: 20 leaf slices in a scratch repository, no model call (replay.py)
+  run.py replay production                      pull requests: leaf lands, spine stacks or asks, taste lands with before/after
   run.py triggers [--skill NAME] [--runs N]     80 trigger cases: 8 that should and 8 that should not, per skill
   run.py flow NAME [--runs N] [--keep-temp]     setup, ideation-max, ideation-pro, team-forge-max, team-forge-pro
   run.py loop [...]                             one full loop in a scratch project (see loop/run_loop.py)
@@ -117,7 +119,7 @@ def policy() -> int:
 
 def units() -> int:
     code = 0
-    for command in ([sys.executable, "-m", "unittest", "discover", "-s", "tests"], [sys.executable, "scripts/validate_bundle.py", "--report"],
+    for command in ([sys.executable, "-m", "unittest", "discover", "-s", "tests"], [sys.executable, "scripts/validate_bundle.py", "--report", "--budget"],
                     ["claude", "plugin", "validate", ".", "--strict"]):
         print(f"$ {' '.join(command)}", flush=True)
         code |= subprocess.run(command, cwd=ROOT).returncode
@@ -133,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("units")
     sub.add_parser("policy")
+    p = sub.add_parser("replay")
+    p.add_argument("state", choices=("event", "prototype", "production"))
     p = sub.add_parser("triggers")
     p.add_argument("--skill", choices=SKILLS)
     p.add_argument("--case", default="", help="a glob over case names, such as 'review-loop-yes-*'")
@@ -152,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
         return units()
     if args.command == "policy":
         return policy()
+    if args.command == "replay":
+        sys.path.insert(0, str(HERE))
+        import replay
+        return replay.replay(args.state)
     if args.command == "triggers":
         name = f"triggers-{args.skill}" if args.skill else "triggers"
         if args.case:

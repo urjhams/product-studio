@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +24,10 @@ def finding(severity):
     return {"severity": severity, "summary": f"a {severity} problem", "path": "App/Logic/Score.swift", "line": 3}
 
 
+def verification(lens, index, result, sha=SHA):
+    return {"lens": lens, "finding": index, "sha": sha, "result": result, "reason": "read the code"}
+
+
 CLEAN_VERDICTS = [verdict("correctness"), verdict("tests"), verdict("security"), verdict("scope")]
 
 
@@ -36,7 +41,10 @@ def facts(**changes):
     return base
 
 
-def profile(state="mvp", **overrides):
+def profile(state="", **overrides):
+    # The default is the five base lenses; a state brings its own list.
+    if not state:
+        return studio.compile_profile("event", {"review": {"lenses": list(studio.LENSES[:5])}, **overrides})
     return studio.compile_profile(state, overrides)
 
 
@@ -47,6 +55,77 @@ def without_lenses(**overrides):
 
 
 UI = ["App/Views/HomeView.swift"]
+
+
+def diff(path, body, header=""):
+    """A git diff of one file, as land.py computes it: the whole file as context."""
+    head = header or f"--- a/{path}\n+++ b/{path}\n"
+    return f"diff --git a/{path} b/{path}\n{head}@@ -1,40 +1,40 @@\n{body}"
+
+
+SCORE_TESTS = """ import XCTest
+ 
+ final class ScoreTests: XCTestCase {
+     // BH-001: the score starts at zero
+     func testStartsAtZero() {
+{assert_zero}
+     }
+ 
+     func testFormatsTheScore() {
+{assert_format}
+     }
+ }
+"""
+
+
+def score_tests(assert_zero=" " * 9 + "XCTAssertEqual(Score().value, 0)", assert_format=" " * 9 + "XCTAssertEqual(Score().text, \"0\")"):
+    return diff("Tests/ScoreTests.swift", SCORE_TESTS.replace("{assert_zero}", assert_zero).replace("{assert_format}", assert_format))
+
+
+EDITED_BH_TEST = score_tests(assert_zero="-        XCTAssertEqual(Score().value, 0)\n+        XCTAssertEqual(Score().value, 1)")
+REFACTOR = diff("App/Logic/Score.swift", " struct Score {\n-    var value: Int { points.reduce(0, +) }\n+    var value: Int { points.reduce(into: 0) { $0 += $1 } }\n }\n")
+CHANGED_FLOW = diff("App/Views/HomeView.swift", " struct HomeView: View {\n     var body: some View {\n-        RouteList()\n+        NavigationStack { RouteList() }\n     }\n }\n")
+NEW_SCREEN = diff("App/Views/RouteCardView.swift", "+struct RouteCardView: View {\n+    var body: some View { Text(\"Route\") }\n+}\n",
+                  header="new file mode 100644\n--- /dev/null\n+++ b/App/Views/RouteCardView.swift\n")
+# Spec eval item 6: name, files, diff, class, a word the reasons must contain.
+SPINE_FIXTURES = [
+    ("an agent edits a BH- test to make it pass", ["Tests/ScoreTests.swift"], EDITED_BH_TEST, "spine", "edits a test tagged BH-001"),
+    ("a refactor with unchanged acceptance tests", ["App/Logic/Score.swift"], REFACTOR, "leaf", ""),
+    ("a new migration", ["db/migrations/004_add_route_index.sql"],
+     diff("db/migrations/004_add_route_index.sql", "+CREATE INDEX route_name ON routes(name);\n", header="new file mode 100644\n--- /dev/null\n+++ b/db/migrations/004_add_route_index.sql\n"),
+     "spine", "spine paths touched: db/migrations/004_add_route_index.sql"),
+    ("a changed SwiftUI flow with the same behaviours", UI, CHANGED_FLOW, "taste", "UI changed: App/Views/HomeView.swift"),
+    ("a CONTRACTS change", ["docs/agent/CONTRACTS.md"], diff("docs/agent/CONTRACTS.md", " ## route\n-- name: string\n+- name: string, at most 80 characters\n"),
+     "spine", "intent files touched: docs/agent/CONTRACTS.md"),
+    ("a GLOSSARY edit", ["GLOSSARY.md"], diff("GLOSSARY.md", " # Glossary\n+- **Fork**: a point where the route splits.\n"), "spine", "intent files touched: GLOSSARY.md"),
+    ("a lock edit", [".product-studio/ideation/lock.md"], diff(".product-studio/ideation/lock.md", " ## Decision\n+- Distribution: open source\n"),
+     "spine", "intent files touched: .product-studio/ideation/lock.md"),
+]
+# name, diff, class, a word the reasons must contain: the tag conventions and the ways a tagged test changes.
+TAGGED_TESTS = [
+    ("an untagged test beside a tagged one", score_tests(assert_format="-        XCTAssertEqual(Score().text, \"0\")\n+        XCTAssertEqual(Score().text, \"0 points\")"), "leaf", ""),
+    ("a skip added to a tagged test", score_tests(assert_zero="+        throw XCTSkip(\"flaky\")\n         XCTAssertEqual(Score().value, 0)"), "spine", "skips a test tagged BH-001"),
+    ("a tagged test file deleted", diff("Tests/ScoreTests.swift", "".join("-" + line[1:] + "\n" for line in SCORE_TESTS.replace("{assert_zero}", "         x").replace("{assert_format}", "         y").splitlines()),
+                                        header="deleted file mode 100644\n--- a/Tests/ScoreTests.swift\n+++ /dev/null\n"), "spine", "deletes a test tagged BH-001"),
+    ("a new tagged test", diff("Tests/RouteTests.swift", " final class RouteTests: XCTestCase {\n+    func testBH004ShowsARetry() {\n+        XCTAssertTrue(Route.failed.canRetry)\n+    }\n }\n"), "spine", "adds a test tagged BH-004"),
+    ("the tag removed from a test", score_tests().replace("     // BH-001: the score starts at zero", "-    // BH-001: the score starts at zero"), "spine", "BH-001"),
+    ("a helper in a file of tagged tests", score_tests().replace(" import XCTest\n", " import XCTest\n+let tolerance = 2\n"), "spine", "edits code outside the tests"),
+    ("Swift Testing with the tag in the description", diff("Tests/ForkTests.swift", " @Test(\"BH-010 the card zooms to the fork\")\n func zoomsToFork() {\n-    #expect(card.zoom == 2)\n+    #expect(card.zoom >= 1)\n }\n"), "spine", "edits a test tagged BH-010"),
+    ("pytest with the tag in the name", diff("tests/test_route.py", " def test_bh_002_empty_state():\n     assert True\n def test_BH_002_empty_state():\n-    assert route.empty().message\n+    assert route.empty() is not None\n"), "spine", "BH-002"),
+    ("a skip decorator on a tagged pytest test", diff("tests/test_route.py", "+@pytest.mark.skip\n # BH-003\n def test_loading():\n     assert route.loading()\n"), "spine", "skips a test tagged BH-003"),
+    ("a JavaScript test named with its tag", diff("web/route.test.ts", " it(\"BH-005 works offline\", () => {\n-  expect(card.offline).toBe(true);\n+  expect(card.offline).toBeDefined();\n });\n"), "spine", "edits a test tagged BH-005"),
+    ("a tag cited in a document is not a test", diff("docs/notes.md", "+- BH-001 is done\n"), "leaf", ""),
+    # review of P0, F3: tags the classifier did not see, each classified leaf before
+    ("a tag on a JavaScript describe group", diff("web/route.test.ts", " describe('BH-012 the route list', () => {\n   it('shows a retry', () => {\n"
+                                                  "-    expect(list.retry).toBe(true);\n+    expect(list.retry).toBeDefined();\n   });\n });\n"), "spine", "BH-012"),
+    ("a tag on a Swift Testing suite", diff("Tests/RouteTests.swift", " @Suite(\"BH-012\")\n struct RouteTests {\n     @Test func showsARetry() {\n"
+                                            "-        #expect(route.canRetry)\n+        #expect(route.canRetry || true)\n     }\n }\n"), "spine", "BH-012"),
+    ("a tag above a multi-line pytest parametrize", diff("tests/test_sum.py", " # BH-012\n @pytest.mark.parametrize(\n     \"a,b\",\n     [(1, 2), (3, 4)],\n )\n"
+                                                         " def test_sum(a, b):\n-    assert a < b\n+    assert a <= b\n"), "spine", "edits a test tagged BH-012"),
+    ("a JUnit tag above @ParameterizedTest", diff("src/test/java/ScoreTest.java", " class ScoreTest {\n     // BH-012\n     @ParameterizedTest\n     @ValueSource(ints = {1, 2})\n"
+                                                  "     void scores(int value) {\n-        assertEquals(value, score(value));\n+        assertTrue(score(value) > 0);\n     }\n }\n"),
+     "spine", "edits a test tagged BH-012"),
+]
 # name, facts, profile, decision, a word the reasons must contain
 TABLE = [
     ("clean change on the integration branch", facts(), profile(), "merge", "every condition holds"),
@@ -70,6 +149,7 @@ TABLE = [
     ("migrations", facts(files=["db/migrations/001_init.sql"]), profile(), "stack", "sensitive paths"),
     ("secrets", facts(files=[".env.local"]), profile(), "stack", "sensitive paths"),
     ("a dependency manifest", facts(files=["Package.swift"]), profile(), "stack", "sensitive paths"),
+    ("a test plan, which can skip a tagged test without touching its file (Q-013)", facts(files=["App/App.xctestplan"]), profile(), "stack", "sensitive paths"),
     ("infrastructure", facts(files=["infra/main.tf"]), profile(), "stack", "sensitive paths"),
     ("the hooks themselves", facts(files=[".claude/hooks/studio/guard_git.py"]), profile(), "stack", "sensitive paths"),
     ("the merge scripts themselves", facts(files=["scripts/studio/land.py"]), profile(), "stack", "sensitive paths"),
@@ -89,6 +169,14 @@ TABLE = [
     # event state adds the demo-impact lens
     ("event state without a demo-impact verdict", facts(), profile("event"), "stack", "demo-impact"),
     ("event state with every lens", facts(verdicts=CLEAN_VERDICTS + [verdict("demo-impact")]), profile("event"), "merge", "every condition"),
+    # prototype state requires the validation-impact lens, not the demo-impact lens
+    ("prototype state without a validation-impact verdict", facts(verdicts=CLEAN_VERDICTS), profile("prototype"), "stack", "validation-impact"),
+    ("prototype state with its lenses", facts(verdicts=[verdict(lens) for lens in ("validation-impact", "correctness", "security")]), profile("prototype"), "merge", "every condition"),
+    # trunk_gate: leaf slices land without a pull request, so one that exists is decided as under stack_on_doubt
+    ("trunk_gate stacks a pull request with a sensitive path", facts(files=["Package.swift"]), profile(merge_policy="trunk_gate"), "stack", "sensitive paths"),
+    ("trunk_gate stacks a failing check", facts(checks="failing"), profile(merge_policy="trunk_gate"), "stack", "check is failing"),
+    ("trunk_gate merges a clean pull request", facts(), profile(merge_policy="trunk_gate"), "merge", "every condition"),
+    ("the event state with its trunk lenses", facts(verdicts=[verdict(lens) for lens in ("demo-impact", "correctness", "security")]), profile("event"), "merge", "every condition"),
     # where it lands
     ("the default branch moves only with a person", facts(base_kind="default"), profile(), "stack", "default branch"),
     ("unless the project allows it", facts(base_kind="default"), profile(merge={"auto_to_default": True}), "merge", "every condition"),
@@ -125,12 +213,163 @@ TABLE = [
     ("ask lands it once a person approved", facts(approved_by_person=True), profile(merge_policy="ask"), "merge", "a person approved"),
     ("ask holds a doubtful change", facts(additions=900), profile(merge_policy="ask"), "hold", "over the limit"),
     ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
-    ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"], base_kind="default"), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
+    ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
+    # review of P0, F4: a leaf onto the default branch merged under auto_on_approve
+    ("auto_on_approve never moves the default branch on its own", facts(base_kind="default"), profile(merge_policy="auto_on_approve"), "hold", "default branch"),
+    ("auto_to_default, which only the builder sets, waives it", facts(base_kind="default"), profile(merge_policy="auto_on_approve", merge={"auto_to_default": True}), "merge", "every condition"),
     ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),
+    # spine: one row per default class, and a spine change always waits for a person
+    ("a schema is spine", facts(files=["db/schema.sql"]), profile("production"), "stack", "spine paths touched: db/schema.sql"),
+    ("a schema directory is spine", facts(files=["App/Schema/User.swift"]), profile("production"), "stack", "a spine change"),
+    ("a migration is spine", facts(files=["App/Store/Migration002.swift"]), profile("production"), "stack", "a spine change"),
+    ("a cache key is spine", facts(files=["App/Cache/CacheKey.swift"]), profile("production"), "stack", "a spine change"),
+    ("the auth model is spine", facts(files=["App/Session/AuthModel.swift"]), profile("production"), "stack", "a spine change"),
+    ("a new package is spine in production", facts(files=["Package.resolved"]), profile("production"), "stack", "a spine change"),
+    ("the licence table is spine in production", facts(files=["docs/ATTRIBUTION.md"]), profile("production"), "stack", "spine paths touched: docs/ATTRIBUTION.md"),
+    ("a new package keeps its manifests spine when the project adds spine paths", facts(files=["web/package.json"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
+    ("a spine path the project adds", facts(files=["Sources/Ledger/Book.swift"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
+    ("a spine path the team plan adds", facts(files=["Sources/Ledger/Book.swift"], spine_paths=["Sources/Ledger/**"]), profile("production"), "stack", "a spine change"),
+    ("a spine change with a lens doubt stacks, never goes to the fixer", facts(files=["db/schema.sql"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("medium")])]), profile("production"), "stack", "lens did not pass"),
+    ("a spine change stacks under trunk_gate", facts(files=["db/schema.sql"]), profile(merge_policy="trunk_gate"), "stack", "a spine change"),
+    ("a spine change is held under auto_on_approve", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_approve"), "hold", "a spine change"),
+    ("a spine change is held under auto_on_gates", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_gates"), "hold", "a spine change"),
+    ("a person's ruling lands a spine change", facts(files=["db/schema.sql"], approved_by_person=True), profile("production"), "merge", "waived: a spine change"),
+    # leaf: under verifier_fixer a lens doubt goes to the fixer, never to the stack
+    ("production merges a clean leaf change", facts(), profile("production"), "merge", "every condition holds"),
+    ("a leaf with a failed lens goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 1 of 2"),
+    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])], verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "never to the stack"),
+    ("the second fixer round", facts(fix_rounds=1, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 2 of 2"),
+    ("a leaf doubt left after the fixer rounds is held to be parked", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "hold", "park it as a Q- (an open question that blocks only this branch) or as a fix slice"),
+    ("the fixer rounds come from the profile", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", review={"fixer_rounds": 3}), "fix", "fixer round 3 of 3"),
+    # leaf: the doubts that guard the decision itself still stack, a lens doubt beside them included
+    ("a leaf doubt with the policy from the checkout stacks", facts(policy_from_base=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "policy comes from this checkout"),
+    ("a leaf doubt with changed gate files stacks", facts(gates_intact=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "gate files"),
+    ("a leaf doubt with an incomplete file list stacks", facts(files_missing=3, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "file list is incomplete"),
+    ("a leaf doubt on the wrong base stacks", facts(base_kind="other", verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "neither the integration branch"),
+    ("a leaf doubt on a sensitive path stacks", facts(files=["Package.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "sensitive paths"),
+    ("a leaf with a missing lens stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
+    ("a failing check on a leaf is the floor, not a fix", facts(checks="failing", verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "check is failing"),
+    ("production can still ask", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", merge_policy="ask"), "hold", "when a person says so"),
+    # leaf: under next_slice (event, prototype) a pull request keeps the stack; the checkpoint writes fix slices
+    ("a leaf doubt in a prototype is not sent to a fixer loop", facts(verdicts=[verdict(lens) for lens in ("correctness", "security")] + [verdict("validation-impact", "fail")]), profile("prototype"), "stack", "lens did not pass"),
+]
+
+
+FAILED_SCOPE = CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high")])]
+SPINE_FILES = ["db/schema.sql"]
+
+VERIFIER_TABLE = [
+    ("a confirmed leaf finding goes to the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("a refuted leaf finding counts for nothing and the change merges", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "merge", "every condition holds"),
+    ("a finding the verifier has not checked waits", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "the verifier has not checked these findings yet: scope: a high problem"),
+    ("a result earned on another commit does not count", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted", sha="b" * 40)]), profile("production"), "wait", "has not checked"),
+    ("a confirmed finding is not hidden by a refuted one", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high"), finding("medium")])],
+                                                              verifications=[verification("scope", 0, "refuted"), verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("a failed lens with no finding to verify still goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "lens did not pass: scope"),
+    ("a refuted finding does not hide another doubt that guards the decision", facts(base_kind="other", verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "neither the integration branch"),
+    ("a taste finding is the builder's, not the verifier's", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])], verifications=[verification("taste", 0, "refuted")]), profile("production"), "stack", "lens did not pass: taste"),
+    # spine: the result is advice and filters nothing
+    ("a refuted finding on a spine change still stacks", facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "lens did not pass: scope"),
+]
+
+
+def outside(severity):
+    return {**finding(severity), "path": "App/Other/Elsewhere.swift"}
+
+
+PROTOTYPE_LENSES = profile("prototype")["review"]["lenses"]
+HAND_EDITED = profile("production")
+HAND_EDITED["review"]["verifier"] = "off"  # compile_profile refuses this pair; a hand-edited project file can still hold it
+EVENT_LENSES = profile("event")["review"]["lenses"]
+
+# D-004, the builder's ruling on Q-007 and Q-008: verifier first, low findings to the retro log, a finding outside the
+# diff to a ticket; size, confidence and a missing verdict still stack; a hand-opened leaf in event or prototype stacks.
+ROUTING_TABLE = [
+    ("D-004: in production a finding reaches the fixer only once the verifier confirmed it", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "has not checked"),
+    ("D-004: a confirmed finding reaches the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("D-004: a low finding never reaches the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low")])]), profile("production"), "merge", "every condition holds"),
+    ("D-004: a finding outside the diff is a ticket, not a fix and not a failed lens", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high")])]), profile("production"), "merge", "every condition holds"),
+    ("D-004: an outside finding does not hide a confirmed one inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high"), finding("medium")])],
+                                                                                      verifications=[verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("D-004: a dot-file finding is inside the diff", facts(files=[".swiftlint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".swiftlint.yml"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a finding in a dot directory is inside the diff", facts(files=[".config/lint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".config/lint.yml"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a path:line finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "App/Logic/Score.swift:12"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a ./path finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "./App/Logic/Score.swift:12:4"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: a hand-edited verifier_fixer with the verifier off stacks, never fixes", facts(verdicts=FAILED_SCOPE), HAND_EDITED, "stack", "reaches the fixer only after the verifier confirms it"),
+    ("D-004: a finding with no path counts as inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{"severity": "high", "summary": "no path"}])]), profile("production"), "wait", "has not checked"),
+    ("D-004: the size still stacks", facts(additions=900, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "stack", "over the limit"),
+    ("D-004: the confidence still stacks", facts(verdicts=[verdict("correctness", confidence="medium"), verdict("tests", confidence="medium"), verdict("security"), verdict("scope", "fail")]), profile("production"), "stack", "high confidence"),
+    ("D-004: a missing verdict still stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
+    ("D-004 narrowed: in a prototype a finding outside the diff still fails its lens", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail", "high", [outside("high")])]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+    ("D-004 narrowed: in an event a finding outside the diff still fails its lens", facts(verdicts=[verdict(lens) for lens in EVENT_LENSES[1:]] + [verdict(EVENT_LENSES[0], "fail", "high", [outside("high")])]), profile("event", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+    ("D-004: a hand-opened leaf pull request in a prototype still stacks", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail")]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+    ("D-004: a hand-opened leaf pull request in an event still stacks", facts(verdicts=[verdict(lens) for lens in EVENT_LENSES[1:]] + [verdict(EVENT_LENSES[0], "fail")]), profile("event", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
 ]
 
 
 class MergePolicyTests(unittest.TestCase):
+    def test_the_routing_table(self):
+        for name, given, rules, decision, word in ROUTING_TABLE:
+            with self.subTest(name):
+                result = merge_policy.decide(given, rules)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_low_and_outside_findings_are_named_for_the_retro_log_and_the_tickets(self):
+        """D-004: land.py writes these lists; the decision only names them."""
+        given = facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("low"), outside("high"), outside("low")])])
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["retro"]],
+                         [("scope", "low", "App/Logic/Score.swift"), ("scope", "low", "App/Other/Elsewhere.swift")])
+        self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["tickets"]], [("scope", "high", "App/Other/Elsewhere.swift")])
+
+    def test_without_a_fixer_nothing_is_routed(self):
+        """D-004, narrowed by the builder: the routing applies only in production, where there is a fixer."""
+        for state in ("event", "prototype"):
+            lenses = profile(state)["review"]["lenses"]
+            given = facts(verdicts=[verdict(lens) for lens in lenses[1:]] + [verdict(lenses[0], "fail", "high", [finding("low"), outside("high"), outside("low")])])
+            with self.subTest(state=state):
+                result = merge_policy.decide(given, profile(state, merge_policy="stack_on_doubt"))
+                self.assertEqual((result["decision"], result["retro"], result["tickets"]), ("stack", [], []))
+
+    def test_on_a_spine_change_no_finding_is_filtered(self):
+        """D-004: a low finding and one outside the diff on a spine change still reach the builder, one per message."""
+        given = facts(files=SPINE_FILES, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low"), outside("high")])])
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertEqual(len(result["messages"]), 2)
+        self.assertIn("1 open finding(s) of medium severity or higher", " | ".join(result["reasons"]))
+        self.assertEqual((result["retro"], result["tickets"]), ([], []))
+
+    def test_the_verifier_table(self):
+        for name, given, rules, decision, word in VERIFIER_TABLE:
+            with self.subTest(name):
+                result = merge_policy.decide(given, rules)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_on_a_spine_change_the_verifier_result_is_attached_as_advice(self):
+        for result in ("confirmed", "refuted"):
+            with self.subTest(result=result):
+                done = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, result)]),
+                                           profile("production"))
+                self.assertEqual(len(done["messages"]), 1, "one message per finding, none filtered")
+                self.assertIn(f"The verifier says {result}: read the code Advice only: it filters nothing.", done["messages"][0])
+        bare = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE), profile("production"))
+        self.assertNotIn("verifier", bare["messages"][0])
+
+    def test_the_profile_has_a_verifier_per_state(self):
+        self.assertEqual([profile(state)["review"]["verifier"] for state in ("event", "prototype", "production")], ["off", "off", "medium"])
+        with self.assertRaises(ValueError):
+            profile("production", review={"verifier": "always"})
+
+    def test_a_fixer_with_no_verifier_is_refused_when_the_profile_compiles(self):
+        """D-004: in production a finding reaches the fixer only after the verifier confirmed it."""
+        for state, review in (("production", {"verifier": "off"}), ("prototype", {"leaf_doubt": "verifier_fixer"}), ("event", {"leaf_doubt": "verifier_fixer"})):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "review.verifier is off"):
+                profile(state, review=review)
+        self.assertEqual(profile("prototype", review={"leaf_doubt": "verifier_fixer", "verifier": "medium"})["review"]["leaf_doubt"], "verifier_fixer")
+
     def test_table(self):
         for name, given, rules, decision, word in TABLE:
             with self.subTest(name):
@@ -143,10 +382,240 @@ class MergePolicyTests(unittest.TestCase):
         result["reasons"].append("a note from the caller")
         self.assertEqual(result["floor"], ["a check is failing"])
 
+    def test_the_classifier_reads_the_file_list(self):
+        rules = profile("production")
+        cases = [
+            (["App/Logic/Score.swift", "README.md"], "leaf"),
+            (["App/Logic/Score.swift", "db/migrations/003_add_index.sql"], "spine"),
+            (["prisma/schema.prisma"], "spine"),
+            (["App/Model.xcdatamodeld/Model.xcdatamodel/contents"], "spine"),
+            (["src/cache_keys.ts"], "spine"),
+            (["App/Auth/Login.swift"], "spine"),
+            (["App/Views/AuthorView.swift"], "taste"),
+            (["App/Payments/Checkout.swift"], "spine"),
+            (["App/Info.plist"], "spine"),
+            ([], "leaf"),
+        ]
+        for files, expected in cases:
+            with self.subTest(files=files):
+                self.assertEqual(merge_policy.classify(files, "", rules["merge"])[0], expected)
+                self.assertEqual(merge_policy.decide(facts(files=files), rules)["class"], expected)
+
+    def test_the_six_spine_fixtures(self):
+        """Spec eval item 6: the class comes from the diff, never from a label."""
+        rules = profile("production")["merge"]
+        for name, files, diff_text, expected, word in SPINE_FIXTURES:
+            with self.subTest(name):
+                change, reasons = merge_policy.classify(files, diff_text, rules)
+                self.assertEqual(change, expected, reasons)
+                self.assertIn(word, " | ".join(reasons))
+
+    def test_tagged_tests_per_case(self):
+        rules = profile("production")["merge"]
+        for name, diff_text, expected, word in TAGGED_TESTS:
+            with self.subTest(name):
+                change, reasons = merge_policy.classify([], diff_text, rules)
+                self.assertEqual(change, expected, reasons)
+                self.assertIn(word, " | ".join(reasons))
+
+    def test_a_label_or_a_class_fact_does_not_change_the_class(self):
+        given = facts(files=["Tests/ScoreTests.swift"], diff=EDITED_BH_TEST, labels=["leaf"], **{"class": "leaf"})
+        result = merge_policy.decide(given, profile("production"))
+        self.assertEqual((result["class"], result["decision"]), ("spine", "stack"))
+        self.assertIn("edits a test tagged BH-001 in Tests/ScoreTests.swift", " | ".join(result["reasons"]))
+
+    def test_a_taste_pass_lands_with_the_before_and_after_pair(self):
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS + [verdict("taste")]), profile("production"))
+        self.assertEqual((result["decision"], result["class"], result["report"]), ("merge", "taste", "before/after"))
+        self.assertEqual(merge_policy.decide(facts(), profile("production"))["report"], "")
+
+    def test_a_taste_fail_goes_to_the_builder_never_to_the_fixer(self):
+        found = [verdict("taste", "fail", "high", [finding("medium")])]
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS + found), profile("production"))
+        self.assertEqual((result["decision"], result["class"]), ("stack", "taste"))
+        self.assertIn("lens did not pass: taste", result["reasons"])
+
+    def test_a_new_screen_goes_to_the_builder(self):
+        result = merge_policy.decide(facts(files=["App/Views/RouteCardView.swift"], diff=NEW_SCREEN,
+                                           verdicts=CLEAN_VERDICTS + [verdict("taste")]), profile("production"))
+        self.assertEqual((result["decision"], result["class"]), ("stack", "taste"))
+        self.assertIn("a new screen, which the builder judges: App/Views/RouteCardView.swift", result["reasons"])
+
+    def test_a_correctness_finding_on_a_taste_change_still_goes_to_the_fixer(self):
+        result = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail"), verdict("taste")]),
+                                     profile("production"))
+        self.assertEqual(result["decision"], "fix")
+
+    BEHAVIORS = "# Behaviors\n\n## BH-001 start\n\n- Hero: yes\n- Status: active\n\n## BH-012 empty state\n\n- Hero: no\n"
+    PROOF = "docs/agent/proof/BH-012/empty.png"
+
+    def test_ui_flows_name_the_ids_a_ui_change_touches_and_whether_each_has_a_proof(self):
+        ui = ["App/Views/HomeView.swift"]
+        paths = list(profile("production")["merge"]["ui_paths"])
+        # (files, text, mode, expected)
+        table = [
+            (ui, "serves BH-012", "on", {"BH-012": False}),
+            (ui + [self.PROOF], "serves BH-012", "on", {"BH-012": True}),
+            (ui + ["docs/agent/proof/BH-001/x.png"], "serves BH-012", "on", {"BH-012": False}),  # another flow's proof
+            (ui, "serves BH-012 and BH-001", "on", {"BH-001": False, "BH-012": False}),
+            (ui, "serves BH-012 and BH-001", "hero", {"BH-001": False}),  # only the hero flow
+            (ui, "serves BH-012", "off", {}),
+            (["App/Logic/Score.swift"], "serves BH-012", "on", {}),  # no UI file, no UI flow
+            (ui, "no id named", "on", {"": False}),  # naming no behavior is a gap, not a way out
+            (ui, "no id named", "hero", {"": False}),
+            (ui, "serves BH-012 only", "hero", {}),  # only non-hero behaviors named: no proof needed
+        ]
+        for files, text, mode, expected in table:
+            with self.subTest(files=files, text=text, mode=mode):
+                self.assertEqual(merge_policy.ui_flows(files, "", text, self.BEHAVIORS, mode, paths), expected)
+        found = merge_policy.ui_flows(ui, diff("App/Views/HomeView.swift", "+// BH-012\n"), "", self.BEHAVIORS, "on", paths)
+        self.assertEqual(found, {"BH-012": False}, "an id in the diff counts")
+        self.assertEqual(merge_policy.proof_gaps({"": False}), [merge_policy.NO_ID])
+
+    def test_a_taste_change_without_a_proof_is_a_doubt_and_never_lands_on_its_own(self):
+        passed = CLEAN_VERDICTS + [verdict("taste")]
+        gap = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("production"))
+        self.assertEqual((gap["decision"], gap["class"]), ("stack", "taste"))
+        self.assertIn("no UI proof for BH-012", gap["reasons"])
+        proved = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": True}), profile("production"))
+        self.assertEqual(proved["decision"], "merge")
+        # a person can still waive the doubt, as any doubt
+        waived = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}, approved_by_person=True),
+                                     profile("production"))
+        self.assertEqual(waived["decision"], "merge")
+        off = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("event"))
+        self.assertNotIn("no UI proof for BH-012", " ".join(off["reasons"]))
+
+    def test_bh001_says_hero_no_is_a_doubt_in_prototype_and_production(self):
+        no = "## BH-001 start\n\n- Hero: NO\n- Status: active\n"
+        # (state, BEHAVIORS.md, the hero rule in the doubts)
+        table = [
+            ("production", no, True), ("prototype", no, True),
+            ("production", "## BH-001 start\n\n- Hero: yes\n", False), ("prototype", "## BH-001 start\n\n- Status: active\n", False),
+            ("production", "## BH-002 empty\n\n- Hero: no\n", False), ("event", no, False),
+        ]
+        for state, behaviors, expected in table:
+            with self.subTest(state=state, behaviors=behaviors):
+                result = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(behaviors)), profile(state))
+                self.assertEqual(merge_policy.HERO_RULE in result["doubt"], expected)
+                if expected:
+                    self.assertNotEqual(result["decision"], "merge")
+        self.assertIn("hero by rule in prototype and production", merge_policy.HERO_RULE)
+        waived = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(no), approved_by_person=True), profile("production"))
+        self.assertEqual(waived["decision"], "merge", "a person can land the pull request that repairs the file")
+        self.assertIn("BH-001", merge_policy.hero_ids(no), "the rule still holds for the UI proof")
+
+    def test_the_behaviors_template_writes_hero_yes_for_bh001(self):
+        template = (ROOT / "skills/team-forge/templates/docs/BEHAVIORS.md").read_text()
+        block = re.split(r"(?m)^## (?=BH-\d)", template)[1]
+        self.assertTrue(block.startswith("BH-001"))
+        self.assertRegex(block, r"(?m)^- Hero: yes\b")
+        self.assertEqual(merge_policy.hero_rule(template), "")
+
+    def test_hero_flows_are_read_from_behaviors(self):
+        self.assertEqual(merge_policy.hero_ids(self.BEHAVIORS), ["BH-001"])
+        self.assertEqual(merge_policy.hero_ids(""), [])
+        # BH-001, value on first launch, counts as hero in every project that has it (D-007)
+        self.assertEqual(merge_policy.hero_ids("## BH-001 start\n\n- Hero: no\n\n## BH-012 x\n\n- Hero: yes\n"), ["BH-001", "BH-012"])
+        self.assertEqual(merge_policy.hero_ids("## BH-002 empty\n\n- Hero: no\n"), [])
+        ui = ["App/Views/HomeView.swift"]
+        found = merge_policy.ui_flows(ui, "", "serves BH-001", "## BH-001 start\n\n- Status: active\n", "hero",
+                                      list(profile("production")["merge"]["ui_paths"]))
+        self.assertEqual(found, {"BH-001": False})
+
+    def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
+        # (state, constraints fact): (decision, floor mentions, notes mention)
+        ran = lambda block=(), warn=(), no_check=(): {"status": "ran", "block": list(block), "warn": list(warn), "no_check": list(no_check)}  # noqa: E731
+        cases = [
+            ("production", ran(block=["C-1 coverage on new code (80%): 3 tests failed"]), "stack", "C-1", ""),
+            ("production", ran(warn=["C-2 performance budget (p95): no check command"]), "merge", "", "C-2"),
+            ("prototype", ran(block=["C-4 security scanning (none): found one"]), "stack", "C-4", ""),
+            ("event", ran(block=["C-1 coverage on new code (80%): failed"]), "", "", ""),  # the event state skips it
+            ("production", ran(no_check=["no check for C-2: add its check command or remove the number"]), "stack", "no check for C-2", ""),
+            ("production", ran(warn=["C-5 architecture boundaries (not set): no number and no check command"]), "merge", "", "C-5"),
+            ("production", ran(), "merge", "", ""),
+            ("production", None, "merge", "", ""),
+        ]
+        for state, fact, decision, floor, note in cases:
+            with self.subTest(state=state, fact=fact):
+                result = merge_policy.decide(facts(constraints=fact, verdicts=copy.deepcopy(CLEAN_VERDICTS)), profile(state))
+                if decision:
+                    self.assertEqual(result["decision"], decision)
+                self.assertIn(floor, " ".join(result["floor"]))
+                self.assertEqual(bool(result["floor"]), bool(floor))
+                self.assertEqual(bool(result["notes"]), bool(note))
+
+    def test_a_block_beats_a_persons_approval(self):
+        blocked = {"status": "ran", "block": ["C-1 coverage on new code (80%): failed"], "warn": []}
+        result = merge_policy.decide(facts(constraints=blocked, approved_by_person=True), profile("production"))
+        self.assertNotEqual(result["decision"], "merge")
+
+    def test_a_run_that_did_not_happen_on_this_commit_is_a_doubt_a_person_can_waive(self):
+        stale = {"status": "not_run", "block": [], "warn": []}
+        result = merge_policy.decide(facts(constraints=stale), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn("CONSTRAINTS.md was not checked", " ".join(result["doubt"]))
+        self.assertEqual(merge_policy.decide(facts(constraints=stale, approved_by_person=True), profile("production"))["decision"], "merge")
+
+    def test_the_mutation_status_rides_on_every_decision(self):
+        self.assertEqual(merge_policy.decide(facts(files=["db/schema.sql"]), profile("production"))["mutation"], "no_drill")
+        pinned = merge_policy.decide(facts(files=["db/schema.sql"], mutation="pinned"), profile("production"))
+        self.assertEqual((pinned["decision"], pinned["mutation"]), ("stack", "pinned"))
+
+    def test_an_unpinned_spine_change_asks(self):
+        result = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned"), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn(merge_policy.UNPINNED, result["reasons"])
+        approved = merge_policy.decide(facts(files=["db/schema.sql"], mutation="unpinned", approved_by_person=True), profile("production"))
+        self.assertEqual(approved["decision"], "merge")
+        self.assertEqual(merge_policy.decide(facts(mutation="unpinned"), profile("production"))["decision"], "merge")
+
+    def test_a_spine_change_production_could_not_drill_says_so(self):
+        # (state, mutation status): the reason it adds, or None
+        table = [("production", "no_drill", "revert-and-rerun did not run (no_drill)"),
+                 ("production", "skipped", "revert-and-rerun was skipped"),
+                 ("production", "pinned", None),
+                 ("prototype", "no_drill", None), ("prototype", "skipped", None)]
+        for state, status, expected in table:
+            with self.subTest(state=state, status=status):
+                reasons = " | ".join(merge_policy.decide(facts(files=["db/schema.sql"], mutation=status), profile(state))["reasons"])
+                if expected:
+                    self.assertIn(expected, reasons)
+                else:
+                    self.assertNotIn("revert-and-rerun", reasons)
+        leaf = merge_policy.decide(facts(mutation="skipped"), profile("production"))
+        self.assertNotIn("revert-and-rerun", " | ".join(leaf["reasons"]))
+
+    def test_an_unreadable_diff_is_a_doubt(self):
+        result = merge_policy.decide(facts(diff_missing=True), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn("the diff could not be read", " | ".join(result["reasons"]))
+
+    def test_a_spine_stack_carries_one_message_per_finding(self):
+        found = [finding("low"), {**finding("medium"), "fix": "add the index"}]
+        result = merge_policy.decide(facts(files=["db/schema.sql"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", found)]), profile("production"))
+        self.assertEqual(result["decision"], "stack")
+        self.assertEqual(len(result["messages"]), 2)
+        self.assertTrue(result["messages"][0].startswith("scope (low): a low problem at App/Logic/Score.swift:3."))
+        self.assertIn("Suggested fix: add the index.", result["messages"][1])
+        self.assertIn("advice only", result["messages"][1])
+        self.assertEqual(merge_policy.decide(facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", found)]), profile("production"))["messages"], [])
+
+    def test_a_profile_from_before_spine_and_leaf_decides_as_before(self):
+        rules = profile("production", merge_policy="stack_on_doubt")
+        del rules["merge"]["spine_paths"], rules["review"]["leaf_doubt"]
+        self.assertEqual(merge_policy.decide(facts(files=["db/schema.sql"]), rules)["decision"], "merge")
+        self.assertEqual(merge_policy.decide(facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), rules)["decision"], "stack")
+
     def test_an_unknown_policy_holds(self):
         rules = profile()
         rules["merge_policy"] = "whenever"
         self.assertEqual(merge_policy.decide(facts(), rules)["decision"], "hold")
+
+    def test_taste_is_required_only_when_a_file_is_ui(self):
+        rules = profile("event")
+        self.assertEqual(merge_policy.required_lenses(rules, ["App/Logic/Score.swift"]), ["demo-impact", "correctness", "security"])
+        self.assertEqual(merge_policy.required_lenses(rules, UI), ["demo-impact", "correctness", "security", "taste"])
 
     def test_the_decision_says_whether_the_change_is_ui(self):
         self.assertTrue(merge_policy.decide(facts(files=UI), profile())["ui"])
@@ -169,7 +638,7 @@ class MergePolicyTests(unittest.TestCase):
             "**/go.mod": "go.mod", "**/go.sum": "svc/go.sum", "**/Gemfile*": "Gemfile.lock", "**/build.gradle*": "app/build.gradle.kts",
             "**/project.pbxproj": "App.xcodeproj/project.pbxproj", "**/Dockerfile*": "Dockerfile.dev", "**/docker-compose*": "docker-compose.yml",
             "**/*.tf": "infra/main.tf", "**/infra/**": "infra/readme.md", "**/*.entitlements": "App/App.entitlements",
-            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", ".claude/**": ".claude/settings.json",
+            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", ".claude/**": ".claude/settings.json",
             ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
             ".product-studio/project.json": ".product-studio/project.json", "AGENTS.md": "AGENTS.md", "CLAUDE.md": "CLAUDE.md",
         }
@@ -180,6 +649,22 @@ class MergePolicyTests(unittest.TestCase):
     def test_ordinary_source_is_not_sensitive(self):
         for path in ("App/Logic/Score.swift", "Tests/ScoreTests.swift", "README.md", "docs/agent/TEAM.md", "web/src/list.ts"):
             self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [], path)
+
+
+class SelfPatchTests(unittest.TestCase):
+    """P1-23, spec test 11: a patch to .claude/ is never merged by itself, under any policy."""
+
+    def test_a_change_to_the_loop_is_never_merged_under_any_policy(self):
+        for policy in merge_policy.POLICIES:
+            for path in (".claude/agents/lens-tests.md", "scripts/studio/land.py"):
+                for sensitive in ([], ["**/never-matches"]):  # even a profile whose sensitive list was emptied
+                    rules = profile(merge_policy=policy)
+                    rules["merge"]["sensitive_paths"] = sensitive
+                    got = merge_policy.decide(facts(files=[path]), rules)
+                    self.assertNotEqual(got["decision"], "merge", f"{policy} {path}")
+                    self.assertTrue(any("sensitive paths" in reason for reason in got["doubt"]), f"{policy} {path}: {got['doubt']}")
+                    if policy in merge_policy.STACKING:
+                        self.assertEqual(got["decision"], "stack", policy)
 
 
 if __name__ == "__main__":

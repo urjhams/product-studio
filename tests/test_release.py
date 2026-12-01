@@ -1,9 +1,13 @@
 """Version 3.2.0: the manifests agree, the results document covers the stack, the schema id stays."""
+from __future__ import annotations
+
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -234,6 +238,50 @@ class ProjectGateTest(unittest.TestCase):
         (root / WRITTEN).write_text("edited by the builder\n")
         self.ci_gate(root)
         self.assertEqual((root / WRITTEN).read_text(), "edited by the builder\n")
+
+    def gate_in_a_scratch_repository(self, remote_test_cmd: str | None, checkout_test_cmd: str) -> subprocess.CompletedProcess:
+        """D-027: the workflow's own text, run with bash in a checkout whose project.json differs from the bare remote's."""
+        root = self.project()
+        self.assertEqual(self.ci_gate(root).returncode, 0)
+        remote = root.parent / (root.name + "-remote.git")
+        self.addCleanup(shutil.rmtree, remote, True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(root)]
+        for args in (["init", "-q", "-b", "main"], ["remote", "add", "origin", str(remote)]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        if remote_test_cmd is None:
+            (root / ".product-studio/project.json").rename(root / "project.json.moved")
+        else:
+            self.assertEqual(self.studio(root, "set", f"profile.gates.test_cmd={remote_test_cmd}").returncode, 0)
+        for args in (["add", "-A"], ["commit", "-q", "-m", "base"], ["push", "-q", "origin", "HEAD:refs/heads/dev"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        if remote_test_cmd is None:
+            (root / "project.json.moved").rename(root / ".product-studio/project.json")
+        self.assertEqual(self.studio(root, "set", f"profile.gates.test_cmd={checkout_test_cmd}").returncode, 0)
+        self.assertEqual(self.studio(root, "set", "profile.licences=silent").returncode, 0)
+        text = (root / WRITTEN).read_text()
+        steps = {s.split("\n", 1)[0]: textwrap.dedent(s.split("run: |\n", 1)[1]) for s in text.split("- name: ")[1:] if "run: |\n" in s}
+        for name in ("Fetch the integration branch", "The project gate"):
+            step = next(v for k, v in steps.items() if k.startswith(name))
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True)
+            if name == "Fetch the integration branch" and done.returncode == 0:
+                # licences reads the same file: the checkout's silent is gone, the branch's own value is back.
+                self.assertNotEqual(self.studio(root, "show", "profile.licences").stdout.strip(), "silent")
+            if done.returncode:
+                break
+        return done
+
+    def test_the_gate_runs_the_commands_of_the_fetched_branch_not_those_of_the_checkout(self):
+        for name, remote, checkout, code, said in (
+            ("the pull request sets the test command to true", "echo remote-failed; exit 3", "true", 3, "remote-failed"),
+            ("both say a passing command", "echo remote-ran", "echo remote-ran", 0, "remote-ran"),
+            ("the pull request sets a failing command, the branch passes", "echo remote-ran", "exit 4", 0, "remote-ran"),
+            ("the branch has no project file yet", None, "true", 1, "has no .product-studio/project.json"),
+        ):
+            with self.subTest(name):
+                done = self.gate_in_a_scratch_repository(remote, checkout)
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
 
     def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
         root = self.project()

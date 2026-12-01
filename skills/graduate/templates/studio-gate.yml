@@ -21,19 +21,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Fetch the integration branch, so licences reads the real one and not a local ref
-        run: git fetch --no-tags --depth=1 origin "+refs/heads/{{INTEGRATION_BRANCH}}:refs/remotes/origin/{{INTEGRATION_BRANCH}}"
+      # The project file is taken from the fetched branch and replaces the checkout's, so licences and the gate never read one a pull request can edit (D-027).
+      - name: Fetch the integration branch and its project file, so licences and the gate read the real ones
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/{{INTEGRATION_BRANCH}}:refs/remotes/origin/{{INTEGRATION_BRANCH}}"
+          mkdir -p .product-studio
+          git show "origin/{{INTEGRATION_BRANCH}}:.product-studio/project.json" > .product-studio/project.json || { echo "origin/{{INTEGRATION_BRANCH}} has no .product-studio/project.json: land the project file first, the gate reads its commands from there"; exit 1; }
       # Licences runs before any code of the pull request (the test command), which could move the fetched ref or replace studio.py.
       - name: Licences, against the fetched branch
         run: python3 scripts/studio/studio.py licences
       - name: The project gate, as land.py runs it without CI (citations, build, tests)
         run: |
           studio=scripts/studio/studio.py
+          build=$(python3 $studio show profile.gates.build_cmd)
+          tests=$(python3 $studio show profile.gates.test_cmd)
           if [ "$(python3 $studio show profile.gates.citations)" = all ] && [ -f scripts/studio/citation_check.py ]; then
             python3 scripts/studio/citation_check.py --root .
           fi
-          build=$(python3 $studio show profile.gates.build_cmd)
-          tests=$(python3 $studio show profile.gates.test_cmd)
           [ -n "$tests" ] || { echo "no test command is set: studio.py set profile.gates.test_cmd=<command>"; exit 1; }
           [ -z "$build" ] || bash -ec "$build"
           bash -ec "$tests"

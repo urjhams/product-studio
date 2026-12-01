@@ -98,6 +98,8 @@ SPINE_FIXTURES = [
     ("a CONTRACTS change", ["docs/agent/CONTRACTS.md"], diff("docs/agent/CONTRACTS.md", " ## route\n-- name: string\n+- name: string, at most 80 characters\n"),
      "spine", "intent files touched: docs/agent/CONTRACTS.md"),
     ("a GLOSSARY edit", ["GLOSSARY.md"], diff("GLOSSARY.md", " # Glossary\n+- **Fork**: a point where the route splits.\n"), "spine", "intent files touched: GLOSSARY.md"),
+    ("a lock edit", [".product-studio/ideation/lock.md"], diff(".product-studio/ideation/lock.md", " ## Decision\n+- Distribution: open source\n"),
+     "spine", "intent files touched: .product-studio/ideation/lock.md"),
 ]
 # name, diff, class, a word the reasons must contain: the tag conventions and the ways a tagged test changes.
 TAGGED_TESTS = [

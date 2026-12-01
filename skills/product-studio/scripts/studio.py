@@ -637,10 +637,22 @@ def attribution_cells(root: Path) -> tuple[list[list[str]], str]:
     return cells, lock.read_text() if lock.is_file() else ""
 
 
-def lgpl_flags(root: Path) -> list[str]:
+def landed_lock(root: Path, ref: str) -> str:
+    """D-017. lock.md as it is on a local ref, for example origin/dev. Empty on any failure: no exemption then. No fetch."""
+    try:
+        done = subprocess.run(["git", "-C", str(root), "show", f"{ref}:./.product-studio/ideation/lock.md"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def lgpl_flags(root: Path, lock: str | None = None) -> list[str]:
     """D-014. LGPL in a Licence or Embeds cell is flagged with its obligation, never blocked. Open source, not distributed,
-    a Licence exception, or a row the writer classed copyleft (it blocks by its class) raise no flag."""
+    a Licence exception, or a row the writer classed copyleft (it blocks by its class) raise no flag. The argument lock is
+    the landed text of lock.md (D-017); None reads the checkout."""
     cells, words = attribution_cells(root)
+    words = words if lock is None else lock
     flags = []
     for row in cells:
         if len(row) < 2 or row[1].lower() == "copyleft" or copyleft_allowed(words, row[0]):
@@ -653,15 +665,22 @@ def lgpl_flags(root: Path) -> list[str]:
     return flags
 
 
-def risky_licences(root: Path) -> list[str]:
-    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets."""
-    cells, words = attribution_cells(root)
+def risky_licences(root: Path, lock: str | None = None, ref: str = "") -> list[str]:
+    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets.
+    The argument lock is the landed text of lock.md on ref (D-017); None reads the checkout."""
+    cells, checkout = attribution_cells(root)
+    words = checkout if lock is None else lock
     risky = [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
-    why = ("its licence forces publishing the app's source; replace it, or the builder adds "
-           "\"- Licence exception: <asset>: <reason>\" to lock.md")
+    standing = ("its licence forces publishing the app's source; replace it, or the builder lands "
+                "\"- Licence exception: <asset>: <reason>\" in lock.md (it counts once it is on the integration branch)")
     for row in cells:
         if len(row) < 2 or row[1].lower() in ("nc", "research-only") or copyleft_allowed(words, row[0]):
             continue
+        why = standing
+        if lock is not None and copyleft_allowed(checkout, row[0]):
+            why = (f"lock.md in this checkout exempts it, but that line is not on {ref} (run git fetch if the builder has "
+                   "landed it): an exemption counts once the builder "
+                   "has landed it (a change to lock.md is a pull request for the builder)")
         if row[1].lower() == "copyleft":
             risky.append(f"{row[0]} (copyleft: {why})")
             continue
@@ -2458,10 +2477,13 @@ def main(argv: list[str] | None = None) -> int:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
         if args.command == "licences":
-            mode, risky = doc["profile"]["licences"], risky_licences(root)
+            mode = doc["profile"]["licences"]
             if mode == "silent":
                 return 0
-            for flag in lgpl_flags(root):  # flagged in prototype and production, never a change of exit code (D-014)
+            ref = f"origin/{doc['profile']['merge']['integration_branch']}"
+            lock = landed_lock(root, ref) if mode == "block" else None  # D-017: only a landed exemption lifts a block
+            risky = risky_licences(root, lock, ref)
+            for flag in lgpl_flags(root, lock):  # flagged in prototype and production, never a change of exit code (D-014)
                 print(flag)
             if not risky:
                 return 0

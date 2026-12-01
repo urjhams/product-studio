@@ -1361,6 +1361,7 @@ class TrunkTests(LandCase):
         # review of P0, F2: run from a subdirectory, each of these landed
         cases = [(".github", "workflows/ci.yml", "on: push\n", "sensitive paths: .github/workflows/ci.yml"),
                  ("docs/agent", "BEHAVIORS.md", "# Behaviours\n", "intent files touched: docs/agent/BEHAVIORS.md"),
+                 (".product-studio/ideation", "lock.md", "- Distribution: open source\n", "intent files touched: .product-studio/ideation/lock.md"),
                  ("config", "keys.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n", "AWS access key in config/keys.txt")]
         dev = self.remote("dev")
         for folder, name, text, word in cases:

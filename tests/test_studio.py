@@ -34,6 +34,19 @@ class LicenceTests(unittest.TestCase):
             (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
         return root
 
+    @staticmethod
+    def write_lock(root: Path, *lines: str) -> None:
+        (root / ".product-studio/ideation").mkdir(parents=True, exist_ok=True)
+        (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lines))
+
+    @staticmethod
+    def land(root: Path, branch: str = "dev") -> None:
+        """D-017: a local stand-in for the landed lock: refs/remotes/origin/<branch> points at a commit that holds lock.md."""
+        for args in (("init", "-q"), ("add", "-f", ".product-studio/ideation/lock.md"),
+                     ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "lock"),
+                     ("update-ref", f"refs/remotes/origin/{branch}", "HEAD")):
+            subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
     def test_each_state_has_its_own_reaction_to_an_nc_asset(self):
         nc = "| Atlas | NC | CC BY-NC | x | cropped |\n"
         for state, code, where in (("event", 0, ""), ("prototype", 0, "stdout"), ("production", 1, "stderr")):
@@ -54,8 +67,9 @@ class LicenceTests(unittest.TestCase):
         def licences(state: str, *lock: str) -> subprocess.CompletedProcess[str]:
             root = self.project(state, piper)
             if lock:
-                (root / ".product-studio/ideation").mkdir(parents=True)
-                (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lock))
+                self.write_lock(root, *lock)
+                if state == "production":
+                    self.land(root)  # in block mode only a landed lock exempts (D-017)
             return run("licences", cwd=root)
 
         done = licences("production")
@@ -83,8 +97,9 @@ class LicenceTests(unittest.TestCase):
             row = f"| Voice (Piper) | permissive | {licence} | x | unchanged |" + ("" if embeds is None else f" {embeds} |") + "\n"
             root = self.project(state, row)
             if lock:
-                (root / ".product-studio/ideation").mkdir(parents=True)
-                (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lock))
+                self.write_lock(root, *lock)
+                if state == "production":
+                    self.land(root)
             return run("licences", cwd=root)
 
         flagged = ("GPL-3.0", "GPLv3", "AGPL-3.0", "gpl-2.0-only", "GNU General Public License", "GNU Affero General Public License")
@@ -111,8 +126,9 @@ class LicenceTests(unittest.TestCase):
         def licences(state: str, *rows: str, lock: str = "") -> subprocess.CompletedProcess[str]:
             root = self.project(state, *rows)
             if lock:
-                (root / ".product-studio/ideation").mkdir(parents=True)
-                (root / ".product-studio/ideation/lock.md").write_text(f"# Lock\n\n## Decision\n\n{lock}\n")
+                self.write_lock(root, lock)
+                if state == "production":
+                    self.land(root)
             return run("licences", cwd=root)
 
         obligation = "link it dynamically, or ship what lets a user relink the app"
@@ -146,6 +162,82 @@ class LicenceTests(unittest.TestCase):
         done = licences("production", "| Audio (FFmpeg) | copyleft | LGPL-2.1 | x | unchanged | none |\n")
         self.assertEqual(done.returncode, 1, "a copyleft class blocks by its class")
         self.assertNotIn(obligation, done.stdout)
+
+    def test_only_a_landed_exemption_lifts_a_block(self):
+        piper = "| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n"
+        lines = ("- Licence exception: Piper: the builder ships the source on request", "- Distribution: open source",
+                 "- Distribution: not distributed")
+        for line in lines:
+            with self.subTest(line=line):
+                # (a) the line is in the checkout only: the lock on origin/dev has none, or there is no lock there
+                for landed in (("- Distribution: closed source",), ()):
+                    root = self.project("production", piper)
+                    self.write_lock(root, *landed)
+                    self.land(root)
+                    if not landed:
+                        subprocess.run(["git", "-C", str(root), "rm", "-q", "--cached", ".product-studio/ideation/lock.md"], check=True)
+                        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "no lock"], check=True)
+                        subprocess.run(["git", "-C", str(root), "update-ref", "refs/remotes/origin/dev", "HEAD"], check=True)
+                    self.write_lock(root, line)
+                    done = run("licences", cwd=root)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    for words in ("Voice (Piper)", "lock.md in this checkout exempts it", "not on origin/dev", "pull request for the builder"):
+                        self.assertIn(words, done.stderr)
+                # a commit on the local branch that never reached origin/dev does not count either
+                root = self.project("production", piper)
+                self.write_lock(root, "- Distribution: closed source")
+                self.land(root)
+                self.write_lock(root, line)
+                subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "mine"], check=True)
+                self.assertEqual(run("licences", cwd=root).returncode, 1)
+                # (b) the same line landed on origin/dev lifts the block
+                root = self.project("production", piper)
+                self.write_lock(root, line)
+                self.land(root)
+                done = run("licences", cwd=root)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+                # (c) no git repository at all: fail closed
+                root = self.project("production", piper)
+                self.write_lock(root, line)
+                done = run("licences", cwd=root)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("not on origin/dev", done.stderr)
+                # (d) the prototype blocks nothing and still reads the checkout
+                root = self.project("prototype", piper)
+                done = run("licences", cwd=root)
+                self.assertIn("copyleft", done.stdout)
+                self.write_lock(root, line)
+                done = run("licences", cwd=root)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        # the integration branch is the one the profile names, and a bad name fails closed
+        root = self.project("production", piper)
+        self.write_lock(root, lines[0])
+        self.land(root, "dev")
+        self.assertEqual(run("set", "profile.merge.integration_branch=trunk", cwd=root).returncode, 0)
+        done = run("licences", cwd=root)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("not on origin/trunk", done.stderr)
+        # a lock with a bad name cannot make git read another file
+        self.assertEqual(studio.landed_lock(root, "origin/nothing"), "")
+
+    def test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode(self):
+        row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
+        line = "- Licence exception: FFmpeg: dynamic linking, checked"
+        obligation = "link it dynamically, or ship what lets a user relink the app"
+        root = self.project("production", row)
+        self.write_lock(root, "- Distribution: closed source")
+        self.land(root)
+        self.write_lock(root, line)
+        done = run("licences", cwd=root)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn(obligation, done.stdout)
+        root = self.project("production", row)
+        self.write_lock(root, line)
+        self.land(root)
+        self.assertEqual(run("licences", cwd=root).stdout, "")
+        root = self.project("prototype", row)
+        self.write_lock(root, line)
+        self.assertEqual(run("licences", cwd=root).stdout, "")
 
     def test_the_presets_set_the_licence_reaction(self):
         profile = studio.compile_profile("mvp")

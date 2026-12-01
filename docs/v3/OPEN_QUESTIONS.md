@@ -226,3 +226,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** `constraints init` writes a row it has no check command for as `not set`, and a `not set` row is a note, so a production project could be promoted and released with no quality bar at all. Layer 42 (D-003) stops a number with no check; it says nothing about no number.
 - **Chosen for now:** a merge still goes on with `not set` and `none`, but `land.py promote` and `land.py release` refuse in production while a `block` row is `not set` or empty, and name the two ways out: a number with its check command, or `--set <id>=none`, the builder's ruling that the row has no bar; `constraints init --force` keeps every row the call does not name. Stacking every pull request until the bar is set would stop all automatic landing for one project-level answer and ask the same question once per pull request.
 - **Settling act:** the builder confirms, or asks for `not set` to stack every pull request, or for no gate.
+
+## Q-036 Who may write docs/ATTRIBUTION.md and the leverage map? (2026-12-01, layer 3.1-14)
+
+- **Question:** D-017 makes the exemption a line the builder has landed. The rows that decide whether an exemption is needed, `docs/ATTRIBUTION.md` and the leverage map, are still written by the agent. A copyleft asset left out, or classed permissive with cells that do not name GPL or AGPL, never meets the block.
+- **Chosen for now:** unchanged. The agent writes them. A wrong class is caught only by the GPL, AGPL and LGPL names in the Licence and Embeds cells, and by review.
+- **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.

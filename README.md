@@ -92,7 +92,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
 | Private data paths (`profile.merge.private_paths`) | a rule in prose | a rule; the guard once real user data is collected | the guard always, and a test that reads them fails the gate |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
-| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note; a row with a number must have a check command, or the merge is stopped |
+| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note; a row with a number must have a check command, or the merge is stopped; `not set` on a `block` row stops `promote` and `release`, `none` does not |
 | Retro (`profile.retro`): `studio.py retro --due` | one, at `graduate` | one, at `graduate` | about 1 session in 5, friction first; one change per checkpoint |
 | Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |

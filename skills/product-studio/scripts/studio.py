@@ -1421,7 +1421,7 @@ CONSTRAINT_ROWS = (
     ("C-5", "architecture boundaries", "", "warn"),
 )
 CONSTRAINT_TIMEOUT = 600
-NO_NUMBER = ("", "not set")  # a row with one of these as its number is a note, not a promise
+NO_NUMBER = ("", "not set", "none")  # a note, not a promise; "none" is the builder's ruling that this row has no bar
 
 
 def detect_stack(root: Path) -> dict[str, Any]:
@@ -1514,18 +1514,24 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
              f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
              "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
     parked: list[str] = []
+    old = {row["id"]: row for row in constraint_rows(root)} if force else {}  # --force keeps what the file holds for a row not named
     for cid, name, question, fail in CONSTRAINT_ROWS:
         number, command = defaults[cid]
+        kept = cid in old and cid not in numbers and old[cid]["number"].lower() not in NO_NUMBER[:2]
+        if kept:
+            number, command = old[cid]["number"], old[cid]["check command"]
         command = commands.get(cid, command)
         if cid in numbers:
             number = numbers[cid]
-            if not command:
+            if number.lower() == "none":
+                command = ""  # a ruling, not a bar: nothing to check
+            elif not command:
                 raise ValueError(f"{cid} has a number and no check command: add --check {cid}=<command>, or leave the number out")
-        elif question and floor and mode == "interview":
+        elif question and floor and mode == "interview" and not kept:
             parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else "no check command for this stack, so not set") + ")")
-        if not command:
+        if not command and not kept and number.lower() != "none":
             number = "not set"
-        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, fail))) + " |")
+        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, old[cid]["on_fail"] if cid in old else fail))) + " |")
     path.write_text("\n".join(lines) + "\n")
     ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
                   for text in parked]
@@ -1539,7 +1545,8 @@ def run_constraints(root: Path) -> list[dict[str, str]]:
         if not row["check command"]:
             numbered = row["number"].lower() not in NO_NUMBER
             status = "no_check" if numbered else "unchecked"
-            detail = f"no check for {row['id']}: add its check command or remove the number" if numbered else "no number and no check command"
+            detail = (f"no check for {row['id']}: add its check command or remove the number" if numbered else
+                      "ruled none: no bar" if row["number"].lower() == "none" else "no number and no check command")
         else:
             try:
                 done = subprocess.run(row["check command"], shell=True, capture_output=True, text=True, cwd=root, timeout=CONSTRAINT_TIMEOUT)

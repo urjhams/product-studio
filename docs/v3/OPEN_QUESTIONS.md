@@ -220,3 +220,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the verifier, the lens for the prototype and the research agents did not exist in version 2 (c575844), and the 250-word production report is measured in `tests/test_replay.py`, not by the validator.
 - **Chosen for now:** the verifier and the fixer protect their own current sentences; the web rule also covers an agent whose tools line holds the research placeholder (researcher, expert) or that inherits the web tools (idea-completer). The 90% warning covers the validator's measures only; the report ceiling is not warned about.
 - **Settling act:** the builder says whether the report words should move into the validator, and whether the verifier and the completer should carry these lines.
+
+## Q-035 A constraint that is "not set" passes in production (2026-12-01, layer 46)
+
+- **Question:** `constraints init` writes a row it has no check command for as `not set`, and a `not set` row is a note, so a production project could be promoted and released with no quality bar at all. Layer 42 (D-003) stops a number with no check; it says nothing about no number.
+- **Chosen for now:** a merge still goes on with `not set` and `none`, but `land.py promote` and `land.py release` refuse in production while a `block` row is `not set` or empty, and name the two ways out: a number with its check command, or `--set <id>=none`, the builder's ruling that the row has no bar; `constraints init --force` keeps every row the call does not name. Stacking every pull request until the bar is set would stop all automatic landing for one project-level answer and ask the same question once per pull request.
+- **Settling act:** the builder confirms, or asks for `not set` to stack every pull request, or for no gate.

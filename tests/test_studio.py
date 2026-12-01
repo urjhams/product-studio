@@ -1074,6 +1074,30 @@ class ConstraintsTests(unittest.TestCase):
         self.assertIn("--check C-1=", done.stderr)
         self.assertFalse((root / "CONSTRAINTS.md").exists())
 
+    def test_none_is_a_decision_that_passes_and_needs_no_check(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--set", "C-1=NONE", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        row = {row["id"]: row for row in studio.constraint_rows(root)}["C-1"]
+        self.assertEqual((row["number"], row["check command"]), ("NONE", ""))
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)
+        status = {item["id"]: item["status"] for item in json.loads(run("constraints", "check", "--json", cwd=root).stdout)}
+        self.assertEqual(status["C-1"], "unchecked")
+        self.assertEqual(run("constraints", "init", "--force", "--set", "C-1=80%", cwd=root).returncode, 2)  # still refused
+
+    def test_force_keeps_the_rows_a_call_does_not_name(self):
+        root = self.project("production")
+        run("constraints", "init", "--set", "C-4=no leak", "--check", "C-4=true", "--on-fail", "C-4=warn", cwd=root)
+        rows = lambda: {row["id"]: row for row in studio.constraint_rows(root)}  # noqa: E731
+        c4 = ("no leak", "true", "warn")
+        get = lambda row: (row["number"], row["check command"], row["on_fail"])  # noqa: E731
+        self.assertEqual(run("constraints", "init", "--force", "--set", "C-1=none", cwd=root).returncode, 0)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["number"], rows()["C-1"]["check command"]), (c4, "none", ""))
+        run("constraints", "init", "--force", "--set", "C-1=80%", "--check", "C-1=true", cwd=root)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["number"], rows()["C-1"]["check command"]), (c4, "80%", "true"))
+        run("constraints", "init", "--force", "--check", "C-4=false", cwd=root)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["check command"]), (("no leak", "false", "warn"), "true"))
+
     def test_check_names_each_numbered_row_with_no_check_and_fails(self):
         root = self.project("production")
         (root / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n"

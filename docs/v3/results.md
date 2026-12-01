@@ -237,6 +237,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "
 - **Settling act:** the builder says whether the report words should move into the validator, and whether the verifier and the completer should carry these lines.
 - **State:** open
 
+### Q-035 A constraint that is "not set" passes in production (2026-12-01, layer 46)
+
+- **Settling act:** the builder confirms, or asks for `not set` to stack every pull request, or for no gate.
+- **State:** open
+
 ## Model-backed evals that were not run
 
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.

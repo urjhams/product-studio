@@ -1561,12 +1561,40 @@ class ReleaseGateTests(LandCase):
         self.fill()
         self.assertEqual(self.script("land.py", "promote").returncode, 0)
 
+    def bar(self, *rows: str) -> None:
+        """A CONSTRAINTS.md with the given `id | on_fail | number | check` rows."""
+        body = "".join(f"| {cid} | {cid} thing | {number} | {check} | {fail} |\n" for cid, fail, number, check in ([c.strip() for c in r.split("|")] for r in rows))
+        (self.repo / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n" + body)
+
+    def test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out(self):
+        self.fill()
+        self.bar("C-1 | block | not set | ")
+        for args in (("promote",), ("release", "--stage", "1", "--crash-free", "99.9")):
+            done = self.script("land.py", *args)
+            self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+            self.assertIn("C-1", done.stdout)
+            self.assertIn("--set C-1=none", done.stdout)
+            self.assertIn("--check C-1=", done.stdout)
+        self.bar("C-1 | block | | ")  # an empty number reads the same
+        self.assertEqual(self.script("land.py", "promote").returncode, 11)
+
+    def test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote(self):
+        self.fill()
+        for rows in (("C-1 | block | none | ",), ("C-1 | block | NONE | ",), ("C-1 | block | 80% | true", "C-2 | warn | not set | "),
+                     ("C-2 | warn | not set | ",)):
+            self.bar(*rows)
+            done = self.script("land.py", "promote")
+            self.assertEqual(done.returncode, 0, (rows, done.stdout))
+        (self.repo / "CONSTRAINTS.md").unlink()  # no file, no gap from this rule
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+
     def test_thresholds_that_do_not_order_are_refused(self):
         self.fill(advance="99.0", rollback="99.5")
         self.assertIn("rollback < advance", self.script("land.py", "promote").stdout)
 
     def test_a_project_that_is_not_production_promotes_without_a_release_plan(self):
         self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "next_slice"))
+        self.bar("C-1 | block | not set | ")  # not gated either: only production is
         self.assertEqual(self.script("land.py", "promote").returncode, 0)
         self.assertIn("production machine", self.script("land.py", "release", "--stage", "1", "--crash-free", "99").stdout)
 

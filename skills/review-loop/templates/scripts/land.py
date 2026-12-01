@@ -520,8 +520,20 @@ def release_numbers(values: dict[str, str]) -> tuple[float, float] | None:
         return None
 
 
+def bar_gaps() -> list[str]:
+    """A `block` row of CONSTRAINTS.md with no number ("not set" or empty): a gap until the builder sets a bar or rules `none`."""
+    path = root() / "CONSTRAINTS.md"
+    gaps = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if line.startswith("|") and len(cells) == 5 and re.fullmatch(r"C-\d+", cells[0]) and cells[4] != "warn" and cells[2].lower() in ("", "not set"):
+            gaps.append(f"{cells[0]} {cells[1]} has no bar: set one with its check command (studio.py constraints init --force "
+                        f"--set {cells[0]}=<number> --check {cells[0]}=<command>), or rule that it has none (--set {cells[0]}=none)")
+    return gaps
+
+
 def release_gaps() -> list[str]:
-    """What is missing before a release: an empty answer, a `<fill` left in place, or thresholds that do not order."""
+    """What is missing before a release: an empty answer, a `<fill` left in place, thresholds that do not order, or a block row with no bar."""
     if not (root() / RELEASE_FILE).is_file():
         return [f"{RELEASE_FILE} does not exist: install the template with the review-loop scaffold"]
     values = release_values()
@@ -531,7 +543,7 @@ def release_gaps() -> list[str]:
         gaps.append("the two crash-free thresholds are not numbers")
     elif not 0 <= numbers[1] < numbers[0] <= 100:
         gaps.append("the crash-free thresholds must satisfy 0 <= rollback < advance <= 100")
-    return gaps
+    return gaps + bar_gaps()
 
 
 def release_gate(project: dict[str, Any]) -> int | None:
@@ -541,7 +553,7 @@ def release_gate(project: dict[str, Any]) -> int | None:
     gaps = release_gaps()
     if not gaps:
         return None
-    print(f"Release gate: {RELEASE_FILE} is not filled, so nothing is promoted.")
+    print(f"Release gate: {RELEASE_FILE} or CONSTRAINTS.md is not filled, so nothing is promoted.")
     print("\n".join(f"- {gap}" for gap in gaps))
     return EXIT["hold"]
 
@@ -566,7 +578,7 @@ def release(project: dict[str, Any], stage: int | None, crash_free: float | None
     gaps = release_gaps()
     numbers = release_numbers(release_values())
     if gaps or numbers is None:
-        print(f"Release gate: {RELEASE_FILE} is not filled, so there is no answer to give.")
+        print(f"Release gate: {RELEASE_FILE} or CONSTRAINTS.md is not filled, so there is no answer to give.")
         print("\n".join(f"- {gap}" for gap in gaps))
         return EXIT["hold"]
     answer, why = release_answer(crash_free, numbers)

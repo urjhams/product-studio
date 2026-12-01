@@ -39,6 +39,7 @@ A lane is a slice of the work with one owner and its own files.
 - **Spike first.** Start with one or two agents on the riskiest assumption from the lock. The pass rule is written before the spike runs. Fan out only after it passes.
 - **Time allocation** from the lock, as clock times: 60% build, 15% eval, 25% demo polish and rehearsal by default.
 - **Task admission**: which step of the live demo does this task improve? If none, it goes to the backlog.
+- **People.** With people on the roster, read `references/roles.md`, section "A team of people", before cutting lanes.
 
 Write the plan to `.product-studio/team.json`. The scripts and the hooks read this file:
 
@@ -101,25 +102,11 @@ python3 scripts/studio/team_check.py
 | `.claude/hooks/studio/` and `.claude/settings.json` | the hooks below, and allow rules for the project's own scripts and each lane's test command |
 | `scripts/studio/team_check.py` | the plan check |
 
+The roles, each with its model tier and effort, are in `references/roles.md`, section "Roles": read it before writing a brief.
+
 Then fill what a script cannot: the tables in `TEAM.md` (lanes, parallelism, checkpoints as clock times, time allocation), the contracts with their fixtures, and the behaviors from the completion bar. Run `python3 scripts/studio/team_check.py` again: it also checks that `TEAM.md` lists the same lanes as the plan.
 
 The generated agents, hooks and settings reach the integration branch through a pull request the builder approves, as in `../review-loop/SKILL.md` ("Install, once per project").
-
-## Roles
-
-Every role gets its model and its effort from the plan profile when the file is generated. Choose the tier before writing a brief: the lowest that fits the job.
-
-| Role | Job | Writes code | Cost note |
-|---|---|---|---|
-| `lead` | integrates between checkpoints, admits tasks, records decisions, lands pull requests | no | a wrong call here costs every lane: the strong tier on `max` |
-| `builder-<lane>` | builds one lane, inside its owned paths, in its own worktree when run as a subagent | yes | most of the usage: the mid tier, medium effort |
-| `eval` | runs tests and measurements, reports numbers, applies the rules fixed in advance | no | low effort |
-| `design-polish` | the visual layer, the completion bar, the live demo path, from hour 0 | yes | the mid tier; the judgment on its screens is the taste lens |
-| `researcher` | one question per brief, every claim sourced | no | low effort |
-| `lens-*`, `fixer` | review and fixes, from `review-loop`. The taste lens is the taste critic: read-only, it judges screenshots against the taste board | lenses no | the taste lens is the one reviewer on the strong tier |
-| `expert-<slug>` | a field expert, if `ideation-lab` created one | no | on request |
-
-Read the table with `studio.py show capabilities.budget.roles`. A plugin agent ignores `hooks`, `mcpServers` and `permissionMode` in its file, which is why these roles are generated into the project.
 
 ## Hooks and settings
 
@@ -146,13 +133,6 @@ The full text is in `references/protocols.md`. The short form:
 - **Rules before results.** A test result becomes a planned branch when the rule was written first. They live in `CONTRACTS.md`.
 - **Fan-out gate.** Before more than the spike lanes and design-polish run: `python3 scripts/studio/team_check.py --fan-out`. It fails until the spike is marked passed in the plan.
 
-## A team of people
-
-- Each person owns one or more lanes. The owner in the plan is their name, and the mechanism is `person` or `session`.
-- Each person's agents follow the same `TEAM.md`, the same contracts and the same decision log.
-- The lead can be a person. That person records decisions and runs the checkpoints.
-- Two people never own the same paths. A contract changes only through the contract protocol, so everyone's agents hear about it at the next checkpoint.
-
 ## Handoff
 
 `docs/agent/TEAM.md` is the handoff document.
@@ -166,7 +146,7 @@ The full text is in `references/protocols.md`. The short form:
 | Read | When |
 |---|---|
 | `references/mechanisms.md` | before choosing a mechanism |
-| `references/roles.md` | slicing, spawning an agent, an agent that is stuck, or people on the team |
+| `references/roles.md` | the role table (step 4), a team of people (step 2), slicing, spawning an agent, or an agent that is stuck |
 | `references/protocols.md` | writing the checkpoints, and whenever a decision or a contract changes |
 | `references/decision-map.md` | large unclear work, before any code. In production, also fill `docs/agent/FACTORY.md`: all five answers for each task |
 | `../product-studio/references/plan-profile.md` | before spawning anything |

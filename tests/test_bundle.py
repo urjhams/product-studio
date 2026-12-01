@@ -187,11 +187,11 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assert_fails("always-loaded context is")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         done = self.validate()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("warning: skills/team-forge/SKILL.md has", done.stderr)
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.assertIn("warning: skills/graduate/SKILL.md has", done.stderr)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         self.assert_fails("the hard limit is 500")
 
     def test_an_agent_brief_over_400_words_fails(self):
@@ -297,6 +297,16 @@ class ValidatorFailureTests(unittest.TestCase):
             with self.subTest(row=row):
                 count = int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", shown).group(1))
                 self.assertLessEqual(count, ceiling)
+
+    def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
+        # Its first step reads both (the "The state" row of its inputs table). Production is not counted for it.
+        for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
+                                    ("prototype", "build", True), ("production", "state", False)):
+            with self.subTest(state=state, file=name):
+                self.setUp()
+                self.rewrite(f"skills/product-studio/references/{state}-{name}.md", lambda text: text + "word " * 2000)
+                done = self.validate()
+                self.assertEqual(bool(re.search(rf"team-forge loads \d+ tokens before work in {state}", done.stderr)), failed, done.stderr)
 
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")

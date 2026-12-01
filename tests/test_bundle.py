@@ -299,14 +299,21 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertLessEqual(count, ceiling)
 
     def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
-        # Its first step reads both (the "The state" row of its inputs table). Production is not counted for it.
+        # Its first step reads both (the "The state" row of its inputs table). Production has no build file (D-025 counts its state file).
         for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
-                                    ("prototype", "build", True), ("production", "state", False)):
+                                    ("prototype", "build", True)):
             with self.subTest(state=state, file=name):
                 self.setUp()
                 self.rewrite(f"skills/product-studio/references/{state}-{name}.md", lambda text: text + "word " * 2000)
                 done = self.validate()
                 self.assertEqual(bool(re.search(rf"team-forge loads \d+ tokens before work in {state}", done.stderr)), failed, done.stderr)
+
+    def test_team_forge_counts_the_production_state_file_in_production_only(self):
+        # D-025: its first step sends it to production-state.md there, so a longer file fails the production row and no other.
+        self.rewrite("skills/product-studio/references/production-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertRegex(done.stderr, r"team-forge loads \d+ tokens before work in production")
+        self.assertNotRegex(done.stderr, r"team-forge loads \d+ tokens before work in (event|prototype)")
 
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")

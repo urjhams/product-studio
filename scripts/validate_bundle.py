@@ -47,11 +47,11 @@ STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for ki
                    for state in STATES}
 # What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
 # for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab reads
-# the state file only, product-studio reads both, team-forge reads both in event and prototype (production is not counted).
+# the state file only, product-studio reads both, team-forge reads both in event and prototype and the state file in production.
 FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
               "review-loop": [], "graduate": []}
 READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
-               "team-forge": {state: STATE_REFERENCE[state] for state in ("event", "prototype")}}
+               "team-forge": STATE_REFERENCE}
 # Protected lines: safety sentences a ceiling may never cut. A file that matches a pattern must hold each sentence
 # word for word (version 2, c575844, unless a comment says otherwise); the validator fails when one is missing or
 # altered, and a protected sentence does not count toward the brief ceiling. Layers 15, 23 and 30 met the 400-word

@@ -1,0 +1,39 @@
+# The project gate of a production project (D-023), written once by `studio.py ci-gate`.
+# This file is the project's now: studio.py never edits or replaces it. It only reports red or green.
+# It blocks a merge once the builder makes the check studio-gate required for {{INTEGRATION_BRANCH}} in the repository settings.
+name: studio-gate
+
+on:
+  pull_request:
+  push:
+    branches: ["{{INTEGRATION_BRANCH}}"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio-gate:
+    runs-on: {{RUNS_ON}}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the integration branch, so licences reads the real one and not a local ref
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/{{INTEGRATION_BRANCH}}:refs/remotes/origin/{{INTEGRATION_BRANCH}}"
+      # Licences runs before any code of the pull request (the test command), which could move the fetched ref or replace studio.py.
+      - name: Licences, against the fetched branch
+        run: python3 scripts/studio/studio.py licences
+      - name: The project gate, as land.py runs it without CI (citations, build, tests)
+        run: |
+          studio=scripts/studio/studio.py
+          if [ "$(python3 $studio show profile.gates.citations)" = all ] && [ -f scripts/studio/citation_check.py ]; then
+            python3 scripts/studio/citation_check.py --root .
+          fi
+          build=$(python3 $studio show profile.gates.build_cmd)
+          tests=$(python3 $studio show profile.gates.test_cmd)
+          [ -n "$tests" ] || { echo "no test command is set: studio.py set profile.gates.test_cmd=<command>"; exit 1; }
+          [ -z "$build" ] || bash -ec "$build"
+          bash -ec "$tests"

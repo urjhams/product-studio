@@ -2150,6 +2150,39 @@ def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
     return lines
 
 
+def ci_gate(root: Path, doc: dict[str, Any], template: Path) -> str:
+    """D-023: in production with no CI, write the project gate workflow from the template. It never edits a workflow, never
+    replaces one, and so never replaces its own output: once it exists, CI is no longer "none"."""
+    if doc["state"] != "production":
+        return f"ci-gate: the state is {doc['state']}: only production gets a project gate. Nothing written"
+    branch = doc["profile"]["merge"]["integration_branch"]
+    if not re.fullmatch(r"[A-Za-z0-9][\w./-]*", branch):
+        raise ValueError(f"profile.merge.integration_branch {branch!r} is not a plain branch name")
+    found = detect_stack(root)
+    try:
+        text = template.read_text()
+    except OSError as error:
+        raise ValueError(f"ci-gate: cannot read the template {template}: {error}")
+    text = text.replace("{{INTEGRATION_BRANCH}}", branch).replace("{{RUNS_ON}}", "macos-latest" if found["stack"] == "swift" else "ubuntu-latest")
+    folder = root / ".github/workflows"
+    names = sorted(path.name for path in folder.iterdir() if path.suffix in (".yml", ".yaml")) if folder.is_dir() else []
+    if names or found["ci"] != "none":
+        seen = f"a workflow exists ({', '.join(names)})" if names else f"CI is {found['ci']}"
+        carry = ("These are GitHub Actions steps: carry their three commands into your CI.\n" if found["ci"] == "other" else "")
+        return (f"ci-gate: {seen}. Nothing written and nothing edited: .github is a sensitive path.\n"
+                f"Add these steps as the first steps of a job, indented under its `steps:`, in a workflow that runs on pull_request and on a push to {branch}. "
+                f"The first step is the checkout: skip it if the job already checks out the pull request, with credentials kept so that git fetch works. "
+                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n" + text.split("    steps:\n", 1)[1])
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "studio-gate.yml").write_text(text)
+    except OSError as error:
+        raise ValueError(f"ci-gate: cannot write .github/workflows/studio-gate.yml: {error}")
+    return (f"wrote .github/workflows/studio-gate.yml (integration branch {branch}). It only reports: until the builder makes the check "
+            f"studio-gate required for {branch} in the repository settings, a pull request can merge while it is red. .github is a "
+            "sensitive path: this file is a pull request for the builder")
+
+
 def brief_domains(brief: Path) -> list[str]:
     """The host of every URL in the partner technology rows of the track brief. No wildcard, no host the brief lacks."""
     if not brief.is_file():
@@ -2322,6 +2355,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    p = sub.add_parser("ci-gate", help="production with no CI: write .github/workflows/studio-gate.yml from the template; with a workflow, print the steps to add")
+    p.add_argument("--template", type=Path, required=True, help="graduate's templates/studio-gate.yml")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
@@ -2539,6 +2574,9 @@ def main(argv: list[str] | None = None) -> int:
             if hits:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
+        if args.command == "ci-gate":
+            print(ci_gate(root, doc, args.template))
+            return 0
         if args.command == "licences":
             mode = doc["profile"]["licences"]
             if mode == "silent":

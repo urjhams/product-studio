@@ -1,7 +1,9 @@
 """Version 3.1.0: the manifests agree, the results document covers the stack, the schema id stays."""
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,6 +13,8 @@ import studio  # noqa: E402
 
 MANIFESTS = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json")
 GATE = ".github/workflows/gate.yml"
+TEMPLATE = ROOT / "skills/graduate/templates/studio-gate.yml"
+WRITTEN = ".github/workflows/studio-gate.yml"
 
 
 def read(rel: str) -> str:
@@ -108,6 +112,132 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+
+class ProjectGateTest(unittest.TestCase):
+    """D-023: a production project with no CI gets a workflow that fetches the integration branch and runs the gate."""
+
+    def project(self, state: str = "production", branch: str = "") -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(self.studio(root, "init", "Demo", "--state", state, "--plan", "pro").returncode, 0)
+        if branch:
+            self.assertEqual(self.studio(root, "set", f"profile.merge.integration_branch={branch}").returncode, 0)
+        return root
+
+    @staticmethod
+    def studio(root: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(root), *args],
+                              capture_output=True, text=True)
+
+    def ci_gate(self, root: Path) -> subprocess.CompletedProcess:
+        return self.studio(root, "ci-gate", "--template", str(TEMPLATE))
+
+    def test_production_with_no_ci_writes_the_workflow_for_the_projects_integration_branch(self):
+        for branch in ("dev", "develop", "release/next"):
+            with self.subTest(branch):
+                root = self.project(branch=branch if branch != "dev" else "")
+                done = self.ci_gate(root)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                text = (root / WRITTEN).read_text()
+                self.assertEqual(gate_problems(text), [])
+                self.assertNotIn("{{INTEGRATION_BRANCH}}", text)
+                self.assertNotIn("{{RUNS_ON}}", text)
+                self.assertIn(f'branches: ["{branch}"]', text)
+                self.assertIn(f'"+refs/heads/{branch}:refs/remotes/origin/{branch}"', text)
+                self.assertIn("python3 scripts/studio/studio.py licences", text)
+                self.assertIn("studio-gate required for " + branch, done.stdout)
+                self.assertTrue(text.index("git fetch") < text.index("studio.py licences") < text.index("bash -ec"))
+                self.assertEqual(sorted(p.name for p in (root / ".github/workflows").iterdir()), ["studio-gate.yml"])
+
+    def test_a_swift_project_runs_on_macos_and_any_other_on_ubuntu(self):
+        for name, runs_on in (("Package.swift", "macos-latest"), ("package.json", "ubuntu-latest")):
+            with self.subTest(name):
+                root = self.project()
+                (root / name).write_text("{}")
+                self.assertEqual(self.ci_gate(root).returncode, 0)
+                self.assertIn(f"runs-on: {runs_on}\n", (root / WRITTEN).read_text())
+
+    def test_it_writes_nothing_where_a_workflow_or_another_ci_exists_and_prints_the_steps(self):
+        cases = (
+            ("a .yml workflow", ".github/workflows/ci.yml", "a workflow exists (ci.yml)"),
+            ("a .yaml workflow", ".github/workflows/build.yaml", "a workflow exists (build.yaml)"),
+            ("an empty workflows folder", ".github/workflows/", "CI is github-actions"),
+            ("gitlab", ".gitlab-ci.yml", "CI is other"),
+            ("jenkins", "Jenkinsfile", "CI is other"),
+        )
+        for name, path, said in cases:
+            with self.subTest(name):
+                root = self.project()
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                if path.endswith("/"):
+                    (root / path).mkdir(parents=True)
+                else:
+                    (root / path).write_text("mine: true\n")
+                before = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+                done = self.ci_gate(root)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(said, done.stdout)
+                self.assertIn("Nothing written and nothing edited", done.stdout)
+                self.assertIn("actions/checkout@", done.stdout)
+                self.assertIn("studio.py licences", done.stdout)
+                self.assertIn('"+refs/heads/dev:refs/remotes/origin/dev"', done.stdout)
+                self.assertEqual(("carry their three commands" in done.stdout), said == "CI is other")
+                self.assertEqual(sorted(str(p.relative_to(root)) for p in root.rglob("*")), before)
+                if not path.endswith("/"):
+                    self.assertEqual((root / path).read_text(), "mine: true\n")
+
+    def test_event_and_prototype_get_nothing(self):
+        for state in ("event", "prototype"):
+            with self.subTest(state):
+                root = self.project(state)
+                done = self.ci_gate(root)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"the state is {state}", done.stdout)
+                self.assertFalse((root / ".github").exists())
+
+    def test_a_second_run_changes_nothing(self):
+        root = self.project()
+        self.ci_gate(root)
+        first = (root / WRITTEN).read_text()
+        again = self.ci_gate(root)
+        self.assertEqual(again.returncode, 0)
+        self.assertIn("a workflow exists (studio-gate.yml)", again.stdout)
+        self.assertEqual((root / WRITTEN).read_text(), first)
+        (root / WRITTEN).write_text("edited by the builder\n")
+        self.ci_gate(root)
+        self.assertEqual((root / WRITTEN).read_text(), "edited by the builder\n")
+
+    def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
+        root = self.project()
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / ".github/workflows/ci.yml").write_text("mine: true\n")
+        steps = self.ci_gate(root).stdout
+        self.assertTrue(steps.index("git fetch") < steps.index("studio.py licences") < steps.index("bash -ec"))
+        self.assertIn("first steps of a job", steps)
+
+    def test_an_unreadable_template_or_an_unwritable_folder_is_one_line_and_exit_2(self):
+        root = self.project()
+        missing = self.studio(root, "ci-gate", "--template", str(root / "nope.yml"))
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("error: ci-gate: cannot read the template", missing.stderr)
+        self.assertNotIn("Traceback", missing.stderr)
+        (root / ".github").write_text("a file\n")
+        blocked = self.ci_gate(root)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("error: ci-gate: cannot write", blocked.stderr)
+        self.assertNotIn("Traceback", blocked.stderr)
+        self.assertEqual((root / ".github").read_text(), "a file\n")
+
+    def test_a_branch_name_that_is_not_plain_is_refused_before_anything_is_written(self):
+        root = self.project()
+        (root / ".product-studio/project.json").write_text(
+            (root / ".product-studio/project.json").read_text().replace('"integration_branch": "dev"', '"integration_branch": "dev\\"; rm -rf ~; \\""'))
+        done = self.ci_gate(root)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("not a plain branch name", done.stderr)
+        self.assertFalse((root / ".github").exists())
 
 
 if __name__ == "__main__":

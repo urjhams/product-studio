@@ -215,6 +215,9 @@ TABLE = [
     ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
     ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
     # review of P0, F4: a leaf onto the default branch merged under auto_on_approve
+    ("auto_on_approve stacks a change to the project workflow", facts(files=[".github/workflows/x.yml"]), profile(merge_policy="auto_on_approve"), "hold", "sensitive paths touched: .github/workflows/x.yml"),
+    ("auto_on_approve stacks a change to project.json", facts(files=[".product-studio/project.json"]), profile(merge_policy="auto_on_approve"), "hold", "sensitive paths touched: .product-studio/project.json"),
+    ("auto_on_approve still merges a leaf file", facts(files=["App/Logic/Score.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
     ("auto_on_approve never moves the default branch on its own", facts(base_kind="default"), profile(merge_policy="auto_on_approve"), "hold", "default branch"),
     ("auto_to_default, which only the builder sets, waives it", facts(base_kind="default"), profile(merge_policy="auto_on_approve", merge={"auto_to_default": True}), "merge", "every condition"),
     ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),

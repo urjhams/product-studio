@@ -57,6 +57,7 @@ CLASSES = ("spine", "taste", "leaf")
 # Self-patch (spec P1-23). Answers: a recurring failure patched in place edits the files that gate every later change.
 # A change to the project's own loop is always a sensitive path, under every policy, so it stacks for the builder.
 SELF_PATCH = (".claude/**", "scripts/studio/**")
+CI_AND_PROJECT = (".github/**", ".product-studio/project.json")  # also stacked under auto_on_approve, which skips the sensitive list
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
@@ -412,7 +413,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
     if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
         doubt.append("its base is the default branch, which moves only when a person approves")
-    patched = matching(files, list(SELF_PATCH) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
+    # auto_on_approve skips the sensitive list but stacks the workflow and the project file, which the CI defence of D-023 rests on (D-028).
+    patched = matching(files, list(SELF_PATCH + CI_AND_PROJECT) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
     if patched:
         doubt.append(f"sensitive paths touched: {', '.join(patched[:5])}" + (" and more" if len(patched) > 5 else ""))
     if policy != "auto_on_approve":

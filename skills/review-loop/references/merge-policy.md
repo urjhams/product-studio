@@ -43,7 +43,7 @@ A reason is one of two kinds.
 | Policy source | the base branch has a project file to read the policy from | none |
 | File list | every changed file is known (see below) | none |
 
-`auto_on_approve` skips size, sensitive paths, confidence and a stacked or unknown base. It still checks the lenses, the findings, the spine, a new screen, a base that is the default branch (CV-7: the default branch moves only with the builder), and the five rows that guard the decision itself: no lens required, gate files, policy source, file list and diff. The two gated policies check everything.
+`auto_on_approve` skips size, the sensitive-path list (but `.claude/**`, `scripts/studio/**`, `.github/**` and `.product-studio/project.json` are still a doubt, so the pull request is held), confidence and a stacked or unknown base. It still checks the lenses, the findings, the spine, a new screen, a base that is the default branch (CV-7: the default branch moves only with the builder), and the five rows that guard the decision itself: no lens required, gate files, policy source, file list and diff. The two gated policies check everything.
 
 ### The file list
 

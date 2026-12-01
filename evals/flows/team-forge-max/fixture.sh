@@ -125,6 +125,7 @@ Fixture data for a replay. Hero flow: open the route card at a fork with no sign
 | BH-009 | Accessibility basics | VoiceOver, large text | the hiker reaches a fork | the branch is read aloud and the text scales | planned | |
 | BH-010 | Motion and transitions | the fork view opens | the hiker reaches a fork | the card zooms to the fork and respects reduced motion | planned | |
 | BH-011 | Realistic data | a real 14 km route | the card opens | the layout holds with long names and 3,000 points | planned | |
+| BH-012 | Win | the hiker reaches the fork | the card shows the branch to take | a visible success state with the next step | planned | |
 EOF_BAR
 
 mkdir -p "$(dirname ".product-studio/ideation/live-demo.md")"

@@ -280,10 +280,41 @@ class CheckTests(IdeationCase):
 
     def lock_with(self, first_lines: str) -> None:
         for name in ("scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n")
+            self.write(f".product-studio/ideation/{name}", "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n")
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         self.write(".product-studio/ideation/lock.md", f"# Lock\n\n## Decision\n\n{first_lines}\n")
+
+    def bar(self, rows: str, na: str = "") -> str:
+        head = "# Completion bar\n\n| ID | State | Given | When | Then | Status | Evidence |\n|---|---|---|---|---|---|---|\n"
+        ids = "".join(f"| BH-00{n} | State {n} | a | b | c | planned | |\n" for n in range(1, 9))
+        tail = "\n## Not applicable\n\n| ID | Reason |\n|---|---|\n" + na
+        return head + ids + rows + tail
+
+    def test_the_win_row_and_a_reason_for_every_not_applicable_row(self):
+        win = "| BH-012 | Win | a | b | a visible success state with the next step | planned | |\n"
+        cases = [
+            (self.bar(win), None),
+            (self.bar("", "| BH-012 | a batch job has no screen, the log line is the result |\n"), None),
+            (self.bar(""), "no BH-012"),
+            (self.bar("", "| BH-012 | |\n"), "BH-012 has no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n"), "BH-009 is marked not applicable with no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n", "| BH-009 | tbd |\n"), "BH-009 has no reason"),
+            (self.bar(win + "| BH-009 | Accessibility | Not Applicable | b | c | planned | |\n", "| BH-009 | a plain-text tool |\n"), None),
+        ]
+        for text, expected in cases:
+            with self.subTest(expected=expected):
+                self.two_lists_and_a_verdict()
+                self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+                self.write(".product-studio/ideation/completion-bar.md", text)
+                if expected:
+                    self.assertIn(expected, self.problems("--lock"))
+                else:
+                    done = self.run_script("check", "--lock")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_template_carries_the_win_row(self):
+        self.assertIn("| BH-012 | Win |", (TEMPLATES / "completion-bar.md").read_text())
 
     def test_a_reference_row_needs_what_we_take_tokens_and_a_date(self):
         board = "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n\n## References\n\n| source | what we take | tokens (colour, type, radius, motion) | verified on |\n|---|---|---|---|\n"
@@ -364,7 +395,7 @@ class CheckTests(IdeationCase):
         self.assertIn("lock.md has", found)
         self.assertIn("empty field(s), the first is <sentence>", found)
         for name in ("lock.md", "scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n")
+            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n")
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-01 open, DS-02 tap\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         found = self.problems("--lock")

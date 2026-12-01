@@ -4,7 +4,7 @@ This file lists every state of the hero flow, because depth beats breadth (L7): 
 <!-- Filled at lock by the builder with the session. Status and evidence are updated during build and eval. -->
 <!-- Behavior ids BH-### are copied into docs/agent/BEHAVIORS.md. -->
 
-A state that does not apply is written as "not applicable" with the reason, never left blank.
+A state that does not apply is written as "not applicable" in its row, and its ID and reason go in the Not applicable table below. `check --lock` fails a reason that is blank.
 
 Status values: planned, built, verified. Evidence is a screenshot path or a test name.
 
@@ -21,6 +21,7 @@ Status values: planned, built, verified. Evidence is a screenshot path or a test
 | BH-009 | Accessibility basics | <screen reader, large text, contrast> | <user navigates the flow> | <labels read, text scales, contrast holds> | planned | |
 | BH-010 | Motion and transitions | <screen change> | <user moves through the flow> | <transitions keep continuity, reduced motion respected> | planned | |
 | BH-011 | Realistic data | <real-size, real-looking data> | <hero flow runs> | <layout holds with long names and many rows> | planned | |
+| BH-012 | Win | <the user finishes the hero flow> | <the result arrives> | <a visible success state with the next step> | planned | |
 
 ## Not applicable
 

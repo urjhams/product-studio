@@ -296,6 +296,24 @@ def table(text: str, heading: str) -> list[list[str]]:
     return [row for row in cells if row and row[0] and not row[0].startswith("<")]
 
 
+def completion_problems(text: str) -> list[str]:
+    """BH-012 (Win) is a row or a reasoned Not applicable entry; every not-applicable state has a reason."""
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in text.partition("\n## Not applicable")[0].splitlines() if line.lstrip().startswith("|")]
+    rows = [row for row in rows if re.fullmatch(r"BH-\d{3}", row[0])]
+    reasons = {row[0]: row[1] if len(row) > 1 else "" for row in table(text, "Not applicable")}
+    problems = []
+    if "BH-012" not in {row[0] for row in rows} | set(reasons):
+        problems.append("completion-bar.md has no BH-012, the Win state: given the user finishes the hero flow, when the result arrives, "
+                        "then a visible success state with the next step; add the row, or list BH-012 under Not applicable with a reason")
+    marked = {row[0] for row in rows if any("not applicable" in cell.lower() for cell in row)}
+    for bid in sorted(marked | set(reasons)):
+        if blank(reasons.get(bid, "")):
+            problems.append(f"completion-bar.md: {bid} is marked not applicable with no reason in the Not applicable table"
+                            if bid not in reasons else f"completion-bar.md: {bid} has no reason in the Not applicable table")
+    return problems
+
+
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only")
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
@@ -433,6 +451,8 @@ def check(root: Path, lock: bool) -> int:
                     problems.append("live-demo.md has no reset step (DS-00)")
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
+            if name == "completion-bar.md":
+                problems.extend(completion_problems(text))
         board = bank(root, "taste-board.md")
         if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")

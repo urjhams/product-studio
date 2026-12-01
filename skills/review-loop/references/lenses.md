@@ -21,7 +21,7 @@ A verdict is `fail` if any finding is medium or higher, else `pass`. A finding i
 | tests | Each touched `BH-###` has a test naming it; no orphans; no tautologies; the result of the project's test command | Calling a thin glue test an orphan when it names its behavior; failures from a missing local service |
 | security | Boundary validation; secrets; authorization; output encoding; external and model data untrusted; new permissions | Test fixtures with fake keys; internal-only inputs already validated upstream |
 | scope | Unasked work; options that dodge a decision; one-user abstractions; fewer lines; dead code; split candidates | A refactor the task required; a small rename forced by the change |
-| taste | Screenshots against the taste board and completion bar, quoting the statement failed | Personal preference not on the board; differences from simulator rendering |
+| taste | Screenshots against the taste board, the lock's Genre statements and the completion bar, quoting the statement failed | Personal preference not on the board; differences from simulator rendering |
 | demo-impact | The `DS-##` step improved; risk to steps, fixtures, reset step, offline path | Treating a needed refactor as off-demo when it unblocks a later step |
 | validation-impact | The part of the validation question or kill metric served; risk to the hero flow or to reading the metric | Treating a fix for a defect testers would hit as off-question |
 

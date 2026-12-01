@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -350,6 +351,43 @@ class CheckTests(IdeationCase):
                 else:
                     done = self.run_script("check", "--lock")
                     self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_genre_name_needs_two_or_three_yes_no_statements(self):
+        three = "  - Every screen offers one action.\n  - The list keeps its place.\n  - Nothing moves on its own.\n"
+        two = three.split("\n  - Nothing")[0] + "\n"
+        base = "- Idea in one sentence: trail card\n- Idea ID: user-pain-1\n- Overruled gate: none\n"
+        cases = [
+            ("", None), ("- Genre: none\n", None), ("- Genre: None\n", None), ("- Genre:\n", None),
+            ("- Genre: <name or none>\n", "has 1 empty field"), ("- Genre: none\n" + three, None),
+            ("- Genre: queue app\n  - Every screen offers one action.\n", "with 1 statement:"),
+            ("- Genre: queue app\n" + two, None),
+            ("- Genre: queue app\n" + three, None),
+            ("- Genre: queue app\n" + three + "  - A fourth one.\n", "with 4 statements:"),
+            ("- Genre: queue app\n", "with 0 statements:"),
+            ("- Genre: queue app\n\n" + two, "with 0 statements:"),
+        ]
+        for lines, expected in cases:
+            for state in ("event",):
+                with self.subTest(lines=lines, state=state):
+                    self.two_lists_and_a_verdict()
+                    self.lock_with(base + lines)
+                    (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+                    if expected is None:
+                        done = self.run_script("check", "--lock")
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                    else:
+                        found = self.problems("--lock")
+                        if "empty field" in expected:  # the generic unfilled-field check; the genre check stays quiet
+                            self.assertIn(expected, found)
+                            self.assertNotIn("genre", found)
+                        else:
+                            self.assertIn(expected, found)
+                            self.assertIn('"- Genre: <name>"', found)
+
+    def test_the_lock_template_documents_genre_inside_its_comment(self):
+        text = (TEMPLATES / "lock.md").read_text()
+        self.assertIn("- Genre: <name or none>\n  - ", text)
+        self.assertNotIn("\n- Genre:", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL))
 
     def test_the_template_carries_the_win_row(self):
         self.assertIn("| BH-012 | Win |", (TEMPLATES / "completion-bar.md").read_text())

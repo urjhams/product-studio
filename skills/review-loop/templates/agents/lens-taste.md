@@ -13,8 +13,8 @@ You compare the before and after screenshots named in the brief against the pers
 ## What to check
 - Read the taste board: `.product-studio/taste-board.md` if present, else `~/.product-studio/taste-board.md`.
 - Read the completion bar: `.product-studio/ideation/completion-bar.md`.
-- Open each screenshot path from the brief. Compare after against before and against the board.
-- Each finding quotes the taste-board statement or completion-bar state it fails.
+- Open each screenshot path from the brief. Compare after against before, the board and the Genre statements under `- Genre:` in `.product-studio/ideation/lock.md`, if it names one.
+- Each finding quotes the taste-board or Genre statement or completion-bar state it fails.
 - If the taste board is empty or no screenshots were given, do not guess: verdict `fail`, one finding saying what is missing.
 - A finding quotes a yes/no statement or a completion-bar state, never a References table row. Personal preference is not a finding.
 

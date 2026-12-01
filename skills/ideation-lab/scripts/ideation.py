@@ -409,6 +409,28 @@ def reference_problems(text: str) -> list[str]:
     return found
 
 
+def genre_problems(text: str) -> list[str]:
+    """A named genre carries two or three yes/no statements, the lines indented under it (D-011)."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        found = re.match(r"^- Genre:[ \t]*(.*)$", line)
+        if not found:
+            continue
+        name = found.group(1).strip()
+        if blank(name):
+            return []
+        count = 0
+        for below in lines[i + 1:]:
+            if not re.match(r"^[ \t]+- \S", below):
+                break
+            count += 1
+        if 2 <= count <= 3:
+            return []
+        return [f"lock.md names the genre {name} with {count} statement{'' if count == 1 else 's'}: a genre needs two or three yes/no "
+                "statements, each indented under it, as \"- Genre: <name>\" then \"  - Every screen offers one action.\""]
+    return []
+
+
 def check(root: Path, lock: bool) -> int:
     folder = root / IDEATION
     ideas, problems = read_lists(root)
@@ -470,6 +492,7 @@ def check(root: Path, lock: bool) -> int:
         if text and launch and first_value is None:
             problems.append("lock.md has no first value within: prototype and production lock the seconds from first launch "
                             "to visible value, as \"- First value within: 5 seconds\", which BH-001's Then repeats")
+        problems.extend(genre_problems(re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)))
         if text and project(root).get("state") in PROTOTYPE:
             asks = {"Validation question": "the one question testers answer", "Kill metric": "the number that ends the prototype",
                     "Return reason": "why a tester comes back a second time", "Deletion test": "what stops working if it is removed"}

@@ -2,13 +2,16 @@
 """Ideation artifacts for one project.
 
   ideation.py start [--personal]   create .product-studio/ideation/ and the files a person fills
-  ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind
+  ideation.py seal --idea <text>.. | --none   write ideas/builder.md before any generator runs; --none says the builder has no idea yet
+  ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind or runs before the seal
   ideation.py expert ...           write .claude/agents/expert-<slug>.md, a field expert for this project
   ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents
+  ideation.py attribution          write docs/ATTRIBUTION.md from the locked leverage map (P2-14)
 
 The rules this script holds: a generator never sees another generator's ideas, the critic
 adds no idea of its own, every idea carries its problem, its 10-second demo sentence and a
-named visual layer, and a lock has no empty field. Standard library only. It reads
+named visual layer, a lock has no empty field, and the builder's rough idea is sealed before the first generator runs
+(it answers the generated lists anchoring the builder's own idea: spec P1-11). Standard library only. It reads
 .product-studio/project.json and never writes it.
 """
 from __future__ import annotations
@@ -33,8 +36,10 @@ LENS_NAMES = "user-pain, tech-leverage, cross-domain, visible-first"
 EMPTY_WORDS = {"none", "n/a", "na", "tbd", "-", "?"}  # a field that says nothing
 MAX_TEXT = 300  # expert text lands in an agent file: keep it short
 BUILDER = "builder"  # ideas/builder.md holds the builder's own ideas: no generator wrote it
+SEAL = "seal"  # the run-log agent name of the entry that sealed ideas/builder.md
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
+PROTOTYPE = ("prototype", "mvp")  # the state ids that ask for a validation question; mvp is the old name
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
 TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__\*")  # the wildcard form only: one named tool is not what the writer produces
 MODEL = re.compile(r"[A-Za-z0-9._\[\]-]+")
@@ -119,6 +124,41 @@ def blank(value: str) -> bool:
     return not value or bool(FIELD.fullmatch(value)) or value.strip().lower() in EMPTY_WORDS
 
 
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def sealed(root: Path) -> bool:
+    """True when the seal is in the run log and its file exists."""
+    return any(e.get("agent") == SEAL for e in entries(root)) and (root / IDEATION / "ideas" / f"{BUILDER}.md").is_file()
+
+
+def seal(root: Path, args: argparse.Namespace) -> int:
+    """Write the builder's rough idea, in their words, before any generator runs. An explicit empty seal is allowed, silence is not."""
+    words = [item.strip() for item in args.idea]
+    if bool(words) == args.none or not all(words):
+        print("error: give the builder's rough idea with --idea <their words> (repeat for more), or --none if the builder has no idea yet", file=sys.stderr)
+        return 2
+    if any(e.get("agent") == SEAL for e in entries(root)):
+        print("error: the rough idea is already sealed: it is not rewritten after a generator may have seen it", file=sys.stderr)
+        return 2
+    at = now()
+    head = f"SEALED: {at}   written before any generator ran\n\n"
+    body = "".join(f"{n}. {' '.join(w.split())}\n" for n, w in enumerate(words, 1))
+    text = head + ("" if words else "The builder has no idea yet.\n\n") + "IDEAS\n" + body
+    target = root / IDEATION / "ideas" / f"{BUILDER}.md"
+    if target.exists():
+        print(f"error: {target.relative_to(root)} exists but was never sealed: move it away, then seal", file=sys.stderr)
+        return 2
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    entry = {"at": at, "agent": SEAL, "lens": "", "model": "", "effort": "", "inputs": [], "output": inside(root, str(target)), "empty": not words}
+    with (root / LOG).open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    print(f"sealed {inside(root, str(target))}: " + ("the builder has no idea yet" if not words else f"{len(words)} idea(s)"))
+    return 0
+
+
 def log(root: Path, args: argparse.Namespace) -> int:
     inputs = [inside(root, item.strip()) for item in args.inputs.split(",") if item.strip()]
     output = inside(root, args.output)
@@ -137,6 +177,8 @@ def log(root: Path, args: argparse.Namespace) -> int:
             problem = f"a generator is blind: take {', '.join(seen)} out of its inputs: inside .product-studio/ it may read only the problem bank and the track brief, and no folder"
         elif output != f"{ideas}{args.lens}.md":
             problem = f"a generator's list is saved as {ideas}{args.lens}.md"
+        elif not sealed(root):
+            problem = f"no generator runs before the builder's rough idea is sealed: ask for it, then run ideation.py seal ({ideas}{BUILDER}.md)"
     elif args.agent == "idea-critic":
         lists = sorted(path.relative_to(root).as_posix() for path in (root / IDEATION / "ideas").glob("*.md"))
         missing = [item for item in lists if item not in inputs]
@@ -150,7 +192,7 @@ def log(root: Path, args: argparse.Namespace) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 2
     (root / IDEATION).mkdir(parents=True, exist_ok=True)
-    entry = {"at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "agent": args.agent,
+    entry = {"at": now(), "agent": args.agent,
              "lens": args.lens or "", "model": args.model, "effort": args.effort, "inputs": inputs, "output": output}
     with (root / LOG).open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -228,7 +270,7 @@ def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
     for path in sorted((root / IDEATION / "ideas").glob("*.md")):
         body = re.split(r"^IDEAS\b.*$", path.read_text(), maxsplit=1, flags=re.MULTILINE)
         rows = re.findall(r"^\s*(\d+)[.)]\s+(.+)$", body[1] if len(body) == 2 else "", re.MULTILINE)
-        if not rows:
+        if not rows and path.stem != BUILDER:  # an empty seal has no rows
             problems.append(f"ideas/{path.name}: no numbered ideas under an IDEAS line")
         for number, line in rows:
             parts = [part.strip() for part in line.split(" | ")]
@@ -254,6 +296,67 @@ def table(text: str, heading: str) -> list[list[str]]:
     return [row for row in cells if row and row[0] and not row[0].startswith("<")]
 
 
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only")
+ATTRIBUTION = Path("docs/ATTRIBUTION.md")
+COMPONENT_COLUMNS = 10  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk
+
+
+def attribution_rows(text: str) -> tuple[list[list[str]], list[str]]:
+    """The borrowed rows of a leverage map as [asset, class, licence, source, changed], and what is wrong with them."""
+    rows, problems = [], []
+    for row in table(text, "Components"):
+        if row[1].lower() != "borrow":
+            continue  # a built component has no outside licence
+        row = row + [""] * (COMPONENT_COLUMNS - len(row))
+        asset, tool, licence, klass, source, changed = row[0], row[2], row[3], row[4], row[5], row[6]
+        match = next((c for c in LICENCE_CLASSES if c.lower() == klass.lower()), "")
+        if not match:
+            problems.append(f"leverage map row {asset} has no licence class: write one of {', '.join(LICENCE_CLASSES)}")
+        for label, value in (("source", source), ("what was changed", changed)):
+            if not value or FIELD.fullmatch(value):
+                problems.append(f"leverage map row {asset} has no {label}: write it, or \"not verified\" / \"unchanged\"")
+        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed])
+    return rows, problems
+
+
+def attribution(root: Path) -> int:
+    """Write docs/ATTRIBUTION.md from the locked leverage map. The same map gives the same file."""
+    folder = root / IDEATION
+    if not (folder / "lock.md").is_file() or not (folder / "leverage-map.md").is_file():
+        print("error: no locked leverage map: lock the idea first, then run attribution", file=sys.stderr)
+        return 2
+    rows, problems = attribution_rows(re.sub(r"<!--.*?-->", "", (folder / "leverage-map.md").read_text(), flags=re.DOTALL))
+    if problems:
+        for problem in problems:
+            print(f"ideation: {problem}", file=sys.stderr)
+        return 1
+    head = ("# Attribution\n\nEvery borrowed asset, with its licence class. Written by `ideation.py attribution` from the locked "
+            "leverage map: change the map, then write this file again. `studio.py licences` reads it.\n\n## Assets\n\n"
+            "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n")
+    body = "".join("| " + " | ".join(cell.replace("|", "/") for cell in row) + " |\n" for row in rows)
+    target = root / ATTRIBUTION
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(head + (body or "\nNo borrowed asset.\n"))
+    print(f"wrote {ATTRIBUTION}: {len(rows)} borrowed asset(s)")
+    return 0
+
+
+def reference_problems(text: str) -> list[str]:
+    """A reference row must say what we take, carry tokens or "not verified", and a date (P2-13)."""
+    found = []
+    for row in table(text, "References"):
+        row = row + [""] * (4 - len(row))
+        source, take, tokens, date = row[:4]
+        if blank(take):
+            found.append(f"taste board reference {source} has no \"what we take\"")
+        if blank(tokens):
+            found.append(f"taste board reference {source} has no tokens: copy them from the source or write \"not verified\"")
+        if not DATE.search(date):
+            found.append(f"taste board reference {source} has no date in \"verified on\"")
+    return found
+
+
 def check(root: Path, lock: bool) -> int:
     folder = root / IDEATION
     ideas, problems = read_lists(root)
@@ -264,6 +367,12 @@ def check(root: Path, lock: bool) -> int:
     for lens in sorted(lenses):
         if not any(e["agent"] == "idea-diverger" and e["output"].endswith(f"ideas/{lens}.md") for e in logged):
             problems.append(f"ideas/{lens}.md has no entry in the run log: log each generator before it runs")
+    first = next((i for i, e in enumerate(logged) if e.get("agent") == "idea-diverger"), None)
+    seals = [i for i, e in enumerate(logged) if e.get("agent") == SEAL]
+    if not seals or not (folder / "ideas" / f"{BUILDER}.md").is_file():
+        problems.append("the builder's rough idea was never sealed: run ideation.py seal before the first generator")
+    elif first is not None and (seals[0] > first or logged[seals[0]].get("at", "") > logged[first].get("at", "")):
+        problems.append("the rough idea was sealed after the first generator was logged: the generated lists may have anchored it")
     finalists: list[str] = []
     gate = folder / "gate-filter.md"
     if not gate.is_file():
@@ -302,6 +411,12 @@ def check(root: Path, lock: bool) -> int:
         elif chosen and chosen.group(1) not in finalists and not waived:
             problems.append(f"lock.md locks {chosen.group(1)}, which did not pass the gates: only the builder can overrule a gate, "
                             "and the lock then names it under Overruled gate")
+        if text and project(root).get("state") in PROTOTYPE:
+            for label in ("Validation question", "Kill metric"):
+                found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
+                value = found.group(1).strip() if found else ""
+                if not value or value.startswith("<") or value.lower() in EMPTY_WORDS:
+                    problems.append(f"lock.md has no {label.lower()}: a prototype is locked with one")
         for name in LOCK_FILES:
             path = folder / name
             if not path.is_file():
@@ -318,8 +433,11 @@ def check(root: Path, lock: bool) -> int:
                     problems.append("live-demo.md has no reset step (DS-00)")
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
-        if not filled(bank(root, "taste-board.md")):
+        board = bank(root, "taste-board.md")
+        if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")
+        else:
+            problems.extend(reference_problems(board.read_text()))
     for problem in problems:
         print(f"ideation: {problem}", file=sys.stderr)
     if problems:
@@ -336,6 +454,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("start")
     p.add_argument("--personal", action="store_true", help="also create the personal taste board and problem bank if missing")
+    p = sub.add_parser("seal")
+    p.add_argument("--idea", action="append", default=[], help="repeat: one rough idea in the builder's own words")
+    p.add_argument("--none", action="store_true", help="the builder has no idea yet (an explicit empty seal)")
     p = sub.add_parser("log")
     p.add_argument("agent", help="idea-diverger, idea-critic, idea-completer or expert-<slug>")
     p.add_argument("--lens", default="")
@@ -355,16 +476,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("check")
     p.add_argument("--lock", action="store_true")
+    sub.add_parser("attribution", help="write docs/ATTRIBUTION.md from the locked leverage map")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
     if args.command == "start":
         return start(root, args.personal)
+    if args.command == "seal":
+        return seal(root, args)
     if args.command == "log":
         return log(root, args)
     if args.command == "expert":
         if not args.source:
             args.source = ["primary sources first: standards, official guidance, published data"]
         return expert(root, args)
+    if args.command == "attribution":
+        return attribution(root)
     return check(root, args.lock)
 
 

@@ -9,17 +9,21 @@
       "src": "../hooks/budget_guard.py",
       "dst": ".claude/hooks/studio/budget_guard.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat, so fan-out must stop before the usage window is spent; 2026-04; spec section 0 (Anthropic, multi-agent research system)"
     },
     {
       "src": "../hooks/usage_statusline.py",
       "dst": ".claude/hooks/studio/usage_statusline.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat; this writes the usage figure the budget guard reads; 2026-04; spec section 0 (Anthropic, multi-agent research system)"
     }
   ],
   "settings": [
     {
+      "name": "budget guard and usage status line",
+      "answers": "seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat; 2026-04; spec section 0 (Anthropic, multi-agent research system)",
       "add": {
         "hooks": {
           "PreToolUse": [

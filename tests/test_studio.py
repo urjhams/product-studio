@@ -1,7 +1,9 @@
 """Tests for the project file compiler: states, plan profiles, decisions, the pin."""
 from __future__ import annotations
 
+import datetime as dt
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,9 +21,42 @@ def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.
                           capture_output=True, text=True, env=env)
 
 
+class LicenceTests(unittest.TestCase):
+    ROWS = "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n"
+
+    def project(self, state: str, *rows: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        if rows:
+            (root / "docs").mkdir()
+            (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
+        return root
+
+    def test_each_state_has_its_own_reaction_to_an_nc_asset(self):
+        nc = "| Atlas | NC | CC BY-NC | x | cropped |\n"
+        for state, code, where in (("event", 0, ""), ("prototype", 0, "stdout"), ("production", 1, "stderr")):
+            done = run("licences", cwd=self.project(state, nc))
+            self.assertEqual(done.returncode, code, state)
+            self.assertEqual("Atlas" in getattr(done, where, ""), bool(where), state)
+            if state == "event":
+                self.assertEqual((done.stdout, done.stderr), ("", ""))
+
+    def test_research_only_blocks_and_open_classes_pass(self):
+        self.assertEqual(run("licences", cwd=self.project("production", "| Weights | research-only | x | y | none |\n")).returncode, 1)
+        self.assertEqual(run("licences", cwd=self.project("production", "| Tiles | attribution | x | y | none |\n", "| Lib | permissive | x | y | none |\n")).returncode, 0)
+        self.assertEqual(run("licences", cwd=self.project("production")).returncode, 0)
+
+    def test_the_presets_set_the_licence_reaction(self):
+        profile = studio.compile_profile("mvp")
+        self.assertEqual(profile["licences"], "flag")
+        self.assertEqual(studio.compile_profile("production")["licences"], "block")
+
+
 class ProfileTests(unittest.TestCase):
     def test_every_state_compiles_and_is_stamped(self):
-        for name in ("event", "mvp", "production"):
+        for name in ("event", "prototype", "production"):
             profile = studio.compile_profile(name)
             self.assertEqual((profile["version"], profile["state"]), (studio.VERSION, name))
             self.assertIn(profile["merge_policy"], studio.MERGE_POLICIES)
@@ -29,23 +64,179 @@ class ProfileTests(unittest.TestCase):
 
     def test_an_event_is_not_asked_for_production_guardrails(self):
         self.assertEqual(studio.compile_profile("event")["guardrails"], "off")
-        self.assertEqual(studio.compile_profile("mvp")["guardrails"], "off")
+        self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
-    def test_event_and_mvp_stack_on_doubt_and_production_asks(self):
-        self.assertEqual(studio.compile_profile("event")["merge_policy"], "stack_on_doubt")
-        self.assertEqual(studio.compile_profile("mvp")["merge_policy"], "stack_on_doubt")
-        self.assertEqual(studio.compile_profile("production")["merge_policy"], "ask")
+    def test_the_verifier_is_on_in_production_only_and_has_a_role(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["verifier"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "off", "production": "medium"})
+        for plan in ("max", "pro"):
+            role = studio.compile_budget(plan)["roles"]["verifier"]
+            self.assertEqual((role["tier"], role["effort"]), ("mid", "medium"))
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+        self.assertEqual(studio.compile_profile("production", old)["review"]["verifier"], "medium", "a version 2 file gets the default")
+
+    def test_revert_and_rerun_is_required_in_production_only(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["mutation"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "off", "production": "required"})
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+        self.assertEqual(studio.compile_profile("production", old)["review"]["mutation"], "required", "a version 2 file gets the default")
+        with self.assertRaises(ValueError):
+            studio.compile_profile("production", {"review": {"mutation": "sometimes"}})
+
+    def test_doubt_and_sources_are_production_only_and_default_in_a_version_2_file(self):
+        for field, production, bad in (("doubt", "spine", "always"), ("sources", "required", "maybe")):
+            with self.subTest(field=field):
+                self.assertEqual({state: studio.compile_profile(state)["review"][field] for state in studio.PRESETS},
+                                 {"event": "off", "prototype": "off", "production": production})
+                old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+                self.assertEqual(studio.compile_profile("production", old)["review"][field], production)
+                with self.assertRaises(ValueError):
+                    studio.compile_profile("production", {"review": {field: bad}})
+        for plan in ("max", "pro"):
+            role = studio.compile_budget(plan)["roles"]["lens-doubt"]
+            self.assertEqual((role["tier"], role["effort"]), ("mid", "high"))
+        self.assertNotIn("doubt", studio.compile_profile("production")["review"]["lenses"], "it is not a merge lens")
+
+    def test_ui_proof_is_off_for_an_event_hero_for_a_prototype_and_on_for_production(self):
+        self.assertEqual({state: studio.compile_profile(state)["review"]["ui_proof"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "hero", "production": "on"})
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
+        self.assertEqual(studio.compile_profile("production", old)["review"]["ui_proof"], "on")
+        with self.assertRaises(ValueError):
+            studio.compile_profile("production", {"review": {"ui_proof": "sometimes"}})
+
+    def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
+        # state: (merge policy, integration mode, review timing, leaf doubt)
+        table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
+                 "prototype": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
+                 "production": ("stack_on_doubt", "pr", "per_pr", "verifier_fixer")}
+        for state, expected in table.items():
+            profile = studio.compile_profile(state)
+            with self.subTest(state=state):
+                self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"],
+                                  profile["review"]["leaf_doubt"]), expected)
+                # Production adds the dependency manifests: a new package is spine there (spec P0-6).
+                extra = list(studio.DEPENDENCY_MANIFESTS) if state == "production" else []
+                self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
+                self.assertEqual(profile["gates"]["smoke_cmd"], "")
+
+    def test_the_lenses_by_state(self):
+        self.assertEqual(studio.compile_profile("event")["review"]["lenses"], ["demo-impact", "correctness", "security", "taste"])
+        self.assertEqual(studio.compile_profile("production")["review"]["lenses"], ["correctness", "tests", "security", "scope", "taste"])
+
+    def test_an_unknown_integration_mode_or_review_timing_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "integration.mode"):
+            studio.compile_profile("event", {"integration": {"mode": "yolo"}})
+        with self.assertRaisesRegex(ValueError, "review.timing"):
+            studio.compile_profile("event", {"review": {"timing": "never"}})
+
+    def test_a_version_2_project_file_loads_with_the_trunk_fields_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = studio.new_project("Old", "event", "max")
+            del doc["profile"]["integration"], doc["profile"]["review"]["timing"], doc["profile"]["gates"]["smoke_cmd"]
+            doc["profile"]["merge_policy"] = "stack_on_doubt"
+            (root / ".product-studio").mkdir()
+            (root / ".product-studio/project.json").write_text(json.dumps(doc))
+            loaded = studio.load(root)
+        self.assertEqual((loaded["profile"]["integration"]["mode"], loaded["profile"]["review"]["timing"]), ("trunk", "checkpoint"))
+        self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["gates"]["smoke_cmd"]), ("trunk_gate", ""))
+
+    def write_old(self, root: Path, state: str, policy: str) -> None:
+        """A project file from before spine and leaf: no spine paths, no leaf doubt."""
+        doc = studio.new_project("Old", state, "max")
+        del doc["profile"]["merge"]["spine_paths"], doc["profile"]["review"]["leaf_doubt"]
+        doc["profile"]["merge_policy"] = policy
+        (root / ".product-studio").mkdir()
+        (root / ".product-studio/project.json").write_text(json.dumps(doc))
+
+    def test_a_project_file_from_before_spine_and_leaf_loads_with_the_fields_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_old(Path(tmp), "event", "trunk_gate")
+            loaded = studio.load(Path(tmp))
+        self.assertEqual((loaded["profile"]["merge"]["spine_paths"], loaded["profile"]["review"]["leaf_doubt"]),
+                         (list(studio.SPINE_PATHS), "next_slice"))
+
+    def test_a_production_project_that_ran_on_ask_keeps_it(self):
+        for policy, expected in (("ask", "ask"), ("stack_on_doubt", "stack_on_doubt")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(policy=policy):
+                self.write_old(Path(tmp), "production", policy)
+                loaded = studio.load(Path(tmp))
+                self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["review"]["leaf_doubt"]), (expected, "verifier_fixer"))
+
+    def test_spine_paths_can_be_added_and_never_removed(self):
+        profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
+        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["Sources/Ledger/**"])
+        self.assertEqual(studio.compile_profile("event", {"merge": {"spine_paths": []}})["merge"]["spine_paths"], list(studio.SPINE_PATHS))
+        with self.assertRaisesRegex(ValueError, "review.leaf_doubt"):
+            studio.compile_profile("production", {"review": {"leaf_doubt": "stack"}})
+
+    def test_the_smoke_command_is_text_and_trunk_mode_can_be_turned_off(self):
+        doc = studio.new_project("Demo", "event", "max")
+        studio.set_value(doc, "profile.gates.smoke_cmd", "true")
+        studio.set_value(doc, "profile.integration.mode", "pr")
+        self.assertEqual((doc["profile"]["gates"]["smoke_cmd"], doc["profile"]["integration"]["mode"]), ("true", "pr"))
+
+    def test_the_pin_says_how_work_lands_in_each_mode(self):
+        self.assertIn("land.py commit -m", studio.landing(studio.compile_profile("event")))
+        self.assertIn("land.py checkpoint", studio.landing(studio.compile_profile("prototype")))
+        self.assertIn("only when a person approves", studio.landing(studio.compile_profile("event")))
+        self.assertIn("only when a person approves", studio.landing(studio.compile_profile("production")))
 
     def test_demo_impact_is_an_event_lens_only(self):
         self.assertIn("demo-impact", studio.compile_profile("event")["review"]["lenses"])
-        self.assertNotIn("demo-impact", studio.compile_profile("mvp")["review"]["lenses"])
+        self.assertNotIn("demo-impact", studio.compile_profile("prototype")["review"]["lenses"])
+        self.assertNotIn("validation-impact", studio.compile_profile("event")["review"]["lenses"])
+
+    def test_a_prototype_starts_from_the_event_and_differs_where_its_goal_does(self):
+        event, proto = studio.compile_profile("event"), studio.compile_profile("prototype")
+        self.assertEqual(proto["review"]["lenses"], ["validation-impact", "correctness", "security", "taste"])
+        self.assertEqual((proto["timebox_days"], proto["gates"]["ci_required"], proto["guardrails"]), (14, False, "off"))
+        self.assertEqual(proto["rubric"], "the validation question and its kill metric")
+        self.assertEqual(proto["revisit_when"], "the validation question is answered")
+        self.assertTrue(any("validation evidence" in item for item in proto["done_bar"]))
+        self.assertNotIn("timebox_days", event)
+        for key in ("merge_policy", "merge", "research", "time_allocation"):
+            self.assertEqual(proto[key], event[key], key)
+        self.assertIn("lens-validation-impact", studio.compile_budget("pro")["roles"])
+
+    def test_mvp_is_read_as_prototype_everywhere_and_written_nowhere(self):
+        self.assertEqual(studio.compile_profile("mvp"), studio.compile_profile("prototype"))
+        self.assertEqual(studio.new_project("Demo", "mvp", "pro")["state"], "prototype")
+        doc = studio.new_project("Demo", "event", "pro")
+        studio.set_value(doc, "state", "mvp")
+        self.assertEqual((doc["state"], doc["profile"]["state"]), ("prototype", "prototype"))
+
+    def test_a_version_2_project_file_with_mvp_loads_as_prototype_and_saves_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = studio.new_project("Old", "event", "pro")
+            old["state"] = "mvp"
+            old["profile"] = {**studio.PRESETS["event"], "version": studio.VERSION, "state": "mvp"}
+            studio.save(root, old)
+            loaded = studio.load(root)
+            self.assertEqual((loaded["state"], loaded["profile"]["state"]), ("prototype", "prototype"))
+            self.assertEqual(loaded["profile"]["timebox_days"], 14)
+            studio.save(root, loaded)
+            self.assertEqual(json.loads((root / studio.STATE).read_text())["state"], "prototype")
+
+    def test_init_accepts_mvp_and_writes_prototype(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=Path(tmp))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads((Path(tmp) / studio.STATE).read_text())["state"], "prototype")
+
+    def test_a_prototype_requires_no_ci(self):
+        profile = studio.compile_profile("prototype")
+        self.assertFalse(profile["gates"]["ci_required"])
+        self.assertTrue(studio.compile_profile("production")["gates"]["ci_required"])
 
     def test_video_is_never_the_default_pitch(self):
         for name in studio.PRESETS:
             pitch = studio.compile_profile(name)["pitch"]
             self.assertEqual((pitch["default"], pitch["slides"]), ("live-demo", "no"))
-        self.assertEqual(studio.compile_profile("mvp")["pitch"]["video"], "none")
+        self.assertEqual(studio.compile_profile("prototype")["pitch"]["video"], "none")
 
     def test_an_override_adds_to_a_floor_and_never_removes_from_it(self):
         profile = studio.compile_profile("event", {"safety_floor": [], "merge": {"sensitive_paths": ["**/vault/**"], "protected_branches": []}})
@@ -55,7 +246,7 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("main", profile["merge"]["protected_branches"])
 
     def test_the_gates_themselves_are_sensitive_paths(self):
-        paths = studio.compile_profile("mvp")["merge"]["sensitive_paths"]
+        paths = studio.compile_profile("prototype")["merge"]["sensitive_paths"]
         for pattern in (".claude/**", "scripts/studio/**", ".product-studio/project.json"):
             self.assertIn(pattern, paths)
 
@@ -70,6 +261,84 @@ class ProfileTests(unittest.TestCase):
     def test_no_override_can_forge_the_state_or_the_version(self):
         profile = studio.compile_profile("event", {"state": "production", "version": "x"})
         self.assertEqual((profile["state"], profile["version"]), ("event", studio.VERSION))
+
+
+class IsolationTests(unittest.TestCase):
+    """The isolation floor in the profile (spec P0-6). The settings it compiles to are in test_modules.py."""
+
+    def test_each_state_has_its_sandbox_and_the_same_starting_allowlist(self):
+        for state, sandbox in (("event", "on"), ("prototype", "on"), ("production", "required")):
+            with self.subTest(state=state):
+                isolation = studio.compile_profile(state)["isolation"]
+                self.assertEqual(isolation, {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(studio.ALLOWED_DOMAINS),
+                                             "private_guard": {"event": "prose", "prototype": "on_real_user_data", "production": "always"}[state]})
+        self.assertEqual(studio.ALLOWED_DOMAINS, ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com"))
+
+    def test_the_builder_sets_real_user_data_and_adds_a_domain(self):
+        doc = studio.new_project("Demo", "prototype", "pro")
+        studio.set_value(doc, "profile.isolation.real_user_data", "true")
+        studio.set_value(doc, "profile.isolation.allowed_domains", '["github.com", "*.sentry.io"]')
+        self.assertEqual(doc["profile"]["isolation"]["real_user_data"], True)
+        self.assertEqual(doc["profile"]["isolation"]["allowed_domains"], ["github.com", "*.sentry.io"])
+
+    def test_an_allowlist_that_opens_every_host_is_refused(self):
+        for value in ('["*"]', '["github.com", "*"]', '"github.com"', '["https://github.com"]', '["*.com/x"]'):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    studio.set_value(studio.new_project("Demo", "event", "pro"), "profile.isolation.allowed_domains", value)
+        for key, value in (("profile.isolation.sandbox", "off"), ("profile.isolation.real_user_data", '"yes"')):
+            with self.assertRaises(ValueError):
+                studio.set_value(studio.new_project("Demo", "event", "pro"), key, value)
+
+    def test_discover_adds_the_registries_of_the_manifests_it_finds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            (root / "Package.swift").write_text("// swift-tools-version:5.9\n")
+            (root / "web/package.json").write_text("{}")
+            (root / "ml").mkdir()
+            (root / "ml/requirements-dev.txt").write_text("")
+            self.assertEqual(studio.registries(root), ["github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+            studio.save(root, studio.new_project("Demo", "production", "pro"))
+            self.assertEqual(studio.main(["--dir", tmp, "discover", "--write"]), 0)
+            domains = studio.load(root)["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"])
+
+    def test_a_project_file_from_before_the_isolation_floor_loads_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = studio.new_project("Old", "production", "max")
+            del doc["profile"]["isolation"]
+            doc["profile"]["merge"]["spine_paths"] = list(studio.SPINE_PATHS)
+            (root / ".product-studio").mkdir()
+            (root / ".product-studio/project.json").write_text(json.dumps(doc))
+            loaded = studio.load(root)
+        self.assertEqual(loaded["profile"]["isolation"]["sandbox"], "required")
+        self.assertIn("Package.resolved", loaded["profile"]["merge"]["spine_paths"])
+
+
+    def test_a_project_file_from_before_layer_41_loads_with_the_sandbox_on(self):
+        for state, old, expected in (("event", "recommended", "on"), ("prototype", "on_real_user_data", "on"), ("production", "required", "required")):
+            with self.subTest(state=state, old=old), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                doc = studio.new_project("Old", state, "max")
+                doc["profile"]["isolation"]["sandbox"] = old
+                (root / ".product-studio").mkdir()
+                (root / ".product-studio/project.json").write_text(json.dumps(doc))
+                self.assertEqual(studio.load(root)["profile"]["isolation"]["sandbox"], expected)
+
+    def test_a_prototype_with_real_user_data_requires_the_sandbox_and_an_event_does_not(self):
+        for state, real, expected in (("prototype", False, "on"), ("prototype", True, "required"), ("event", True, "on"), ("production", False, "required")):
+            with self.subTest(state=state, real=real):
+                doc = studio.new_project("P", state, "max")
+                studio.set_value(doc, "profile.isolation.real_user_data", json.dumps(real))
+                self.assertEqual(doc["profile"]["isolation"]["sandbox"], expected)
+
+    def test_an_old_mode_name_is_not_a_value_to_set_but_still_reads(self):
+        profile = studio.compile_profile("event", {"isolation": {"sandbox": "recommended"}})
+        self.assertEqual(profile["isolation"]["sandbox"], "on")
+        with self.assertRaises(ValueError):
+            studio.check_isolation({**profile["isolation"], "sandbox": "never"})
 
 
 class BudgetTests(unittest.TestCase):
@@ -115,22 +384,22 @@ class ProjectFileTests(unittest.TestCase):
         doc = json.loads((self.root / ".product-studio/project.json").read_text())
         self.assertEqual((doc["state"], doc["capabilities"]["plan_profile"]), ("event", "max"))
         self.assertTrue((self.root / "scripts/studio/studio.py").is_file())
-        again = run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        again = run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
         self.assertEqual(again.returncode, 2)
         self.assertIn("exists", again.stderr)
 
     def test_show_prints_one_field(self):
-        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
-        self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "stack_on_doubt")
+        run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
+        self.assertEqual(run("show", "profile.merge_policy", cwd=self.root).stdout.strip(), "trunk_gate")
         self.assertEqual(run("show", "capabilities.budget.divergers", cwd=self.root).stdout.strip(), "2")
         self.assertEqual(run("show", "no.such.field", cwd=self.root).returncode, 2)
 
     def test_changing_the_state_makes_one_audit_round_due(self):
-        doc = studio.new_project("Demo", "mvp", "max")
+        doc = studio.new_project("Demo", "prototype", "max")
         self.assertFalse(doc["audit"]["due"])
         studio.set_value(doc, "state", "production")
         self.assertTrue(doc["audit"]["due"])
-        self.assertIn("mvp to production", doc["audit"]["reason"])
+        self.assertIn("prototype to production", doc["audit"]["reason"])
         self.assertEqual(doc["profile"]["guardrails"], "standard")
 
     def test_overrides_survive_a_state_or_plan_change(self):
@@ -138,7 +407,7 @@ class ProjectFileTests(unittest.TestCase):
         studio.set_value(doc, "profile.merge.max_diff_lines", "600")
         studio.set_value(doc, "profile.gates.test_cmd", "swift test")
         studio.set_value(doc, "plan", "pro")
-        studio.set_value(doc, "state", "mvp")
+        studio.set_value(doc, "state", "prototype")
         self.assertEqual(doc["profile"]["merge"]["max_diff_lines"], 600)
         self.assertEqual(doc["profile"]["gates"]["test_cmd"], "swift test")
         self.assertEqual(doc["capabilities"]["budget"]["plan"], "pro")
@@ -164,7 +433,7 @@ class ProjectFileTests(unittest.TestCase):
             studio.set_value(doc, "temperature", "0.9")
 
     def project(self) -> Path:
-        run("init", "Demo", "--state", "mvp", "--plan", "pro", cwd=self.root)
+        run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root)
         return self.root / ".product-studio/project.json"
 
     def test_discover_write_records_the_servers_in_mcp_json(self):
@@ -313,6 +582,180 @@ class DecisionLogTests(unittest.TestCase):
         self.assertIn("- Revisit when: a judge asks what is real", (self.root / "docs/agent/DECISIONS.md").read_text())
 
 
+class ParkTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        (self.root / ".product-studio").mkdir()
+        (self.root / ".product-studio/team.json").write_text(json.dumps({"lanes": [{"name": "billing", "paths": ["src/billing/**"]},
+                                                                                   {"name": "ui", "paths": ["App/Views/**"]}]}))
+
+    def test_blocks_must_name_an_id_or_a_lane_of_the_team_plan(self):
+        # review of P0, F8: a Blocks value task admission cannot match blocks nothing, so it is refused when parked
+        for blocks in ("BH-001", "slice BH-001", "DS-03", "slice-7", "FX-002", "the billing lane"):
+            with self.subTest(blocks=blocks):
+                self.assertTrue(studio.park(self.root, "Q?", "act", blocks).startswith("Q-"))
+        for blocks in ("checkout lane", "everything", "BH-1"):
+            with self.subTest(blocks=blocks), self.assertRaises(ValueError):
+                studio.park(self.root, "Q?", "act", blocks)
+        (self.root / ".product-studio/team.json").unlink()
+        with self.assertRaises(ValueError):
+            studio.park(self.root, "Q?", "act", "billing")
+        self.assertTrue(studio.park(self.root, "Q?", "act", "BH-001").startswith("Q-"))
+
+    def test_park_appends_numbered_open_entries_with_the_settling_act(self):
+        self.assertEqual(studio.park(self.root, "Which provider?", "builder picks", "billing"), "Q-001")
+        self.assertEqual(studio.park(self.root, "Dark mode?", "run the A/B", "ui"), "Q-002")
+        text = (self.root / "docs/agent/OPEN_QUESTIONS.md").read_text()
+        self.assertIn("- Blocks: billing", text)
+        self.assertIn("- Settled by: run the A/B", text)
+        self.assertEqual(text.count("- Status: open"), 2)
+
+    def test_settle_and_blocks_are_required(self):
+        for args in (("Q?", "", "ui"), ("Q?", "act", ""), ("", "act", "ui")):
+            with self.assertRaises(ValueError):
+                studio.park(self.root, *args)
+
+    def test_close_stores_the_ruling_and_closes_once(self):
+        studio.park(self.root, "Which provider?", "builder picks", "billing")
+        studio.close_park(self.root, "Q-001", "Stripe")
+        text = (self.root / "docs/agent/OPEN_QUESTIONS.md").read_text()
+        self.assertIn("- Status: closed\n- Answer: Stripe", text)
+        self.assertEqual(studio.find_ruling(self.root, "Which provider?")["answer"], "Stripe")
+        with self.assertRaises(ValueError):
+            studio.close_park(self.root, "Q-001", "PayPal")
+        with self.assertRaises(ValueError):
+            studio.close_park(self.root, "Q-009", "x")
+
+    def test_an_assumption_does_not_touch_the_open_questions(self):
+        studio.decide(self.root, "Fixtures are fine", "no rule", kind="assumption", revisit="a judge asks")
+        self.assertFalse((self.root / "docs/agent/OPEN_QUESTIONS.md").exists())
+
+
+class RulingTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_approval_parsing(self):
+        table = {"yes": "yes", "Approve": "yes", "go": "yes", "Ship it!": "yes", "LGTM": "yes", "approved": "yes",
+                 "no": "no", "Reject": "no", "STOP.": "no",
+                 "looks fine": "hedged", "I guess so": "hedged", "probably ok": "hedged",
+                 "yes but change the title": "hedged", "no, unless it is cheap": "hedged", "": "hedged",
+                 # review of P0, F7: a question back is not a yes
+                 "yes?": "hedged", "go?": "hedged", "lgtm...?": "hedged"}
+        for text, expected in table.items():
+            self.assertEqual(studio.parse_approval(text), expected, text)
+
+    def test_a_ruling_is_stored_verbatim_and_asked_once(self):
+        done = run("rule", "Which pitch order?", "  Demo first,  then the story ", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = json.loads((self.root / ".product-studio/rulings.jsonl").read_text())
+        self.assertEqual(item["answer"], "  Demo first,  then the story ")
+        self.assertIn("date", item)
+        asked = run("ask", "which pitch order", "--recommend", "demo first", "--why", "judges decide fast", cwd=self.root)
+        self.assertEqual(asked.returncode, 3)
+        self.assertIn("Demo first", asked.stdout)
+
+    def test_ask_needs_a_recommendation_and_a_reason(self):
+        for extra in ([], ["--recommend", "x"], ["--why", "y"]):
+            self.assertEqual(run("ask", "New question?", *extra, cwd=self.root).returncode, 2, extra)
+        ok = run("ask", "New question?", "--recommend", "x", "--why", "y", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
+        self.assertEqual(ok.returncode, 0)
+        self.assertIn("Recommend: x, because y", ok.stdout)
+
+    def test_a_brief_notes_a_capitalised_term_the_glossary_lacks(self):
+        self.assertEqual(studio.unknown_terms(self.root, "Ship the Ribbon"), [], "no glossary, no note")
+        studio.add_term(self.root, "Badge", "a small award")
+        table = {"Ship the Badge": [], "Ship the Ribbon today": ["Ribbon"], "Yes. Ribbon Kit is next": ["Kit"],
+                 "Start with the Badge. Then Ribbon": ["Ribbon"]}
+        for text, expected in table.items():
+            self.assertEqual(studio.unknown_terms(self.root, text), expected, text)
+
+    def test_a_hedged_approval_is_not_approved_and_is_asked_again(self):
+        done = run("rule", "Approve the plan?", "looks fine", "--approval", cwd=self.root)
+        self.assertIn("NOT approved", done.stdout)
+        self.assertFalse(json.loads((self.root / ".product-studio/rulings.jsonl").read_text())["approved"])
+        again = run("ask", "Approve the plan?", "--recommend", "yes", "--why", "tests pass", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
+        self.assertEqual(again.returncode, 0)
+        run("rule", "Approve the plan?", "yes", "--approval", cwd=self.root)
+        self.assertEqual(run("ask", "Approve the plan?", "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
+
+    def test_a_plain_no_is_a_ruling_and_is_never_asked_again(self):
+        for word in ("no", "reject", "stop"):
+            question = f"Ship it ({word})?"
+            done = run("rule", question, word, "--approval", cwd=self.root)
+            self.assertIn("a no", done.stdout)
+            self.assertNotIn("NOT approved", done.stdout)
+            stored = json.loads((self.root / ".product-studio/rulings.jsonl").read_text().splitlines()[-1])
+            self.assertEqual((stored["approval"], stored["approved"]), ("no", False))
+            self.assertEqual(run("ask", question, "--recommend", "yes", "--why", "r", cwd=self.root).returncode, 3)
+
+    def test_an_interrupt_names_one_of_four_classes(self):
+        for name in studio.INTERRUPT_CLASSES:
+            done = run("ask", f"Delete the {name} data?", "--recommend", "no", "--why", "r", "--interrupt", name, "--proof", "p.png", "--on-yes", "go", "--on-no", "stop", cwd=self.root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(f"Interrupt ({name})", done.stdout)
+        self.assertEqual(studio.INTERRUPT_CLASSES, ("irreversible", "money", "security", "critical-path"))
+        bad = run("ask", "Something?", "--recommend", "x", "--why", "y", "--interrupt", "urgent", cwd=self.root)
+        self.assertEqual(bad.returncode, 2)
+
+    def test_an_ask_with_no_class_is_queued_and_a_repeat_is_refused(self):
+        done = run("ask", "Blue or green?", "--recommend", "green", "--why", "contrast", "--proof", "shots/a.png",
+                   "--on-yes", "use green", "--on-no", "keep blue", cwd=self.root)
+        self.assertIn("waits for the next report", done.stdout)
+        line = json.loads((self.root / ".product-studio/questions.jsonl").read_text())
+        self.assertEqual((line["interrupt"], line["recommendation"], line["proof"], line["on_yes"]),
+                         ("", "green", "shots/a.png", "use green"))
+        again = run("ask", "blue or GREEN?", "--recommend", "green", "--why", "contrast", cwd=self.root)
+        self.assertEqual(again.returncode, 3)
+        self.assertIn("already queued", again.stdout)
+        self.assertEqual(len((self.root / ".product-studio/questions.jsonl").read_text().splitlines()), 1)
+        run("rule", "Blue or green?", "green", cwd=self.root)
+        self.assertEqual(studio.queued(self.root), [])
+
+    def test_decide_writes_a_d_entry(self):
+        done = run("rule", "Use SQLite?", "yes, SQLite", "--decide", "--why", "one file", cwd=self.root)
+        self.assertIn("D-001", done.stdout)
+        self.assertEqual(run("rule", "Q?", "a", "--decide", cwd=self.root).returncode, 2)
+
+
+class GlossaryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_no_file_before_the_first_term_and_it_stays_sorted_after(self):
+        self.assertFalse(run("term", "--list", cwd=self.root).stdout.strip())
+        self.assertFalse((self.root / "GLOSSARY.md").exists())
+        for term, definition in (("lane", "A slice of work with one owner."), ("Brief", "A one-page task.")):
+            self.assertEqual(run("term", term, definition, cwd=self.root).returncode, 0)
+        self.assertEqual(run("term", "--list", cwd=self.root).stdout.split("\n")[:2], ["Brief", "lane"])
+        text = (self.root / "GLOSSARY.md").read_text()
+        self.assertLess(text.index("**Brief**"), text.index("**lane**"))
+
+    def test_a_definition_is_replaced_only_with_supersede(self):
+        run("term", "lane", "A slice of work.", cwd=self.root)
+        refused = run("term", "Lane", "Something else.", cwd=self.root)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--supersede", refused.stderr)
+        self.assertIn("A slice of work.", (self.root / "GLOSSARY.md").read_text())
+        self.assertEqual(studio.add_term(self.root, "lane", "A slice of work."), "unchanged")
+        done = run("term", "lane", "A slice with one owner.", "--supersede", cwd=self.root)
+        self.assertIn("replaced", done.stdout)
+        text = (self.root / "GLOSSARY.md").read_text()
+        self.assertIn("A slice with one owner.", text)
+        self.assertNotIn("A slice of work.", text)
+        self.assertEqual(text.count("**lane**"), 1)
+
+    def test_a_term_without_a_definition_is_an_error(self):
+        self.assertEqual(run("term", "lane", cwd=self.root).returncode, 2)
+        self.assertFalse((self.root / "GLOSSARY.md").exists())
+
+
 class PinTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -331,12 +774,12 @@ class PinTests(unittest.TestCase):
     def test_refreshing_replaces_the_block_and_keeps_what_a_person_wrote(self):
         (self.root / "AGENTS.md").write_text("# My rules\n\nUse tabs.\n")
         self.assertEqual(studio.pin(self.root, self.doc), "written")
-        studio.set_value(self.doc, "state", "mvp")
+        studio.set_value(self.doc, "state", "prototype")
         self.assertEqual(studio.pin(self.root, self.doc), "refreshed")
         text = (self.root / "AGENTS.md").read_text()
         self.assertEqual(text.count(studio.PIN_START), 1)
         self.assertIn("Use tabs.", text)
-        self.assertIn("State **mvp**", text)
+        self.assertIn("State **prototype**", text)
         self.assertEqual(studio.pin(self.root, self.doc, remove=True), "removed")
         self.assertEqual((self.root / "AGENTS.md").read_text(), "# My rules\n\nUse tabs.\n")
 
@@ -371,6 +814,887 @@ class FrictionTests(unittest.TestCase):
             self.assertIn("allow rule candidate", report["gh pr view"]["fix"])
             self.assertNotIn("allow rule", report["rm -rf build"]["fix"])
 
+
+class RunTraceTests(unittest.TestCase):
+    """The run trace (spec 4.12): the lead adds what only the session knows; a field nobody gave is absent."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root).returncode, 0)
+
+    def lines(self) -> list[dict]:
+        return [json.loads(line) for line in (self.root / ".product-studio/runs.jsonl").read_text().splitlines()]
+
+    def test_run_records_the_given_fields_and_leaves_the_rest_out(self):
+        done = run("run", "Add scoring", "--slice", "S-3", "--model", "lead=opus", "--model", "builder=sonnet",
+                   "--tokens", "1200", "--duration", "42.5", "--outcome", "landed", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry = self.lines()[0]
+        self.assertEqual({key: entry[key] for key in entry if key != "time"},
+                         {"task": "Add scoring", "slice": "S-3", "models": {"lead": "opus", "builder": "sonnet"},
+                          "tokens": 1200, "duration_s": 42.5, "outcome": "landed"})
+        run("run", "Bare task", cwd=self.root)
+        self.assertEqual(set(self.lines()[1]), {"time", "task"}, "nothing is guessed")
+
+    def test_a_bad_outcome_or_model_pair_is_refused_and_writes_nothing(self):
+        self.assertNotEqual(run("run", "x", "--outcome", "done", cwd=self.root).returncode, 0)
+        self.assertNotEqual(run("run", "x", "--model", "lead", cwd=self.root).returncode, 0)
+        self.assertFalse((self.root / ".product-studio/runs.jsonl").exists())
+
+    def test_runs_prints_the_last_n(self):
+        for task in ("a", "b", "c"):
+            run("run", task, cwd=self.root)
+        done = run("runs", "--last", "2", cwd=self.root)
+        self.assertEqual([json.loads(line)["task"] for line in done.stdout.splitlines()], ["b", "c"])
+
+    def test_the_trace_is_git_ignored_even_in_a_project_made_before_it_existed(self):
+        ignore = self.root / ".product-studio/.gitignore"
+        self.assertIn("runs.jsonl", ignore.read_text().splitlines())
+        ignore.write_text("friction.jsonl\nusage.json\n")
+        run("set", "profile.licences=silent", cwd=self.root)
+        self.assertIn("runs.jsonl", ignore.read_text().splitlines())
+
+
+class InstructionAuditTests(unittest.TestCase):
+    """Spec test 12: a changed model id produces exactly one audit brief; the same change twice is still one."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        state = self.root / ".product-studio"
+        state.mkdir()
+        (state / "scaffold.json").write_text(json.dumps({"modules": {"review-loop": {"answers": {
+            ".claude/hooks/studio/guard_git.py": "seen here: a shared branch was pushed plainly; 2026-11-29; friction.md",
+            ".claude/hooks/studio/format.py": "none observed; review for removal after 2026-12-07"}}}}))
+
+    def trace(self, *rows: tuple[str, str]) -> None:
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            for time, model in rows:
+                handle.write(json.dumps({"time": time, "task": "t", "models": {"builder": model}}) + "\n")
+
+    def test_a_changed_model_id_queues_exactly_one_brief_and_a_repeat_adds_none(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        first = studio.audit_instructions(self.root)
+        self.assertIn("guard_git.py", first)
+        self.assertIn("never recorded", first)
+        self.assertEqual(len(studio.queued(self.root)), 1)
+        self.assertEqual(studio.audit_instructions(self.root), "", "the same pair prints nothing")
+        self.assertEqual(studio.audit_instructions(self.root, from_model="sonnet-4", to_model="sonnet-5"), "", "the hook for the same pair too")
+        self.assertEqual(len(studio.queued(self.root)), 1)
+
+    def test_the_same_model_twice_is_no_change(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-5"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        self.assertEqual(studio.audit_instructions(self.root), "")
+        self.assertEqual(studio.queued(self.root), [])
+
+    def test_only_a_failure_older_than_the_previous_model_is_proposed_for_removal(self):
+        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
+        (self.root / ".product-studio/friction.jsonl").write_text(
+            json.dumps({"ts": "2026-10-15T09:00:00+00:00", "hook": "guard_git", "reason": "x"}) + "\n")
+        brief = studio.audit_instructions(self.root)
+        self.assertIn("Last failure: 2026-10-15", brief)
+        self.assertIn("Propose removal: .claude/hooks/studio/format.py", brief, "a failure inside the previous model's time recurred")
+        self.assertNotIn("Propose removal: .claude/hooks/studio/format.py, ", brief)
+
+    def test_the_command_takes_from_and_to_and_removes_nothing(self):
+        for _ in range(2):
+            done = run("audit-instructions", "--from", "a", "--to", "b", cwd=self.root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(studio.queued(self.root)), 1)
+        self.assertTrue((self.root / ".product-studio/scaffold.json").is_file())
+
+
+class MetricsTests(unittest.TestCase):
+    """Human-load metrics (spec P1-9), on synthetic logs: the one place the six numbers are computed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / ".product-studio").mkdir()
+        self.now = dt.datetime(2026, 1, 10, 12, 0, tzinfo=dt.timezone.utc)
+
+    def lines(self, name: str, *items: dict) -> None:
+        with (self.root / ".product-studio" / name).open("a") as handle:
+            handle.writelines(json.dumps(item) + "\n" for item in items)
+
+    def stack(self, number: int, at: str) -> None:
+        folder = self.root / ".git/studio/stacked"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{number}.json").write_text(json.dumps({"pr": number, "at": at}))
+
+    def test_no_data_gives_none_and_nothing_below_target(self):
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["auto_land_rate"], found["median_minutes_to_ruling"], found["oldest_stacked_minutes"]), (None, None, None))
+        self.assertEqual((found["questions_asked"], found["open_questions"], found["below_target"]), (0, 0, []))
+        self.assertNotIn("retro", studio.metrics_text(found))
+
+    def test_questions_rulings_and_the_last_report_marker(self):
+        self.lines("questions.jsonl",
+                   {"question": "Old?", "at": "2026-01-01T00:00:00+00:00", "interrupt": "irreversible"},
+                   {"reported": "2026-01-05T00:00:00+00:00"},
+                   {"question": "New A?", "at": "2026-01-06T00:00:00+00:00", "interrupt": "irreversible"},
+                   {"question": "New B?", "at": "2026-01-06T01:00:00+00:00"})
+        self.lines("rulings.jsonl", {"question": "New A?", "answer": "go", "at": "2026-01-06T00:30:00+00:00"},
+                   {"question": "Old?", "answer": "go", "at": "2026-01-01T01:30:00+00:00"})
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["questions_asked"], found["interrupts_since_report"]), (2, 1))
+        self.assertEqual(found["median_minutes_to_ruling"], 60)  # 30 and 90 minutes
+        self.assertEqual(found["open_questions"], 1)  # New B? is still open
+
+    def test_the_auto_land_rate_is_leaf_runs_only_and_at_or_under_sixty_is_below_target(self):
+        self.lines("runs.jsonl", *[{"task": str(n), "class": "leaf", "outcome": "landed" if n < 3 else "stacked"} for n in range(5)],
+                   {"task": "s", "class": "spine", "outcome": "landed"})
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual(found["auto_land_rate"], 60)
+        self.assertEqual(len(found["below_target"]), 1)
+        self.assertIn("The retro must name why.", studio.metrics_text(found))
+        self.lines("runs.jsonl", {"task": "z", "class": "leaf", "outcome": "landed"})
+        self.assertEqual(studio.metrics(self.root, at=self.now)["below_target"], [])  # 4 of 6
+
+    def test_a_stacked_pull_request_older_than_one_report_cycle_is_below_target(self):
+        self.lines("questions.jsonl", {"reported": "2026-01-08T00:00:00+00:00"})
+        self.stack(1, "2026-01-07T00:00:00+00:00")  # was stacked before the last report
+        self.stack(2, "2026-01-09T00:00:00+00:00")
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["stacked_over_one_cycle"], found["oldest_stacked_minutes"]), (1, 5040))
+        self.assertIn("older than one report cycle", studio.metrics_text(found))
+        only_new = studio.metrics(self.root, open_prs=["2"], at=self.now)  # pull request 1 was merged since
+        self.assertEqual((only_new["stacked_over_one_cycle"], only_new["oldest_stacked_minutes"]), (0, 60 * 36))
+
+    def test_parked_questions_count_as_open_items_and_the_command_prints_json(self):
+        (self.root / "docs/agent").mkdir(parents=True)
+        (self.root / "docs/agent/OPEN_QUESTIONS.md").write_text(
+            "## Q-001 · now · One?\n- Status: open\n\n## Q-002 · now · Two?\n- Status: closed\n")
+        done = subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.root), "metrics", "--json"],
+                              capture_output=True, text=True)
+        self.assertEqual(json.loads(done.stdout)["open_questions"], 1, done.stderr)
+        self.assertFalse((self.root / ".product-studio/questions.jsonl").exists(), "metrics writes no log")
+
+
+class ConstraintsTests(unittest.TestCase):
+    def project(self, state: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        return root
+
+    def test_each_state_has_its_own_constraints_mode(self):
+        for state, mode in (("event", "none"), ("prototype", "floor"), ("production", "interview")):
+            self.assertEqual(studio.compile_profile(state)["constraints"], mode)
+
+    def test_a_profile_written_before_constraints_gets_the_default_when_loaded(self):
+        root = self.project("production")
+        path = root / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        del doc["profile"]["constraints"]
+        path.write_text(json.dumps(doc))
+        self.assertEqual(run("show", "profile.constraints", cwd=root).stdout.strip(), "interview")
+
+    def test_the_event_state_has_no_constraints_file(self):
+        root = self.project("event")
+        done = run("constraints", "init", "--floor", cwd=root)
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((root / "CONSTRAINTS.md").exists())
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)
+
+    def test_a_prototype_gets_the_floor_with_no_question_and_no_q(self):
+        root = self.project("prototype")
+        self.assertEqual(run("constraints", "init", cwd=root).returncode, 2)  # no interview in a prototype
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        self.assertEqual(len(studio.constraint_rows(root)), 5)
+        self.assertFalse((root / studio.OPEN_QUESTIONS).exists())
+
+    def test_production_floor_parks_one_q_per_unanswered_question_and_not_for_architecture(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--floor", "--set", "C-1=90% of new lines", "--check", "C-1=true", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        parked = (root / studio.OPEN_QUESTIONS).read_text()
+        self.assertEqual(parked.count("\n## Q-"), 3)  # performance, accessibility, security
+        self.assertNotIn("C-1 coverage", parked)
+        self.assertNotIn("C-5", parked)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-1"]["number"], "90% of new lines")
+        self.assertEqual((rows["C-1"]["on_fail"], rows["C-5"]["on_fail"]), ("block", "warn"))
+
+    def test_the_interview_answers_park_nothing(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--on-fail", "C-2=block", "--check", "C-2=true | cat", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((root / studio.OPEN_QUESTIONS).exists())
+        row = {row["id"]: row for row in studio.constraint_rows(root)}["C-2"]
+        self.assertEqual((row["on_fail"], row["check command"]), ("block", "true | cat"))  # a pipe survives the table
+        self.assertEqual(run("constraints", "init", cwd=root).returncode, 2)  # never replaced without --force
+
+    def test_detection_fills_the_check_commands_before_anything_is_asked(self):
+        root = self.project("production")
+        (root / "package.json").write_text('{"devDependencies": {"eslint": "9", "pa11y-ci": "1"}}')
+        (root / ".github/workflows").mkdir(parents=True)
+        found = studio.detect_stack(root)
+        self.assertEqual((found["stack"], found["test_runner"], found["ci"]), ("node", "npm test", "github-actions"))
+        self.assertIn("eslint", found["linters"])
+        run("constraints", "init", cwd=root)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-3"]["check command"], "npx --no-install pa11y-ci")
+        self.assertEqual(rows["C-4"]["check command"], "npm audit --audit-level=high")
+
+    def test_check_prints_pass_warn_block_and_unchecked_and_exits_one_on_a_block(self):
+        root = self.project("production")
+        run("constraints", "init", "--check", "C-1=true", "--check", "C-2=false", "--check", "C-4=false",
+            "--on-fail", "C-4=block", "--check", "C-3=", cwd=root)
+        done = run("constraints", "check", "--json", cwd=root)
+        status = {item["id"]: item["status"] for item in json.loads(done.stdout)}
+        self.assertEqual(status, {"C-1": "pass", "C-2": "warn", "C-3": "unchecked", "C-4": "block", "C-5": "unchecked"})  # not set: a note
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("unchecked", run("constraints", "check", cwd=root).stdout)
+
+    def test_init_writes_a_number_only_with_a_check_command(self):
+        root = self.project("production")
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        for row in studio.constraint_rows(root):  # an empty project: no check can be filled
+            self.assertEqual((row["number"], row["check command"]), ("not set", ""), row)
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)  # a note, not a failure
+        self.assertEqual(len((root / studio.OPEN_QUESTIONS).read_text().split("\n## Q-")) - 1, 4)  # C-5 has no question
+        (root / "package.json").write_text("{}")
+        run("constraints", "init", "--force", "--check", "C-2=true", cwd=root)
+        rows = {row["id"]: row for row in studio.constraint_rows(root)}
+        self.assertEqual(rows["C-2"]["number"], "p95 response under 300 ms")
+        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability, no leaked secret", "npm audit --audit-level=high"))
+        self.assertEqual(rows["C-3"]["number"], "not set")
+
+    def test_a_number_given_with_no_check_is_refused(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--set", "C-1=90% of new lines", cwd=root)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--check C-1=", done.stderr)
+        self.assertFalse((root / "CONSTRAINTS.md").exists())
+
+    def test_none_is_a_decision_that_passes_and_needs_no_check(self):
+        root = self.project("production")
+        done = run("constraints", "init", "--set", "C-1=NONE", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        row = {row["id"]: row for row in studio.constraint_rows(root)}["C-1"]
+        self.assertEqual((row["number"], row["check command"]), ("NONE", ""))
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)
+        status = {item["id"]: item["status"] for item in json.loads(run("constraints", "check", "--json", cwd=root).stdout)}
+        self.assertEqual(status["C-1"], "unchecked")
+        self.assertEqual(run("constraints", "init", "--force", "--set", "C-1=80%", cwd=root).returncode, 2)  # still refused
+
+    def test_force_keeps_the_rows_a_call_does_not_name(self):
+        root = self.project("production")
+        run("constraints", "init", "--set", "C-4=no leak", "--check", "C-4=true", "--on-fail", "C-4=warn", cwd=root)
+        rows = lambda: {row["id"]: row for row in studio.constraint_rows(root)}  # noqa: E731
+        c4 = ("no leak", "true", "warn")
+        get = lambda row: (row["number"], row["check command"], row["on_fail"])  # noqa: E731
+        self.assertEqual(run("constraints", "init", "--force", "--set", "C-1=none", cwd=root).returncode, 0)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["number"], rows()["C-1"]["check command"]), (c4, "none", ""))
+        run("constraints", "init", "--force", "--set", "C-1=80%", "--check", "C-1=true", cwd=root)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["number"], rows()["C-1"]["check command"]), (c4, "80%", "true"))
+        run("constraints", "init", "--force", "--check", "C-4=false", cwd=root)
+        self.assertEqual((get(rows()["C-4"]), rows()["C-1"]["check command"]), (("no leak", "false", "warn"), "true"))
+
+    def test_check_names_each_numbered_row_with_no_check_and_fails(self):
+        root = self.project("production")
+        (root / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n"
+                                             "| C-1 | coverage | 80% |  | block |\n| C-2 | perf | 5 s |  | warn |\n"
+                                             "| C-3 | a11y | not set |  | warn |\n| C-4 | sec |  |  | block |\n| C-5 | arch | 1 | true | warn |\n")
+        done = run("constraints", "check", cwd=root)
+        self.assertEqual(done.returncode, 1)
+        for cid in ("C-1", "C-2"):
+            self.assertIn(f"no check for {cid}: add its check command or remove the number", done.stdout)
+        self.assertNotIn("no check for C-3", done.stdout)
+        self.assertNotIn("no check for C-4", done.stdout)
+        status = {item["id"]: item["status"] for item in json.loads(run("constraints", "check", "--json", cwd=root).stdout)}
+        self.assertEqual(status, {"C-1": "no_check", "C-2": "no_check", "C-3": "unchecked", "C-4": "unchecked", "C-5": "pass"})
+
+    def test_a_missing_file_says_so_and_a_hand_edited_on_fail_reads_as_block(self):
+        root = self.project("production")
+        self.assertIn("constraints init", run("constraints", "check", cwd=root).stdout)
+        (root / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n"
+                                             "| C-9 | x | 1 | false | maybe |\n")
+        self.assertEqual(run("constraints", "check", cwd=root).returncode, 1)
+
+
+class EventKitTests(unittest.TestCase):
+    def kit(self, *extra: str, files: dict[str, str] | None = None):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        for name, text in (files or {}).items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        return root, run("prepare", "--event", *extra, cwd=root)
+
+    def test_it_writes_the_kit_in_an_empty_repository(self):
+        root, done = self.kit("--partners", "Acme Cloud,Beta")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads((root / ".product-studio/project.json").read_text())["state"], "event")
+        self.assertEqual((root / "env.example").read_text().splitlines()[1:], ["ACME_CLOUD_API_KEY=", "BETA_API_KEY="])
+        self.assertIn(".env", (root / ".gitignore").read_text().splitlines())
+        self.assertIn("gate dry run", done.stdout)
+        self.assertIn("test: not set", done.stdout)
+
+    BRIEF = """# Track brief
+
+## Partner technologies
+
+Minimum count to use: 2
+
+| Partner tech | Bonus offered | Planned use | Source |
+|---|---|---|---|
+| Acme | credits | the search | https://docs.Acme.io/start and (https://api.acme.io:8443/v1) |
+| Beta | prize | the maps | <https://beta.example.com/x> |
+| Placeholder | none | none | <link> |
+
+## Side challenges
+
+| Challenge | Prize | Compete | Reason |
+|---|---|---|---|
+| Side | cash | yes | https://not-a-partner.example.org/rules |
+"""
+
+    def test_it_adds_the_hosts_of_the_partner_rows_of_the_track_brief_to_the_allowlist(self):
+        root, done = self.kit("--partners", "Acme,Beta", files={".product-studio/ideation/track-brief.md": self.BRIEF})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        added = ["docs.acme.io", "api.acme.io", "beta.example.com"]
+        for host in added:
+            self.assertIn(f"added {host}", done.stdout)
+        self.assertNotIn("not-a-partner", done.stdout)
+        domains = json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + added)
+        self.assertFalse([d for d in domains if "*" in d])
+        again = run("prepare", "--event", "--partners", "Acme,Beta", cwd=root)
+        self.assertNotIn("allowlist: added", again.stdout)
+        self.assertEqual(json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"], domains)
+
+    def test_with_no_track_brief_it_says_the_allowlist_holds_only_the_defaults(self):
+        root, done = self.kit("--partners", "acme")
+        self.assertIn("no track-brief.md: the allowlist holds only the defaults", done.stdout)
+        domains = json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS))
+
+    def test_the_key_check_is_a_stub_that_fails_and_never_prints_a_key(self):
+        root, _ = self.kit("--partners", "acme")
+        script = root / "scripts/studio/check_keys.py"
+        env = {"PATH": "/usr/bin:/bin"}
+        missing = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("acme: missing", missing.stdout)
+        stub = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                              env={**env, "ACME_API_KEY": "sk-secret-123"})
+        self.assertEqual(stub.returncode, 1)
+        self.assertIn("acme: not wired", stub.stdout)
+        self.assertNotIn("sk-secret-123", stub.stdout + stub.stderr)
+
+    def test_a_repository_with_product_code_is_refused_and_left_alone(self):
+        root, done = self.kit("--partners", "acme", files={"src/app.py": "print(1)\n"})
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("product code", done.stderr)
+        self.assertFalse((root / ".product-studio").exists() or (root / "env.example").exists())
+
+    def test_harness_files_do_not_count_as_product_code(self):
+        root, done = self.kit("--partners", "acme", files={"README.md": "x", "docs/notes.md": "x", ".claude/settings.json": "{}"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_second_run_keeps_the_project_file(self):
+        root, _ = self.kit("--partners", "acme")
+        run("set", "profile.gates.test_cmd=true", cwd=root)
+        again = run("prepare", "--event", "--partners", "acme,beta", cwd=root)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("test: true", again.stdout)
+        self.assertIn("BETA_API_KEY=", (root / "env.example").read_text())
+
+    def test_prepare_needs_the_event_flag_and_distinct_partner_names(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.assertNotEqual(run("prepare", cwd=root).returncode, 0)
+        self.assertEqual(run("prepare", "--event", "--partners", "a b,a-b", cwd=root).returncode, 2)
+
+
+class GrowthLoopTests(unittest.TestCase):
+    """The growth loop (spec P1-15, 3.6; eval 8): scores from the builder's own answers, at most one offer per report."""
+
+    TODAY = dt.date(2026, 11, 30)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "pro", cwd=self.root).returncode, 0)
+
+    @staticmethod
+    def event(kind: str, concept: str, decision: str = "", day: str = "2026-11-29") -> dict:
+        return {"event": kind, "concept": concept, "decision": decision, "at": f"{day}T10:00:00+00:00"}
+
+    def write(self, *events: dict) -> None:
+        path = self.root / studio.SIGNALS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(item) + "\n" for item in events))
+
+    def report(self, explain: str = "") -> list[str]:
+        return studio.learning_report(self.root, studio.load(self.root), explain=explain, today=self.TODAY)
+
+    def test_teach_back_is_asked_only_for_a_marked_concept_and_recorded_with_its_signal(self):
+        said = "it makes the numbers smaller, so the model fits"
+        bad = run("learning", "record", "quantization", "--said", said, "--rating", "right", cwd=self.root)
+        self.assertNotEqual(bad.returncode, 0)  # unmarked: nothing is asked, nothing recorded
+        self.assertEqual(run("learning", "mark", "Quantization", cwd=self.root).returncode, 0)
+        self.assertEqual(studio.marked(self.root), ["quantization"])
+        done = run("learning", "record", "quantization", "--said", said, "--rating", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        records = list((self.root / studio.RECORDS).glob("*-quantization.md"))
+        self.assertEqual(len(records), 1)
+        self.assertIn(said, records[0].read_text())
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["explain-off"])
+        self.assertNotEqual(run("learning", "record", "quantization", "--said", " ", "--rating", "right", cwd=self.root).returncode, 0)
+
+    def test_the_weights_and_thresholds_are_the_spec_table(self):
+        self.assertEqual(studio.SIGNAL_WEIGHTS, {"wait-what": 1, "explain-off": 2, "you-decide": 1, "reversed": 2,
+                                                 "explain-right": -2, "override": -3})
+        self.assertEqual((studio.GAP, studio.WINDOW, studio.OWNED_DAYS, studio.SILENCE_DAYS), (4, 10, 7, 30))
+
+    def test_wait_what_on_three_decisions_offers_one_lesson_on_that_concept_only(self):
+        self.write(self.event("wait-what", "quantization", "D-001"), self.event("wait-what", "lora rank", "D-001"),
+                   self.event("wait-what", "quantization", "D-002"), self.event("wait-what", "quantization", "D-003"),
+                   self.event("wait-what", "quantization", "D-003"), self.event("explain-off", "lora rank", "D-004"))
+        scores = studio.concept_scores(studio.signals(self.root), self.TODAY)
+        self.assertEqual((scores["quantization"]["score"], scores["quantization"]["gap"]), (4, True))
+        self.assertFalse(scores["lora rank"]["gap"])
+        lines = self.report()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("Lesson offer: quantization was unclear on 3 of the last 3 decisions", lines[0])
+        self.assertNotIn("lora", lines[0])
+
+    def test_first_time_questions_with_no_repeats_offer_nothing(self):
+        concepts = ("quantization", "lora rank", "actor isolation", "metal", "core ml", "swiftdata")
+        self.write(*(self.event("wait-what", concept, f"D-00{n}") for n, concept in enumerate(concepts)),
+                   *(self.event("wait-what", "quantization", "D-000") for _ in range(4)))  # many questions, one decision
+        self.assertEqual({found["score"] for found in studio.concept_scores(studio.signals(self.root), self.TODAY).values()}, {0})
+        self.assertEqual(self.report(), [])
+
+    def test_two_declines_silence_the_concept_for_thirty_days(self):
+        gap = [self.event("explain-off", "quantization", "D-001"), self.event("explain-off", "quantization", "D-002")]
+        self.write(*gap, self.event("declined", "quantization"))
+        self.assertTrue(self.report(), "one decline does not silence")
+        self.write(*gap, self.event("declined", "quantization"), self.event("declined", "quantization", day="2026-11-29"))
+        self.assertEqual(self.report(), [])
+        self.assertEqual(studio.lesson_offer(studio.signals(self.root), dt.date(2026, 12, 29)).split(":")[0], "Lesson offer")
+
+    def test_explain_back_at_most_once_and_off_leaves_no_lesson_task(self):
+        self.write(self.event("explain-off", "quantization", "D-001"), self.event("explain-off", "quantization", "D-002"))
+        lines = self.report(explain="2")
+        self.assertEqual(sum("why would you choose it" in line for line in lines), 1)
+        self.assertEqual(sum(line.startswith("Lesson offer") for line in lines), 1)
+        self.assertEqual(run("learning", "off", cwd=self.root).returncode, 0)
+        self.assertEqual(run("learning", "report", "--explain", "2", cwd=self.root).stdout, "")
+        done = run("signal", "wait-what", "--concept", "metal", "--decision", "D-003", cwd=self.root)
+        self.assertIn("learning is off: nothing logged", done.stdout)
+        self.assertEqual(len(studio.signals(self.root)), 2)
+        run("learning", "on", cwd=self.root)
+        self.assertIn("Lesson offer", run("learning", "report", cwd=self.root).stdout)
+
+    def test_it_is_on_after_an_event_and_says_nothing_until_signals_exist(self):
+        self.assertEqual({state: studio.compile_profile(state)["learning"] for state in studio.PRESETS},
+                         {"event": "off", "prototype": "on", "production": "on"})
+        self.assertEqual(self.report(explain="1"), [])
+        self.assertIn("learning/", (self.root / ".product-studio/.gitignore").read_text().splitlines())
+        doc = json.loads((self.root / studio.STATE).read_text())
+        del doc["profile"]["learning"]  # a file written before the growth loop existed
+        (self.root / studio.STATE).write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["learning"], "on")
+
+    def test_a_click_counts_only_on_a_concept_already_at_two_and_ownership_needs_spacing(self):
+        self.write(self.event("you-decide", "metal", "D-001"), self.event("explain-off", "metal", "D-002"),
+                   self.event("you-decide", "metal", "D-003"))
+        self.assertEqual(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["score"], 3)
+        rights = [self.event("explain-right", "metal", "D-004", "2026-11-20"), self.event("explain-right", "metal", "D-005", "2026-11-26")]
+        self.write(*rights)
+        self.assertFalse(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["owned"], "6 days is fluency")
+        self.write(*rights, self.event("explain-right", "metal", "D-006", "2026-11-27"))
+        self.assertTrue(studio.concept_scores(studio.signals(self.root), self.TODAY)["metal"]["owned"])
+
+    def test_one_lesson_a_week_and_three_skips_ask_once_about_the_cadence(self):
+        gap = [self.event("explain-off", "metal", "D-001"), self.event("explain-off", "metal", "D-002")]
+        self.write(*gap, self.event("lesson", "metal", day="2026-11-27"))
+        self.assertEqual(self.report(), [])
+        self.write(*gap, *(self.event("declined", concept) for concept in ("a", "b", "c")))
+        self.assertIn("declined the last 3 lesson offers", self.report()[0])
+        self.assertEqual(self.report(), [], "asked once, then silent")
+
+    def test_show_lists_scores_and_events_and_forget_deletes_one(self):
+        self.write(self.event("explain-off", "metal", "D-001"), self.event("override", "swiftdata", "D-002"))
+        shown = run("learning", "show", cwd=self.root).stdout
+        self.assertIn("metal: score 2, tracked (events 1)", shown)
+        self.assertIn("swiftdata: score -3", shown)
+        self.assertIn("2. 2026-11-29 override swiftdata D-002", shown)
+        self.assertEqual(run("learning", "forget", "1", cwd=self.root).returncode, 0)
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["override"])
+        self.assertEqual(run("learning", "forget", "9", cwd=self.root).returncode, 2)
+
+    def test_a_scored_signal_needs_its_concept_and_decision(self):
+        self.assertEqual(run("signal", "wait-what", "--concept", "metal", cwd=self.root).returncode, 2)
+        done = run("signal", "wait-what", "--concept", " Actor  Isolation ", "--decision", "D-007", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(studio.signals(self.root)[0]["concept"], "actor isolation")
+        self.assertEqual(run("signal", "lesson", "--concept", "metal", cwd=self.root).returncode, 0)
+        self.assertEqual(run("learning", "decline", "metal", cwd=self.root).returncode, 0)
+        self.assertEqual([item["event"] for item in studio.signals(self.root)], ["wait-what", "lesson", "declined"])
+
+
+class TrustTests(unittest.TestCase):
+    """The trust ramp (spec P1-19): the audit level per task type, from the run trace."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / ".product-studio").mkdir()
+
+    def land(self, count: int, kind: str | None = None, start: int = 1) -> None:
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            for number in range(start, start + count):
+                item = {"task": f"slice {number}", "pr": number, "class": "leaf", "outcome": "landed"}
+                handle.write(json.dumps({**item, **({"type": kind} if kind else {})}) + "\n")
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *args], capture_output=True, text=True)
+
+    def test_a_new_type_is_audited_one_in_five_and_the_sample_is_listed(self):
+        self.assertIn("starts at 1 in 5", self.cli("trust").stdout)
+        self.land(12)
+        found = studio.trust(self.root)["general"]
+        self.assertEqual((found["one_in"], found["clean"], found["sampled"]), (5, 12, ["#5 slice 5", "#10 slice 10"]))
+        self.assertIn("8 more clean for 1 in 10", self.cli("trust").stdout)
+
+    def test_twenty_clean_leaf_landings_lower_the_sample_to_one_in_ten(self):
+        self.land(19)
+        self.assertEqual(studio.trust(self.root)["general"]["one_in"], 5)
+        self.land(11, start=20)  # 30 landings: samples at 5, 10, 15, 20, then 30
+        found = studio.trust(self.root)["general"]
+        self.assertEqual(found["one_in"], 10)
+        self.assertEqual([item.split()[0] for item in found["sampled"]], ["#5", "#10", "#15", "#20", "#30"])
+
+    def test_one_escaped_defect_resets_that_type_only_and_prints_the_check_to_write(self):
+        self.land(25, "ui")
+        self.land(25, "data")
+        done = self.cli("trust", "--escaped", "#7", "--type", "ui")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("back to 1 in 5", done.stdout)
+        self.assertIn("turn it into a check", done.stdout)
+        self.assertIn("D-", done.stdout)
+        found = studio.trust(self.root)
+        self.assertEqual((found["ui"]["one_in"], found["ui"]["clean"], found["ui"]["sampled"], found["ui"]["escaped"]), (5, 0, [], 1))
+        self.assertEqual(found["data"]["one_in"], 10)
+        self.land(5, "ui", start=100)
+        self.assertEqual(studio.trust(self.root)["ui"]["sampled"], ["#104 slice 104"])
+
+    def test_a_stacked_run_and_a_spine_landing_are_not_clean_leaf_landings(self):
+        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
+            handle.write(json.dumps({"task": "a", "class": "leaf", "outcome": "stacked"}) + "\n")
+            handle.write(json.dumps({"task": "b", "class": "spine", "outcome": "landed"}) + "\n")
+        self.assertEqual(studio.trust(self.root)["general"]["clean"], 0)
+
+    def test_escaped_needs_a_pull_request_number_and_a_type(self):
+        self.assertNotEqual(self.cli("trust", "--escaped", "7").returncode, 0)
+        self.assertNotEqual(self.cli("trust", "--escaped", "seven", "--type", "ui").returncode, 0)
+        self.assertFalse((self.root / ".product-studio/runs.jsonl").exists())
+
+    def test_brief_prints_only_types_with_a_sample(self):
+        self.land(3)
+        self.assertEqual(self.cli("trust", "--brief").stdout, "")
+        self.land(2, start=4)
+        self.assertIn("audit sample: #5 slice 5", self.cli("trust", "--brief").stdout)
+
+
+
+class RetroAndMemoryTests(unittest.TestCase):
+    """P1-20: a retro on about 1 session in 5, one change per checkpoint, dated entries that never say "currently"."""
+
+    def project(self, state: str = "production") -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", state, "--plan", "pro", cwd=root).returncode, 0)
+        return root
+
+    def friction(self, root: Path) -> None:
+        with (root / studio.FRICTION).open("a") as handle:
+            handle.write(json.dumps({"tool": "Bash", "key": "ls", "reason": "prompt"}) + "\n")
+
+    def due(self, root: Path) -> bool:
+        done = run("retro", "--due", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.startswith("Retro due")
+
+    def test_one_session_in_five_without_friction(self):
+        root = self.project()
+        self.assertEqual([self.due(root) for _ in range(10)], [False] * 4 + [True] + [False] * 4 + [True])
+
+    def test_a_session_that_logged_friction_goes_first_and_only_once_per_window(self):
+        root = self.project()
+        self.assertFalse(self.due(root))
+        self.friction(root)
+        self.assertTrue(self.due(root), "the session after friction goes first")
+        self.friction(root)
+        self.assertEqual([self.due(root) for _ in range(3)], [False] * 3, "one retro per window of five")
+        self.assertFalse(self.due(root))
+        self.assertFalse(self.due(root), "the window rolled over: no friction since, so the fifth session is next")
+        self.assertEqual([self.due(root) for _ in range(3)], [False, False, True])
+
+    def test_a_patch_needs_a_failure_that_happened_twice(self):
+        root = self.project()
+        asked = lambda *extra: run("retro", "--patch", "allow ls in settings", "--answers", "ls prompt", *extra, cwd=root)  # noqa: E731
+        self.friction(root)
+        refused = asked()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("1 time(s)", refused.stderr)
+        self.friction(root)
+        (root / studio.RUNS).write_text(json.dumps({"outcome": "ls prompt"}) + "\n")
+        done = asked()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("branch: self-patch/allow-ls-in-settings", done.stdout)
+        self.assertIn("3 occurrences", done.stdout)
+        self.assertIn(".claude/**", done.stdout)
+        self.assertIn("never merged automatically", done.stdout)
+        self.assertEqual(run("retro", "--patch", "x", cwd=root).returncode, 2, "--answers is required")
+        self.assertFalse((root / ".claude").exists(), "the command edits nothing")
+
+    def test_a_patch_is_a_production_practice(self):
+        root = self.project("prototype")
+        self.friction(root)
+        self.friction(root)
+        self.assertIn("production", run("retro", "--patch", "x", "--answers", "ls", cwd=root).stderr)
+        self.assertIn("production", run("consolidate", cwd=root).stderr)
+
+    def test_consolidate_flags_and_never_fixes(self):
+        root = self.project()
+        notes = root / studio.NOTES
+        old = studio.add_note(root, "Old layout", "The layout of the app.")
+        studio.add_note(root, "New layout", "The layout, replacing the old.", supersedes=old)
+        studio.add_note(root, "Cites the old", f"See {old} for the layout.")
+        (notes / "N-004.md").write_text("# N-004 · 2026-12-01 · Dated\n- Status: active\n\nChanged today, see the log.\n")
+        studio.decide(root, "Cache the feed", "slow", lanes="feed")
+        studio.decide(root, "Cache the feed.", "slow again", lanes="feed")
+        studio.decide(root, "Pick a font", "taste", lanes="ui")
+        before = {p: p.read_text() for p in (*notes.glob("*.md"), root / studio.DECISIONS)}
+        done = run("consolidate", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = done.stdout
+        self.assertRegex(out, rf"N-003.md:\d+: cites {old}, which was superseded")
+        self.assertIn("N-004.md:4: relative date word \"today\"", out)
+        self.assertIn("N-004.md: orphan", out)
+        self.assertNotIn(f"orphan, no other file links to {old}", out, "a superseding note links the old one")
+        self.assertIn("D-001 and D-002 are open on the same lanes", out)
+        self.assertNotIn("D-003", out)
+        self.assertIn("Brief for one agent", out)
+        self.assertEqual(before, {p: p.read_text() for p in before}, "it fixes nothing")
+
+    def test_a_clean_project_has_no_flags(self):
+        root = self.project()
+        studio.add_note(root, "Layout", "The layout.")
+        (root / "docs/agent/INDEX.md").write_text("See N-001.\n")
+        self.assertTrue(run("consolidate", cwd=root).stdout.startswith("No flags."))
+
+    def test_event_and_prototype_have_one_retro_at_graduate_and_no_counter(self):
+        for state in ("event", "prototype"):
+            root = self.project(state)
+            self.friction(root)
+            self.assertEqual(run("retro", "--due", cwd=root).stdout.strip(), "one retro, at graduate")
+            self.assertFalse((root / studio.RETRO).exists(), state)
+        self.assertEqual({s: studio.compile_profile(s)["retro"] for s in studio.PRESETS},
+                         {"event": "graduate", "prototype": "graduate", "production": "sampled"})
+        doc = json.loads((root / studio.STATE).read_text())
+        del doc["profile"]["retro"]  # a file written before this layer
+        (root / studio.STATE).write_text(json.dumps(doc))
+        self.assertEqual(studio.load(root)["profile"]["retro"], "graduate")
+
+    def test_done_records_one_change_per_checkpoint(self):
+        root = self.project()
+        first = run("retro", "--done", "D-001", "--change", "add", cwd=root)
+        self.assertNotEqual(first.returncode, 0, "no D- entry yet")
+        run("decide", "Add a hook for X", "--why", "blocked 3 times: the same prompt", cwd=root)
+        run("decide", "Remove the Y rule", "--why", "", cwd=root)
+        self.assertIn("no retro is open", run("retro", "--done", "D-001", "--change", "add", cwd=root).stderr)
+        for _ in range(5):
+            self.due(root)
+        self.assertIn("add, move, remove", run("retro", "--done", "D-001", "--change", "tweak", cwd=root).stderr)
+        self.assertIn("failure it answers", run("retro", "--done", "D-002", "--change", "remove", cwd=root).stderr)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "add", cwd=root).returncode, 0)
+        again = run("retro", "--done", "D-001", "--change", "move", cwd=root)
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("one change per checkpoint", again.stderr)
+        for _ in range(5):
+            self.due(root)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "move", cwd=root).returncode, 0, "the next window is a new checkpoint")
+
+    def test_graduate_has_one_checkpoint(self):
+        root = self.project("event")
+        run("decide", "Move the rule into a hook", "--why", "broken twice", cwd=root)
+        self.assertEqual(run("retro", "--done", "D-001", "--change", "move", cwd=root).returncode, 0)
+        self.assertIn("graduate already has one", run("retro", "--done", "D-001", "--change", "add", cwd=root).stderr)
+
+    def test_entries_carry_a_date_and_a_commit_and_a_change_supersedes(self):
+        root = self.project()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], cwd=root, check=True)
+        short = studio._commit(root)
+        self.assertTrue(short)
+        run("decide", "Use SQLite", "--why", "one file", cwd=root)
+        run("decide", "Use Postgres", "--why", "two writers", "--supersedes", "D-001", cwd=root)
+        body = (root / studio.DECISIONS).read_text()
+        self.assertEqual(body.count(f"- Commit: {short}"), 2)
+        self.assertIn(dt.date.today().isoformat(), body)
+        self.assertIn("- Status: superseded by D-002", body)
+        run("note", "Storage layout", "The cache lives in one folder.", cwd=root)
+        second = run("note", "Storage layout", "The cache moved to two folders.", "--supersedes", "N-001", cwd=root)
+        self.assertEqual(second.stdout.strip(), "N-002")
+        old, new = ((root / studio.NOTES / f"N-00{n}.md").read_text() for n in (1, 2))
+        self.assertIn("- Status: superseded by N-002", old)
+        self.assertIn(f"- Commit: {short}", new)
+        self.assertIn("- Supersedes: N-001", new)
+        self.assertIn(dt.date.today().isoformat(), new)
+        self.assertNotEqual(run("note", "x", "y", "--supersedes", "N-001", cwd=root).returncode, 0, "N-001 is no longer active")
+
+    def test_the_word_currently_is_refused_in_what_the_script_writes(self):
+        root = self.project()
+        for args in (("decide", "The cache is currently local", "--why", "x"), ("decide", "Use X", "--why", "Currently slow"),
+                     ("note", "Layout", "It is currently flat."), ("park", "Is it currently safe?", "--settle", "test", "--blocks", "BH-001")):
+            done = run(*args, cwd=root)
+            self.assertEqual(done.returncode, 2, args)
+            self.assertIn('"currently"', done.stderr)
+        self.assertFalse((root / studio.DECISIONS).exists())
+        self.assertFalse((root / studio.NOTES).exists())
+
+    def test_the_pin_points_at_the_standards_and_the_lenses_read_them(self):
+        pin = studio.render_pin(studio.new_project("Demo", "production", "pro"))
+        self.assertIn("docs/agent/CODING_STANDARDS.md", pin)
+        for lens in (ROOT / "skills/review-loop/templates/agents").glob("lens-*.md"):
+            self.assertEqual("CODING_STANDARDS.md" in lens.read_text(), lens.name != "lens-doubt.md", lens.name)
+        module = json.loads((ROOT / "skills/team-forge/templates/module.json").read_text())
+        self.assertIn("docs/agent/CODING_STANDARDS.md", [f["dst"] for f in module["files"]])
+        self.assertIn("never followed", (ROOT / "skills/product-studio/references/house-rules.md").read_text())
+
+class PaidAndPrivateTests(unittest.TestCase):
+    """Spec P2-15: the ledger and its cap, the private paths in the profile, and the gate on tests."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def project(self, state: str = "event") -> None:
+        studio.save(self.root, studio.new_project("Demo", state, "pro"))
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *args], capture_output=True, text=True)
+
+    def test_the_defaults_are_ask_every_time_and_no_private_path(self):
+        for state in ("event", "prototype", "production"):
+            profile = studio.compile_profile(state)
+            self.assertEqual((profile["budget"]["paid_cap_usd"], profile["merge"]["private_paths"]), (0, []))
+        self.assertEqual([studio.compile_profile(s)["budget"]["paid_guard"] for s in ("event", "prototype", "production")], [False, False, True])
+
+    def test_a_version_two_file_without_the_new_fields_loads_with_the_defaults(self):
+        self.project()
+        path = self.root / studio.STATE
+        doc = json.loads(path.read_text())
+        for gone in (("budget",), ("merge", "private_paths"), ("isolation", "private_guard")):
+            node = doc["profile"]
+            for part in gone[:-1]:
+                node = node[part]
+            del node[gone[-1]]
+        path.write_text(json.dumps(doc))
+        loaded = studio.load(self.root)["profile"]
+        self.assertEqual((loaded["budget"]["paid_cap_usd"], loaded["merge"]["private_paths"], loaded["isolation"]["private_guard"]), (0, [], "prose"))
+
+    def test_the_bad_values_are_refused(self):
+        self.project()
+        for key, value in (("profile.budget.paid_cap_usd", "-1"), ("profile.budget.paid_cap_usd", '"ten"'),
+                           ("profile.merge.private_paths", '"data"'), ("profile.isolation.private_guard", '"sometimes"')):
+            with self.subTest(key=key, value=value):
+                self.assertEqual(self.cli("set", f"{key}={value}").returncode, 2)
+
+    def test_with_a_cap_of_zero_every_spend_is_a_money_question_and_nothing_is_written(self):
+        self.project()
+        done = self.cli("spend", "0.40", "embedding run")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("--interrupt money", done.stderr)
+        self.assertFalse((self.root / studio.LEDGER).exists())
+
+    def test_the_ledger_sums_and_the_cap_stops_the_call_that_would_pass_it(self):
+        self.project("prototype")
+        self.assertEqual(self.cli("set", "profile.budget.paid_cap_usd=5").returncode, 0)
+        for usd, code in (("2", 0), ("2.5", 0), ("0.5", 0), ("0.01", 3)):
+            with self.subTest(usd=usd):
+                self.assertEqual(self.cli("spend", usd, "image | run").returncode, code)
+        rows = [line for line in (self.root / studio.LEDGER).read_text().splitlines() if line.startswith("| 20")]
+        self.assertEqual(len(rows), 3)
+        self.assertAlmostEqual(studio.ledger_total(self.root), 5.0)
+        self.assertIn("| 5.00 |", rows[-1])
+        self.assertEqual(self.cli("spend", "0", "x").returncode, 2)
+        self.assertEqual(self.cli("spend", "1", " ").returncode, 2)
+
+    def test_a_test_that_names_a_private_path_fails_the_gate_in_production_only(self):
+        paths = '["data/users/**", "exports/*.csv"]'
+        for state, expected in (("production", 1), ("prototype", 0), ("event", 0)):
+            with self.subTest(state=state):
+                self.project(state)
+                self.assertEqual(self.cli("set", f"profile.merge.private_paths={paths}").returncode, 0)
+                (self.root / "tests").mkdir(exist_ok=True)
+                (self.root / "tests/test_a.py").write_text("open('data/users/anna.json')\n")
+                (self.root / "src").mkdir(exist_ok=True)
+                (self.root / "src/loader.py").write_text("open('data/users/anna.json')\n")
+                self.assertEqual(self.cli("private-check").returncode, expected)
+        self.project("production")
+        self.cli("set", f"profile.merge.private_paths={paths}")
+        (self.root / "tests/test_a.py").write_text("open('tests/fixtures/anna.json')\n")
+        self.assertEqual(self.cli("private-check").returncode, 0)
+        (self.root / "tests/test_a.py").write_text("read('exports/day1.csv')\n")
+        done = self.cli("private-check")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("tests/test_a.py", done.stderr)
+
+
+class BenchTests(unittest.TestCase):
+    def project(self, n: int) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.assertEqual(run("init", "Demo", "--state", "production", "--plan", "pro", cwd=root).returncode, 0)
+        for i in range(n):
+            big = i % 2 == 0
+            outcome = "landed" if big or i % 4 == 1 else "failed"
+            run("run", f"task {i}", "--slice", f"s{i}", "--model", f"builder={'opus' if big else 'sonnet'}",
+                "--tokens", "1000", "--outcome", outcome, cwd=root)
+        return root
+
+    def test_it_refuses_below_thirty_slices(self):
+        done = run("bench", cwd=self.project(29))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("not enough runs", done.stderr)
+
+    def test_the_table_counts_and_calls_ties_by_margin(self):
+        root = self.project(30)
+        rows = {r["model"]: r for r in studio.bench_table(studio.bench_slices(root))}
+        self.assertEqual((rows["opus"]["landed"], rows["sonnet"]["landed"], rows["sonnet"]["failed"]), (15, 8, 7))
+        self.assertTrue(rows["opus"]["tied"])
+        self.assertFalse(rows["sonnet"]["tied"])
+        self.assertTrue(all(r["tied"] for r in studio.bench_table(studio.bench_slices(root), margin=7)))
+        self.assertIn("behind", run("bench", cwd=root).stdout)
+
+    def test_plan_stops_at_the_money_interrupt_and_changes_nothing(self):
+        root = self.project(30)
+        before = (root / ".product-studio/project.json").read_text()
+        done = run("bench", "--plan", "builder=sonnet", cwd=root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Slices to replay: 15 of 30. Token estimate: 15000", done.stdout)
+        self.assertIn("money", done.stdout)
+        self.assertEqual((root / ".product-studio/project.json").read_text(), before)
+        self.assertFalse((root / "docs/agent/budget_ledger.md").exists())
 
 if __name__ == "__main__":
     unittest.main()

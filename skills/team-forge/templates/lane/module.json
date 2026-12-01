@@ -7,7 +7,8 @@
   "files": [
     {
       "src": "../agents/builder.md",
-      "dst": ".claude/agents/builder-{{LANE}}.md"
+      "dst": ".claude/agents/builder-{{LANE}}.md",
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "../docs/handoff.md",
@@ -16,6 +17,8 @@
   ],
   "settings": [
     {
+      "name": "lane test command allow rule",
+      "answers": "none observed; review for removal after 2026-12-07",
       "add": {
         "permissions": {
           "allow": [

@@ -11,43 +11,109 @@
       "src": "hooks/guard_git.py",
       "dst": ".claude/hooks/studio/guard_git.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: a shared branch could be fast-forwarded locally and pushed plainly, and a path-qualified git walked past the guard; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "hooks/guard_merge.py",
       "dst": ".claude/hooks/studio/guard_merge.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: auto mode refused to merge an unapproved pull request, and gh api could apply the approval label or create a merge; 2026-11-29; friction.md and docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "hooks/guard_secrets.py",
       "dst": ".claude/hooks/studio/guard_secrets.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: the independent review of P0 read .env and ~/.ssh past this hook eight ways; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015"
+    },
+    {
+      "src": "hooks/guard_paid_run.py",
+      "dst": ".claude/hooks/studio/guard_paid_run.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7",
+      "when": {
+        "field": "profile.budget.paid_guard",
+        "in": [
+          true
+        ]
+      }
+    },
+    {
+      "src": "hooks/guard_private_paths.py",
+      "dst": ".claude/hooks/studio/guard_private_paths.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15",
+      "when": {
+        "any": [
+          {
+            "field": "profile.isolation.private_guard",
+            "in": [
+              "always"
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "profile.isolation.private_guard",
+                "in": [
+                  "on_real_user_data"
+                ]
+              },
+              {
+                "field": "profile.isolation.real_user_data",
+                "in": [
+                  true
+                ]
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "src": "hooks/guard_search.py",
       "dst": ".claude/hooks/studio/guard_search.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "hooks/format.py",
       "dst": ".claude/hooks/studio/format.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "hooks/verify_on_stop.py",
       "dst": ".claude/hooks/studio/verify_on_stop.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen elsewhere: Diaphana won with a free local gate and no CI or review hook, so the gate must run where the work ends; 2026-11-30; spec section 0 (Diaphana, D-004, D-007)"
     },
     {
       "src": "hooks/friction_log.py",
       "dst": ".claude/hooks/studio/friction_log.py",
       "exec": true,
-      "fill": false
+      "fill": false,
+      "answers": "seen here: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known"
+    },
+    {
+      "src": "hooks/audit_model.py",
+      "dst": ".claude/hooks/studio/audit_model.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
+      "when": {
+        "field": "profile.retro",
+        "in": [
+          "sampled"
+        ]
+      }
     },
     {
       "src": "scripts/merge_policy.py",
@@ -67,53 +133,143 @@
       "fill": false
     },
     {
+      "src": "scripts/mutation_check.py",
+      "dst": "scripts/studio/mutation_check.py",
+      "exec": true,
+      "fill": false,
+      "when": {
+        "field": "profile.review.mutation",
+        "in": [
+          "required"
+        ]
+      }
+    },
+    {
+      "src": "scripts/citation_check.py",
+      "dst": "scripts/studio/citation_check.py",
+      "exec": true,
+      "fill": false,
+      "when": {
+        "field": "profile.gates.citations",
+        "in": [
+          "all"
+        ]
+      }
+    },
+    {
       "src": "agents/lens-correctness.md",
-      "dst": ".claude/agents/lens-correctness.md"
+      "dst": ".claude/agents/lens-correctness.md",
+      "answers": "seen here: nine pull requests reviewed by lenses, none would have merged on its own; ten real defects found, among them a settings file that did not parse being overwritten; 2026-11-29; docs/research/2026-11-eval-results.md"
     },
     {
       "src": "agents/lens-tests.md",
-      "dst": ".claude/agents/lens-tests.md"
+      "dst": ".claude/agents/lens-tests.md",
+      "answers": "seen here: the tests lens failed pull requests #9, #11 and #14; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-security.md",
-      "dst": ".claude/agents/lens-security.md"
+      "dst": ".claude/agents/lens-security.md",
+      "answers": "seen here: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-scope.md",
-      "dst": ".claude/agents/lens-scope.md"
+      "dst": ".claude/agents/lens-scope.md",
+      "answers": "none observed; review for removal after 2026-12-07"
     },
     {
       "src": "agents/lens-taste.md",
-      "dst": ".claude/agents/lens-taste.md"
+      "dst": ".claude/agents/lens-taste.md",
+      "answers": "seen here: the lost hackathon had a product whose value was invisible and whose track fit was weak, and nothing judged the screens; 2026; README.md, first paragraph"
     },
     {
       "src": "agents/lens-demo-impact.md",
-      "dst": ".claude/agents/lens-demo-impact.md"
+      "dst": ".claude/agents/lens-demo-impact.md",
+      "answers": "seen here: the lost hackathon gave the demo story two hours at the end; 2026; README.md, first paragraph"
+    },
+    {
+      "src": "agents/lens-validation-impact.md",
+      "dst": ".claude/agents/lens-validation-impact.md",
+      "answers": "seen elsewhere: a prototype timebox spent on work that does not help answer the validation question; 2026-11-30; spec P0-7 (the prototype column of section 2)"
     },
     {
       "src": "agents/lens-correctness-tests.md",
-      "dst": ".claude/agents/lens-correctness-tests.md"
+      "dst": ".claude/agents/lens-correctness-tests.md",
+      "answers": "seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "agents/lens-security-scope.md",
-      "dst": ".claude/agents/lens-security-scope.md"
+      "dst": ".claude/agents/lens-security-scope.md",
+      "answers": "seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8"
+    },
+    {
+      "src": "agents/verifier.md",
+      "dst": ".claude/agents/verifier.md",
+      "when": {
+        "field": "profile.review.verifier",
+        "in": [
+          "medium"
+        ]
+      },
+      "answers": "seen elsewhere: a wrong lens finding sends the fixer to change good code and costs a fixer round and a new review; 2026-11-30; spec P1-5, glendonize L.8 and L.16"
+    },
+    {
+      "src": "agents/lens-doubt.md",
+      "dst": ".claude/agents/lens-doubt.md",
+      "when": {
+        "field": "profile.review.doubt",
+        "in": [
+          "spine"
+        ]
+      },
+      "answers": "seen elsewhere: a plan for a change git revert cannot undo is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18)"
     },
     {
       "src": "agents/fixer.md",
-      "dst": ".claude/agents/fixer.md"
+      "dst": ".claude/agents/fixer.md",
+      "answers": "seen here: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8"
     },
     {
       "src": "pr-body.md",
       "dst": "docs/agent/pr-body.md",
       "fill": false
+    },
+    {
+      "src": "release.md",
+      "dst": "docs/agent/release.md",
+      "fill": false,
+      "when": {
+        "field": "profile.review.leaf_doubt",
+        "in": [
+          "verifier_fixer"
+        ]
+      },
+      "answers": "seen elsewhere: a release with no written way back, no flag on its risky parts and no numbers to stop on is judged by feel; 2026-11-30; addy shipping-and-launch (spec P1-19)"
     }
   ],
   "settings": [
     {
+      "name": "secret and merge deny, ask and allow rules",
+      "answers": "seen here: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6",
       "add": {
         "permissions": {
           "deny": [
-            "Bash(gh pr merge:*)"
+            "Bash(gh pr merge:*)",
+            "Read(**/.env)",
+            "Read(**/.env.*)",
+            "Read(~/.ssh/**)",
+            "Read(~/Library/Keychains/**)",
+            "Read(**/*.p12)",
+            "Read(**/*.mobileprovision)",
+            "Read(**/AuthKey_*.p8)",
+            "Read(**/.local/keys*)",
+            "Edit(**/.env)",
+            "Edit(**/.env.*)",
+            "Edit(~/.ssh/**)",
+            "Edit(~/Library/Keychains/**)",
+            "Edit(**/*.p12)",
+            "Edit(**/*.mobileprovision)",
+            "Edit(**/AuthKey_*.p8)",
+            "Edit(**/.local/keys*)"
           ],
           "ask": [
             "Bash(scripts/studio/land.py approved:*)",
@@ -126,10 +282,8 @@
             "Bash(python3 scripts/studio/verdict.py:*)",
             "Bash(scripts/studio/land.py status:*)",
             "Bash(scripts/studio/land.py summary)",
-            "Bash(scripts/studio/land.py promote)",
             "Bash(python3 scripts/studio/land.py status:*)",
-            "Bash(python3 scripts/studio/land.py summary)",
-            "Bash(python3 scripts/studio/land.py promote)"
+            "Bash(python3 scripts/studio/land.py summary)"
           ]
         },
         "hooks": {
@@ -144,6 +298,15 @@
                 {
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_merge.py"
+                }
+              ]
+            },
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_secrets.py"
                 }
               ]
             },
@@ -241,12 +404,158 @@
       }
     },
     {
+      "name": "instruction audit on model change",
+      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
+      "when": {
+        "field": "profile.retro",
+        "in": [
+          "sampled"
+        ]
+      },
+      "add": {
+        "hooks": {
+          "PostModelSwitch": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/audit_model.py",
+                  "timeout": 30
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "paid script guard",
+      "answers": "seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7",
+      "when": {
+        "field": "profile.budget.paid_guard",
+        "in": [
+          true
+        ]
+      },
+      "add": {
+        "permissions": {
+          "deny": [
+            "Write(.product-studio/paid-ok)",
+            "Edit(.product-studio/paid-ok)"
+          ]
+        },
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_paid_run.py"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "private data path guard",
+      "answers": "seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15",
+      "when": {
+        "any": [
+          {
+            "field": "profile.isolation.private_guard",
+            "in": [
+              "always"
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "profile.isolation.private_guard",
+                "in": [
+                  "on_real_user_data"
+                ]
+              },
+              {
+                "field": "profile.isolation.real_user_data",
+                "in": [
+                  true
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "add": {
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Read|Grep|Glob|Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_private_paths.py"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "bash sandbox",
+      "answers": "seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015",
+      "when": {
+        "field": "profile.isolation.sandbox",
+        "in": [
+          "required"
+        ]
+      },
+      "add": {
+        "set": {
+          "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "network": {
+              "allowedDomains": "{{ALLOWED_DOMAINS}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bash sandbox, warn and continue",
+      "answers": "seen here: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002",
+      "when": {
+        "field": "profile.isolation.sandbox",
+        "in": [
+          "on"
+        ]
+      },
+      "add": {
+        "set": {
+          "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": false,
+            "network": {
+              "allowedDomains": "{{ALLOWED_DOMAINS}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "auto-land allow rules",
+      "answers": "seen here: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known",
       "when": {
         "field": "profile.merge_policy",
         "in": [
           "auto_on_gates",
           "stack_on_doubt",
-          "auto_on_approve"
+          "auto_on_approve",
+          "trunk_gate"
         ]
       },
       "add": {
@@ -254,6 +563,48 @@
           "allow": [
             "Bash(scripts/studio/land.py auto:*)",
             "Bash(python3 scripts/studio/land.py auto:*)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "trunk-mode land rules",
+      "answers": "seen here: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5",
+      "when": {
+        "field": "profile.integration.mode",
+        "in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(scripts/studio/land.py commit:*)",
+            "Bash(python3 scripts/studio/land.py commit:*)",
+            "Bash(scripts/studio/land.py checkpoint)",
+            "Bash(python3 scripts/studio/land.py checkpoint)"
+          ],
+          "ask": [
+            "Bash(scripts/studio/land.py promote)",
+            "Bash(python3 scripts/studio/land.py promote)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "promote allow rule outside trunk",
+      "answers": "seen here: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4",
+      "when": {
+        "field": "profile.integration.mode",
+        "not_in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "permissions": {
+          "allow": [
+            "Bash(scripts/studio/land.py promote)",
+            "Bash(python3 scripts/studio/land.py promote)"
           ]
         }
       }

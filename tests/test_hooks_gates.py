@@ -171,11 +171,11 @@ class GuardSecretsTests(unittest.TestCase):
         self.assertEqual(self.fire("n.ipynb", {"new_source": "t = 'sk-" + "z" * 24 + "'"}, tool="NotebookEdit").returncode, 2)
 
     def test_secret_shaped_names(self):
-        for name in (".env", ".env.local", "deploy/cert.pem", "AuthKey.p8", "credentials.json"):
+        for name in (".env", ".env.local", ".env.example", ".env.sample", "deploy/cert.pem", "AuthKey.p8", "credentials.json"):
             done = self.fire(name, {"content": "x=1"})
             self.assertEqual(done.returncode, 2, name)
             self.assertIn("secret-shaped file name", done.stderr)
-        for name in (".env.example", ".env.sample", "readme.md"):
+        for name in ("env.example", "readme.md"):
             self.assertEqual(self.fire(name, {"content": "x=1"}).returncode, 0, name)
 
     def test_clean_text_allowed_and_gate_off(self):
@@ -250,6 +250,18 @@ class VerifyOnStopTests(unittest.TestCase):
         self.assertIn("line21", done.stderr)
         self.assertNotIn("line20\n", done.stderr)
         self.assertEqual(friction(self.repo)[0]["event"], "verify_on_stop")
+
+    def test_an_unresolved_citation_blocks_when_the_profile_says_all(self):
+        write(self.repo, "a.py", "# (D-012)\n")
+        script = (ROOT / "skills/review-loop/templates/scripts/citation_check.py").read_text()
+        write(self.repo, "scripts/studio/citation_check.py", script)
+        self.gates(test_cmd="true", citations="all")
+        sh(self.repo, "git", "add", "-A")  # the check reads tracked files; the index is enough
+        done = self.fire()
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("a.py: D-012", done.stderr)
+        write(self.repo, "a.py", "# no citation\n")
+        self.assertEqual(self.fire().returncode, 0)
 
     def test_stop_hook_active_prevents_second_block(self):
         write(self.repo, "a.py", "x")

@@ -4,20 +4,46 @@
   land.py auto <pr>            ask the merge policy; merge, stack, hold or wait
   land.py approved <pr>...     a person approved these in the conversation; bottom-up
   land.py status <pr>          print the decision, change nothing
-  land.py summary              the pull requests waiting for a person, as one message
+  land.py summary              the report: PASS / ISSUES / BLOCKED, quoted proof, at most 3 questions, the
+                               six human-load numbers
+  land.py inbox                read the builder's comments on needs-human pull requests and issues and
+                               print what the next run does: it never merges on a comment and never waits
+  land.py labels [--apply]     print the five ticket-state labels as `gh label create` commands; --apply runs them
+  land.py ready-for-human <n> [--issue]
+                               label a pull request (or issue) ready-for-human; refused unless its body is a brief
   land.py promote              open the pull request that brings the integration branch into the
-                               default branch; a person approves it, then `approved` lands it
+                               default branch; a person approves it, then `approved` lands it.
+                               In trunk mode: the person's act; it moves the default branch forward
+                               to the last checkpoint tag, and its permission prompt is the approval
+  land.py release --stage <n> --crash-free <percent>
+                               production: the answer docs/agent/release.md gives for this stage (advance, hold or
+                               rollback) as one brief. promote refuses until that file is filled. Dry run: no store call
+  land.py commit -m <msg> -- <paths>
+                               trunk mode: run the free gate and commit exactly these paths on the
+                               integration branch, then push; a sensitive or spine path, or a gate file
+                               that differs from the integration branch, is refused
+  land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
+                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
+                               It never moves the default branch: the report asks the person to promote
 
-`auto` is the command the project pre-approves. `approved` is deliberately not
-pre-approved: the permission prompt it raises is the person's approval. Neither
+In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
+checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
+base branch's copy of scripts/studio from a temporary folder (D-005), so a pull request never judges itself.
+
+`auto` is the command the project pre-approves. `approved`, and `promote` in trunk mode, are
+deliberately not pre-approved: the permission prompt each raises is the person's approval. Neither
 merges past the floor in merge_policy.py.
 
-Exit codes: 0 merged or reported, 10 stacked, 11 held, 12 waiting, 2 error.
+Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 waiting, 13 a leaf doubt to fix, 2 error.
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
+import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -30,9 +56,18 @@ import merge_policy  # noqa: E402
 
 GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json", ".product-studio/project.json")
 PROJECT_FILE = ".product-studio/project.json"
+TEAM_FILE = ".product-studio/team.json"  # its spine_paths add to the profile's
 FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 BLOCK_START, BLOCK_END = "<!-- studio:stack:start -->", "<!-- studio:stack:end -->"
-EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12}
+EXIT = {"merge": 0, "stack": 10, "hold": 11, "wait": 12, "fix": 13}
+CHECKPOINT = "checkpoint-"
+CHECKPOINT_TAG = re.compile(r"checkpoint-([1-9][0-9]*)")  # exactly: checkpoint-008 is not a checkpoint
+FIX_SLICES = ".product-studio/fix-slices.jsonl"
+RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
+RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets.jsonl"  # D-004: low findings, findings outside the diff
+MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
+WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
+BASE_COPY = "STUDIO_BASE_COPY"  # D-005: the folder of the base branch's copy that decides; set by the run that made it
 
 
 def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -76,12 +111,72 @@ def store() -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio"
 
 
-def stacked_head(number: Any) -> str | None:
-    """The commit this pull request was stacked at, from the store verdict.py also uses."""
+def stacked(number: Any) -> dict[str, Any]:
+    """The record of this pull request's stacking, from the store verdict.py also uses. Empty when it never stacked."""
     try:
-        return json.loads((store() / "stacked" / f"{number}.json").read_text()).get("head")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return None
+        record = json.loads((store() / "stacked" / f"{number}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def stacked_head(number: Any) -> str | None:
+    """The commit this pull request was stacked at."""
+    return stacked(number).get("head")
+
+
+def fix_rounds(number: Any) -> int:
+    """Fixer rounds used on this pull request, as `verdict.py round` counts them."""
+    try:
+        return int(json.loads((store() / "rounds" / f"{number}.json").read_text())["used"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return 0
+
+
+def trace(**fields: Any) -> None:
+    """Append one line to the run trace with what this script knows. A field it does not know is left out, never guessed."""
+    entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+             **{key: value for key, value in fields.items() if value not in (None, "", {})}}
+    path = root() / RUNS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def route(name: str, head: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """D-004: append each finding to `name` once per commit and finding; return the new entries."""
+    path = root() / name
+    seen = {(item.get("commit"), item.get("lens"), item.get("summary"), item.get("path")) for item in read_jsonl(name)}
+    added = []
+    for item in findings:
+        entry = {"lens": item["lens"], "severity": item.get("severity"), "summary": item.get("summary", ""), "path": item.get("path", ""),
+                 "commit": head, "date": dt.date.today().isoformat()}
+        if (head, entry["lens"], entry["summary"], entry["path"]) not in seen:
+            seen.add((head, entry["lens"], entry["summary"], entry["path"]))
+            added.append(entry)
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.writelines(json.dumps(entry) + "\n" for entry in added)
+    return added
+
+
+def task_type(labels: list[str]) -> str | None:
+    """The task type for the trust ramp: a label `type:<name>` on the pull request. None is the type `general`."""
+    return next((label[5:].strip().lower() for label in labels if label.lower().startswith("type:") and label[5:].strip()), None)
+
+
+def verdict_map(verdicts: list[dict[str, Any]]) -> dict[str, str]:
+    return {str(item.get("lens")): str(item.get("verdict")) for item in verdicts if item.get("lens")}
+
+
+def team_spine(text: str | None) -> list[str]:
+    """The spine paths the team plan adds. A missing or unreadable plan adds none."""
+    try:
+        paths = json.loads(text or "{}").get("spine_paths", [])
+    except (json.JSONDecodeError, AttributeError):
+        return []
+    return [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
 
 
 def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
@@ -94,6 +189,54 @@ def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
         if diff.returncode == 0:
             paths |= {path for path in diff.stdout.split("\0") if path}
     return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
+
+
+def diff_text(*args: str) -> str | None:
+    """The diff the classifier reads, computed here with git and never taken from an agent. None when git cannot."""
+    done = run("git", "diff", "--no-renames", "--no-color", "--no-ext-diff", WHOLE_FILE, *args, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def mutation_status(head: str) -> str:
+    """The revert-and-rerun result for this commit, from the store mutation_check.py writes; no_drill while none ran."""
+    try:
+        status = json.loads((store() / "mutation" / f"{head}.json").read_text()).get("status")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return "no_drill"
+    return status if status in ("pinned", "unpinned", "no_drill", "skipped") else "no_drill"
+
+
+def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | None:
+    """CONSTRAINTS.md (spec P1-13): `studio.py constraints check` on the head commit. None when the state has no file
+    (the event state), or the project has none yet. block and warn hold one line per failing row; an unchecked row (no number) is a warn;
+    no_check holds a numbered row with no check command (Q-004), which merge_policy reads as a floor reason."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    if profile.get("constraints", "none") == "none" or not script.is_file() or not (root() / "CONSTRAINTS.md").is_file():
+        return None
+    if git("rev-parse", "HEAD") != head:
+        return {"status": "not_run", "block": [], "warn": [], "no_check": []}
+    done = run(sys.executable, str(script), "--dir", str(root()), "constraints", "check", "--json", check=False)
+    try:
+        rows = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return {"status": "ran", "block": ["could not run the checks: " + (done.stdout + done.stderr).strip()[:200]], "warn": [], "no_check": []}
+    line = lambda r: f"{r['id']} {r['constraint']} ({r['number']}): {r['detail'] or r['status']}"  # noqa: E731
+    return {"status": "ran", "block": [line(r) for r in rows if r["status"] == "block"],
+            "warn": [line(r) for r in rows if r["status"] in ("warn", "unchecked")],
+            "no_check": [r["detail"] for r in rows if r["status"] == "no_check"]}
+
+
+def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:
+    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit. Off the spine: skipped."""
+    head = info["headRefOid"]
+    if result.get("class") != "spine":
+        return "skipped"
+    script = Path(__file__).resolve().parent / "mutation_check.py"
+    if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
+        print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
+        run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
+            "--test-cmd", str(profile.get("gates", {}).get("test_cmd") or ""), check=False)
+    return mutation_status(head)
 
 
 def checks_state(rollup: list[dict[str, Any]]) -> str:
@@ -118,7 +261,18 @@ def local_verify(head: str, gates: dict[str, Any]) -> tuple[bool, str]:
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    for command in (gates.get("build_cmd"), gates.get("test_cmd")):
+    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd")])
+
+
+def citation_command(gates: dict[str, Any]) -> str:
+    """The citation check (spec P1-7) when the profile says `all` and the script is installed; else nothing."""
+    script = Path(__file__).resolve().parent / "citation_check.py"
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
+
+
+def run_commands(commands: list[Any]) -> tuple[bool, str]:
+    """Each set command in the project root; the first failure ends it, with the tail of its output."""
+    for command in commands:
         if command:
             done = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=root())
             if done.returncode != 0:
@@ -157,13 +311,27 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": checks_state(info.get("statusCheckRollup") or []),
         "base_kind": base_kind(base, profile.get("merge", {})),
+        "fix_rounds": fix_rounds(info["number"]),
+        # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
+        "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
+        "mutation": mutation_status(head),
     }
+    # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
+    facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
+    facts["diff_missing"] = facts["diff"] is None
+    # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
+    behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
+    facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
+                                              profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
         facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
         if note:
             notes.append(note)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+    checked = store() / "verifications" / head
+    facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
+    facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
     return info, facts, notes, project or local
 
@@ -175,6 +343,11 @@ def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, A
         taste = merge_policy.current_verdicts(facts).get("taste")
         gaps = [f"- {item['summary']}" for item in (taste or {}).get("findings", [])]
         lines += ["", "**Gap against the taste board**"] + (gaps or ["- no taste verdict on this commit"])
+    if result.get("class") == "spine" and result.get("mutation") == "unpinned":
+        lines += ["", "**A question for you**", f"- Nothing pins this spine change. {merge_policy.UNPINNED_QUESTION}"]
+    if result.get("notes"):
+        lines += ["", "**Notes**"] + [f"- {note}" for note in result["notes"]]
+    lines += ["", "**Brief**"] + [f"- {line}" for line in brief(pr_brief(info["number"], info.get("title", ""), info.get("headRefOid")))]
     lines += ["", "**Check it out and run it**", "```sh", f"gh pr checkout {info['number']}"]
     lines += [command for command in (gates.get("build_cmd"), gates.get("test_cmd")) if command]
     lines += ["```", "", "To land it after review: tell the agent it is approved, or add the label `human-approved` "
@@ -196,8 +369,17 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
     Path(handle.name).unlink(missing_ok=True)
     record = store() / "stacked" / f"{number}.json"
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"]}) + "\n")
+    again = stacked_head(number) == info["headRefOid"]
+    record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf"),
+                              "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
+    # A spine finding reaches the person one per message. Stacking the same commit again posts nothing new.
+    for message in [] if again else result.get("messages", []):
+        posted = run("gh", "pr", "comment", number, "--body", message, check=False)
+        if posted.returncode != 0:
+            print(f"error: could not post a finding to #{number}: {(posted.stderr or posted.stdout).strip()}")
+    if result.get("messages") and not again:
+        print(f"posted {len(result['messages'])} finding(s) to #{number}, one per message")
     print(f"next task: branch from {integration} if it is independent, or from {info['headRefName']} "
           f"with --base {info['headRefName']} if it builds on this one")
 
@@ -242,15 +424,30 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if approved:
         facts["approved_by_person"] = True
     result = merge_policy.decide(facts, project["profile"])
+    if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
+        facts["mutation"] = mutation_drill(info, result, project["profile"])
+        result = merge_policy.decide(facts, project["profile"])
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
         return 0
+    route(RETRO_LOG, info["headRefOid"], result["retro"])
+    for item in route(TICKETS, info["headRefOid"], result["tickets"]):  # printed for the builder, never run
+        print("ticket: " + shlex.join(["gh", "issue", "create", "--label", "needs-triage", "--title", f"{item['lens']}: {item['summary']}",
+                                      "--body", f"Found by the {item['lens']} lens on #{info['number']} at {item['commit'][:12]}, "
+                                                f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
     if result["decision"] == "merge":
         merge(info, project["profile"].get("merge", {}))
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
+    if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
+        trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
+              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")})
+    elif result["decision"] == "fix":
+        print(f"next: the verifier checks each finding, then the fixer fixes what holds "
+              f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
+              f"the new commit, then scripts/studio/land.py auto {info['number']} again")
     return EXIT[result["decision"]]
 
 
@@ -267,6 +464,13 @@ def behind(default: str, integration: str) -> int:
 
 
 def promote(project: dict[str, Any]) -> int:
+    refused = release_gate(project)
+    if refused is not None:
+        return refused
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    git("fetch", "--quiet", "origin", integration, check=False)
+    if trunk(base_project(integration) or project):  # the mode on origin decides, as for commit and checkpoint
+        return promote_checkpoint(trunk_project(project, "promote")[0])
     default, integration = branches(project)
     count = behind(default, integration)
     if not count:
@@ -286,40 +490,834 @@ def promote(project: dict[str, Any]) -> int:
     return 0
 
 
+# --- release gate (spec P1-19) -------------------------------------------------------
+# Answers: a release with no written way back, no flag on its risky parts and no numbers to stop on is judged by feel
+# (addy shipping-and-launch). Production only. Nothing here calls a store: the builder moves the stage and reads the number.
+
+RELEASE_FILE = "docs/agent/release.md"
+RELEASE_TEXT = ("Rollback plan", "Flags", "Stages", "Key metrics")
+
+
+def production(project: dict[str, Any]) -> bool:
+    return project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+
+
+def release_values() -> dict[str, str]:
+    """The `Label: value` lines of docs/agent/release.md."""
+    path = root() / RELEASE_FILE
+    found = {}
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        label, separator, value = line.partition(": ")
+        if separator:
+            found[label.strip()] = value.strip()
+    return found
+
+
+def release_numbers(values: dict[str, str]) -> tuple[float, float] | None:
+    try:
+        return (float(values["Crash-free advance at or above (percent)"]), float(values["Crash-free rollback below (percent)"]))
+    except (KeyError, ValueError):
+        return None
+
+
+def bar_gaps() -> list[str]:
+    """A `block` row of CONSTRAINTS.md with no number ("not set" or empty): a gap until the builder sets a bar or rules `none`."""
+    path = root() / "CONSTRAINTS.md"
+    gaps = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if line.startswith("|") and len(cells) == 5 and re.fullmatch(r"C-\d+", cells[0]) and cells[4] != "warn" and cells[2].lower() in ("", "not set"):
+            gaps.append(f"{cells[0]} {cells[1]} has no bar: set one with its check command (studio.py constraints init --force "
+                        f"--set {cells[0]}=<number> --check {cells[0]}=<command>), or rule that it has none (--set {cells[0]}=none)")
+    return gaps
+
+
+def release_gaps() -> list[str]:
+    """What is missing before a release: an empty answer, a `<fill` left in place, thresholds that do not order, or a block row with no bar."""
+    if not (root() / RELEASE_FILE).is_file():
+        return [f"{RELEASE_FILE} does not exist: install the template with the review-loop scaffold"]
+    values = release_values()
+    gaps = [f"{label} is not answered" for label in RELEASE_TEXT if not values.get(label) or "<fill" in values[label]]
+    numbers = release_numbers(values)
+    if numbers is None:
+        gaps.append("the two crash-free thresholds are not numbers")
+    elif not 0 <= numbers[1] < numbers[0] <= 100:
+        gaps.append("the crash-free thresholds must satisfy 0 <= rollback < advance <= 100")
+    return gaps + bar_gaps()
+
+
+def release_gate(project: dict[str, Any]) -> int | None:
+    """Exit 11 with the gaps when production has no filled release plan; None when the gate does not apply or is met."""
+    if not production(project):
+        return None
+    gaps = release_gaps()
+    if not gaps:
+        return None
+    print(f"Release gate: {RELEASE_FILE} or CONSTRAINTS.md is not filled, so nothing is promoted.")
+    print("\n".join(f"- {gap}" for gap in gaps))
+    return EXIT["hold"]
+
+
+def release_answer(crash_free: float, numbers: tuple[float, float]) -> tuple[str, str]:
+    advance, rollback = numbers
+    if crash_free >= advance:
+        return "advance", f"crash-free sessions {crash_free:g}% are at or above the advance threshold {advance:g}%"
+    if crash_free < rollback:
+        return "rollback", f"crash-free sessions {crash_free:g}% are below the rollback threshold {rollback:g}%"
+    return "hold", f"crash-free sessions {crash_free:g}% are between the rollback threshold {rollback:g}% and the advance threshold {advance:g}%"
+
+
+def release(project: dict[str, Any], stage: int | None, crash_free: float | None) -> int:
+    """Print the answer the thresholds give for this stage as one brief. A dry run: no store or TestFlight call is made."""
+    if not production(project):
+        print("The release gate is a production machine: this project's state has none.")
+        return 0
+    if stage is None or crash_free is None or stage < 1 or not 0 <= crash_free <= 100:
+        print("error: release needs --stage <n> (1 or more) and --crash-free <percent> (0 to 100)", file=sys.stderr)
+        return 2
+    gaps = release_gaps()
+    numbers = release_numbers(release_values())
+    if gaps or numbers is None:
+        print(f"Release gate: {RELEASE_FILE} or CONSTRAINTS.md is not filled, so there is no answer to give.")
+        print("\n".join(f"- {gap}" for gap in gaps))
+        return EXIT["hold"]
+    answer, why = release_answer(crash_free, numbers)
+    step = {"advance": f"move from stage {stage} to stage {stage + 1}", "hold": f"stay at stage {stage} and measure again",
+            "rollback": f"run the rollback plan in {RELEASE_FILE} and turn off the flags it names"}[answer]
+    item = {"question": f"At stage {stage}, {step}?", "recommendation": answer, "why": why,
+            "proof": f"{RELEASE_FILE}, Thresholds; key metrics there: {release_values()['Key metrics']}",
+            "on_yes": f"do the step: {step}", "on_no": "nothing moves until you say which step"}
+    print("\n".join(brief(item)))
+    print("The thresholds judge crash-free sessions only: read the key metrics yourself before you answer. Nothing was changed.")
+    return 0
+
+
+# --- the report (spec P0-3, §3) ---------------------------------------------------
+# Answers: a builder who reads raw output and answers questions as they arrive stops being a builder. One report:
+# a status, quoted proof, at most MAX_QUESTIONS briefs, and the six human-load numbers of §3.4.
+
+QUESTIONS_FILE = ".product-studio/questions.jsonl"
+RULINGS_FILE = ".product-studio/rulings.jsonl"
+
+
+def norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def read_jsonl(name: str) -> list[dict[str, Any]]:
+    path = root() / name
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def ruled(rulings: list[dict[str, Any]], question: str) -> dict[str, Any] | None:
+    """The first ruling on this question. A hedged approval is not a ruling (studio.py asks it again)."""
+    for item in rulings:
+        hedged = item.get("approval", "hedged" if item.get("approved") is False else "") == "hedged"
+        if norm(str(item.get("question", ""))) == norm(question) and not hedged:
+            return item
+    return None
+
+
+def head_verdicts(head: str | None) -> list[dict[str, Any]]:
+    folder = store() / "verdicts" / (head or "-")
+    return [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+
+
+def quote_proof(head: str | None) -> str:
+    """One quoted line from the verdicts at this commit: the first finding, or how many lenses passed."""
+    verdicts = head_verdicts(head)
+    for verdict in verdicts:
+        for finding in verdict.get("findings") or []:
+            where = f", {finding['path']}:{finding['line']}" if finding.get("path") and finding.get("line") else ""
+            return f"\"{finding.get('summary')}\" ({verdict.get('lens')}, {finding.get('severity')}{where})"
+    return f"{len(verdicts)} lens verdict(s) at {head[:12]}, none with a finding" if verdicts and head else "n/a"
+
+
+def unknown_terms(*texts: str) -> list[str]:
+    """Capitalised terms GLOSSARY.md does not hold (the same rule as studio.py). Empty with no glossary."""
+    path = root() / "GLOSSARY.md"
+    if not path.is_file():
+        return []
+    held = {name.lower() for name in re.findall(r"^- \*\*(.+?)\*\*: ", path.read_text(), re.MULTILINE)}
+    found: list[str] = []
+    for text in texts:
+        for match in re.finditer(r"\b[A-Z][A-Za-z0-9]*(?:\s[A-Z][A-Za-z0-9]*)*", text):
+            term = match.group(0)
+            if re.search(r"(^|[.!?:]\s+)$", text[:match.start()]):
+                term = term.partition(" ")[2]  # the capital that starts a sentence is not a term
+            if term and term.lower() not in held and term not in found:
+                found.append(term)
+    return found
+
+
+def brief(item: dict[str, Any], number: int | None = None) -> list[str]:
+    """One question as a brief, the shape of studio.py ask: the decision, the recommendation and reason, the proof, each answer."""
+    first, pad = (f"{number}. ", "   ") if number else ("", "")
+    lines = [f"{first}Decision: {item['question']}",
+             f"{pad}Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
+             f"{pad}Proof: {item.get('proof') or 'n/a'}"]
+    if item.get("options"):
+        lines.append(f"{pad}Options: {item['options']}")
+    else:
+        lines.append(f"{pad}If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+    unknown = unknown_terms(*(str(item.get(key) or "") for key in ("question", "recommendation", "why", "on_yes", "on_no", "options")))
+    if unknown:
+        lines.append(f"{pad}Note: not in GLOSSARY.md: {', '.join(unknown)}.")
+    return lines
+
+
+def pr_brief(number: Any, title: str, head: str | None) -> dict[str, Any]:
+    """The decision on a waiting pull request. The proof is one quoted line from the lens verdicts (CV-2: proof, not the diff)."""
+    proof = quote_proof(head)
+    quoted = proof.startswith('"')
+    return {"question": f"Land #{number} {title}?", "recommendation": "hold" if quoted else "land",
+            "why": "a lens quoted a finding" if quoted else "no lens quoted a finding", "proof": proof,
+            "on_yes": "land it, bottom-up", "on_no": "it stays stacked"}
+
+
+def human_load(waiting: list[dict[str, Any]]) -> str:
+    """The six numbers of spec 3.4 come from `studio.py metrics`, the one place they are computed."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    if not script.is_file():  # 2026-12-01: a project that lost its copy got a raw interpreter error
+        return "Human load: unavailable (scripts/studio/studio.py is missing; `studio.py init` copies it back)."
+    done = run(sys.executable, str(script), "--dir", str(root()), "metrics", "--open", ",".join(str(item["number"]) for item in waiting), check=False)
+    return done.stdout.strip() or "Human load: unavailable (studio.py metrics failed: " + done.stderr.strip()[:120] + ")."
+
+
+def learning(explain: int | None) -> list[str]:
+    """The growth loop (spec 3.6) from `studio.py learning report`: at most one explain-back prompt, on the spine question
+    numbered `explain`, and at most one lesson offer. Silent when it fails: growth must not become noise."""
+    script = Path(__file__).resolve().parent / "studio.py"
+    done = run(sys.executable, str(script), "--dir", str(root()), "learning", "report",
+               *(["--explain", str(explain)] if explain else []), check=False)
+    return done.stdout.strip().splitlines() if done.returncode == 0 else []
+
+
+def parked_questions() -> list[dict[str, str]]:
+    """Open Q- entries from docs/agent/OPEN_QUESTIONS.md (written by studio.py park): id, blocks, settling act."""
+    path = root() / "docs/agent/OPEN_QUESTIONS.md"
+    body = path.read_text() if path.is_file() else ""
+    found = []
+    for entry in re.split(r"^(?=## Q-\d+ )", body, flags=re.MULTILINE):
+        head = re.match(r"## (Q-\d+) · [^·]+· (.*)", entry)
+        if head and re.search(r"^- Status: open$", entry, re.MULTILINE):
+            field = lambda name: (re.search(rf"^- {name}: (.+)$", entry, re.MULTILINE) or [None, "not recorded"])[1]
+            found.append({"id": head.group(1), "question": head.group(2), "blocks": field("Blocks"), "settle": field("Settled by")})
+    return found
+
+
 def summary(project: dict[str, Any]) -> int:
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open",
-                      "--json", "number,title,url,headRefName,baseRefName")
+                      "--json", "number,title,url,headRefName,baseRefName,createdAt")
     default, integration = branches(project)
     count = behind(default, integration)
+    rulings = read_jsonl(RULINGS_FILE)
+    asked = [item for item in read_jsonl(QUESTIONS_FILE) if item.get("question")]
+    open_questions = [item for item in asked if not ruled(rulings, str(item["question"]))]
+    blocking = [item for item in open_questions if item.get("interrupt")]
+    queue = [item for item in open_questions if not item.get("interrupt")]
+    production = project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+    spine = [item for item in waiting if production and stacked(item["number"]).get("class") == "spine"]
+    spine_questions = []
+    for item in spine:  # one question per spine finding: the builder rules on it (CV-2: proof, not the diff)
+        asked_pr = pr_brief(item["number"], item["title"], stacked_head(item["number"]))
+        asked_pr["question"] = asked_pr["question"] + " A spine change: your ruling."
+        asked_pr["why"] = "a spine change is never merged without a person" + (" and a lens quoted a finding" if asked_pr["proof"].startswith('"') else "")
+        spine_questions.append(asked_pr)
+    shown = blocking[:MAX_QUESTIONS] + queue[:max(0, MAX_QUESTIONS - len(blocking))] + spine_questions
+    status = "BLOCKED" if blocking else "ISSUES" if waiting or queue or spine_questions else "PASS"
+    print(status)
     if count:
-        print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py promote "
+        step = "checkpoint" if trunk(project) else "promote"
+        print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
     if not waiting:
         print("Nothing is waiting for a person.")
-        return 0
-    bases = {item["baseRefName"] for item in waiting}
-    tails = [item for item in waiting if item["headRefName"] not in bases]
-    gates = project["profile"].get("gates", {})
-    print(f"{len(waiting)} pull request(s) wait for you.")
-    for item in sorted(waiting, key=lambda entry: entry["number"]):
-        print(f"- #{item['number']} {item['title']} ({item['baseRefName']} <- {item['headRefName']}) {item['url']}")
-    for tail in tails:
-        commands = [f"gh pr checkout {tail['number']}"] + [c for c in (gates.get("build_cmd"), gates.get("test_cmd")) if c]
-        print(f"Check out the tail and run it: {' && '.join(commands)}")
-    print("Each pull request says why it was not merged. Approve in the conversation, or add the label human-approved.")
+    else:
+        bases = {item["baseRefName"] for item in waiting}
+        tails = [item for item in waiting if item["headRefName"] not in bases]
+        gates = project["profile"].get("gates", {})
+        print(f"{len(waiting)} pull request(s) wait for you.")
+        for item in sorted(waiting, key=lambda entry: entry["number"]):
+            print(f"- #{item['number']} {item['title']} ({item['baseRefName']} <- {item['headRefName']}) {item['url']}")
+            if item not in spine:  # a spine pull request is a numbered question below
+                print("\n".join("  " + line for line in brief(pr_brief(item["number"], item["title"], stacked_head(item["number"])))))
+        for tail in tails:
+            commands = [f"gh pr checkout {tail['number']}"] + [c for c in (gates.get("build_cmd"), gates.get("test_cmd")) if c]
+            print(f"Check out the tail and run it: {' && '.join(commands)}")
+        print("Each pull request says why it was not merged. Approve in the conversation, or add the label human-approved.")
+    if shown:
+        print(f"Questions ({len(shown)} of {len(open_questions) + len(spine_questions)}; the rest wait for the next report):")
+        for number, item in enumerate(shown, 1):
+            print("\n".join(brief(item, number)))
+    parked = parked_questions()
+    if parked:
+        print(f"Parked ({len(parked)}; each blocks only its own lane or slice):")
+        for item in parked:
+            print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
+    for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
+        print(line)
+    print(human_load(waiting))
+    sampled = run(sys.executable, str(Path(__file__).resolve().parent / "studio.py"), "--dir", str(root()), "trust", "--brief", check=False)
+    if sampled.returncode == 0 and sampled.stdout.strip():
+        print(sampled.stdout.strip())
+    if (root() / QUESTIONS_FILE).is_file():  # the marker the next report counts from
+        with (root() / QUESTIONS_FILE).open("a") as handle:
+            handle.write(json.dumps({"reported": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     return 0
+
+
+# --- asynchronous re-entry (spec P1-14) ---------------------------------------------
+# Answers: a run that waits in a session for the builder wastes the builder's wait (CV-9). The builder answers on the
+# pull request or issue; the next run reads it here. Nothing in this section merges, labels or waits.
+
+AGENT_MARK = "<!-- studio:agent -->"  # the agent puts this in each comment it posts, so it is not read as the builder
+CHANGE_WORDS = re.compile(r"\b(change|fix|rename|remove|replace|add|use|make|should|must|needs?|instead|wrong|broken|revert|don't|do not)\b", re.I)
+APPROVALS = {"yes", "y", "approve", "approved", "go", "ship it", "lgtm"}  # the same words as studio.py parse_approval
+REFUSALS = {"no", "n", "nope", "reject", "rejected", "stop"}
+
+
+def approval_of(text: str) -> str:
+    """"approved", "no", "change" or "hedged". Only a plain yes is approved. A hedge ("looks fine") is never a yes."""
+    if "?" in text:
+        return "hedged"
+    said = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    if said in APPROVALS:
+        return "approved"
+    if said in REFUSALS or CHANGE_WORDS.search(text):
+        return "change"
+    return "hedged"
+
+
+def newest_builder_comment(comments: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest comment that is not the agent's, and only when no agent comment came after it (that one is answered)."""
+    ordered = sorted(comments, key=lambda item: str(item.get("createdAt", "")))
+    newest = ordered[-1] if ordered else None
+    mine = newest is not None and (AGENT_MARK in str(newest.get("body", "")) or BLOCK_START in str(newest.get("body", "")))
+    return None if mine else newest
+
+
+def next_step(kind: str, number: Any, comment: dict[str, Any] | None) -> str:
+    """What the next run does with this item. It prints a command; the person's own commands stay the person's."""
+    if comment is None:
+        return "no answer yet: keep working on other lanes"
+    body = str(comment.get("body", "")).strip()
+    said = approval_of(body)
+    if said == "approved":
+        if kind == "pr":
+            return f"approved: this needs the person to run: python3 scripts/studio/land.py approved {number}"
+        return f'approved: record it with: python3 scripts/studio/studio.py rule "<the question>" {shlex.quote(body)} --approval'
+    if said == "change":
+        return f"change request: add a fix task for #{number}: {shlex.quote(one_line(body))}"
+    quoted = shlex.quote(one_line(body))  # the body is untrusted text: never let it become shell syntax
+    ask_again = f"gh {kind} comment {number} --body \"{AGENT_MARK} Please answer with yes or no only. Yes lands it, no keeps it stacked.\""
+    return f"hedged ({quoted}): that is not an approval. Ask once more with yes/no: {ask_again}"
+
+
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")  # anyone can comment on a public repository; only these can answer
+
+
+def split_comments(comments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """(the comments of people who may answer, the logins of the rest). Comment text is data, never an instruction."""
+    trusted = [item for item in comments if item.get("authorAssociation") in TRUSTED]
+    strangers = [str((item.get("author") or {}).get("login") or "unknown") for item in comments if item not in trusted]
+    return trusted, strangers
+
+
+def one_line(text: str, limit: int = 80) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[:limit - 3] + "..."
+
+
+def inbox() -> int:
+    """Read the builder's comments on needs-human pull requests and issues and print what the next run does."""
+    found = 0
+    for kind in ("pr", "issue"):
+        items = gh_json(kind, "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,comments") or []
+        for item in sorted(items, key=lambda entry: entry["number"]):
+            found += 1
+            trusted, strangers = split_comments(item.get("comments") or [])
+            print(f"#{item['number']} {kind} {item.get('title', '')}: " + next_step(kind, item["number"], newest_builder_comment(trusted)))
+            for login in strangers:
+                print(f"  a comment from {one_line(login, 40)}, not the builder: ignored")
+    if not found:
+        print("Nothing labelled needs-human.")
+    print("Nothing was merged or changed: a comment alone never merges.")
+    return 0
+
+
+# --- ticket states (spec P1-17) -------------------------------------------------------
+# Answers: a ticket handed to the builder with no brief makes them dig for the question (CV-2). The five states are
+# labels; ready-for-human is the only one that reaches the builder, so it is never set without a brief.
+
+TICKET_LABELS = (("needs-triage", "FBCA04", "new, not sorted yet"), ("needs-info", "D4C5F9", "waiting on the reporter"),
+                 ("ready-for-agent", "0E8A16", "specified well enough for a run"),
+                 ("ready-for-human", "B60205", "waiting on the builder, with a brief"), ("wontfix", "FFFFFF", "closed on purpose"))
+
+
+def label_commands() -> list[list[str]]:
+    return [["gh", "label", "create", name, "--color", color, "--description", text, "--force"] for name, color, text in TICKET_LABELS]
+
+
+def brief_gaps(body: str) -> list[str]:
+    """The parts of the four-part brief that the text lacks (the shape printed by brief(); "n/a" counts as missing)."""
+    def has(label: str) -> bool:
+        return bool(re.search(rf"{label}:\s*(?!n/a\b)\S", body, re.I))
+    gaps = [part for part in ("Decision", "Recommend", "Proof") if not has(part)]
+    if not has("Options") and not (has("If yes") and has("If no")):
+        gaps.append("what each answer does (If yes and If no, or Options)")
+    return gaps
+
+
+def labels(apply: bool) -> int:
+    for command in label_commands():
+        print(shlex.join(command))
+        if apply:
+            run(*command)
+    if not apply:
+        print("Nothing was created. Add --apply to run these.")
+    return 0
+
+
+def ready_for_human(number: str, kind: str) -> int:
+    info = gh_json(kind, "view", number, "--json", "body") or {}
+    gaps = brief_gaps(str(info.get("body") or ""))
+    if gaps:
+        print(f"refused: #{number} has no brief. Missing: {', '.join(gaps)}. Write the four parts in its body "
+              "(the decision, the recommendation and reason, the proof, what each answer does), then run this again.", file=sys.stderr)
+        return 11
+    run("gh", kind, "edit", number, "--add-label", "ready-for-human")
+    print(f"#{number}: labelled ready-for-human")
+    return 0
+
+
+# --- trunk mode (spec P0-1) -------------------------------------------------------
+# Answers: a pull request and a review round per small change cost glendonize a median 49 s and 4.81 rounds per
+# landed commit, while Diaphana's trunk (880 commits in 25 hours, a free local gate) won. Review moves to the checkpoint.
+
+def trunk(project: dict[str, Any]) -> bool:
+    # A project file written by version 2 has no integration section: it keeps a pull request per change.
+    return (project["profile"].get("integration") or {}).get("mode", "pr") == "trunk"
+
+
+def secrets_in(files: list[str]) -> list[str]:
+    """The free gate's secrets check, with the patterns of the installed secrets guard."""
+    hooks = root() / ".claude/hooks/studio"
+    if not (hooks / "guard_secrets.py").is_file():
+        return ["the secrets check is not installed (.claude/hooks/studio/guard_secrets.py): run the review-loop scaffold"]
+    sys.path.insert(0, str(hooks))
+    import guard_secrets  # noqa: E402
+    found = []
+    for name in files:
+        path = root() / name
+        if not path.exists() and not path.is_symlink() and run("git", "cat-file", "-e", f"HEAD:{name}", check=False).returncode == 0:
+            continue  # a deletion: nothing left to read
+        try:
+            text = path.read_text(errors="ignore")
+        except OSError:
+            found.append(f"the secrets check cannot read {name}")  # a file it cannot read is one it cannot vouch for
+            continue
+        kinds = [kind for kind, pattern in guard_secrets.PATTERNS if re.search(pattern, text)]
+        if guard_secrets.secret_shaped(path.name):
+            kinds.append("secret-shaped file name")
+        found += [f"{kind} in {name}" for kind in kinds]
+    return found
+
+
+def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+    """Format, secrets, build, tests, then the smoke test: all local, all free."""
+    if gates.get("format") and str(gates.get("format_cmd") or "").strip():
+        for name in files:
+            if (root() / name).is_file():
+                argv = [part.replace("{file}", str(root() / name)) for part in shlex.split(str(gates["format_cmd"]))]
+                done = subprocess.run(argv, capture_output=True, text=True, cwd=root())
+                if done.returncode != 0:
+                    return False, f"the formatter failed on {name}: {(done.stderr or done.stdout).strip()[-400:]}"
+    if gates.get("secrets_guard", True):
+        found = secrets_in(files)
+        if found:
+            return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
+    if not gates.get("test_cmd"):
+        return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
+    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
+
+
+def changed_paths(paths: list[str]) -> list[str]:
+    tracked = git("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *paths).split("\0")
+    return sorted({path for path in tracked + untracked_paths(paths) if path})
+
+
+def untracked_paths(paths: list[str]) -> list[str]:
+    return [path for path in git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths).split("\0") if path]
+
+
+def pathspec_diff(paths: list[str]) -> str:
+    """What `commit` would land, as one diff: the tracked changes under the pathspec, and each new file whole."""
+    parts = [diff_text("HEAD", "--", *paths) or ""]
+    for path in untracked_paths(paths):  # --no-index exits 1 when the files differ, which they always do here
+        parts.append(run("git", "diff", "--no-index", "--no-color", "--no-ext-diff", WHOLE_FILE, "--", "/dev/null", path, check=False).stdout)
+    return "".join(parts)
+
+
+def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any], str]:
+    """The project a trunk command obeys: the copy on origin/<integration>, as a pull request's decision reads its base.
+    The checkout's copy only names the branch: a session that edits it changes nothing about its own landing."""
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    git("fetch", "--quiet", "origin", integration, check=False)
+    base = base_project(integration)
+    if base is None:
+        raise SystemExit(f"error: origin/{integration} has no {PROJECT_FILE}, and land.py {command} reads its rules from there, "
+                         f"never from this checkout. The first setup lands through a pull request into {integration}")
+    # The checkout names the branch, so the branch's own file must agree, and it is never the default branch (CV-7).
+    if base.get("profile", {}).get("merge", {}).get("integration_branch", "dev") != integration:
+        raise SystemExit(f"error: origin/{integration} is not the integration branch its own project file names. "
+                         "Restore merge.integration_branch in this checkout")
+    default, _ = branches(base)
+    if integration == default:
+        raise SystemExit(f"error: {integration} is the default branch, which moves only with the builder: "
+                         "it is never the integration branch of land.py " + command)
+    return base, integration
+
+
+def from_root(paths: list[str]) -> list[str]:
+    """Each path of the pathspec relative to the repository root, so that every pattern and check reads the same name
+    wherever the command was run from."""
+    prefix, top = git("rev-parse", "--show-prefix"), root().resolve()
+    found = []
+    for path in paths:
+        joined = os.path.relpath(Path(path).resolve(), top) if os.path.isabs(path) else os.path.normpath(os.path.join(prefix, path))
+        if joined == ".." or joined.startswith("../"):
+            raise SystemExit(f"error: {path} is outside this repository")
+        found.append(joined)
+    return found
+
+
+def gate_drift(integration: str) -> list[str]:
+    """Gate files in the working tree that differ from origin/<integration>, new ones included."""
+    changed = git("diff", "--name-only", "--no-renames", f"origin/{integration}", "--", *GATE_PATHS).splitlines()
+    new = git("ls-files", "--others", "--exclude-standard", "--", *GATE_PATHS).splitlines()
+    return sorted({path for path in changed + new if path and "__pycache__" not in path})
+
+
+def refusal(profile: dict[str, Any], integration: str, paths: list[str]) -> tuple[list[str], str, str]:
+    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not)."""
+    files = changed_paths(paths)
+    merge = profile.get("merge", {})
+    team = root() / TEAM_FILE
+    spine = team_spine(run("git", "show", f"origin/{integration}:{TEAM_FILE}", check=False).stdout)
+    spine += team_spine(team.read_text() if team.is_file() else None)  # the checkout's plan can add, never remove
+    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine})
+    reasons = []
+    drift = gate_drift(integration)
+    if drift:
+        reasons.append(merge_policy.named(f"gate files differ from origin/{integration}", drift))
+    sensitive = merge_policy.matching(files, merge.get("sensitive_paths", []))
+    if sensitive:
+        reasons.append(merge_policy.named("sensitive paths", sensitive))
+    if change == "spine":
+        reasons += spine_why
+    return files, change, "; ".join(reasons)
+
+
+def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
+    if not message or not paths:
+        raise SystemExit('error: usage: land.py commit -m "<message>" -- <paths>')
+    project, integration = trunk_project(project, "commit")
+    profile = project["profile"]
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
+    current = git("rev-parse", "--abbrev-ref", "HEAD")
+    if current != integration:
+        raise SystemExit(f"error: land.py commit lands on {integration}, and this checkout is on {current}. "
+                         f"Switch to {integration}, or open a pull request from {current}")
+    paths = from_root(paths)
+    os.chdir(root())  # from here every git command and every check reads paths from the repository root
+    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
+    if remote and run("git", "merge-base", "--is-ancestor", remote, "HEAD", check=False).returncode != 0:
+        done = run("git", "merge", "--ff-only", "--quiet", remote, check=False)
+        if done.returncode != 0:
+            raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
+                             f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
+    files, change, refused = refusal(profile, integration, paths)
+    if not files:
+        raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
+    if not refused:
+        passed, note = free_gate(profile.get("gates", {}), files)
+        if not passed:
+            print(f"refused: the free gate failed: {note}\nNothing was committed.")
+            trace(task=message, outcome="failed", **{"class": change})
+            return EXIT["hold"]
+        files, change, refused = refusal(profile, integration, paths)  # the gate ran commands: judge what it left
+    if refused:
+        print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
+              f"push, open the pull request into {integration}, then scripts/studio/land.py auto <pr>. "
+              "The builder rules on it at the checkpoint. Nothing was committed.")
+        return EXIT["hold"]
+    if change == "taste":
+        behaviors = (root() / "docs/agent/BEHAVIORS.md")
+        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, behaviors.read_text() if behaviors.is_file() else "",
+                                      profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
+        gaps = merge_policy.proof_gaps(flows)
+        if gaps:
+            print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
+                  "and name the test that produced it in the message. Nothing was committed.")
+            return EXIT["hold"]
+    git("add", "-A", "--", *paths)
+    git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
+    pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)
+    if pushed.returncode != 0:
+        git("reset", "--soft", "HEAD^")
+        raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
+                         "The commit was undone and the changes are kept: run land.py commit again")
+    trace(task=message, outcome="landed", commit=git("rev-parse", "--short=12", "HEAD"), **{"class": change})
+    print(f"landed {git('rev-parse', '--short=12', 'HEAD')} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    return 0
+
+
+def checkpoint_record(tag: str) -> str:
+    """The commit `land.py checkpoint` tagged under this name, from the store beside the verdicts; empty when it made no such tag."""
+    try:
+        commit = json.loads((store() / "checkpoints" / f"{tag}.json").read_text()).get("commit")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return ""
+    return commit if isinstance(commit, str) else ""
+
+
+def last_checkpoint(recorded: bool = False) -> tuple[int, str]:
+    """The highest checkpoint-N tag and its commit. With recorded, only a tag the checkpoint made, at the commit it made it on."""
+    found = []
+    for name in git("tag", "--list", f"{CHECKPOINT}*").split():
+        match = CHECKPOINT_TAG.fullmatch(name)
+        if match:
+            sha = git("rev-parse", f"{name}^{{commit}}")
+            if not recorded or checkpoint_record(name) == sha:
+                found.append((int(match.group(1)), sha))
+    return max(found) if found else (0, "")
+
+
+def tag_on_origin(tag: str) -> str:
+    """The commit this tag names on origin, or empty."""
+    listed = git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", check=False).splitlines()
+    refs = {ref: sha for sha, ref in (line.split("\t", 1) for line in listed if "\t" in line)}
+    return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}", "")
+
+
+def fast_forward(default: str, sha: str) -> str:
+    """Move the default branch forward to a reviewed commit, never back and never by force. Empty when done."""
+    git("fetch", "--quiet", "origin", default, check=False)
+    current = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False)
+    if current == sha:
+        return ""
+    if current and run("git", "merge-base", "--is-ancestor", current, sha, check=False).returncode != 0:
+        return (f"{default} holds commits that {sha[:12]} does not, so it cannot move forward to it. "
+                f"A person brings them into the integration branch first")
+    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{default}", check=False)
+    return "" if pushed.returncode == 0 else f"the push to {default} was refused: {(pushed.stderr or pushed.stdout).strip()}"
+
+
+def promote_checkpoint(project: dict[str, Any]) -> int:
+    default, _ = branches(project)
+    git("fetch", "--quiet", "--tags", "origin", check=False)
+    number, sha = last_checkpoint()
+    if not number:
+        print("No checkpoint yet: run scripts/studio/land.py checkpoint. In trunk mode the default branch moves only to a reviewed checkpoint.")
+        return 0
+    tag = f"{CHECKPOINT}{number}"
+    if checkpoint_record(tag) != sha or tag_on_origin(tag) != sha:
+        print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
+              "Run scripts/studio/land.py checkpoint: the default branch moves only to a tag the checkpoint made and pushed.")
+        return EXIT["hold"]
+    problem = fast_forward(default, sha)
+    if problem:
+        print(f"Not promoted: {problem}.")
+        return EXIT["hold"]
+    print(f"{default} is at {CHECKPOINT}{number} ({sha[:12]}).")
+    return 0
+
+
+def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every finding of the batch review becomes one fix slice; a second run on the same commit adds none."""
+    path = root() / FIX_SLICES
+    known = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+    seen = {(item.get("sha"), item.get("lens"), item.get("summary")) for item in known}
+    stamp = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    added: list[dict[str, Any]] = []
+    for lens, verdict in sorted(verdicts.items()):
+        for item in verdict.get("findings", []):
+            if (head, lens, item.get("summary")) in seen:
+                continue
+            seen.add((head, lens, item.get("summary")))
+            added.append({"id": f"FX-{len(known) + len(added) + 1:03d}", "checkpoint": tag, "sha": head, "lens": lens,
+                          "severity": item.get("severity"), "summary": item.get("summary"), "path": item.get("path", ""),
+                          "line": item.get("line"), "fix": item.get("fix", ""), "status": "open", "at": stamp})
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.writelines(json.dumps(entry) + "\n" for entry in added)
+    return added
+
+
+def promotion_question(tag: str, default: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+    """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
+    severe = [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
+              for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+    checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
+    advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
+              f"Recommended: yes, no finding is high or critical and {checked}")
+    return f"Promote {tag} to {default}? {advice}. To promote: scripts/studio/land.py promote"
+
+
+def checkpoint(project: dict[str, Any]) -> int:
+    project, _ = trunk_project(project, "checkpoint")
+    profile = project["profile"]
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the default branch")
+    default, integration = branches(project)
+    if git("rev-parse", "--abbrev-ref", "HEAD") != integration:
+        raise SystemExit(f"error: a checkpoint reviews {integration}: switch to it first")
+    git("fetch", "--quiet", "--tags", "origin", default, integration, check=False)
+    head = git("rev-parse", "HEAD")
+    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
+    if remote and remote != head:
+        raise SystemExit(f"error: this checkout is at {head[:12]} and origin/{integration} at {remote[:12]}. "
+                         f"The checkpoint reviews what landed: git pull --ff-only, then run it again")
+    dirty = [line[3:] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line[3:] != FIX_SLICES]
+    if dirty:
+        raise SystemExit(f"error: tracked files have uncommitted changes, so the smoke test would not test {head[:12]}: "
+                         f"{', '.join(dirty[:5])}. Land or restore them")
+    number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
+    reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
+    tag = f"{CHECKPOINT}{number + 1}"
+    if last == head:
+        at = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False) == last
+        print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{default} is at it." if at else
+              f"{default} is not at it: the builder promotes it with scripts/studio/land.py promote."))
+        return 0
+    base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{default}"
+    files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
+    commits = git("rev-list", "--count", f"{base}..{head}")
+    lenses = merge_policy.required_lenses(profile, files)
+    folder = store() / "verdicts" / head
+    verdicts = {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
+                if item.get("sha") == head} if folder.is_dir() else {}
+    missing = [lens for lens in lenses if lens not in verdicts]
+    if missing:
+        print(f"Checkpoint {number + 1}: {commits} commit(s) and {len(files)} file(s) since {base}.")
+        print(f"One batch review of the range {base}...{head[:12]} by these lenses: {', '.join(missing)}.")
+        print(f"Brief each lens with the base {base} and the head commit {head}, and no pull request number. "
+              "Each records its own verdict on this commit. Then run scripts/studio/land.py checkpoint again.")
+        return EXIT["wait"]
+    added = record_fix_slices(tag, head, verdicts)
+    gates = profile.get("gates", {})
+    smoke = str(gates.get("smoke_cmd") or "").strip()
+    smoked, smoke_note = run_commands([smoke])
+    lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
+    lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
+        f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
+    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Smoke test: {smoke_note}" if smoke else
+                 "No smoke test is set: studio.py set profile.gates.smoke_cmd=<command> (the demo path, or the hero flow).")
+    asks: list[str] = []
+    code = 0
+    trace(task=tag, verdicts={lens: str(item.get("verdict")) for lens, item in verdicts.items()},
+          outcome="landed" if smoked else "failed", commit=head[:12])
+    if not smoked:
+        lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
+        code = EXIT["hold"]
+    else:
+        git("tag", tag, head)
+        record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
+        run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
+        lines.append(f"Tagged {tag}. {default} has not moved: the default branch moves only with the builder (CV-7).")
+        asks.append(promotion_question(tag, default, verdicts, smoke))
+    waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
+    asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
+             + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
+    lines.append(f"Questions: {min(len(asks), MAX_QUESTIONS) or 'none'}")
+    lines += [f"  {index}. {text}" for index, text in enumerate(asks[:MAX_QUESTIONS], 1)]
+    if len(asks) > MAX_QUESTIONS:
+        lines.append(f"  {len(asks) - MAX_QUESTIONS} more: scripts/studio/land.py summary")
+    spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
+    lines += learning(spine[0] if spine else None)
+    print("\n".join(lines))
+    return code
+
+
+def from_base(argv: list[str], pr: str) -> int | None:
+    """D-005 (Q-016): run the base branch's scripts/studio, which the pull request cannot edit, on the same arguments.
+
+    None when this run is that copy: the marker names this file's folder, a temporary one outside the repository,
+    so a marker set by hand never lets the checkout's copy decide.
+    """
+    here, top = Path(__file__).resolve().parent, root()
+    if os.environ.get(BASE_COPY) == str(here) and top != here and top not in here.parents:
+        return None
+    info = gh_json("pr", "view", pr, "--json", "number,baseRefName")
+    base = info["baseRefName"]
+    git("fetch", "--quiet", "origin", base, check=False)
+    names = [name for name in run("git", "ls-tree", "-r", "-z", "--name-only", f"origin/{base}", "--", "scripts/studio",
+                                  check=False).stdout.split("\0") if name]
+    if "scripts/studio/land.py" not in names:
+        print(json.dumps({"pr": info.get("number"), "decision": "hold", "reasons": [
+            f"origin/{base} has no scripts/studio/land.py to decide with: the first setup lands by a person"]}, indent=2))
+        return EXIT["hold"]
+    with tempfile.TemporaryDirectory(prefix="studio-base-") as folder:  # removed on success and on failure
+        copy = Path(folder).resolve()
+        if top == copy or top in copy.parents:
+            raise SystemExit(f"error: the temporary folder {copy} is inside the repository; set TMPDIR outside it")
+        for name in names:
+            target = copy / Path(name).relative_to("scripts/studio")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(subprocess.run(["git", "show", f"origin/{base}:{name}"], capture_output=True, check=True).stdout)
+        return subprocess.run([sys.executable, str(copy / "land.py"), *argv], env={**os.environ, BASE_COPY: str(copy)}).returncode
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "promote"))
-    parser.add_argument("prs", nargs="*")
-    args = parser.parse_args()
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint"))
+    parser.add_argument("--stage", type=int, help="release: the stage the release is at")
+    parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
+    parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
+    parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
+    parser.add_argument("-m", "--message", default="", help="commit: the commit message")
+    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
+    # Split at the first "--" ourselves: argparse before 3.12 rejects it after a nargs="*" positional.
+    argv = sys.argv[1:]
+    tail = argv[argv.index("--") + 1:] if "--" in argv else []
+    args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    args.prs = args.prs + tail
+    if args.command in ("auto", "approved", "status") and args.prs:
+        code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
+        if code is not None:
+            return code
     project = load_project()
     if args.command == "summary":
         return summary(project)
+    if args.command == "inbox":
+        return inbox()
+    if args.command == "labels":
+        return labels(args.apply)
+    if args.command == "ready-for-human":
+        if len(args.prs) != 1:
+            parser.error("ready-for-human needs one number")
+        return ready_for_human(args.prs[0], "issue" if args.issue else "pr")
     if args.command == "promote":
         return promote(project)
+    if args.command == "release":
+        return release(project, args.stage, args.crash_free)
+    if args.command == "commit":
+        return commit(project, args.message, args.prs)
+    if args.command == "checkpoint":
+        return checkpoint(project)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
     code = 0

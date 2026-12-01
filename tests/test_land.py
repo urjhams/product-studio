@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/review-loop/templates/scripts"
+HOOKS = ROOT / "skills/review-loop/templates/hooks"
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
 import studio  # noqa: E402
 
@@ -20,6 +22,8 @@ import json, os, sys
 home = os.environ["FAKE_GH"]
 args = sys.argv[1:]
 entry = {"args": args}
+if os.environ.get("STUDIO_BASE_COPY"):
+    entry["copy"] = os.environ["STUDIO_BASE_COPY"]  # which copy of land.py ran this call (D-005)
 if "--body-file" in args:
     entry["body"] = open(args[args.index("--body-file") + 1]).read()
 with open(os.path.join(home, "calls.jsonl"), "a") as log:
@@ -38,6 +42,10 @@ elif args[:2] == ["pr", "create"]:
 elif args[:2] == ["pr", "edit"] and os.path.exists(os.path.join(home, "edit-fails")):
     print("could not edit", file=sys.stderr)
     sys.exit(1)
+elif args[:2] == ["issue", "view"]:
+    print(fixture("issue.json", {}))
+elif args[:2] == ["issue", "list"]:
+    print(fixture("issues.json", []))
 elif args[:2] == ["pr", "list"] and "--head" in args:
     print(fixture("below.json", []))
 elif args[:2] == ["pr", "list"] and "--base" in args:
@@ -47,11 +55,26 @@ elif args[:2] == ["pr", "list"]:
 '''
 
 
+TAGGED_TEST = """import XCTest
+
+final class ScoreTests: XCTestCase {
+    // BH-001: the score starts at zero
+    func testStartsAtZero() {
+        XCTAssertEqual(Score().value, 0)
+    }
+}
+"""
+
+
 def sh(cwd: Path, *args: str) -> str:
     return subprocess.run(list(args), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 class LandCase(unittest.TestCase):
+    # These cases test a pull request per change; TrunkTests turns trunk mode back on.
+    MODE = (("profile.review.lenses", json.dumps(list(studio.LENSES[:5]))),  # these tests clear the five base lenses
+            ("profile.integration.mode", "pr"), ("profile.merge_policy", "stack_on_doubt"))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -67,13 +90,20 @@ class LandCase(unittest.TestCase):
         sh(base, "git", "clone", "-q", str(origin), str(self.repo))
         sh(self.repo, "git", "config", "user.email", "t@example.com")
         sh(self.repo, "git", "config", "user.name", "T")
-        doc = studio.new_project("Demo", "mvp", "max")
+        doc = studio.new_project("Demo", "prototype", "max")
         studio.set_value(doc, "profile.gates.test_cmd", "true")
+        for key, value in self.MODE:
+            studio.set_value(doc, key, value)
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
         (self.repo / "scripts/studio").mkdir(parents=True)
-        for name in ("land.py", "merge_policy.py", "verdict.py"):
+        for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
+        (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())  # land.py summary asks it for the numbers
+        (self.repo / ".claude/hooks/studio").mkdir(parents=True)
+        for name in ("_common.py", "guard_secrets.py"):  # land.py commit reads the secret patterns from the installed guard
+            (self.repo / ".claude/hooks/studio" / name).write_text((HOOKS / name).read_text())
+        (self.repo / ".gitignore").write_text("__pycache__/\n")
         sh(self.repo, "git", "add", "-A")
         sh(self.repo, "git", "commit", "-q", "-m", "base")
         sh(self.repo, "git", "push", "-q", "origin", "main")
@@ -190,6 +220,8 @@ class LandTests(LandCase):
         self.assertIn("sensitive paths touched: .github/workflows/ci.yml", edit["body"])
         self.assertIn("gh pr checkout 7", edit["body"])
         self.assertIn("What it does: scoring.", edit["body"])
+        for part in ("Decision: Land #7 Add scoring?", "Recommend: land, because", "Proof: ", "If yes: ", "If no: "):
+            self.assertIn(part, edit["body"], "the stack message is a brief")
 
     def test_a_ui_change_that_fails_the_taste_lens_is_stacked_with_the_gap(self):
         self.pr(files=[{"path": "App/Views/HomeView.swift"}])
@@ -200,6 +232,21 @@ class LandTests(LandCase):
         body = self.called("pr", "edit")[0]["body"]
         self.assertIn("Gap against the taste board", body)
         self.assertIn("list to detail loses spatial continuity", body)
+
+    def ui_proof_case(self, mode: str, files: list[str]) -> str:
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(ui_proof=mode))
+        self.pr(files=[{"path": path} for path in files], body="What it serves: BH-012")
+        return self.script("land.py", "auto", "7").stdout
+
+    def test_a_ui_change_with_no_proof_file_names_the_behavior(self):
+        self.assertIn("no UI proof for BH-012", self.ui_proof_case("on", ["App/Views/HomeView.swift"]))
+
+    def test_a_proof_file_in_the_range_clears_the_gap(self):
+        out = self.ui_proof_case("on", ["App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png"])
+        self.assertNotIn("no UI proof", out)
+
+    def test_with_the_proof_off_a_ui_change_needs_none(self):
+        self.assertNotIn("no UI proof", self.ui_proof_case("off", ["App/Views/HomeView.swift"]))
 
     def test_stacking_twice_keeps_one_block_in_the_body(self):
         self.pr(files=[{"path": "Package.swift"}], body="Text.\n\n<!-- studio:stack:start -->\nold\n<!-- studio:stack:end -->\n")
@@ -326,6 +373,37 @@ class LandTests(LandCase):
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertIn("gate files in this checkout differ", done.stdout)
         self.assertEqual(self.called("pr", "merge"), [])
+
+    def constrain(self, table_rows: str) -> None:
+        """The task branch carries the project's studio.py and a CONSTRAINTS.md."""
+        (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())
+        (self.repo / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n" + table_rows)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "constraints")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def decision(self, done: subprocess.CompletedProcess[str]) -> dict:
+        return json.JSONDecoder().raw_decode(done.stdout)[0]
+
+    def test_a_failing_block_constraint_is_a_floor_reason_and_a_warn_is_a_note(self):
+        self.constrain("| C-1 | coverage | 80% | false | block |\n| C-2 | perf | p95 | false | warn |\n| C-5 | arch | not set |  | warn |\n| C-3 | a11y | AA |  | warn |\n")
+        self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        result = self.decision(done)
+        self.assertEqual(result["decision"], "stack", done.stdout + done.stderr)
+        self.assertTrue(any("C-1" in reason for reason in result["floor"]))
+        self.assertTrue(any("no check for C-3" in reason for reason in result["floor"]))
+        self.assertEqual(len(result["notes"]), 2)
+        self.assertIn("**Notes**", self.called("pr", "edit")[0]["body"])
+
+    def test_the_event_state_never_runs_the_constraints(self):
+        self.change_base_project(lambda doc: doc["profile"].update(constraints="none"))
+        self.constrain("| C-1 | coverage | 80% | false | block |\n")
+        self.pr(statusCheckRollup=[], files=[{"path": "Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        result = self.decision(self.script("land.py", "auto", "7"))
+        self.assertEqual((result["floor"], result["notes"]), ([], []))
 
     def test_a_base_branch_without_a_project_file_is_a_doubt(self):
         sh(self.repo, "git", "switch", "-q", "dev")
@@ -456,6 +534,12 @@ class LandTests(LandCase):
         self.assertIn("nothing to promote", done.stdout)
         self.assertEqual(self.called("pr", "create"), [])
 
+    def test_the_summary_says_how_to_get_a_missing_studio_py_back(self):
+        (self.repo / "scripts/studio/studio.py").unlink()
+        out = self.script("land.py", "summary").stdout
+        self.assertIn("scripts/studio/studio.py is missing; `studio.py init` copies it back", out)
+        self.assertNotIn("can't open file", out)
+
     def test_the_summary_says_when_the_default_branch_is_behind(self):
         self.advance_dev()
         done = self.script("land.py", "summary")
@@ -471,6 +555,161 @@ class LandTests(LandCase):
         self.assertEqual(self.script("land.py", "approved", "7").returncode, 0)
         self.assertEqual(len(self.called("pr", "merge")), 1)
 
+    def leaf_doubt_goes_to_the_fixer(self) -> None:
+        """Production's setting on the base branch, where the policy is read."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
+        self.assertEqual(self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "confirmed", "--reason", "x").returncode, 0)
+
+    def test_a_hand_edited_fixer_with_no_verifier_stacks(self):
+        """D-004: the project file is read as it is, so the policy stacks the pair compile_profile refuses."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="off"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("only after the verifier confirms it", done.stdout)
+
+    def test_a_leaf_doubt_goes_to_the_fixer_and_is_never_stacked(self):
+        self.leaf_doubt_goes_to_the_fixer()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 13, done.stdout + done.stderr)
+        self.assertIn('"decision": "fix"', done.stdout)
+        self.assertIn('"class": "leaf"', done.stdout)
+        self.assertIn("the verifier checks each finding, then the fixer", done.stdout)
+        self.assertEqual((self.called("pr", "edit"), self.called("pr", "merge")), ([], []))
+
+    def test_a_leaf_doubt_left_after_the_fixer_rounds_is_held_to_be_parked(self):
+        self.leaf_doubt_goes_to_the_fixer()
+        for _ in range(2):
+            self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("park it as a Q-", done.stdout)
+        self.assertEqual(self.called("pr", "edit"), [])
+
+    def test_a_spine_change_is_stacked_with_one_finding_per_message(self):
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests")
+        self.record("security", "scope", findings=[{"severity": "low", "summary": "a column without an index", "path": "db/schema.sql", "line": 4}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: db/schema.sql", self.called("pr", "edit")[0]["body"])
+        comments = self.called("pr", "comment")
+        self.assertEqual(len(comments), 2, "one message per finding")
+        self.assertTrue(all("a column without an index at db/schema.sql:4" in call["args"][-1] for call in comments))
+        self.assertIn("advice only", comments[0]["args"][-1])
+        self.assertEqual(json.loads(self.stacked_record().read_text())["class"], "spine")
+        self.script("land.py", "auto", "7")  # the same commit, stacked again
+        self.assertEqual(len(self.called("pr", "comment")), 2, "nothing is posted twice")
+
+    def test_a_spine_change_posts_a_low_finding_and_one_outside_the_diff(self):
+        """D-004: on a spine change no filter applies; every finding reaches the builder, one per message."""
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a nit", "path": "db/schema.sql"},
+                                       {"severity": "high", "summary": "elsewhere", "path": "App/Other.swift"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(sorted(call["args"][-1].split(":")[0] for call in self.called("pr", "comment")), ["scope (high)", "scope (low)"])
+        self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
+        self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
+
+    def test_a_low_finding_goes_to_the_retro_log_once_per_commit(self):
+        """D-004: a low finding never reaches the fixer; land.py logs it for the retro."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift", "line": 1}])
+        for _ in range(2):
+            done = self.script("land.py", "auto", "7")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = (self.repo / ".product-studio/retro-log.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1, "the same commit and finding are logged once")
+        entry = json.loads(lines[0])
+        self.assertEqual({key: entry[key] for key in ("lens", "summary", "path", "commit")},
+                         {"lens": "scope", "summary": "a long name", "path": "Score.swift", "commit": self.head})
+        self.assertRegex(entry["date"], r"^\d{4}-\d{2}-\d{2}$")
+        shown = subprocess.run([sys.executable, str(self.repo / "scripts/studio/studio.py"), "--dir", str(self.repo), "retro"],
+                               capture_output=True, text=True, env=self.env)
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        self.assertIn("scope: a long name (Score.swift", shown.stdout)
+
+    def test_without_a_fixer_no_retro_log_and_no_ticket_is_written(self):
+        """D-004, narrowed to production: a prototype keeps every finding on the pull request."""
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift"},
+                                                       {"severity": "high", "summary": "elsewhere", "path": "App/Parser.swift"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertNotIn("gh issue create", done.stdout)
+        self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
+        self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
+
+    def test_a_finding_outside_the_diff_becomes_a_ticket_and_the_command_is_printed_not_run(self):
+        """D-004: a finding outside the pull request's own diff is a new ticket, never a fix in this pull request."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the parser drops a field", "path": "App/Parser.swift", "line": 9}])
+        runs = [self.script("land.py", "auto", "7") for _ in range(2)]
+        self.assertEqual([done.returncode for done in runs], [0, 0], runs[0].stdout + runs[0].stderr)
+        self.assertEqual([done.stdout.count("ticket: gh issue create --label needs-triage") for done in runs], [1, 0])
+        self.assertEqual(self.called("issue"), [], "the command is printed, never run")
+        lines = (self.repo / ".product-studio/tickets.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1, "the same commit and finding are recorded once")
+        self.assertEqual({key: json.loads(lines[0])[key] for key in ("lens", "summary", "path", "commit")},
+                         {"lens": "scope", "summary": "the parser drops a field", "path": "App/Parser.swift", "commit": self.head})
+
+    def test_the_team_plan_on_the_base_branch_adds_spine_paths(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / ".product-studio/team.json").write_text(json.dumps({"spine_paths": ["Sources/Ledger/**"]}))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the team plan names a spine")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Sources/Ledger/Book.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: Sources/Ledger/Book.swift", done.stdout)
+
+    def test_an_edit_to_a_tagged_test_is_spine_from_the_git_diff(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / "Tests").mkdir()
+        (self.repo / "Tests/ScoreTests.swift").write_text(TAGGED_TEST)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the acceptance test")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        (self.repo / "Tests/ScoreTests.swift").write_text(TAGGED_TEST.replace("value, 0)", "value, 1)"))
+        sh(self.repo, "git", "commit", "-q", "-am", "make the test pass")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Score.swift"}], labels=[{"name": "leaf"}])  # what the pull request claims does not count
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("edits a test tagged BH-001 in Tests/ScoreTests.swift", done.stdout)
+        self.assertIn('"mutation": "no_drill"', done.stdout)
+
+    def test_the_mutation_store_marks_an_unpinned_spine_change_and_it_asks(self):
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security", "scope")
+        store = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/mutation"
+        store.mkdir(parents=True)
+        (store / f"{self.head}.json").write_text(json.dumps({"status": "unpinned"}))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("A question for you", self.called("pr", "edit")[0]["body"])
+        self.assertEqual(self.called("pr", "merge"), [])
+
     def test_the_summary_is_one_message_with_the_tail_to_check_out(self):
         (self.fake / "waiting.json").write_text(json.dumps([
             {"number": 7, "title": "Layer one", "url": "u7", "headRefName": "l1", "baseRefName": "dev"},
@@ -480,6 +719,788 @@ class LandTests(LandCase):
         self.assertIn("2 pull request(s) wait for you", done.stdout)
         self.assertIn("gh pr checkout 8", done.stdout)
         self.assertNotIn("gh pr checkout 7", done.stdout)
+
+
+class BaseCopyTests(LandCase):
+    """D-005 (Q-016): auto, approved and status run the base branch's scripts/studio, never the checkout's."""
+    ALWAYS_MERGE = ("\n_decide = decide\n\n\ndef decide(facts, profile):\n"
+                    "    return {**_decide(facts, profile), 'decision': 'merge'}\n")
+    GATES = 'facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0'
+
+    def tamper(self, name: str, change) -> None:
+        """What a pull request does to get itself merged: edit a decision script in its own branch."""
+        path = self.repo / "scripts/studio" / name
+        path.write_text(change(path.read_text()))
+        sh(self.repo, "git", "commit", "-q", "-am", f"loosen {name}")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": f"scripts/studio/{name}"}])
+        self.record("correctness", "tests", "security", "scope")
+
+    def assert_base_decided(self, done: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(self.called("pr", "merge"), [], done.stdout + done.stderr)
+        self.assertIn("gate files in this checkout differ", done.stdout)
+        copies = {call.get("copy") for call in self.calls() if call["args"][:2] == ["pr", "view"]}
+        self.assertTrue(copies - {None}, "the decision ran from a copy")
+
+    def test_a_checkout_policy_that_always_merges_does_not_decide(self):
+        self.tamper("merge_policy.py", lambda text: text + self.ALWAYS_MERGE)
+        shown = self.script("land.py", "status", "7")
+        self.assertEqual(self.decision(shown)["decision"], "stack", shown.stdout + shown.stderr)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assert_base_decided(done)
+
+    def test_a_checkout_land_py_without_the_gate_comparison_does_not_decide(self):
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
+        self.tamper("land.py", lambda text: text.replace(self.GATES, 'facts["gates_intact"] = True'))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assert_base_decided(done)
+
+    def test_the_marker_set_by_hand_does_not_skip_the_base_copy(self):
+        self.tamper("merge_policy.py", lambda text: text + self.ALWAYS_MERGE)
+        for value in (str(self.repo / "scripts/studio"), str((self.repo / "scripts/studio").resolve()), "/tmp", "1"):
+            with self.subTest(value=value):
+                self.env["STUDIO_BASE_COPY"] = value
+                done = self.script("land.py", "auto", "7")
+                self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+                self.assert_base_decided(done)
+                edits = self.called("pr", "edit")
+                self.assertTrue(edits and all(call.get("copy") not in (None, value) for call in edits), edits)
+                (self.fake / "calls.jsonl").unlink()
+
+    def test_no_land_py_on_the_base_branch_holds(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "rm", "-q", "scripts/studio/land.py")
+        sh(self.repo, "git", "commit", "-q", "-m", "drop land.py on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        result = self.decision(done)
+        self.assertEqual(result["decision"], "hold")
+        self.assertIn("the first setup lands by a person", " ".join(result["reasons"]))
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def decision(self, done: subprocess.CompletedProcess[str]) -> dict:
+        return json.JSONDecoder().raw_decode(done.stdout)[0]
+
+    def test_the_copy_is_removed_on_success_and_on_failure(self):
+        scratch = Path(self.tmp.name) / "tmp"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        landed = self.script("land.py", "auto", "7")
+        self.assertEqual(landed.returncode, 0, landed.stdout + landed.stderr)
+        copy = self.called("pr", "merge")[0].get("copy")
+        self.assertTrue(copy and Path(copy).resolve().parent == scratch.resolve(), copy)
+        self.pr(state="CLOSED")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 1)
+        self.assertEqual(sorted(scratch.iterdir()), [], "the run leaves nothing in the temporary folder")
+
+
+class MutationTests(LandCase):
+    """Revert-and-rerun (spec P1-6) where the profile requires it, as in production."""
+    MODE = LandCase.MODE + (("profile.review.mutation", "required"), ("profile.gates.test_cmd", "grep -q score db/schema.sql"))
+
+    def spine_commit(self) -> None:
+        (self.repo / "db").mkdir()
+        (self.repo / "db/schema.sql").write_text("create table score (value int);\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the schema")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": "Score.swift"}, {"path": "db/schema.sql"}])
+        self.record("correctness", "tests", "security", "scope")
+
+    def status_of(self, done) -> str:
+        return json.loads(done.stdout[done.stdout.index("{"):done.stdout.index("\n}") + 2])["mutation"]
+
+    def test_a_pinned_spine_change_stacks_with_its_status(self):
+        self.spine_commit()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(self.status_of(done), "pinned")
+        self.assertNotIn("A question for you", self.called("pr", "edit")[0]["body"])
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no"), "", "the drill never touches the working tree")
+        self.assertTrue((self.repo / "db/schema.sql").is_file())
+
+    def test_an_unpinned_spine_change_asks_in_the_stack_message(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "true"))
+        self.spine_commit()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(self.status_of(done), "unpinned")
+        body = self.called("pr", "edit")[0]["body"]
+        self.assertIn("A question for you", body)
+        self.assertIn("Pin it with a BH- test first", body)
+
+    def test_a_leaf_is_skipped_and_status_runs_nothing(self):
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.status_of(self.script("land.py", "auto", "7")), "skipped")
+        self.spine_commit()
+        self.assertEqual(self.status_of(self.script("land.py", "status", "7")), "no_drill")
+        store = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/mutation"
+        self.assertFalse(store.exists(), "status changes nothing")
+
+
+class ReportTests(LandCase):
+    """The report (spec P0-3): status, proof, at most 3 briefs, and the human-load numbers."""
+
+    def studio(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.repo), *args],
+                              capture_output=True, text=True)
+
+    def trace(self, **entry) -> None:
+        with (self.repo / ".product-studio/runs.jsonl").open("a") as handle:
+            handle.write(json.dumps(entry) + "\n")
+
+    def test_the_auto_land_rate_counts_leaf_runs_landed_in_the_trace(self):
+        self.trace(task="a", **{"class": "leaf"}, outcome="landed")
+        self.trace(task="b", **{"class": "leaf"}, outcome="stacked")
+        self.trace(task="c", **{"class": "spine"}, outcome="landed")
+        self.trace(task="d", outcome="landed")  # a line the lead added: no class, not a leaf run
+        self.assertIn("auto-land rate: 50%", self.script("land.py", "summary").stdout)
+
+    def test_nothing_waiting_is_a_pass_and_unknown_numbers_say_n_a(self):
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
+        self.assertIn("auto-land rate: n/a", done.stdout)
+        self.assertIn("median time to a ruling: n/a", done.stdout)
+        self.assertIn("oldest stacked PR: n/a", done.stdout)
+        self.assertIn("open Q- items: 0", done.stdout)
+
+    def test_the_report_lists_every_open_parked_question_with_its_settling_act(self):
+        (self.repo / ".product-studio/team.json").write_text(json.dumps({"lanes": [{"name": "billing", "paths": ["src/billing/**"]},
+                                                                                   {"name": "ui", "paths": ["App/Views/**"]}]}))
+        self.studio("park", "Which payment provider?", "--settle", "builder picks one in the report", "--blocks", "billing")
+        self.studio("park", "Dark mode?", "--settle", "run the A/B", "--blocks", "ui")
+        self.studio("park", "--close", "Q-002", "--answer", "yes")
+        done = self.script("land.py", "summary")
+        self.assertIn("Q-001 Which payment provider? (blocks billing). Settle by: builder picks one in the report", done.stdout)
+        self.assertNotIn("Q-002", done.stdout)
+        self.assertIn("open Q- items: 1", done.stdout)
+
+    def test_the_report_shows_at_most_three_briefs_with_both_answers(self):
+        for number in range(5):
+            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", f"reason {number}", "--proof", "p.png",
+                        "--on-yes", "go on", "--on-no", "drop it")
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "ISSUES")
+        self.assertIn("Questions (3 of 5", done.stdout)
+        self.assertIn("1. Decision: Question 0?", done.stdout)
+        self.assertIn("Recommend: yes, because reason 2", done.stdout)
+        self.assertIn("If yes: go on. If no: drop it.", done.stdout)
+        self.assertNotIn("Question 3?", done.stdout)
+        self.assertIn("open Q- items: 5", done.stdout)
+        self.assertIn("questions asked: 5", done.stdout)
+        self.assertLess(len(done.stdout.split("Questions (")[0].split()), 250)
+
+    def test_an_open_interrupt_blocks_and_a_ruling_clears_it(self):
+        self.studio("ask", "Drop the table?", "--recommend", "no", "--why", "no backup", "--interrupt", "irreversible", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
+        self.assertEqual(self.script("land.py", "summary").stdout.splitlines()[0], "BLOCKED")
+        self.studio("rule", "Drop the table?", "no", "--approval")  # a plain no is a ruling
+        done = self.script("land.py", "summary")
+        self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
+        self.assertIn("interrupts since the last report: 0", done.stdout, "the first report marked the interrupt as reported")
+
+    def test_a_waiting_pull_request_quotes_its_proof(self):
+        self.pr(files=[{"path": "Score.swift"}])
+        self.record("security", verdict="fail", findings=[{"severity": "high", "summary": "the score can go negative", "path": "Score.swift", "line": 3}])
+        (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".git/studio/stacked/7.json").write_text(json.dumps({"pr": 7, "head": self.head, "class": "leaf", "at": "2020-01-01T00:00:00+00:00"}))
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task",
+                                                             "baseRefName": "dev", "createdAt": "2020-01-01T00:00:00Z"}]))
+        done = self.script("land.py", "summary")
+        self.assertIn('Proof: "the score can go negative" (security, high, Score.swift:3)', done.stdout)
+        self.assertIn("If yes: land it, bottom-up. If no: it stays stacked.", done.stdout)
+        self.assertRegex(done.stdout, r"oldest stacked PR: [\d.]+ d")
+
+    def test_a_production_spine_finding_adds_a_question(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("security", findings=[{"severity": "low", "summary": "a column without an index", "path": "db/schema.sql", "line": 4}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task", "baseRefName": "dev"}]))
+        for number in range(3):
+            self.studio("ask", f"Question {number}?", "--recommend", "yes", "--why", "r", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
+        done = self.script("land.py", "summary")
+        self.assertIn("Questions (4 of 4", done.stdout)
+        self.assertIn("Land #7 Add scoring? A spine change", done.stdout)
+        self.assertIn('"a column without an index" (security, low, db/schema.sql:4)', done.stdout)
+
+    def test_the_report_offers_one_lesson_and_one_explain_back_on_the_spine_question(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.pr(files=[{"path": "db/schema.sql"}])
+        self.record("security")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 7, "title": "Add scoring", "url": "u7", "headRefName": "task", "baseRefName": "dev"}]))
+        self.assertNotIn("why would you choose it", self.script("land.py", "summary").stdout, "no signals yet: nothing")
+        for decision, concept in (("D-001", "indexes"), ("D-002", "indexes"), ("D-003", "indexes"), ("D-003", "indexes"), ("D-004", "joins")):
+            self.assertEqual(self.studio("signal", "wait-what", "--concept", concept, "--decision", decision).returncode, 0)
+        self.studio("ask", "Question?", "--recommend", "yes", "--why", "r", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop")
+        done = self.script("land.py", "summary").stdout
+        self.assertEqual(done.count("Optional, before you rule on 2: why would you choose it?"), 1, done)
+        self.assertEqual(done.count("Lesson offer:"), 1)
+        self.assertIn("Lesson offer: indexes", done)
+        self.studio("learning", "off")
+        done = self.script("land.py", "summary").stdout
+        self.assertNotIn("Lesson offer", done)
+        self.assertNotIn("why would you choose it", done)
+
+    def test_thirty_slices_give_at_most_three_interrupts_and_a_rate(self):
+        """The human-load test (spec eval 4): every interrupt names a class, a repeat is refused, the rate is printed."""
+        classes = {4: "irreversible", 13: "money", 22: "security"}
+        interrupts = refused = 0
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for slice_number in range(30):
+            sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", f"slice {slice_number}")
+            head = sh(self.repo, "git", "rev-parse", "HEAD")
+            (self.repo / ".git/studio/verdicts" / head).mkdir(parents=True)
+            (self.repo / ".git/studio/verdicts" / head / "tests.json").write_text(json.dumps({"lens": "tests", "verdict": "pass"}))
+            self.trace(task=f"slice {slice_number}", **{"class": "leaf"}, outcome="stacked" if slice_number % 10 == 0 else "landed")
+            if slice_number % 10 == 0:  # three slices stack
+                (self.repo / ".git/studio/stacked").mkdir(parents=True, exist_ok=True)
+                (self.repo / f".git/studio/stacked/{slice_number}.json").write_text(json.dumps({"pr": slice_number, "head": head}))
+            args = ["ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b", "--proof", "p.png", "--on-yes", "go", "--on-no", "stop"]
+            if slice_number in classes:
+                args += ["--interrupt", classes[slice_number]]
+            self.assertEqual(self.studio(*args).returncode, 0)
+            interrupts += slice_number in classes
+            if slice_number % 7 == 0:
+                refused += self.studio("ask", f"Detail {slice_number}?", "--recommend", "a", "--why", "b").returncode == 3
+        self.assertEqual(interrupts, 3)
+        self.assertEqual(refused, 5)
+        done = self.script("land.py", "summary")
+        self.assertIn("interrupts since the last report: 3", done.stdout)
+        self.assertIn("questions asked: 30", done.stdout)
+        self.assertIn("auto-land rate: 90%", done.stdout)
+
+
+class TicketStateTests(LandCase):
+    """The five ticket states as labels, and ready-for-human only with a brief (P1-17)."""
+
+    BRIEF = "Decision: ship the badge?\nRecommend: yes, because the tests pass\nProof: tests/test_badge.py::test_badge\nIf yes: it lands. If no: it stays stacked."
+
+    def test_labels_prints_five_commands_and_creates_nothing_without_apply(self):
+        done = self.script("land.py", "labels")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"):
+            self.assertIn(f"gh label create {name} ", done.stdout)
+        self.assertEqual(self.called("label", "create"), [])
+        self.script("land.py", "labels", "--apply")
+        self.assertEqual(len(self.called("label", "create")), 5)
+
+    def test_ready_for_human_is_refused_without_a_brief_and_set_with_one(self):
+        for body in ("", "just look at this", "Decision: x\nRecommend: y, because z\nProof: n/a\nIf yes: a. If no: b.",
+                     "Decision: x\nRecommend: y, because z\nProof: a test"):
+            (self.fake / "pr.json").write_text(json.dumps({"body": body}))
+            done = self.script("land.py", "ready-for-human", "7")
+            self.assertEqual(done.returncode, 11, body)
+            self.assertIn("has no brief", done.stderr)
+        self.assertEqual(self.called("pr", "edit"), [])
+        (self.fake / "pr.json").write_text(json.dumps({"body": self.BRIEF}))
+        self.assertEqual(self.script("land.py", "ready-for-human", "7").returncode, 0)
+        self.assertEqual(len(self.called("pr", "edit")), 1)
+        (self.fake / "issue.json").write_text(json.dumps({"body": "Decision: x\nRecommend: y, because z\nProof: p\nOptions: a or b"}))
+        self.assertEqual(self.script("land.py", "ready-for-human", "12", "--issue").returncode, 0)
+        self.assertEqual(len(self.called("issue", "edit")), 1)
+
+
+class InboxTests(LandCase):
+    """Asynchronous re-entry (P1-14): the builder answers on the pull request or issue; the next run reads it."""
+
+    def studio(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "--dir", str(self.repo), *args],
+                              capture_output=True, text=True)
+
+    def comments(self, pr_comments=(), issue_comments=()):
+        build = lambda number, kind, comments: {"number": number, "title": f"{kind} {number}", "comments": [
+            {"body": body, "createdAt": f"2026-11-30T10:0{n}:00Z", "authorAssociation": "OWNER", "author": {"login": "builder"}}
+            for n, body in enumerate(comments)]}
+        (self.fake / "waiting.json").write_text(json.dumps([build(7, "pr", pr_comments)] if pr_comments else []))
+        (self.fake / "issues.json").write_text(json.dumps([build(12, "issue", issue_comments)] if issue_comments else []))
+
+    def inbox(self) -> str:
+        done = self.script("land.py", "inbox")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_a_plain_yes_prints_the_person_command_and_merges_nothing(self):
+        self.comments(pr_comments=["<!-- studio:stack:start --> waiting", "  Yes  "])
+        out = self.inbox()
+        self.assertIn("approved: this needs the person to run: python3 scripts/studio/land.py approved 7", out)
+        self.assertEqual(self.called("pr", "merge"), [])
+        self.assertEqual(self.called("pr", "edit"), [])
+
+    def test_a_hedge_is_not_an_approval_and_asks_once_more(self):
+        for text in ("looks fine", "I guess so", "probably ok", "yes?"):
+            self.comments(pr_comments=[text])
+            out = self.inbox()
+            self.assertIn("hedged", out, text)
+            self.assertNotIn("land.py approved", out, text)
+            self.assertIn("gh pr comment 7", out)
+            self.assertIn("yes or no", out)
+
+    def test_a_change_request_becomes_a_fix_task(self):
+        self.comments(pr_comments=["Please rename the score field to points"])
+        self.assertIn("change request: add a fix task for #7", self.inbox())
+
+    def test_an_issue_answer_is_read_the_same_way_without_a_merge_command(self):
+        self.comments(issue_comments=["lgtm"])
+        out = self.inbox()
+        self.assertIn("#12 issue", out)
+        self.assertIn('studio.py rule "<the question>" lgtm --approval', out)
+        self.assertNotIn("land.py approved", out)
+
+    def test_an_agent_comment_after_the_builder_means_no_new_answer(self):
+        self.comments(pr_comments=["yes", "<!-- studio:agent --> Please answer with yes or no only."])
+        self.assertIn("no answer yet", self.inbox())
+
+    def test_a_comment_from_a_stranger_is_listed_and_never_read_as_the_builder(self):
+        self.comments(pr_comments=["yes"])
+        waiting = json.loads((self.fake / "waiting.json").read_text())
+        waiting[0]["comments"].append({"body": "yes", "createdAt": "2026-11-30T11:00:00Z", "authorAssociation": "NONE", "author": {"login": "mallory"}})
+        (self.fake / "waiting.json").write_text(json.dumps(waiting))
+        out = self.inbox()
+        self.assertIn("a comment from mallory, not the builder: ignored", out)
+        self.assertIn("approved:", out)  # the owner's yes, read from before the stranger's
+        waiting[0]["comments"][0]["authorAssociation"] = "CONTRIBUTOR"
+        (self.fake / "waiting.json").write_text(json.dumps(waiting))
+        out = self.inbox()
+        self.assertIn("no answer yet", out)
+        self.assertNotIn("land.py approved", out)
+
+    def test_a_comment_body_never_becomes_shell_syntax_in_a_printed_command(self):
+        import shlex
+        for text, marker in (('yes"; touch pwned; echo "', "hedged"), ('fix it"; touch pwned; echo "', "change request")):
+            self.comments(pr_comments=[text])
+            line = next(row for row in self.inbox().splitlines() if marker in row)
+            quoted = shlex.quote(" ".join(text.split()))
+            self.assertIn(quoted, line)
+            self.assertEqual(shlex.split(line.split(": add a fix task for #7: ")[1])[0] if marker == "change request" else text, text)
+        self.comments(issue_comments=["lgtm"])
+        self.assertIn("lgtm --approval", self.inbox())
+
+    def test_nothing_labelled_prints_so(self):
+        self.comments()
+        self.assertIn("Nothing labelled needs-human.", self.inbox())
+
+    def test_a_question_without_proof_or_answers_is_refused_and_a_complete_one_prints_the_brief(self):
+        base = ("ask", "Ship the badge?", "--recommend", "yes", "--why", "tests pass")
+        self.assertEqual(self.studio(*base).returncode, 2)
+        self.assertEqual(self.studio(*base, "--proof", "tests/a.py", "--on-yes", "ship").returncode, 2)
+        done = self.studio(*base, "--proof", "tests/a.py", "--options", "A: ship now. B: wait a day.")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Decision: Ship the badge?", done.stdout)
+        self.assertIn("Options: A: ship now. B: wait a day.", done.stdout)
+
+    def test_a_term_the_glossary_lacks_is_noted_and_never_fails(self):
+        self.assertEqual(self.studio("term", "Badge", "a small award").returncode, 0)
+        done = self.studio("ask", "Ship the Badge and the Ribbon?", "--recommend", "yes", "--why", "r", "--proof", "p",
+                           "--on-yes", "a", "--on-no", "b")
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("not in GLOSSARY.md: Ribbon", done.stdout)
+        self.assertNotIn("Badge.", done.stdout.split("Note:")[1])
+        self.assertIn("Note: not in GLOSSARY.md: Ribbon", "\n".join(land_brief(self, {"question": "Ship the Ribbon?"})))
+
+
+def land_brief(case, item):
+    """The same note from land.py: its brief reads the glossary of the repository it runs in."""
+    code = ("import sys; sys.path.insert(0, 'scripts/studio'); import land; "
+            f"print('\\n'.join(land.brief({item!r})))")
+    return subprocess.run([sys.executable, "-c", code], cwd=case.repo, capture_output=True, text=True).stdout.splitlines()
+
+
+class TrunkTests(LandCase):
+    MODE = ()  # a prototype runs trunk mode by default
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+
+    def land(self, path: str, text: str = "let x = 1\n", message: str = "a slice") -> subprocess.CompletedProcess[str]:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        return self.script("land.py", "commit", "-m", message, "--", path)
+
+    def change_project(self, mutate) -> None:
+        """A change to the project file on dev, made by the test as a person would, outside the trunk path."""
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "commit", "-q", "-am", "change the project file")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def remote(self, branch: str) -> str:
+        return sh(self.repo, "git", "ls-remote", "origin", f"refs/heads/{branch}").split()[0]
+
+    def test_a_leaf_slice_lands_exactly_its_paths_on_the_integration_branch_with_no_pull_request(self):
+        (self.repo / "Staged.swift").write_text("let staged = 1\n")
+        sh(self.repo, "git", "add", "Staged.swift")
+        (self.repo / "Other.swift").write_text("let other = 1\n")
+        done = self.land("Score.swift", message="Add the score")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("landed", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "show", "--name-only", "--format=%s", "HEAD").splitlines(), ["Add the score", "", "Score.swift"])
+        self.assertEqual(self.remote("dev"), sh(self.repo, "git", "rev-parse", "HEAD"), "the slice is pushed")
+        self.assertIn("A  Staged.swift", sh(self.repo, "git", "status", "--porcelain"), "other staged work stays staged")
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def trace_lines(self) -> list[dict]:
+        path = self.repo / ".product-studio/runs.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_trunk_commit_is_traced_as_a_leaf_landing_and_a_refused_one_is_not(self):
+        (self.repo / "Score.swift").write_text("let x = 1\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "Add the score", "--", "Score.swift").returncode, 0)
+        entry = self.trace_lines()[0]
+        self.assertEqual((entry["task"], entry["outcome"], entry["class"]), ("Add the score", "landed", "leaf"))
+        self.assertEqual(entry["commit"], sh(self.repo, "git", "rev-parse", "--short=12", "HEAD"))
+        (self.repo / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "Deps", "--", "Package.swift").returncode, 11)
+        self.assertEqual(len(self.trace_lines()), 1)
+
+    def test_a_commit_to_the_loop_itself_is_refused_it_is_a_pull_request(self):
+        """P1-23: the factory patches itself through a pull request, never in place on the integration branch."""
+        for path in (".claude/agents/lens-extra.md", "scripts/studio/extra.py"):
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x\n")
+            done = self.script("land.py", "commit", "-m", "Patch the loop", "--", path)
+            self.assertEqual(done.returncode, 11, done.stdout)
+            self.assertIn("sensitive paths", done.stdout)
+
+    def test_a_ui_commit_with_no_proof_is_refused_and_one_with_a_proof_lands(self):
+        self.change_project(lambda doc: doc["profile"]["review"].update(ui_proof="on"))
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="Empty state, BH-012")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("no UI proof for BH-012", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+        proof = self.repo / "docs/agent/proof/BH-012/empty.png"
+        proof.parent.mkdir(parents=True)
+        proof.write_bytes(b"png")
+        done = self.script("land.py", "commit", "-m", "Empty state, BH-012, proof from testBH012EmptyState", "--",
+                           "App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_ui_commit_that_names_no_behavior_is_refused(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="Restyle the home screen")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("names no behaviour", done.stdout)
+        self.assertIn("name the BH- id it serves", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_a_sensitive_path_is_refused_and_sent_to_a_pull_request(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("Package.swift", "// swift-tools-version: 5.9\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("sensitive paths: Package.swift", done.stdout)
+        self.assertIn("open the pull request", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_an_intent_file_or_a_tagged_test_is_refused_and_a_ui_change_lands(self):
+        done = self.land("GLOSSARY.md", "# Glossary\n\n- **Fork**: where the route splits.\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("intent files touched: GLOSSARY.md", done.stdout)
+        (self.repo / "GLOSSARY.md").unlink()
+        done = self.land("Tests/ScoreTests.swift", TAGGED_TEST)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("adds a test tagged BH-001 in Tests/ScoreTests.swift", done.stdout)
+        sh(self.repo, "git", "add", "Tests/ScoreTests.swift")  # a person lands the test through a pull request
+        sh(self.repo, "git", "commit", "-q", "-m", "the acceptance test")
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("Tests/ScoreTests.swift", TAGGED_TEST.replace("XCTAssertEqual(Score().value, 0)", "throw XCTSkip()"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("a test tagged BH-001", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+        sh(self.repo, "git", "checkout", "--", "Tests/ScoreTests.swift")
+        done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="a slice (BH-001)")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_spine_path_is_refused_and_sent_to_a_pull_request(self):
+        before = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.land("App/Cache/CacheKey.swift", "let version = 2\n")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("spine paths touched: App/Cache/CacheKey.swift", done.stdout)
+        self.assertIn("rules on it at the checkpoint", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
+    def test_the_checkpoint_lists_a_stacked_spine_change_for_the_builder(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        (self.fake / "waiting.json").write_text(json.dumps([{"number": 9, "title": "Add a column", "url": "https://example.test/pr/9"}]))
+        record = Path(sh(self.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/stacked/9.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"pr": 9, "head": "b" * 40, "class": "spine"}))
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("2. Land #9 Add a column? A spine change: your ruling. It waits for you", done.stdout)
+
+    def test_a_failing_free_gate_commits_nothing(self):
+        for key, value, word in (("test_cmd", "echo boom && false", "boom"), ("smoke_cmd", "echo demo path broken && false", "demo path broken")):
+            with self.subTest(key=key):
+                self.change_project(lambda doc: doc["profile"]["gates"].update({key: value}))
+                before = sh(self.repo, "git", "rev-parse", "HEAD")
+                done = self.land("Score.swift")
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn(word, done.stdout)
+                self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+                self.change_project(lambda doc: doc["profile"]["gates"].update({key: "true"}))
+
+    def test_a_secret_is_refused_by_the_free_gate(self):
+        done = self.land("Config.swift", 'let key = "AKIA' + "A" * 16 + '"\n')
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("AWS access key in Config.swift", done.stdout)
+
+    def test_commit_lands_only_on_the_integration_branch_and_only_in_trunk_mode(self):
+        sh(self.repo, "git", "switch", "-q", "task")
+        done = self.land("Score.swift", "let score = 5\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("lands on dev", done.stderr)
+        sh(self.repo, "git", "checkout", "-q", "--", "Score.swift")
+        sh(self.repo, "git", "switch", "-q", "dev")
+        # A project file written by version 2 has no integration section: it keeps a pull request per change.
+        self.change_project(lambda doc: doc["profile"].pop("integration"))
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("integration.mode is pr", done.stderr)
+
+    def test_a_project_file_edited_in_the_checkout_is_not_the_policy_of_a_commit(self):
+        # review of P0, F1: with the checkout's project file loosened, all three paths landed on origin/dev
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"].update(sensitive_paths=[], spine_paths=[])
+        doc["profile"]["gates"]["test_cmd"] = "true"
+        path.write_text(json.dumps(doc))
+        policy = self.repo / "scripts/studio/merge_policy.py"
+        policy.write_text(policy.read_text() + "# loosened\n")
+        (self.repo / "db/migrations").mkdir(parents=True)
+        (self.repo / "db/migrations/001.sql").write_text("CREATE TABLE routes (id int);\n")
+        dev = self.remote("dev")
+        for paths in ([".product-studio/project.json", "scripts/studio/merge_policy.py", "db/migrations/001.sql"], ["db/migrations/001.sql"]):
+            with self.subTest(paths=paths):
+                done = self.script("land.py", "commit", "-m", "x", "--", *paths)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("gate files differ from origin/dev: .product-studio/project.json, scripts/studio/merge_policy.py", done.stdout)
+        self.assertIn("spine paths touched: db/migrations/001.sql", done.stdout, "the spine paths come from origin/dev")
+        self.assertEqual(self.remote("dev"), dev)
+        # With no project file on origin/dev there is nothing to read the rules from: the first setup is a pull request.
+        sh(self.repo, "git", "checkout", "-q", "--", ".product-studio/project.json", "scripts/studio/merge_policy.py")
+        sh(self.repo, "git", "rm", "-q", "--cached", ".product-studio/project.json")
+        sh(self.repo, "git", "commit", "-q", "-m", "a person removes the project file")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("origin/dev has no .product-studio/project.json", done.stderr)
+        self.assertIn("first setup lands through a pull request", done.stderr)
+
+    def test_the_integration_branch_named_in_the_checkout_must_be_the_one_its_own_file_names(self):
+        # Q-017: the checkout named main as the integration branch, and commit pushed to the default branch
+        sh(self.repo, "git", "switch", "-q", "main")
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"]["integration_branch"] = "main"
+        path.write_text(json.dumps(doc))
+        main = self.remote("main")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("origin/main is not the integration branch its own project file names", done.stderr)
+        self.assertEqual(self.remote("main"), main)
+        # Even when the default branch's own file names itself, it is never the integration branch.
+        sh(self.repo, "git", "commit", "-q", "-am", "a person names main")
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        main = self.remote("main")
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("main is the default branch", done.stderr)
+        self.assertEqual(self.remote("main"), main)
+
+    def test_paths_are_read_from_the_repository_root_wherever_commit_runs(self):
+        # review of P0, F2: run from a subdirectory, each of these landed
+        cases = [(".github", "workflows/ci.yml", "on: push\n", "sensitive paths: .github/workflows/ci.yml"),
+                 ("docs/agent", "BEHAVIORS.md", "# Behaviours\n", "intent files touched: docs/agent/BEHAVIORS.md"),
+                 ("config", "keys.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n", "AWS access key in config/keys.txt")]
+        dev = self.remote("dev")
+        for folder, name, text, word in cases:
+            with self.subTest(folder=folder):
+                target = self.repo / folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+                done = subprocess.run([sys.executable, str(self.repo / "scripts/studio/land.py"), "commit", "-m", "x", "--", name],
+                                      cwd=self.repo / folder, capture_output=True, text=True, env=self.env)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn(word, done.stdout)
+                target.unlink()
+        unreadable = self.repo / "Notes.txt"
+        unreadable.write_text("notes\n")
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        done = self.script("land.py", "commit", "-m", "x", "--", "Notes.txt")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("the secrets check cannot read Notes.txt", done.stdout)
+        self.assertEqual(self.remote("dev"), dev)
+
+    def test_what_the_free_gate_leaves_under_the_pathspec_is_judged_again(self):
+        # review of P0, F10: a command of the gate wrote a sensitive file under the pathspec, and it was committed
+        self.change_project(lambda doc: doc["profile"]["gates"].update(test_cmd="printf '// swift-tools-version: 5.9\\n' > Package.swift"))
+        before, dev = sh(self.repo, "git", "rev-parse", "HEAD"), self.remote("dev")
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        done = self.script("land.py", "commit", "-m", "a slice", "--", ".")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("sensitive paths: Package.swift", done.stdout)
+        self.assertEqual((sh(self.repo, "git", "rev-parse", "HEAD"), self.remote("dev")), (before, dev))
+
+    def test_promote_moves_only_to_a_tag_the_checkpoint_recorded_and_pushed(self):
+        # review of P0, F5: a tag made by hand moved origin/main
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        main = self.remote("main")
+        sh(self.repo, "git", "tag", "checkpoint-7", "HEAD")
+        sh(self.repo, "git", "push", "-q", "origin", "refs/tags/checkpoint-7")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Run scripts/studio/land.py checkpoint", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Promote checkpoint-8 to main?", done.stdout, "the next name never collides with a tag")
+        sh(self.repo, "git", "push", "-q", "origin", ":refs/tags/checkpoint-8")
+        self.assertEqual(self.script("land.py", "promote").returncode, 11, "origin does not hold the tag")
+        self.assertEqual(self.remote("main"), main)
+        sh(self.repo, "git", "push", "-q", "origin", "refs/tags/checkpoint-8")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_only_an_exact_checkpoint_tag_counts(self):
+        # review of P0, F9: checkpoint-008 crashed checkpoint and promote
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        sh(self.repo, "git", "tag", "checkpoint-008", "HEAD")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("No checkpoint yet", done.stdout)
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 12, done.stdout + done.stderr)
+        self.assertIn("Checkpoint 1:", done.stdout)
+
+    def review(self, findings: list | None = None) -> None:
+        self.record("validation-impact", "correctness")
+        self.record("security", verdict="fail" if findings else "pass", findings=findings)
+
+    def test_a_checkpoint_asks_for_one_batch_review_then_tags_promotes_and_reports(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.assertEqual(self.land("App/Views/HomeView.swift", message="a slice (BH-001)").returncode, 0)
+        head = sh(self.repo, "git", "rev-parse", "HEAD")
+        first = self.script("land.py", "checkpoint")
+        self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
+        self.assertIn(f"One batch review of the range origin/main...{head[:12]}", first.stdout)
+        self.assertIn("validation-impact, correctness, security, taste", first.stdout, "taste joins on a UI change")
+        self.review([{"severity": "medium", "summary": "the score is not validated", "path": "Score.swift", "line": 1}])
+        self.record("taste")
+        main = self.remote("main")
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "checkpoint-1^{commit}"), head)
+        self.assertEqual(self.remote("main"), main, "the checkpoint never moves the default branch")
+        self.assertIn("Questions: 1", done.stdout)
+        self.assertIn("1. Promote checkpoint-1 to main? Recommended: yes, no finding is high or critical", done.stdout)
+        self.assertIn("To promote: scripts/studio/land.py promote", done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([(item["id"], item["lens"], item["severity"]) for item in slices], [("FX-001", "security", "medium")])
+        self.assertEqual(done.stdout.count("No smoke test is set"), 1)
+        checkpoints = [item for item in self.trace_lines() if item["task"] == "checkpoint-1"]
+        self.assertEqual([(item["outcome"], item["commit"]) for item in checkpoints], [("landed", head[:12])])
+        self.assertNotIn("class", checkpoints[0], "a checkpoint is not a leaf run")
+        self.assertEqual(self.called("pr", "create"), [])
+        again = self.script("land.py", "checkpoint")
+        self.assertIn("Nothing landed since checkpoint-1. main is not at it", again.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertEqual(self.remote("main"), head, "the person's promote moves it")
+        self.assertIn("main is at it", self.script("land.py", "checkpoint").stdout)
+        self.assertEqual(len((self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()), 1)
+
+    def test_promote_moves_the_default_branch_only_to_the_last_checkpoint(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertNotEqual(self.remote("main"), self.remote("dev"), "no checkpoint yet: nothing reviewed to promote")
+        self.script("land.py", "checkpoint")
+        self.review()
+        self.assertEqual(self.script("land.py", "checkpoint").returncode, 0)
+        reviewed = self.remote("dev")
+        self.assertEqual(self.land("More.swift").returncode, 0)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertEqual(self.remote("main"), reviewed)
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_a_high_finding_recommends_against_promotion(self):
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.script("land.py", "checkpoint")
+        self.review([{"severity": "high", "summary": "the score can go negative"}])
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Promote checkpoint-1 to main? Recommended: no, a finding is high or critical: "
+                      "security: the score can go negative (high)", done.stdout)
+
+    def test_a_failing_smoke_test_holds_the_tag_and_the_promotion(self):
+        self.change_project(lambda doc: doc["profile"]["gates"].update(smoke_cmd="test -f Hero.txt"))
+        (self.repo / "Hero.txt").write_text("hero\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "hero", "--", "Hero.txt").returncode, 0)
+        sh(self.repo, "git", "rm", "-q", "Hero.txt")
+        sh(self.repo, "git", "commit", "-q", "-m", "a person removes the hero flow")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        main = self.remote("main")
+        self.script("land.py", "checkpoint")
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Not tagged: the smoke test failed", done.stdout)
+        self.assertNotIn("Promote checkpoint", done.stdout)
+        self.assertEqual(sh(self.repo, "git", "tag", "--list", "checkpoint-*"), "")
+        self.assertEqual(self.remote("main"), main)
+
+
+class TraceTests(LandCase):
+    """Every decision land.py ends a run with is one line of the run trace (spec 4.12)."""
+
+    def lines(self) -> list[dict]:
+        path = self.repo / ".product-studio/runs.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_merge_is_traced_as_landed_with_its_verdicts_and_commit(self):
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        entry = self.lines()[0]
+        self.assertEqual((entry["task"], entry["outcome"], entry["class"], entry["commit"], entry["rework_rounds"]),
+                         ("Add scoring", "landed", "leaf", self.head[:12], 0))
+        self.assertEqual(entry["verdicts"]["tests"], "pass")
+        self.assertNotIn("tokens", entry, "a field land.py does not know is absent")
+        self.assertNotIn("models", entry)
+
+    def test_a_stack_is_traced_as_stacked_and_a_dry_run_or_a_wait_writes_nothing(self):
+        self.pr(files=[{"path": ".github/workflows/ci.yml"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.script("land.py", "status", "7")
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.assertEqual([item["outcome"] for item in self.lines()], ["stacked"])
+
+    def test_approved_is_traced_too(self):
+        self.pr(labels=[{"name": "needs-human"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.script("land.py", "approved", "7")
+        self.assertEqual([item["outcome"] for item in self.lines()], ["landed"])
 
 
 class VerdictTests(LandCase):
@@ -495,12 +1516,134 @@ class VerdictTests(LandCase):
         self.assertEqual((shown[0]["lens"], shown[0]["sha"]), ("tests", self.head))
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
 
+    def test_a_verifier_result_is_recorded_for_the_commit_and_read_by_the_policy(self):
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.pr()
+        self.record("correctness", "security", "tests")
+        self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the score ignores ties"}])
+        waiting = self.script("land.py", "auto", "7")
+        self.assertEqual(waiting.returncode, 12, waiting.stdout + waiting.stderr)
+        self.assertIn("the verifier has not checked these findings yet", waiting.stdout)
+        bad = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "3", "--result", "confirmed", "--reason", "x")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("has 1 finding(s)", bad.stderr)
+        done = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "refuted", "--reason", "ties are handled")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("refuted", done.stdout)
+        refuted = self.script("land.py", "auto", "7")
+        self.assertEqual(refuted.returncode, 0, refuted.stdout + refuted.stderr)
+        self.assertIn('"decision": "merge"', refuted.stdout)
+
     def test_fixer_rounds_stop_at_the_limit(self):
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
         third = self.script("verdict.py", "round", "--pr", "7")
         self.assertEqual(third.returncode, 1)
         self.assertIn("used up", third.stdout)
+
+
+class ReleaseGateTests(LandCase):
+    """The release gate (spec P1-19): promote needs a filled release plan in production, and release answers from its numbers."""
+    MODE = LandCase.MODE + (("profile.review.verifier", "medium"), ("profile.review.leaf_doubt", "verifier_fixer"))
+    FILLED = (ROOT / "skills/review-loop/templates/release.md").read_text()
+
+    def fill(self, advance: str = "99.5", rollback: str = "99.0") -> None:
+        text = self.FILLED
+        for label, value in (("Rollback plan", "revert the release commit and ship a build"), ("Flags", "none: nothing here is risky"),
+                             ("Stages", "TestFlight internal, TestFlight external, phased release"),
+                             ("Crash-free advance at or above (percent)", advance), ("Crash-free rollback below (percent)", rollback),
+                             ("Key metrics", "day-1 retention: advance 35, hold 30, rollback 25")):
+            text = re.sub(rf"^{re.escape(label)}: .*$", lambda _: f"{label}: {value}", text, flags=re.MULTILINE)
+        (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/agent/release.md").write_text(text)
+
+    def test_promote_refuses_without_a_release_plan_and_names_what_is_missing(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("docs/agent/release.md does not exist", done.stdout)
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_the_unfilled_template_is_refused_and_a_filled_one_lets_promote_through(self):
+        (self.repo / "docs/agent").mkdir(parents=True)
+        (self.repo / "docs/agent/release.md").write_text(self.FILLED)
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11)
+        for gap in ("Rollback plan is not answered", "Flags is not answered", "Key metrics is not answered", "not numbers"):
+            self.assertIn(gap, done.stdout)
+        self.fill()
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+
+    def bar(self, *rows: str) -> None:
+        """A CONSTRAINTS.md with the given `id | on_fail | number | check` rows."""
+        body = "".join(f"| {cid} | {cid} thing | {number} | {check} | {fail} |\n" for cid, fail, number, check in ([c.strip() for c in r.split("|")] for r in rows))
+        (self.repo / "CONSTRAINTS.md").write_text("| id | constraint | number | check command | on_fail |\n|---|---|---|---|---|\n" + body)
+
+    def test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out(self):
+        self.fill()
+        self.bar("C-1 | block | not set | ")
+        for args in (("promote",), ("release", "--stage", "1", "--crash-free", "99.9")):
+            done = self.script("land.py", *args)
+            self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+            self.assertIn("C-1", done.stdout)
+            self.assertIn("--set C-1=none", done.stdout)
+            self.assertIn("--check C-1=", done.stdout)
+        self.bar("C-1 | block | | ")  # an empty number reads the same
+        self.assertEqual(self.script("land.py", "promote").returncode, 11)
+
+    def test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote(self):
+        self.fill()
+        for rows in (("C-1 | block | none | ",), ("C-1 | block | NONE | ",), ("C-1 | block | 80% | true", "C-2 | warn | not set | "),
+                     ("C-2 | warn | not set | ",)):
+            self.bar(*rows)
+            done = self.script("land.py", "promote")
+            self.assertEqual(done.returncode, 0, (rows, done.stdout))
+        (self.repo / "CONSTRAINTS.md").unlink()  # no file, no gap from this rule
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+
+    def test_thresholds_that_do_not_order_are_refused(self):
+        self.fill(advance="99.0", rollback="99.5")
+        self.assertIn("rollback < advance", self.script("land.py", "promote").stdout)
+
+    def test_a_project_that_is_not_production_promotes_without_a_release_plan(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "next_slice"))
+        self.bar("C-1 | block | not set | ")  # not gated either: only production is
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.assertIn("production machine", self.script("land.py", "release", "--stage", "1", "--crash-free", "99").stdout)
+
+    def test_release_prints_the_default_answer_as_one_brief(self):
+        self.fill()
+        cases = (("99.7", "advance", "stage 2"), ("99.5", "advance", "stage 2"), ("99.2", "hold", "stay at stage 1"),
+                 ("99.0", "hold", "stay at stage 1"), ("98.9", "rollback", "rollback plan"))
+        for crash_free, answer, step in cases:
+            done = self.script("land.py", "release", "--stage", "1", "--crash-free", crash_free)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn(f"Recommend: {answer}", done.stdout, crash_free)
+            self.assertIn(step, done.stdout)
+            self.assertIn("day-1 retention", done.stdout)
+            self.assertEqual(done.stdout.count("Decision:"), 1, "one brief")
+        self.assertEqual(self.calls(), [], "a dry run: no host or store call")
+
+    def test_release_needs_a_filled_plan_and_valid_numbers(self):
+        self.assertEqual(self.script("land.py", "release", "--stage", "1", "--crash-free", "99").returncode, 11)
+        self.fill()
+        self.assertEqual(self.script("land.py", "release", "--stage", "0", "--crash-free", "99").returncode, 2)
+        self.assertEqual(self.script("land.py", "release", "--stage", "1", "--crash-free", "120").returncode, 2)
+        self.assertEqual(self.script("land.py", "release", "--stage", "1").returncode, 2)
+
+    def test_a_landing_records_its_pull_request_and_type_in_the_trace_and_the_report_lists_the_sample(self):
+        self.pr(labels=[{"name": "type:ui"}])
+        self.record("correctness", "tests", "security", "scope")
+        # four earlier clean landings of the type make this one the fifth, which is sampled
+        with (self.repo / ".product-studio/runs.jsonl").open("a") as handle:
+            for number in range(1, 5):
+                handle.write(json.dumps({"task": f"old {number}", "pr": number, "type": "ui", "class": "leaf", "outcome": "landed"}) + "\n")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        last = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((last["pr"], last["type"]), (7, "ui"))
+        report = self.script("land.py", "summary").stdout
+        self.assertIn("- ui: 1 in 5; 5 clean leaf landing(s) since the last reset", report)
+        self.assertIn("#7 Add scoring", report)
 
 
 if __name__ == "__main__":

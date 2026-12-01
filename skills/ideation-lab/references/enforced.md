@@ -1,0 +1,12 @@
+# What is enforced in ideation-lab
+
+| Rule | Mechanism | Label |
+|---|---|---|
+| No generator is logged before the builder's rough idea is sealed in `ideas/builder.md` (an explicit `seal --none` counts, silence does not), and the seal is earlier than the first generator in the run log | `ideation.py log` exits non-zero; `ideation.py check` | enforced |
+| A generator's inputs are only the problem bank and the track brief inside `.product-studio/`, no folder, and one of the four lenses (with `-2` to `-9` for a rerun) | `ideation.py log` exits non-zero | enforced |
+| Every generated idea has a problem row, a demo sentence and a visual layer, each filled in: empty, a `<placeholder>`, "none", "n/a", "na", "tbd", "-" or "?" fails (L1 to L3). Only the builder's own list may say "none" | `ideation.py check` | enforced |
+| The critic judged every idea and added none | `ideation.py check` | enforced |
+| Every finalist has a case against it (L5) | `ideation.py check` | enforced |
+| A lock has every document and no empty field | `ideation.py check --lock` | enforced |
+| Generators run in fresh contexts | separate subagents | advisory, weaker on a host without them |
+| The agents invent no problem; the timebox ends in a decision; score and lock decisions are asked in rounds of at most 4 questions, recommendation first | this file | advisory |

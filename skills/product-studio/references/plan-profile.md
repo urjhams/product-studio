@@ -33,6 +33,10 @@ Effort: `low` for lookups, `medium` by default, `high` for judges.
 
 Label: the validator fails an agent definition in this bundle that lacks `model` or `effort` (`enforced`). For a spawn at run time the rule is `advisory`.
 
+## Bench: routing from this project's own runs
+
+`studio.py bench` says "not enough runs" below 30 recorded slices (`studio.py run --model role=id --outcome ...`). With enough it prints counts per role and model: landed, stacked, failed, rework rounds, tokens. Models of a role are tied when their landed counts differ by at most `--margin` (default 2). `bench --plan role=model` prints the replay plan and a token estimate, then stops: the replay is paid, so it is a `money` interrupt. A default in this file changes only through `studio.py decide` that cites the table; bench changes nothing.
+
 ## Degrading
 
 When a workflow or an agent team is not available, is switched off, or would pass the guard, use the `pro` column for that step: small batches of subagents, sequential where possible. Record it once: `studio.py decide "Ran <step> in the pro column" --why "<what was unavailable>"`.

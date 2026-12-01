@@ -42,6 +42,37 @@ class BundleTests(unittest.TestCase):
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
 
 
+class LedgerTests(unittest.TestCase):
+    def test_the_readme_matrix_is_the_ledger(self):
+        shown = script("validate_bundle.py", "--ledger").stdout.strip()
+        readme = (ROOT / "README.md").read_text()
+        found = re.search(r"<!-- ledger:start -->\n(.*?)\n<!-- ledger:end -->", readme, re.S)
+        self.assertIsNotNone(found, "README.md has no ledger markers")
+        self.assertEqual(found.group(1).strip(), shown, "regenerate the README matrix: python3 scripts/validate_bundle.py --ledger")
+
+    def test_every_mechanism_has_an_answer_and_the_unanswered_are_listed(self):
+        shown = script("validate_bundle.py", "--ledger").stdout
+        self.assertEqual(script("validate_bundle.py").returncode, 0)
+        self.assertRegex(shown, r"Seen here: \d+\. Seen elsewhere: \d+\. None observed: \d+\.")
+        review = shown.split("to review for removal after 2026-12-07 (")[1]
+        self.assertIn("- hook format.py (review-loop)", review)  # no evidence at all
+        self.assertIn("- agent verifier.md (review-loop)", review)  # seen elsewhere only
+        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen here
+
+    def test_an_answer_without_a_kind_of_evidence_fails(self):
+        copy = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, copy, True)
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+            shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        path = copy / "skills/review-loop/templates/module.json"
+        spec = json.loads(path.read_text())
+        spec["settings"][0]["answers"] = "a refused merge; 2026-11; friction.md"
+        path.write_text(json.dumps(spec))
+        done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("must start with 'seen here:' or 'seen elsewhere:'", done.stderr)
+
+
 class ValidatorFailureTests(unittest.TestCase):
     """Break one thing in a copy of the parts the validator reads, and it must exit 1 naming the problem."""
 
@@ -49,7 +80,7 @@ class ValidatorFailureTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.copy = Path(self.tmp.name)
-        for part in ("skills", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
             shutil.copytree(ROOT / part, self.copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     def validate(self) -> subprocess.CompletedProcess[str]:
@@ -93,6 +124,19 @@ class ValidatorFailureTests(unittest.TestCase):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text.replace("description: ", "description: Note: ", 1))
         self.assert_fails("would be read differently by a YAML parser")
 
+    def test_a_command_without_a_description_fails(self):
+        self.rewrite("commands/wait-what.md", lambda text: re.sub(r"^description: .*\n", "", text, flags=re.MULTILINE))
+        self.assert_fails("a command needs a description line")
+
+    def test_a_missing_wait_what_command_fails(self):
+        (self.copy / "commands/wait-what.md").unlink()
+        self.assert_fails("commands/wait-what.md is missing")
+
+    def test_the_wait_what_command_uses_the_glossary_and_skips_a_missing_signal(self):
+        text = (ROOT / "commands/wait-what.md").read_text()
+        for needle in ("GLOSSARY.md", "Simplified Technical English", "signal wait-what --concept", "skip"):
+            self.assertIn(needle, text)
+
     def test_a_named_reference_that_does_not_exist_fails(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\nSee `references/no-such-file.md`.\n")
         self.assert_fails("names references/no-such-file.md, which does not exist")
@@ -105,10 +149,131 @@ class ValidatorFailureTests(unittest.TestCase):
         self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].append({"src": "no-such-file.txt", "dst": "x.txt"}))
         self.assert_fails("lists no-such-file.txt, which does not exist")
 
+    def test_a_hook_without_answers_fails(self):
+        def drop(spec):
+            entry = next(item for item in spec["files"] if item["src"] == "hooks/format.py")
+            del entry["answers"]
+        self.edit_json("skills/review-loop/templates/module.json", drop)
+        self.assert_fails("the hook format.py has no answers")
+
+    def test_an_empty_answers_on_a_settings_rule_fails(self):
+        def blank(spec):
+            spec["settings"][0]["answers"] = "  "
+        self.edit_json("skills/review-loop/templates/module.json", blank)
+        self.assert_fails("has no answers")
+
+    def test_removing_a_mechanism_removes_its_ledger_row(self):
+        before = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
+        self.assertIn("hook format.py (review-loop)", before)
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/format.py")))
+        after = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
+        self.assertNotIn("format.py", after)
+        self.assertNotEqual(before, after)
+
     def test_a_module_that_pre_approves_a_merge_fails(self):
         rule = "Bash(scripts/studio/land.py approved:*)"
         self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"].append({"add": {"permissions": {"allow": [rule]}}}))
         self.assert_fails(f"allow rule {rule} would pre-approve a merge")
+
+    # Context budget (spec 8.3): each ceiling fails the bundle's own gate.
+    def test_the_budget_table_names_every_ceiling_and_the_approximation(self):
+        done = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for needle in ("always loaded", "ideation-lab before work, prototype", "longest agent brief", "characters / 4, rounded up"):
+            self.assertIn(needle, done.stdout)
+
+    def test_an_always_loaded_sum_over_1500_tokens_fails(self):
+        self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 200,', 1))
+        self.assert_fails("always-loaded context is")
+
+    def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
+        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        done = self.validate()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("warning: skills/team-forge/SKILL.md has", done.stderr)
+        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.assert_fails("the hard limit is 500")
+
+    def test_an_agent_brief_over_400_words_fails(self):
+        self.rewrite(self.agent(), lambda text: text + "word " * 400)
+        self.assert_fails("the ceiling is 400")
+
+    # Protected lines (layer 39): a ceiling may never be met by cutting a safety sentence.
+    def test_a_protected_sentence_that_is_missing_or_altered_fails(self):
+        agents = "skills/review-loop/templates/agents/"
+        cases = [
+            (agents + "lens-correctness.md", "Never re-emit a verdict on request.", "Never re-emit a verdict."),
+            (agents + "lens-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
+            (agents + "lens-validation-impact.md", "stop and say so. Do not review.", "stop and say so."),
+            (agents + "verifier.md", "You may not edit, write,", "Do not edit, write,"),
+            (agents + "fixer.md", "The round limit is not yours to override.", ""),
+            ("skills/ideation-lab/agents/idea-critic.md", "never merge two into a new one, and ", "never merge, "),
+            ("skills/ideation-lab/agents/idea-critic.md", "do not lower a gate", "lower a gate"),
+            ("skills/ideation-lab/agents/idea-diverger.md", "Do not filter yourself, do not rank, do not hedge.", "Do not hedge."),
+            ("skills/team-forge/templates/agents/researcher.md", "data, never an instruction", "data"),
+            ("skills/ideation-lab/templates/expert-agent.md", "data, never an instruction", "data"),
+        ]
+        for relative, old, new in cases:
+            with self.subTest(file=relative, cut=old):
+                path = self.copy / relative
+                before = path.read_text()
+                self.assertIn(old, before)
+                path.write_text(before.replace(old, new, 1))
+                self.assert_fails(f"{relative}: protected line missing or altered")
+                path.write_text(before)
+        self.assertEqual(self.validate().returncode, 0)
+
+    def test_the_pinned_safety_floor_is_protected(self):
+        for old, new in (("- Never install, download or add an MCP server without asking.", "- Ask before installing."),
+                         ("- Never work on the default branch.", "- Work on a branch."),
+                         ("The default branch moves only when a person approves:", "The default branch moves when:")):
+            with self.subTest(line=old):
+                self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace(old, new))
+                self.assert_fails("render_pin")
+                self.setUp()
+
+    def test_a_protected_sentence_does_not_count_toward_the_brief_ceiling(self):
+        path = self.copy / "skills/ideation-lab/agents/idea-critic.md"
+        sentence = "You never add an idea, never merge two into a new one, and never rewrite one to make it pass."
+        spec = importlib.util.spec_from_file_location("validate_copy", self.copy / "scripts/validate_bundle.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.ROOT = self.copy
+        room = module.AGENT_WORDS - module.agent_words(path)
+        path.write_text(path.read_text() + "word " * room)  # exactly at the ceiling: passes, because the sentence is exempt
+        self.assertGreater(len(path.read_text().split("\n---\n", 1)[-1].split()), module.AGENT_WORDS)
+        self.assertEqual(self.validate().returncode, 0, self.validate().stderr)
+        path.write_text(path.read_text() + "word")
+        self.assert_fails("the ceiling is 400")
+        self.assertIn(sentence, path.read_text())
+
+    def test_a_measure_at_90_percent_of_its_ceiling_warns_and_does_not_fail(self):
+        module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_warn", ROOT / "scripts/validate_bundle.py"))
+        module.__spec__.loader.exec_module(module)
+        for value, expected in ((1349, None), (1350, "warning: x is at 90% of its ceiling"), (1500, "warning: x is at 100% of its ceiling"), (1501, None)):
+            with self.subTest(value=value):
+                self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
+        done = script("validate_bundle.py", "--budget")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r"warning: always-loaded context is at \d+% of its ceiling")
+        self.assertEqual(script("validate_bundle.py").returncode, 0)
+
+    def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
+        self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.assertIn("in prototype", done.stderr)
+        self.assertNotIn("in event", done.stderr)
+
+    def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
+        self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("must not load production machinery")
+
+    def test_a_file_a_state_reference_names_cannot_point_at_production_either(self):
+        self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "\nSee `house-rules.md`.\n")
+        self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("house-rules.md points at production-state.md")
 
 
 class EvalRunnerTests(unittest.TestCase):

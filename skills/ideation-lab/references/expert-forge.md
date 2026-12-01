@@ -83,3 +83,12 @@ Save its answer as `expert-notes.md`, as written.
 ## After ideation
 
 The file stays in `.claude/agents/`. `team-forge` can give it research questions, and `graduate` can ask it what the field needs before a real launch. Delete it when the project changes field.
+
+## When, how, use and limit
+
+A field expert is an agent with the working life of one profession: what it does all day, what it measures, what it has learned to distrust. It is created for this project, for the field the idea lives in.
+
+- **When.** At step 0, ask once: "Which field is this for?" with your guess from the track brief and the problem bank, and "no expert" as a choice. Also whenever the builder asks for one.
+- **How.** Draft the persona in five lines and show it to the builder: a job title (never a real person's name), years in the field, the daily work, what they measure, what they distrust, and two to five questions the field would ask. Then run `python3 scripts/ideation.py expert --field "<field>" --role "<job title>" --daily "<...>" --measures "<...>" --distrusts "<...>" --question "<...>" --question "<...>"`. It writes `.claude/agents/expert-<slug>.md` with the model and effort of the `domain-expert` role and the project's search tools. Claude Code picks the file up within a few seconds.
+- **Use.** After the filter, give it the finalists. It researches the field and returns, per idea: build, reshape or drop, the strongest objection from inside the field, what already exists, and the first question a judge from that field would ask. Save it as `expert-notes.md`. It goes to the completer and the scorecard, never to a generator: one voice in every generator's context narrows the lists.
+- **Limit.** A title is not evidence. Every claim carries a source and its access date, or the label "practitioner heuristic, unverified". The expert adds no idea.

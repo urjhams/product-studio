@@ -1,13 +1,41 @@
 #!/usr/bin/env python3
 """The merge decision, as one pure function so that every rule has a test.
 
-`decide(facts, profile)` returns `merge`, `stack`, `hold` or `wait` with its reasons.
+`decide(facts, profile)` returns `merge`, `stack`, `hold`, `wait` or `fix` with its reasons, and the class of the
+change: `spine`, `taste` or `leaf`.
 It never talks to GitHub: `land.py` gathers the facts and acts on the answer.
 
 Two kinds of reason exist. A floor reason stops every merge, a person's approval
 included: a failing check, a draft, tests that never ran on this commit. A doubt is
 what the policy is unsure about: size, sensitive paths, a missing or failing lens.
 A person can waive a doubt. Nothing waives the floor.
+
+Spine, taste and leaf (spec P0-2, P0-5). `classify` computes the class from the file list and the diff, never from a
+label: a change is spine when it touches an intent file (what the product must achieve), adds, edits, deletes or skips
+a test tagged with a `BH-` id, or touches a path in `merge.spine_paths` (the classes git revert cannot undo: a schema,
+a migration, a cache format, auth, payments, a permission prompt). Answers: an agent "fixes" a failure by editing the
+test that pins the behaviour (spec §2.1). A spine change is a doubt under every policy, so it always waits for a
+person, with one finding per message and the lens verdicts as advice. A leaf doubt, a failed lens or an open finding and nothing else, goes to the fixer when
+`review.leaf_doubt` is `verifier_fixer`: the decision is `fix`, never `stack`. Every other doubt on a leaf (the policy
+source, the gate files, the file list, the base, a sensitive path, the size, the confidence, a missing lens) still
+stacks: those guard the decision itself. Answers: a leaf finding that reaches the human moves the review queue to them
+(glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). The verifier (spec P1-5): when `review.verifier` is not `off`, a leaf finding of medium severity or higher counts toward
+`fix` only once the verifier confirmed it on this commit. A refuted finding counts for nothing, and a failed lens whose
+findings are all refuted no longer fails. A finding with no result yet makes the decision `wait`: run the verifier. On a
+spine change the result is attached to the finding as advice and filters nothing. Answers: a leaf finding that is wrong
+sends the fixer to change good code (glendonize L.8). A taste change (no spine rule fires, a UI file
+changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
+Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. An `unpinned` spine change is a doubt that
+asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
+(`no_drill`, `skipped`) says so in its reasons.
+
+Constraints (spec P1-13): `facts["constraints"]` comes from `studio.py constraints check`, run by land.py when
+`profile.constraints` is not `none` (never in the event state). A `block` and a numbered row with no check
+command (`no_check`, Q-004) are floor reasons, a `warn` or an unchecked row (no number) is a note, and a run that did not happen on this commit is a doubt. Answers: a quality bar nobody checks is a wish.
+
+`trunk_gate` is the policy of trunk mode: a leaf slice lands with `land.py commit` and no pull
+request, so a pull request that exists carries a sensitive path, and it is decided as under
+`stack_on_doubt`.
 """
 from __future__ import annotations
 
@@ -16,9 +44,32 @@ import re
 import sys
 from typing import Any
 
-POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
+POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
+STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request for a person and the session moves on
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
+# Revert-and-rerun (spec P1-6). An unpinned spine change asks the builder in its stack message.
+UNPINNED = "unpinned: with the change outside the tests reverted, every test still passes, so nothing pins it"
+UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinned?"
+NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
+               "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
+CLASSES = ("spine", "taste", "leaf")
+# Self-patch (spec P1-23). Answers: a recurring failure patched in place edits the files that gate every later change.
+# A change to the project's own loop is always a sensitive path, under every policy, so it stacks for the builder.
+SELF_PATCH = (".claude/**", "scripts/studio/**")
+# The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
+PROOF_DIR = "docs/agent/proof"
+NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
+INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md")
+# A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
+BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
+# The first line of a test, per stack: Swift Testing, JUnit and Kotlin; XCTest and Go; Python; Rust; JavaScript.
+TEST_START = re.compile(r"\s*(?:@(?:Parameterized)?Test\b|(?:[\w@]+\s+)*func\s+[Tt]est\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\("
+                        r"|#\[(?:\w+::)?test\]|(?:it|test|specify|xit|xtest|fit)(?:\.\w+)*\s*\()")
+HEADER = ("//", "#", "/*", "*", "@", "--")  # a comment or an attribute above a test belongs to that test
+ATTRIBUTE = ("@", "#[")
+CLOSERS = ("}", ")", "]")
+SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|test)\s*\(|mark\.skip|unittest\.skip|#\[ignore\]|\.Skip\(")
 
 
 def glob_match(path: str, pattern: str) -> bool:
@@ -30,19 +81,232 @@ def matching(paths: list[str], patterns: list[str]) -> list[str]:
     return sorted(path for path in paths if any(glob_match(path, pattern) for pattern in patterns))
 
 
+def finding_path(path: Any) -> str:
+    """A finding's path as the file list writes it: a leading "./" and a trailing ":line" or ":line:column" removed,
+    nothing else. Answers: a dot-file judged outside the diff would stop its lens failing (D-004 must never merge a change)."""
+    return re.sub(r":\d+(?::\d+)?$", "", re.sub(r"^(?:\./)+", "", str(path)))
+
+
 def current_verdicts(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """One verdict per lens, and only those earned on this exact commit."""
     return {item["lens"]: item for item in facts.get("verdicts", []) if item.get("sha") == facts.get("head")}
 
 
+def current_verifications(facts: dict[str, Any]) -> dict[tuple[str, int], dict[str, Any]]:
+    """The verifier's result per (lens, finding position), only those earned on this exact commit."""
+    return {(item["lens"], item["finding"]): item for item in facts.get("verifications", [])
+            if item.get("sha") == facts.get("head")}
+
+
+def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
+    """The profile's lenses; taste only when a file is UI."""
+    ui_files = matching(files, profile.get("merge", {}).get("ui_paths", []))
+    return [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+
+
+def named(label: str, items: list[str]) -> str:
+    return f"{label}: {', '.join(items[:5])}" + (" and more" if len(items) > 5 else "")
+
+
+def diff_files(diff_text: str) -> list[dict[str, Any]]:
+    """Each file of a unified git diff: its path, whether it was added or deleted, and its lines as (mark, text).
+    A hunk starts with the mark `@`, so a test never runs across two hunks."""
+    found: list[dict[str, Any]] = []
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            found.append({"path": "", "added": False, "deleted": False, "lines": []})
+            in_hunk = False
+        elif not found:
+            continue
+        elif line.startswith("@@"):
+            found[-1]["lines"].append(("@", ""))
+            in_hunk = True
+        elif in_hunk and line[:1] in (" ", "+", "-"):
+            found[-1]["lines"].append((line[0], line[1:]))
+        elif not in_hunk and line.startswith(("--- ", "+++ ")):
+            path = line[4:].strip().strip('"')
+            if path == "/dev/null":
+                found[-1]["added" if line.startswith("---") else "deleted"] = True
+            elif not found[-1]["path"] or line.startswith("+++"):
+                found[-1]["path"] = path[2:] if path[:2] in ("a/", "b/") else path
+    return [item for item in found if item["path"]]
+
+
+def new_files(diff_text: str) -> list[str]:
+    return sorted(item["path"] for item in diff_files(diff_text) if item["added"])
+
+
+def indent(text: str) -> int:
+    expanded = text.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip())
+
+
+def tags(lines: list[tuple[str, str]]) -> list[str]:
+    return sorted({f"BH-{number}" for _, text in lines for number in BH_TAG.findall(text)})
+
+
+def decorator_start(lines: list[tuple[str, str]], last: int, floor: int) -> int | None:
+    """The first line of a decorator that spans lines and ends at `last`, such as a multi-line
+    `@pytest.mark.parametrize(...)`, or None when `last` does not close one."""
+    depth = 0
+    for index in range(last, floor - 1, -1):
+        mark, text = lines[index]
+        if mark == "@":
+            return None
+        depth += sum(text.count(c) for c in ")]}") - sum(text.count(c) for c in "([{")
+        if depth <= 0:
+            return index if depth == 0 and index < last and text.strip().startswith("@") else None
+    return None
+
+
+def test_blocks(lines: list[tuple[str, str]]) -> list[tuple[int, int]]:
+    """The tests in one file's diff lines, as (first, end). A test starts at the comments and attributes above its
+    first line, a decorator that spans lines included, and ends before the next line at its own indent that is not
+    a closing bracket."""
+    blocks: list[tuple[int, int]] = []
+    for start, (mark, text) in enumerate(lines):
+        if mark == "@" or not TEST_START.match(text) or (blocks and start < blocks[-1][1]):
+            continue
+        first, floor = start, (blocks[-1][1] if blocks else 0)
+        while first > floor and lines[first - 1][0] != "@":
+            above = lines[first - 1][1].strip()
+            if not above or above.startswith(HEADER):
+                first -= 1
+                continue
+            opened = decorator_start(lines, first - 1, floor)
+            if opened is None:
+                break
+            first = opened
+        while not lines[first][1].strip():
+            first += 1
+        base, body, end = indent(text), not text.strip().startswith(ATTRIBUTE), start + 1
+        while end < len(lines) and lines[end][0] != "@":
+            stripped = lines[end][1].strip()
+            if stripped and indent(lines[end][1]) <= base:
+                if not body:  # the attribute's own declaration line, such as `func` under `@Test`
+                    body = not stripped.startswith(ATTRIBUTE)
+                elif not stripped.startswith(CLOSERS):
+                    break
+            end += 1
+        blocks.append((first, end))
+    return blocks
+
+
+def tagged_test_change(item: dict[str, Any]) -> str:
+    """Why this file's diff changes a `BH-` tagged test, or empty. A changed line inside a tagged test counts, and so
+    does one outside every test (setup, helpers, a skip for the whole file) in a file that holds a tagged test.
+    A tag that no recognised test owns (on a group such as `describe('BH-012 ...')` or `@Suite("BH-012")`, or above
+    a test this check cannot parse) makes any changed line in the file count: the precision stops where it is unsure."""
+    if item["path"].endswith(".md"):
+        return ""
+    lines = item["lines"]
+    blocks = test_blocks(lines)
+    owner = {index: tags(lines[first:end]) for first, end in blocks for index in range(first, end)}
+    unowned = tags([line for index, line in enumerate(lines) if index not in owner])
+    changed = any(mark in "+-" and text.strip() for mark, text in lines)
+    if unowned and changed:
+        return f"edits {item['path']}, which holds {', '.join(unowned)} outside any test this check recognises"
+    if not any(owner.values()):
+        return ""
+    for first, end in blocks:
+        block = lines[first:end]
+        ids = tags(block)
+        if not ids or all(mark == " " for mark, _ in block):
+            continue
+        marks = {mark for mark, _ in block}
+        start = next(mark for mark, text in block if TEST_START.match(text))
+        verb = ("deletes" if item["deleted"] or (start == "-" and "+" not in marks) else
+                "adds" if start == "+" and "-" not in marks else
+                "skips" if any(mark == "+" and SKIP.search(text) for mark, text in block) else "edits")
+        return f"{verb} a test tagged {', '.join(ids)} in {item['path']}"
+    shared = [index for index, (mark, text) in enumerate(lines) if mark in "+-" and text.strip() and index not in owner]
+    if shared:
+        ids = sorted({tag for found in owner.values() for tag in found})
+        return f"edits code outside the tests in {item['path']}, which holds tests tagged {', '.join(ids)}"
+    return ""
+
+
+def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> tuple[str, list[str]]:
+    """`spine`, `taste` or `leaf`, with the reasons. Pure: from the file list, the diff and `profile.merge` (with the
+    team's spine paths added). Nothing an agent labels changes it."""
+    parsed = diff_files(diff_text)
+    files = sorted(set(files) | {item["path"] for item in parsed})
+    reasons: list[str] = []
+    intent = [path for path in files if path in INTENT_FILES]
+    if intent:
+        reasons.append(named("intent files touched", intent))
+    reasons += [found for found in (tagged_test_change(item) for item in parsed) if found][:5]
+    touched = matching(files, list(merge_rules.get("spine_paths", [])))
+    if touched:
+        reasons.append(named("spine paths touched", touched))
+    if reasons:
+        return "spine", reasons
+    ui = matching(files, list(merge_rules.get("ui_paths", [])))
+    if ui:
+        return "taste", [named("UI changed", ui)]
+    return "leaf", []
+
+
+def hero_ids(behaviors: str) -> list[str]:
+    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`."""
+    found = []
+    for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
+        if re.search(r"(?mi)^- Hero:\s*yes\b", block):
+            found.append(block.split()[0])
+    return found
+
+
+def ui_flows(files: list[str], diff_text: str, text: str, behaviors: str, mode: str, ui_paths: list[str]) -> dict[str, bool]:
+    """UI proof (spec P1-21). Failure it answers: a taste lens that judges a described screen, not the screen.
+    The BH- ids a UI change names (in the pull request body or commit message `text`, or in the diff), each with whether a
+    proof file under docs/agent/proof/<id>/ changed in the same range. `hero` keeps only the hero flow's ids; `off` and a
+    change with no UI file give nothing; a UI change naming no id gives one gap under the key ""."""
+    if mode == "off" or not matching(files, ui_paths):
+        return {}
+    ids = set(re.findall(r"BH-\d+", text + "\n" + diff_text))
+    if not ids:
+        return {"": False}  # naming no behavior would skip the proof, so it is a gap of its own
+    if mode == "hero":
+        ids &= set(hero_ids(behaviors))
+    return {item: any(path.startswith(f"{PROOF_DIR}/{item}/") for path in files) for item in sorted(ids)}
+
+
+def proof_gaps(flows: dict[str, bool]) -> list[str]:
+    return [f"no UI proof for {item}" if item else NO_ID for item, proved in flows.items() if not proved]
+
+
+def spine_messages(facts: dict[str, Any]) -> list[str]:
+    """One message per finding on this commit, any severity, each with its lens verdict as advice."""
+    messages = []
+    checked = current_verifications(facts)
+    for lens, verdict in sorted(current_verdicts(facts).items()):
+        for index, item in enumerate(verdict.get("findings", [])):
+            result = checked.get((lens, index))
+            seen = (f" The verifier says {result['result']}: {result.get('reason', '')} Advice only: it filters nothing."
+                    if result else "")
+            where = f" at {item['path']}" + (f":{item['line']}" if item.get("line") else "") if item.get("path") else ""
+            fix = f" Suggested fix: {item['fix']}." if item.get("fix") else ""
+            messages.append(f"{lens} ({item.get('severity', 'unrated')}): {item.get('summary', '')}{where}.{fix} "
+                            f"The {lens} lens says {verdict.get('verdict')} with {verdict.get('confidence')} confidence: "
+                            "advice only, the ruling on a spine change is yours." + seen)
+    return messages
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
-    labels = set(facts.get("labels", []))
+    review = profile.get("review", {})
     files = list(facts.get("files", []))
+    diff_text = str(facts.get("diff") or "")
+    # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
+    rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
+    change, why = classify(files, diff_text, rules)
+    mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
+    labels = set(facts.get("labels", []))
     verdicts = current_verdicts(facts)
     ui_files = matching(files, merge.get("ui_paths", []))
-    required = [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+    required = required_lenses(profile, files)
 
     floor: list[str] = []
     if facts.get("draft"):
@@ -53,7 +317,16 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     elif checks == "none" and not facts.get("local_verify"):
         floor.append("no CI check exists and the tests did not pass on this exact commit")
 
+    notes: list[str] = []
+    constraints = facts.get("constraints") if profile.get("constraints", "none") != "none" else None
+    if constraints:
+        floor += [f"constraint {item}" for item in constraints.get("block", [])]
+        floor += list(constraints.get("no_check", []))
+        notes += [f"constraint {item}" for item in constraints.get("warn", [])]
+
     doubt: list[str] = []
+    if constraints and constraints.get("status") == "not_run":
+        doubt.append("CONSTRAINTS.md was not checked on this commit: check out the pull request head, then run land.py again")
     if not required:
         doubt.append("the profile requires no review lens, so nothing would review this change")
     if not facts.get("policy_from_base", True):
@@ -62,34 +335,83 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append("the gate files in this checkout differ from the base branch")
     if facts.get("files_missing", 0):
         doubt.append(f"the file list is incomplete: {facts['files_missing']} changed file(s) are not listed, so a sensitive path could hide")
+    if facts.get("diff_missing"):
+        doubt.append("the diff could not be read on this commit, so a change to a BH- tagged test could hide")
     missing = [lens for lens in required if lens not in verdicts]
     failed = [lens for lens in required if verdicts.get(lens, {}).get("verdict") == "fail"]
-    findings = [(lens, item) for lens, verdict in verdicts.items() for item in verdict.get("findings", [])
-                if item.get("severity") in BLOCKING_SEVERITIES]
+    every = [(lens, index, item) for lens, verdict in verdicts.items() for index, item in enumerate(verdict.get("findings", []))]
+    # D-004 (Q-007, Q-008), off the spine: a low finding goes to the retro log and one outside the diff (a finding with no
+    # path is inside) to a ticket; neither reaches the fixer, and an outside finding fails no lens. land.py writes both.
+    # A taste finding is the builder's to judge wherever it points.
+    # Narrowed by the builder: only where there is a fixer (production's verifier_fixer); elsewhere every finding counts.
+    routed = change != "spine" and review.get("leaf_doubt") == "verifier_fixer"
+    retro = [{"lens": lens, **item} for lens, _, item in every if routed and item.get("severity") not in BLOCKING_SEVERITIES]
+    inside = lambda lens, item: not routed or lens == "taste" or not item.get("path") or finding_path(item["path"]) in files  # noqa: E731
+    tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]
+    blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
+    for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails
+        if any(name == lens for name, _, item in every if item.get("severity") in BLOCKING_SEVERITIES) and lens not in {name for name, _, _ in blocking}:
+            failed.remove(lens)
+    # The verifier filters a change that is not spine. The taste lens is exempt: taste is the builder's to judge.
+    verifying = review.get("verifier", "off") != "off" and change != "spine"
+    checked = current_verifications(facts)
+    results = {(lens, index): checked.get((lens, index), {}).get("result") for lens, index, _ in blocking}
+    if verifying:
+        results = {key: (result or "") if key[0] != "taste" else "confirmed" for key, result in results.items()}
+    findings = [(lens, item) for lens, index, item in blocking if not verifying or results[(lens, index)] == "confirmed"]
+    unchecked = [f"{lens}: {item.get('summary', '')}" for lens, index, item in blocking if verifying and not results[(lens, index)]]
+    if verifying:
+        # A lens whose every finding of medium or higher was refuted no longer fails.
+        for lens in list(failed):
+            ours = [results[(name, index)] for name, index, _ in blocking if name == lens]
+            if ours and all(result == "refuted" for result in ours):
+                failed.remove(lens)
     if missing:
         doubt.append(f"no verdict on this commit from: {', '.join(missing)}")
+    lens_doubt: list[str] = []  # what a fixer can answer; every other doubt guards the decision itself
     if failed:
-        doubt.append(f"lens did not pass: {', '.join(failed)}")
+        lens_doubt.append(f"lens did not pass: {', '.join(failed)}")
     if findings:
-        doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+        lens_doubt.append(f"{len(findings)} {'confirmed' if verifying else 'open'} finding(s) of medium severity or higher")
+    if unchecked:
+        lens_doubt.append(f"{len(unchecked)} finding(s) of medium severity or higher not yet checked by the verifier")
+    doubt += lens_doubt
+    if lens_doubt and change != "spine" and review.get("leaf_doubt") == "verifier_fixer" and review.get("verifier", "off") == "off":
+        # A hand-edited project file: compile_profile refuses this pair, land.py reads the file as it is.
+        doubt.append("review.leaf_doubt is verifier_fixer but review.verifier is off: by D-004 a finding reaches the fixer only after the verifier confirms it")
+    if change == "spine":
+        doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(why)}): a person rules on it")
+        if mutation == "unpinned":
+            doubt.append(UNPINNED)
+        elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
+            doubt.append(NOT_DRILLED[mutation])
+    # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
+    taste_doubt = change == "taste" and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
+    screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if change == "taste" else []
+    # A taste change that needs a UI proof and has none never lands on its own.
+    if change == "taste" and review.get("ui_proof", "off") != "off":
+        doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
+    if screens:
+        doubt.append(named("a new screen, which the builder judges", screens))
+    # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
+    if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
+        doubt.append("its base is the default branch, which moves only when a person approves")
+    patched = matching(files, list(SELF_PATCH) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
+    if patched:
+        doubt.append(f"sensitive paths touched: {', '.join(patched[:5])}" + (" and more" if len(patched) > 5 else ""))
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))
         limit = int(merge.get("max_diff_lines", 400))
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
-        sensitive = matching(files, merge.get("sensitive_paths", []))
-        if sensitive:
-            doubt.append(f"sensitive paths touched: {', '.join(sensitive[:5])}" + (" and more" if len(sensitive) > 5 else ""))
         confident = [lens for lens, verdict in verdicts.items()
                      if verdict.get("verdict") == "pass" and verdict.get("confidence") == "high"]
         needed = int(merge.get("min_high_confidence", 2))
         if len(confident) < needed:
             doubt.append(f"{len(confident)} lens(es) report high confidence, {needed} needed")
         base = facts.get("base_kind", "integration")
-        if base == "default" and not merge.get("auto_to_default", False):
-            doubt.append("its base is the default branch, which moves only when a person approves")
-        elif base == "stacked":
+        if base == "stacked":
             doubt.append("its base is another open pull request, so it lands with that one")
         elif base == "other":
             doubt.append("its base is neither the integration branch nor the default branch")
@@ -97,7 +419,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     def answer(decision: str, reasons: list[str]) -> dict[str, Any]:
         # Copies: a caller that adds a note to the reasons must not change the floor or the doubts.
         return {"decision": decision, "policy": policy, "reasons": list(reasons), "ui": bool(ui_files),
-                "floor": list(floor), "doubt": list(doubt)}
+                "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
+                # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
+                "report": "before/after" if change == "taste" and decision == "merge" else "",
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])
@@ -112,7 +437,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                                f"a person must look again, then run scripts/studio/land.py approved {facts.get('pr', '<pr>')}"] + floor)
     if floor:
         # stack_on_doubt keeps moving: the pull request is parked for a person, not abandoned.
-        return answer("stack" if policy == "stack_on_doubt" and not facts.get("draft") else "hold", floor)
+        return answer("stack" if policy in STACKING and not facts.get("draft") else "hold", floor)
     if label_bound or facts.get("approved_by_person"):
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
     if NEEDS_HUMAN in labels:
@@ -122,7 +447,17 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
-    return answer("stack" if policy == "stack_on_doubt" else "hold", doubt)
+    if policy in STACKING and change != "spine" and not taste_doubt and review.get("leaf_doubt") == "verifier_fixer" and set(doubt) <= set(lens_doubt):
+        if unchecked:
+            return answer("wait", doubt + [named("the verifier has not checked these findings yet", unchecked),
+                                           "run one verifier per finding (python3 scripts/studio/verdict.py verify), then land.py auto again"])
+        used, limit = int(facts.get("fix_rounds", 0)), int(review.get("fixer_rounds", 2))
+        if used >= limit:
+            return answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the leaf doubt remains: "
+                                           "park it as a Q- (an open question that blocks only this branch) or as a fix slice"])
+        return answer("fix", doubt + [f"a leaf doubt goes to the verifier, then the fixer, never to the stack: "
+                                      f"fixer round {used + 1} of {limit}"])
+    return answer("stack" if policy in STACKING else "hold", doubt)
 
 
 def main() -> int:

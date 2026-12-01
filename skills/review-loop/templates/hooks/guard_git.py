@@ -8,6 +8,10 @@ branch (`--all`, a glob, no refspec) while a local shared branch is ahead of its
 a push on a line that first moves a branch or the checkout (`gh pr checkout` too), `reset --hard` and `rebase` on a
 shared branch, moving a shared branch by force, and force-deleting a local branch. The one way back is allowed: `reset
 --hard` or `branch -f` onto the shared branch's own remote copy. Everything else passes untouched.
+
+In trunk mode a leaf slice lands on the integration branch through `scripts/studio/land.py commit`, which runs the
+free gate first. That script is not a git command, so this guard lets it through; a direct `git commit` on a shared
+branch is still blocked, and the reason names the script.
 """
 from __future__ import annotations
 
@@ -134,13 +138,16 @@ def check_push(args: list[str], root, shared: set[str]) -> str:
     return ""
 
 
-def check(words: list[str], cwd: Path, shared: set[str], gates: dict) -> str:
+def check(words: list[str], cwd: Path, shared: set[str], gates: dict, trunk: bool = False) -> str:
     sub, args, root = split_git(words, cwd)
     current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if sub == "push":
         return check_push(args, root, shared)
     if current in shared and gates.get("branch_first", True) and git(root, "rev-parse", "--verify", "-q", "HEAD"):
         writes = sub in ("commit", "cherry-pick", "revert", "am") or (sub == "merge" and "--ff-only" not in args and "--abort" not in args)
+        if writes and trunk:
+            return (f"{current} is a shared branch: a leaf slice lands on it with scripts/studio/land.py commit -m <message> -- <paths>, "
+                    "which runs the free gate; a sensitive or spine change branches first (git switch -c <task-branch>) and opens a pull request")
         if writes:
             return (f"{current} is a shared branch: branch first (git switch -c <task-branch>), "
                     "then open a pull request and land it with scripts/studio/land.py")
@@ -194,7 +201,9 @@ def main() -> None:
     if "git" not in command and "sh" not in command:
         return
     root = project_root(data)
-    gates = profile(root).get("gates", {})
+    rules = profile(root)
+    gates = rules.get("gates", {})
+    trunk = (rules.get("integration") or {}).get("mode") == "trunk"
     if gates.get("git_guard") is False:
         return
     if reads_stdin_shell(command):
@@ -215,7 +224,7 @@ def main() -> None:
         if start is not None:
             calls.append(words[start:])
     for words in calls:
-        reason = check(words, cwd, shared, gates)
+        reason = check(words, cwd, shared, gates, trunk)
         if reason:
             block(f"Blocked by the git guard: {reason}.", root=root, tool="Bash", key=command_key(" ".join(words)))
     subs = [split_git(words, cwd)[0] for words in calls]

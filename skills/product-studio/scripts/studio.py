@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Product Studio project state: the one writer of .product-studio/project.json.
 
-A project state (event, mvp, production) is a label until something reads it. This
+A project state (event, prototype, production) is a label until something reads it. This
 script compiles the state into a profile and the plan into a budget, and every skill, agent brief and hook reads
 those values instead of re-deciding them. `init` copies this file into the project
 as scripts/studio/studio.py, so a project keeps working without the plugin.
@@ -14,24 +14,66 @@ import argparse
 import collections
 import copy
 import datetime as dt
+import difflib
+import fnmatch
 import json
 import os
 import re
 import shutil
+import statistics
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 VERSION = "product-studio/v2"
 STATE = Path(".product-studio/project.json")
 DECISIONS = Path("docs/agent/DECISIONS.md")
+OPEN_QUESTIONS = Path("docs/agent/OPEN_QUESTIONS.md")
 FRICTION = Path(".product-studio/friction.jsonl")
+RULINGS = Path(".product-studio/rulings.jsonl")
+LEDGER = Path("docs/agent/budget_ledger.md")  # paid calls the builder allowed, one row each (spec P2-15)
+RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
+RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
+IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "audited.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
 
-MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt")
-LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
+MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
+# trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
+# checkpoint. pr: every slice is a pull request, reviewed on its own (spec P0-1).
+INTEGRATION_MODES = ("trunk", "pr")
+# What a leaf doubt (a lens finding on a change no spine path touches) becomes. next_slice: a fix slice for the
+# next slice, at the checkpoint. verifier_fixer: the `fix` decision of merge_policy.py, never the stack (spec P0-2).
+LEAF_DOUBTS = ("next_slice", "verifier_fixer")
+# review.verifier: off, or the lowest severity a fresh read-only agent checks before the fixer sees the finding
+# (spec P1-5). Answers: a leaf finding the fixer chases without a check costs rounds on false alarms (glendonize L.8).
+VERIFIERS = ("off", "medium")
+# review.mutation: revert-and-rerun on a spine change (spec P1-6). Answers: a spine change no test pins can be undone
+# later without a failure (glendonize L.13).
+MUTATIONS = ("off", "required")
+# gates.citations: `all` fails the gate on an id in a tracked file that no register holds (spec P1-7). Answers: code
+# that cites a decision never logged reads as a reason and is not one (Diaphana: boundary_check.py).
+CITATIONS = ("off", "all")
+# review.doubt: a fresh read-only agent tries to disprove the plan of a spine slice before it is built (spec P1-18).
+# Answers: a plan for a change git revert cannot undo is built on its author's own reasoning (addy doubt-driven-development).
+DOUBTS = ("off", "spine")
+# review.sources: `required` makes the correctness lens check framework code against a cited official doc (spec P1-18).
+# Answers: a framework pattern written from memory and wrong for the deployment target's version (addy source-driven-development).
+SOURCES = ("off", "required")
+# review.ui_proof: a screenshot or recording under docs/agent/proof/<BH-id>/ for a UI flow (spec P1-21). `hero` asks it
+# only for behaviours marked hero in BEHAVIORS.md. Answers: a taste lens that judges a description, not the screen.
+UI_PROOFS = ("off", "hero", "on")
+LEARNING_MODES = ("on", "off")  # the growth loop (spec 3.6): off during an event, on after it
+REVIEW_TIMINGS = ("checkpoint", "per_pr")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
+# Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
+STATE_ALIASES = {"mvp": "prototype"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
+CONSTRAINT_MODES = ("none", "floor", "interview")
+LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC or research-only asset (spec P2-14)
+ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 
 # Held in every state. An override may add to these lists; nothing removes an entry.
 SAFETY_FLOOR = (
@@ -39,6 +81,21 @@ SAFETY_FLOOR = (
     "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
 )
 PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
+# Dependency manifests and lock files: a sensitive path in every state, and spine in production, where a new package
+# is an irreversible-class change (spec P0-6). Each maps to the registries its packages come from: `discover` adds
+# those of the manifests it finds to the sandbox allowlist. The public default hosts; a mirror is the builder's to add.
+DEPENDENCY_REGISTRIES = {
+    "Package.swift": ("github.com",), "Package.resolved": ("github.com",),
+    "**/Podfile*": ("cdn.cocoapods.org", "github.com"),
+    "**/package.json": ("registry.npmjs.org",), "**/package-lock.json": ("registry.npmjs.org",),
+    "**/pnpm-lock.yaml": ("registry.npmjs.org",), "**/yarn.lock": ("registry.yarnpkg.com", "registry.npmjs.org"),
+    "**/requirements*.txt": ("pypi.org", "files.pythonhosted.org"), "**/pyproject.toml": ("pypi.org", "files.pythonhosted.org"),
+    "**/Cargo.toml": ("crates.io", "index.crates.io", "static.crates.io"), "**/Cargo.lock": ("crates.io", "index.crates.io", "static.crates.io"),
+    "**/go.mod": ("proxy.golang.org", "sum.golang.org"), "**/go.sum": ("proxy.golang.org", "sum.golang.org"),
+    "**/Gemfile*": ("rubygems.org",),
+    "**/build.gradle*": ("repo.maven.apache.org", "dl.google.com", "plugins.gradle.org"),
+}
+DEPENDENCY_MANIFESTS = tuple(DEPENDENCY_REGISTRIES)
 # A change under one of these never merges without a person: auth, payments, migrations,
 # CI, secrets, dependency manifests, infrastructure, and the gates themselves.
 SENSITIVE_PATHS = (
@@ -47,13 +104,37 @@ SENSITIVE_PATHS = (
     "**/migrations/**", "**/*migration*.*", "**/*.xcdatamodeld/**",
     ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "fastlane/**",
     "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
-    "Package.swift", "Package.resolved", "**/Podfile*", "**/package.json", "**/package-lock.json",
-    "**/pnpm-lock.yaml", "**/yarn.lock", "**/requirements*.txt", "**/pyproject.toml", "**/Cargo.toml",
-    "**/Cargo.lock", "**/go.mod", "**/go.sum", "**/Gemfile*", "**/build.gradle*", "**/project.pbxproj",
+    *DEPENDENCY_MANIFESTS, "**/project.pbxproj",
+    # A test plan can skip a BH- tagged test without touching its file (Q-013).
+    "**/*.xctestplan",
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
     ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
 )
+# Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
+# persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission
+# prompt. merge_policy.py adds the rest of the spine from the diff: the intent files and the BH- tagged tests.
+# Answers: a leaf finding that reaches the human moves the review queue to them (glendonize L.8, L.16; the v2 eval
+# stacked 9 of 9 pull requests). Only spine reaches the human. Deletion of user data has no path of its own: a project
+# adds its paths. An override and .product-studio/team.json may add to these; nothing removes an entry.
+SPINE_PATHS = (
+    "**/schema/**", "**/schemas/**", "**/*schema*.*", "**/*.prisma", "**/*.xcdatamodeld/**",
+    "**/migrations/**", "**/*migration*.*",
+    "**/*cache*key*.*", "**/persistence/**", "**/*persistence*.*",
+    "**/auth/**", "**/*auth*model*.*", "**/*permission*.*", "**/*.entitlements", "**/Info.plist",
+    "**/PrivacyInfo.xcprivacy", "**/AndroidManifest.xml",
+    "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
+    "**/openapi*.*", "**/swagger*.*", "**/*.proto",
+)
+# The sandbox network allowlist every project starts with: GitHub and the Apple developer endpoints. The registries
+# of the dependency manifests `discover` finds are added to it.
+ALLOWED_DOMAINS = ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com")
+# on: the sandbox is on, and the scaffold warns and goes on when it cannot start. required: on with failIfUnavailable,
+# and the scaffold stops. A project file written before layer 41 says recommended or on_real_user_data: both load as on.
+SANDBOX_MODES = ("on", "required")
+OLD_SANDBOX_MODES = ("recommended", "on_real_user_data")
+PRIVATE_GUARDS = ("prose", "on_real_user_data", "always")
+DOMAIN = re.compile(r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 UI_PATHS = (
     "**/*View.swift", "**/*Screen.swift", "**/Views/**", "**/UI/**", "**/Components/**", "**/DesignSystem/**",
     "**/*.storyboard", "**/*.xib", "**/*.xcassets/**",
@@ -62,19 +143,38 @@ UI_PATHS = (
 
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
-            rubric: str, done_bar: tuple[str, ...], revisit_when: str) -> dict[str, Any]:
+            rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
+            spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off", retro: str = "graduate") -> dict[str, Any]:
     return {
+        # Retro (spec P1-20): `graduate` is one retro, at graduate; `sampled` is about 1 session in 5, friction first.
+        "retro": retro,
+        # The growth loop (spec P1-15): lesson offers and explain-back prompts in the report. One setting switches it off.
+        "learning": learning,
+        # CONSTRAINTS.md (spec P1-13): none (no file), floor (the defaults, no question), interview (four questions).
+        "constraints": constraints,
         "merge_policy": merge_policy,
+        "licences": licences,
         "rubric": rubric,
         "guardrails": guardrails,
-        "review": {"lenses": list(lenses), "fixer_rounds": 2},
+        "integration": {"mode": mode},
+        "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt,
+                   "verifier": verifier, "mutation": mutation, "doubt": doubt, "sources": sources, "ui_proof": ui_proof},
+        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": ""},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
         # Work lands on the integration branch. The default branch moves only when a person says so.
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
                   "integration_branch": "dev", "auto_to_default": False,
-                  "sensitive_paths": [], "ui_paths": list(UI_PATHS), "protected_branches": []},
+                  "sensitive_paths": [], "private_paths": [], "spine_paths": list(spine_paths), "ui_paths": list(UI_PATHS), "protected_branches": []},
+        # The isolation floor (spec P0-6). The secret deny rules hold in every state; this decides the Bash sandbox.
+        # real_user_data is the builder's to set; a new domain in the allowlist is the builder's to add.
+        # private_guard: prose (a rule in the references), on_real_user_data (the hook, once real_user_data is true), always.
+        "isolation": {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(ALLOWED_DOMAINS), "private_guard": "prose"},
+        # Paid calls (spec P2-15). paid_cap_usd 0 means every spend is asked. paid_guard: the production hook that
+        # denies a script labelled `# studio:paid <usd>` without the marker the builder wrote.
+        "budget": {"paid_cap_usd": 0, "paid_guard": False},
         "time_allocation": {"build": 60, "eval": 15, "demo": 25},
         "pitch": {"default": "live-demo", "slides": "no", "video": video},
         "research": "required",
@@ -86,7 +186,9 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
 
 PRESETS: dict[str, dict[str, Any]] = {
     "event": _preset(
-        merge_policy="stack_on_doubt", lenses=LENSES, ci_required=False, guardrails="off", video="only-if-required",
+        # Trunk mode: 880 commits in 25 hours won Diaphana its prize; review per commit cost glendonize 4.81 rounds each.
+        merge_policy="trunk_gate", lenses=("demo-impact", "correctness", "security", "taste"), ci_required=False,
+        guardrails="off", video="only-if-required", mode="trunk", timing="checkpoint",
         rubric="the event rubric, plus partner technology",
         done_bar=(
             "the hero flow passes the completion bar in every state",
@@ -100,19 +202,11 @@ PRESETS: dict[str, dict[str, Any]] = {
         ),
         revisit_when="the event is over",
     ),
-    "mvp": _preset(
-        merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=False, guardrails="off", video="none",
-        rubric="the user and the first 10 customers",
-        done_bar=(
-            "the hero flow passes the completion bar in every state",
-            "the live demo passes the stranger test",
-            "the taste gate passed on the hero flow",
-            "the default branch has the version users get: the integration branch was promoted",
-        ),
-        revisit_when="a real user has passed the stranger test",
-    ),
     "production": _preset(
-        merge_policy="ask", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none",
+        # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
+        merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
+        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
+        constraints="interview", learning="on", retro="sampled",
         rubric="users who came back",
         done_bar=(
             "every change lands through review-loop",
@@ -124,6 +218,34 @@ PRESETS: dict[str, dict[str, Any]] = {
     ),
 }
 
+# A prototype starts as an event: one question, a short timebox, no CI. It differs only where its goal does.
+PRESETS["prototype"] = {
+    **copy.deepcopy(PRESETS["event"]),
+    "rubric": "the validation question and its kill metric",
+    "done_bar": [
+        "the hero flow passes the completion bar in every state",
+        "the validation evidence is written down: the kill metric, measured with the testers, against its target",
+        "the live demo passes the stranger test",
+        "the taste gate passed on the hero flow",
+        "the default branch has the version testers get: the integration branch was promoted",
+    ],
+    "timebox_days": 14,
+    "revisit_when": "the validation question is answered",
+}
+PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2,
+                                  "timing": "checkpoint", "leaf_doubt": "next_slice", "verifier": "off",
+                                  "mutation": "off", "doubt": "off", "sources": "off", "ui_proof": "hero"}
+# A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
+PRESETS["prototype"]["pitch"]["video"] = "none"
+PRESETS["prototype"]["licences"] = "flag"
+PRESETS["prototype"]["constraints"] = "floor"
+# An event has no time to learn; a prototype is where the builder starts to own the decisions.
+PRESETS["prototype"]["learning"] = "on"
+# The sandbox is on in event and prototype; a prototype that holds real user data requires it (compile_profile).
+PRESETS["prototype"]["isolation"]["private_guard"] = "on_real_user_data"
+PRESETS["production"]["isolation"]["private_guard"] = "always"
+PRESETS["production"]["budget"]["paid_guard"] = True
+
 MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 # Tier and effort per role. Strong only where judgment decides the result.
 _ROLES_MAX = {
@@ -132,7 +254,8 @@ _ROLES_MAX = {
     "eval": ("mid", "low"), "design-polish": ("mid", "medium"), "researcher": ("mid", "low"),
     "lens-correctness": ("mid", "medium"), "lens-tests": ("mid", "medium"), "lens-security": ("mid", "high"),
     "lens-scope": ("mid", "low"), "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"),
-    "fixer": ("mid", "medium"),
+    "lens-validation-impact": ("mid", "low"), "lens-doubt": ("mid", "high"),
+    "fixer": ("mid", "medium"), "verifier": ("mid", "medium"),
 }
 _ROLES_PRO = {
     **_ROLES_MAX,
@@ -193,14 +316,44 @@ def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
 
 
 def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    name = STATE_ALIASES.get(name, name)
     if name not in PRESETS:
         raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
     profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
     merge = profile["merge"]
+    isolation = profile["isolation"]
+    if isolation.get("sandbox") in OLD_SANDBOX_MODES:
+        isolation["sandbox"] = "on"
+    # Reading of Q-015 (D-002): spec P0-6 requires the sandbox once a prototype holds real user data.
+    if name == "prototype" and isolation.get("real_user_data") is True and isolation.get("sandbox") == "on":
+        isolation["sandbox"] = "required"
     # Floors go back in after the override, so an override can add and never remove.
     profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
     merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
+    # The state's own spine paths (production: the dependency manifests) are part of its floor too.
+    merge["spine_paths"] = _union(SPINE_PATHS + tuple(PRESETS[name]["merge"]["spine_paths"]), merge["spine_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
+    if profile["integration"]["mode"] not in INTEGRATION_MODES:
+        raise ValueError(f"invalid integration.mode: {profile['integration']['mode']} (expected one of {', '.join(INTEGRATION_MODES)})")
+    if profile["review"]["timing"] not in REVIEW_TIMINGS:
+        raise ValueError(f"invalid review.timing: {profile['review']['timing']} (expected one of {', '.join(REVIEW_TIMINGS)})")
+    if profile["review"]["leaf_doubt"] not in LEAF_DOUBTS:
+        raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
+    if profile["review"]["verifier"] not in VERIFIERS:
+        raise ValueError(f"invalid review.verifier: {profile['review']['verifier']} (expected one of {', '.join(VERIFIERS)})")
+    if profile["review"]["leaf_doubt"] == "verifier_fixer" and profile["review"]["verifier"] == "off":
+        # D-004: a finding reaches the fixer only after the verifier confirmed it.
+        raise ValueError("review.leaf_doubt verifier_fixer needs the verifier, but review.verifier is off: set review.verifier=medium first")
+    if profile["review"]["mutation"] not in MUTATIONS:
+        raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
+    if profile["review"]["doubt"] not in DOUBTS:
+        raise ValueError(f"invalid review.doubt: {profile['review']['doubt']} (expected one of {', '.join(DOUBTS)})")
+    if profile["review"]["sources"] not in SOURCES:
+        raise ValueError(f"invalid review.sources: {profile['review']['sources']} (expected one of {', '.join(SOURCES)})")
+    if profile["review"]["ui_proof"] not in UI_PROOFS:
+        raise ValueError(f"invalid review.ui_proof: {profile['review']['ui_proof']} (expected one of {', '.join(UI_PROOFS)})")
+    if profile["gates"]["citations"] not in CITATIONS:
+        raise ValueError(f"invalid gates.citations: {profile['gates']['citations']} (expected one of {', '.join(CITATIONS)})")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -216,10 +369,39 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("merge.method must be merge, squash or rebase")
     if profile["guardrails"] not in GUARDRAILS:
         raise ValueError(f"invalid guardrails: {profile['guardrails']} (expected one of {', '.join(GUARDRAILS)})")
+    check_isolation(profile["isolation"])
+    paid = profile["budget"]
+    if not isinstance(paid["paid_cap_usd"], (int, float)) or isinstance(paid["paid_cap_usd"], bool) or paid["paid_cap_usd"] < 0:
+        raise ValueError("budget.paid_cap_usd must be a number of US dollars, 0 or more")
+    if not isinstance(paid["paid_guard"], bool):
+        raise ValueError("budget.paid_guard must be true or false")
+    private = merge["private_paths"]
+    if not isinstance(private, list) or not all(isinstance(p, str) and p.strip() for p in private):
+        raise ValueError("merge.private_paths must be a list of path patterns such as data/users/**")
+    if profile["constraints"] not in CONSTRAINT_MODES:
+        raise ValueError(f"invalid constraints: {profile['constraints']} (expected one of {', '.join(CONSTRAINT_MODES)})")
+    if profile["learning"] not in LEARNING_MODES:
+        raise ValueError(f"invalid learning: {profile['learning']} (expected on or off)")
+    if profile["licences"] not in LICENCES:
+        raise ValueError(f"invalid licences: {profile['licences']} (expected one of {', '.join(LICENCES)})")
     if sum(profile["time_allocation"].values()) != 100:
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
     return {**profile, "version": VERSION, "state": name}
+
+
+def check_isolation(isolation: dict[str, Any]) -> None:
+    if isolation.get("sandbox") not in SANDBOX_MODES:
+        raise ValueError(f"invalid isolation.sandbox: {isolation.get('sandbox')} (expected one of {', '.join(SANDBOX_MODES)})")
+    if not isinstance(isolation.get("real_user_data"), bool):
+        raise ValueError("isolation.real_user_data must be true or false")
+    if isolation.get("private_guard") not in PRIVATE_GUARDS:
+        raise ValueError(f"invalid isolation.private_guard: {isolation.get('private_guard')} (expected one of {', '.join(PRIVATE_GUARDS)})")
+    domains = isolation.get("allowed_domains")
+    # A bare * would open the network to every host: the allowlist names hosts, with *. for subdomains at most.
+    bad = [d for d in domains if not (isinstance(d, str) and DOMAIN.fullmatch(d))] if isinstance(domains, list) else [domains]
+    if bad:
+        raise ValueError(f"isolation.allowed_domains must be a list of host names such as github.com or *.example.com, got: {bad}")
 
 
 def compile_budget(plan: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -252,12 +434,16 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     over = doc.setdefault("overrides", {})
     doc["profile"] = compile_profile(doc["state"], over.get("profile"))
     caps = doc["capabilities"]
+    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first.
+    isolation = doc["profile"]["isolation"]
+    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), list((caps.get("tools") or {}).get("registries", [])))
     caps["budget"] = compile_budget(caps["plan_profile"], over.get("budget"))
     doc["project"]["updated_at"] = now()
     return doc
 
 
 def new_project(name: str, state_name: str, plan: str, *, research: str = "builtin", design: str = "none") -> dict[str, Any]:
+    state_name = STATE_ALIASES.get(state_name, state_name)
     stamp = now()
     doc = {
         "version": VERSION,
@@ -283,6 +469,21 @@ def load(root: Path) -> dict[str, Any]:
     doc = json.loads(path.read_text())
     if doc.get("version") != VERSION:
         raise ValueError(f"unsupported project file version: {doc.get('version')} (this script writes {VERSION})")
+    if doc.get("state") in STATE_ALIASES:
+        # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
+        doc["state"] = STATE_ALIASES[doc["state"]]
+        recompile(doc)
+    elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
+          or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
+          or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
+          or "private_guard" not in doc["profile"]["isolation"]
+          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES):
+        # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
+        # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
+        # keeps it until the builder changes it, so an upgrade never lands what used to wait.
+        if doc.get("state") == "production" and doc["profile"].get("merge_policy") == "ask":
+            doc.setdefault("overrides", {}).setdefault("profile", {}).setdefault("merge_policy", "ask")
+        recompile(doc)
     return doc
 
 
@@ -291,9 +492,11 @@ def save(root: Path, doc: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2) + "\n")
     ignore = path.parent / ".gitignore"
-    if not ignore.exists():
-        # The project file is shared; the friction log and the usage reading belong to one machine.
-        ignore.write_text("friction.jsonl\nusage.json\n")
+    # The project file is shared; the friction log, the usage reading and the run trace belong to one machine.
+    have = ignore.read_text() if ignore.exists() else ""
+    missing = [name for name in IGNORED if name not in have.splitlines()]
+    if missing:
+        ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + "".join(f"{name}\n" for name in missing))
 
 
 def card(root: Path) -> str:
@@ -349,6 +552,7 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
     if key.startswith("budget.models.") and not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._\[\]-]+", value)):
         raise ValueError(f"cannot set {key}: a model alias is letters, digits and . _ [ ] - only, on one line")
     if key == "state":
+        value = STATE_ALIASES.get(value, value)
         if value != doc["state"]:
             # A project changes state on purpose. One audit round follows, so the new
             # bar is applied to what already exists and not only to what comes next.
@@ -402,6 +606,135 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
+def risky_licences(root: Path) -> list[str]:
+    """The assets in docs/ATTRIBUTION.md whose class is NC or research-only. No file, no assets."""
+    path = root / ATTRIBUTION
+    lines = path.read_text().splitlines() if path.is_file() else []
+    cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
+    return [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
+
+
+# --- dated memory and the retro ---------------------------------------------------
+# P1-20, spec 4.9 and 4.6. Answers: a note that says "currently" is a claim with no date, and the next session cannot tell
+# whether it still holds (matt chief-of-staff, "write history, not the present"). A change is a new dated entry that
+# marks the old one superseded. The retro runs on about 1 session in 5 and makes one change at most.
+
+NOTES = Path("docs/agent/notes")
+RETRO_LOG = Path(".product-studio/retro-log.jsonl")  # land.py: low findings, kept from the fixer (D-004)
+RETRO = Path(".product-studio/retro.json")  # the session counter and the changes made: one machine's, git-ignored
+RETRO_EVERY = 5
+RETRO_CHANGES = ("add", "move", "remove")  # a mechanism added, prose moved into a check, or a mechanism removed
+RETRO_LOOKS = "navigation, missing checks, standards, instruction-file bloat, tool economy, information access"
+NOW_WORD = re.compile(r"\bcurrently\b", re.IGNORECASE)
+
+
+def refuse_now_words(*texts: str) -> None:
+    """An entry in docs/agent/ is history: it carries a date and a commit, never the word "currently"."""
+    if any(NOW_WORD.search(text or "") for text in texts):
+        raise ValueError('"currently" is not written into docs/agent/: an entry is true at a date and a commit, '
+                         "so say what was true then, or write a new entry that supersedes the old one")
+
+
+def add_note(root: Path, title: str, text: str, *, supersedes: str = "") -> str:
+    """One wiki-style note in docs/agent/notes/, with its date and the commit it was true at. A change is a new note."""
+    title, text = one_line(title, 120), text.strip()
+    if not title or not text:
+        raise ValueError("a note needs a title and its text")
+    refuse_now_words(title, text)
+    folder = root / NOTES
+    numbers = [int(m.group(1)) for path in folder.glob("N-*.md") if (m := re.match(r"N-(\d+)", path.name))]
+    new_id = f"N-{max(numbers, default=0) + 1:03d}"
+    if supersedes:
+        old = folder / f"{supersedes}.md"
+        body = old.read_text() if old.is_file() else ""
+        changed, count = re.subn(r"^- Status: active$", f"- Status: superseded by {new_id}", body, count=1, flags=re.MULTILINE)
+        if not count:
+            raise ValueError(f"cannot supersede {supersedes}: " + ("it is not active" if body else "no such note"))
+        old.write_text(changed)
+    lines = [f"# {new_id} · {dt.date.today().isoformat()} · {title}", f"- Commit: {_commit(root) or 'none'}"]
+    if supersedes:
+        lines.append(f"- Supersedes: {supersedes}")
+    lines += ["- Status: active", "", text, ""]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{new_id}.md").write_text("\n".join(lines))
+    return new_id
+
+
+def _retro_state(root: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((root / RETRO).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _retro_write(root: Path, found: dict[str, Any]) -> None:
+    (root / RETRO).parent.mkdir(parents=True, exist_ok=True)
+    (root / RETRO).write_text(json.dumps(found, indent=2) + "\n")
+
+
+def retro_due(root: Path, doc: dict[str, Any]) -> str:
+    """Count one session and say whether this one carries the retro. One retro per window of five sessions: the first
+    session that follows logged friction, or else the fifth. Event and prototype have one retro, at graduate."""
+    if doc["profile"].get("retro") != "sampled":
+        return "one retro, at graduate"
+    found = _retro_state(root)
+    sessions = int(found.get("sessions", 0)) + 1
+    path = root / FRICTION
+    logged = len(path.read_text().splitlines()) if path.is_file() else 0
+    fresh = logged > int(found.get("friction_seen", 0))  # friction logged since the last session counted
+    window = (sessions - 1) // RETRO_EVERY
+    due = found.get("window_due") != window and (fresh or sessions % RETRO_EVERY == 0)
+    found.update(sessions=sessions, friction_seen=logged)
+    if due:
+        found["window_due"] = window
+    _retro_write(root, found)
+    if not due:
+        return "no retro this session"
+    return (f"Retro due (checkpoint {window + 1}" + (", friction came first" if fresh else "") + "). Read friction.jsonl "
+            "(studio.py friction), the low findings (studio.py retro), the human-load numbers (studio.py metrics) and the gate history (studio.py runs). "
+            f"Look at: {RETRO_LOOKS}. Make one change at most: add a mechanism, move prose into a check, or remove "
+            "one. Record it with studio.py decide, citing the failure it answers, then studio.py retro --done <D- id> --change <add|move|remove>.")
+
+
+def retro_log(root: Path) -> str:
+    """D-004: the low findings land.py logged instead of sending them to the fixer, one line each."""
+    path = root / RETRO_LOG
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+    if not rows:
+        return "no low findings logged"
+    return "\n".join(f"{row.get('date', '')} {str(row.get('commit', ''))[:12]} {row.get('lens', '')}: {row.get('summary', '')} "
+                     f"({row.get('path') or 'no path'})" for row in rows)
+
+
+def retro_done(root: Path, doc: dict[str, Any], decision: str, change: str) -> str:
+    """Record the retro's one change: an active D- that cites its failure. A second change in the same checkpoint is refused."""
+    decision, change = decision.strip(), change.strip().lower()
+    if change not in RETRO_CHANGES:
+        raise ValueError(f"--change is one of {', '.join(RETRO_CHANGES)}")
+    path = root / DECISIONS
+    found = re.search(rf"^## {re.escape(decision)} .*?(?=^## |\Z)", path.read_text() if path.is_file() else "", re.MULTILINE | re.DOTALL)
+    if not decision.startswith("D-") or not found:
+        raise ValueError(f"{decision or 'no id'} is not a D- entry in {DECISIONS}: record the change with studio.py decide first")
+    if "- Status: active" not in found.group(0) or re.search(r"^- Why: (not recorded)?$", found.group(0), re.MULTILINE):
+        raise ValueError(f"{decision} must be active and say, in --why, the failure it answers")
+    state = _retro_state(root)
+    if doc["profile"].get("retro") == "sampled":
+        window = (int(state.get("sessions", 0)) - 1) // RETRO_EVERY
+        if state.get("window_due") != window:
+            raise ValueError("no retro is open in this checkpoint: studio.py retro --due says when one is")
+        checkpoint = f"window-{window + 1}"
+    else:
+        checkpoint = "graduate"
+    changes = state.get("changes", [])
+    if any(item.get("checkpoint") == checkpoint for item in changes):
+        raise ValueError(f"one change per checkpoint: {checkpoint} already has one ({next(i['decision'] for i in changes if i.get('checkpoint') == checkpoint)})")
+    changes.append({"checkpoint": checkpoint, "decision": decision, "change": change, "date": dt.date.today().isoformat(),
+                    "commit": _commit(root) or "none"})
+    _retro_write(root, {**state, "changes": changes})
+    return f"retro change recorded for {checkpoint}: {change} ({decision}). No second change in this checkpoint."
+
+
 def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersedes: str = "",
            lanes: str = "", revisit: str = "") -> str:
     """Append one entry. A decision is written once; a change is a new entry that supersedes."""
@@ -413,6 +746,7 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
     )
     numbers = [int(n) for n in re.findall(rf"^## {prefix}-(\d+)", body, re.MULTILINE)]
     new_id = f"{prefix}-{max(numbers, default=0) + 1:03d}"
+    refuse_now_words(text, why, lanes, revisit)
     if supersedes:
         found = re.search(rf"^## {re.escape(supersedes)} .*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
         if not found:
@@ -429,13 +763,342 @@ def decide(root: Path, text: str, why: str, *, kind: str = "decision", supersede
         lines.append(f"- Affected lanes: {lanes}")
     if kind == "assumption":
         lines.append(f"- Revisit when: {revisit.strip() or 'not recorded'}")
+    lines.append(f"- Commit: {_commit(root) or 'none'}")  # what the entry was true at (spec 4.9)
     lines.append("- Status: active")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
     return new_id
 
 
+# --- self-patch and consolidation -------------------------------------------------
+# P1-23. Answers: a failure that keeps recurring is fixed by hand in place, with no review, in the files that gate every
+# later change (the same cause as friction repeating: the project is missing a rule). A patch to .claude/ or the bundle is
+# a pull request, always sensitive, so it stacks for the builder. Consolidation answers notes that drift: an id cited after
+# it was superseded, a note nobody links to, two open decisions that say the same, a date word that goes stale.
+
+PATCH_MIN = 2  # a failure must have happened at least this often before the factory patches itself for it
+RECORDS = Path("docs/learning/records")
+DATE_WORDS = re.compile(r"\b(today|yesterday|currently)\b", re.IGNORECASE)
+CONTRADICTIONS = ("Brief for one agent (a script cannot judge meaning): read docs/agent/notes/, the decision log and "
+                  "docs/learning/records/, and list pairs of active entries that contradict each other, with both ids. Change "
+                  "nothing: report the pairs, and the builder rules on each (studio.py decide --supersedes).")
+
+
+def failure_count(root: Path, failure: str) -> int:
+    """Lines of friction.jsonl and of the run trace that mention the failure. Case and word order do not matter."""
+    needle = failure.strip().lower().split()  # every word must appear in the line, in any order
+    if not needle:
+        return 0
+    total = 0
+    for name in (FRICTION, RUNS):
+        path = root / name
+        total += sum(all(word in line.lower() for word in needle) for line in (path.read_text().splitlines() if path.is_file() else []))
+    return total
+
+
+def retro_patch(root: Path, doc: dict[str, Any], what: str, failure: str) -> str:
+    """The branch name and the pull request body for a patch to .claude/ or the bundle. Edits nothing."""
+    if doc["profile"].get("retro") != "sampled":
+        raise ValueError("self-patching is a production practice: an event or a prototype has one retro, at graduate")
+    what, failure = one_line(what, 200), one_line(failure, 200)
+    if not what or not failure:
+        raise ValueError('retro --patch "<what>" needs --answers "<failure>"')
+    count = failure_count(root, failure)
+    if count < PATCH_MIN:
+        raise ValueError(f"no patch: \"{failure}\" occurred {count} time(s) in friction.jsonl and the run trace, {PATCH_MIN} are needed. "
+                         "A failure seen once is watched, not patched")
+    slug = re.sub(r"[^a-z0-9]+", "-", what.lower()).strip("-")[:40] or "patch"
+    body = (f"## Self-patch: {what}\n\nAnswers: {failure} ({count} occurrences in friction.jsonl and the run trace).\n\n"
+            "Change: <fill in: the one mechanism this adds, moves or removes, and why it answers that failure>.\n\n"
+            "Touches `.claude/**`, `scripts/studio/**` or the product-studio bundle: always a sensitive path, so it stacks "
+            "for the builder and is never merged automatically. Never edit these files in place; open this pull request. "
+            "Record the change with studio.py decide and studio.py retro --done.")
+    return f"branch: self-patch/{slug}\n\n{body}"
+
+
+def consolidate(root: Path, doc: dict[str, Any]) -> str:
+    """The weekly pass over notes, the decision log and learning records. It flags and never fixes."""
+    if doc["profile"].get("retro") != "sampled":
+        raise ValueError("consolidate is a production practice")
+    files = sorted((root / NOTES).glob("N-*.md")) + [root / DECISIONS] + sorted((root / RECORDS).rglob("*.md"))
+    files = [path for path in files if path.is_file()]
+    texts = {path: path.read_text() for path in files}
+    rel = lambda path: str(path.relative_to(root))  # noqa: E731
+    flags: list[str] = []
+    superseded: set[str] = set()
+    for path, text in texts.items():
+        for entry in re.split(r"(?m)^(?=#{1,2} [NDA]-\d+ )", text):
+            head = re.match(r"#{1,2} ([NDA]-\d+) ", entry)
+            if head and re.search(r"^- Status: superseded by", entry, re.MULTILINE):
+                superseded.add(head.group(1))
+    for path, text in texts.items():
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.startswith(("- Supersedes:", "- Status:")):
+                continue  # a link to the old entry is how a change is recorded
+            for found in re.findall(r"\b[NDA]-\d+\b", line):
+                if found in superseded and not re.match(rf"#{{1,2}} {found} ", line):
+                    flags.append(f"{rel(path)}:{number}: cites {found}, which was superseded")
+            word = DATE_WORDS.search(line)
+            if word:
+                flags.append(f"{rel(path)}:{number}: relative date word \"{word.group(1)}\": write the date")
+    everything = [p for p in [*(root / "docs").rglob("*.md"), root / "AGENTS.md", root / "CLAUDE.md"] if p.is_file()]
+    for note in sorted((root / NOTES).glob("N-*.md")):
+        note_id = note.stem.split(" ")[0]
+        if not any(other != note and re.search(rf"\b{re.escape(note_id)}\b", other.read_text()) for other in everything):
+            flags.append(f"{rel(note)}: orphan, no other file links to {note_id}")
+    log = texts.get(root / DECISIONS, "")
+    open_entries = []
+    for entry in re.split(r"(?m)^(?=## D-\d+ )", log):
+        head = re.match(r"## (D-\d+) · [^·]*· (.+)", entry)
+        lanes = re.search(r"^- Affected lanes: (.+)$", entry, re.MULTILINE)
+        if head and lanes and "- Status: active" in entry:
+            open_entries.append((head.group(1), head.group(2).strip().lower(), lanes.group(1).strip().lower()))
+    for i, (first, title, lanes) in enumerate(open_entries):
+        for second, other_title, other_lanes in open_entries[i + 1:]:
+            if lanes == other_lanes and difflib.SequenceMatcher(None, title, other_title).ratio() >= 0.85:
+                flags.append(f"{rel(root / DECISIONS)}: {first} and {second} are open on the same lanes with near-identical titles")
+    flags = [flag for flag in flags if flag]
+    head = (f"{len(flags)} flag(s). Nothing was changed." if flags else "No flags. Nothing was changed.")
+    return "\n".join([head, *flags, "", CONTRADICTIONS])
+
+
+# --- parking ----------------------------------------------------------------------
+# P0-4: an unknown that stops one branch becomes a Q- with the act that would settle it; everything else goes on.
+# Answers: a missing decision stopped whole sessions (Diaphana parked it and kept the other lanes moving).
+# An A- (assumption) never blocks. task_admission.py and land.py summary read this file with the same pattern.
+
+PARK_HEAD = ("# Open questions\n\nEach `Q-###` blocks only the lane or slice it names; a task for it is refused until the question is closed.\n"
+             "Close one with `studio.py park --close Q-### --answer \"<text>\"`. An assumption is an `A-` in DECISIONS.md and never blocks.\n")
+
+
+# What `Blocks:` can name, the same pattern as task_admission.py: a behaviour, a demo step, a fix slice or a slice.
+BLOCK_ID = re.compile(r"(?<![\w-])(?:BH-\d{3}|DS-\d{2}|FX-\d{3}|slice-\d+)(?![\w-])", re.IGNORECASE)
+
+
+def team_lanes(root: Path) -> list[str] | None:
+    """The lane names of .product-studio/team.json, or None when there is no readable team file."""
+    try:
+        lanes = json.loads((root / ".product-studio/team.json").read_text()).get("lanes", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    return [str(lane.get("name")) for lane in lanes if isinstance(lane, dict) and lane.get("name")] if isinstance(lanes, list) else []
+
+
+def park(root: Path, question: str, settle: str, blocks: str) -> str:
+    """Append one open Q-. It needs the act that would settle it and the one lane or slice it blocks, named so that
+    task_admission.py can match it: an id, or a lane of the team plan."""
+    question, settle, blocks = one_line(question, 300), one_line(settle, 300), one_line(blocks, 80)
+    refuse_now_words(question, settle)
+    if not question or not settle or not blocks:
+        raise ValueError("a parked question needs the question, --settle (the act that would settle it) and --blocks (a lane or slice)")
+    lanes = team_lanes(root)
+    named_lane = any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", blocks, re.IGNORECASE) for name in lanes or [])
+    if not BLOCK_ID.search(blocks) and not named_lane:
+        known = f"or a lane of .product-studio/team.json ({', '.join(lanes)})" if lanes else "(a lane counts once .product-studio/team.json names it)"
+        raise ValueError(f"--blocks {blocks!r} names nothing a task can be matched against: name an id (BH-###, DS-##, FX-###, slice-N) {known}")
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else PARK_HEAD
+    numbers = [int(n) for n in re.findall(r"^## Q-(\d+)", body, re.MULTILINE)]
+    new_id = f"Q-{max(numbers, default=0) + 1:03d}"
+    lines = [f"\n## {new_id} · {dt.date.today().isoformat()} · {question}", f"- Blocks: {blocks}", f"- Settled by: {settle}",
+             f"- Commit: {_commit(root) or 'none'}", "- Status: open"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
+    return new_id
+
+
+def close_park(root: Path, qid: str, answer: str) -> None:
+    """Close an open Q- and store the ruling word for word, so it is never asked again."""
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else ""
+    found = re.search(rf"^## {re.escape(qid)} · .*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
+    if not found:
+        raise ValueError(f"no such question: {qid}")
+    if not answer.strip():
+        raise ValueError("closing a question needs --answer, the ruling word for word")
+    refuse_now_words(answer)
+    entry, count = re.subn(r"^- Status: open$", f"- Status: closed\n- Answer: {one_line(answer, 400)}", found.group(0), count=1, flags=re.MULTILINE)
+    if not count:
+        raise ValueError(f"{qid} is already closed")
+    path.write_text(body[:found.start()] + entry + body[found.end():])
+    rule(root, one_line(re.match(rf"## {re.escape(qid)} · [^·]+· (.*)", found.group(0)).group(1), 300), answer)
+
+
+# --- glossary ---------------------------------------------------------------------
+# P1-16: the project's own words. The file appears at the first resolved term, never before.
+
+GLOSSARY = "GLOSSARY.md"
+GLOSSARY_HEAD = ("# Glossary\n\nThe project's own words, one meaning each. Briefs and tickets use these terms.\n"
+                 "A definition changes only on purpose: `studio.py term \"<term>\" \"<definition>\" --supersede`.\n\n")
+
+
+def glossary_terms(root: Path) -> dict[str, str]:
+    path = root / GLOSSARY
+    found = re.findall(r"^- \*\*(.+?)\*\*: (.*)$", path.read_text(), re.MULTILINE) if path.is_file() else []
+    return dict(found)
+
+
+def add_term(root: Path, term: str, definition: str, *, supersede: bool = False) -> str:
+    """Add a term, or replace its definition with supersede. Keeps the file sorted. Returns added, replaced or unchanged."""
+    term, definition = one_line(term, 80), one_line(definition, 400)
+    if not term or not definition:
+        raise ValueError("a term needs a name and a definition")
+    terms = glossary_terms(root)
+    key = next((name for name in terms if name.lower() == term.lower()), None)
+    if key and terms[key] == definition:
+        return "unchanged"
+    if key and not supersede:
+        raise ValueError(f"{key} is already defined: {terms[key]} (use --supersede to replace it)")
+    if key:
+        del terms[key]
+    terms[term] = definition
+    lines = [f"- **{name}**: {terms[name]}" for name in sorted(terms, key=str.lower)]
+    (root / GLOSSARY).write_text(GLOSSARY_HEAD + "\n".join(lines) + "\n")
+    return "replaced" if key else "added"
+
+
+# --- rulings --------------------------------------------------------------------
+# Answers the builder's questions (CV-1, CV-3): a ruling is stored verbatim and never asked twice.
+
+# Only these, said alone, are a yes or a no. "Looks fine", "I guess so" and "probably ok" are neither: hedged.
+APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
+REFUSALS = frozenset({"no", "n", "nope", "reject", "rejected", "stop"})
+INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # human-loop.md: the only reasons to stop the builder
+QUESTIONS = Path(".product-studio/questions.jsonl")  # the queue: asked, waiting for the next report
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def parse_approval(answer: str) -> str:
+    """"yes" or "no" only for an unambiguous word said alone; anything hedged or longer is "hedged".
+    An answer with a question mark is a question back, never a yes: "yes?" is hedged."""
+    if "?" in answer:
+        return "hedged"
+    said = _norm(answer)
+    return "yes" if said in APPROVALS else "no" if said in REFUSALS else "hedged"
+
+
+def rulings(root: Path) -> list[dict[str, Any]]:
+    path = root / RULINGS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            found.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return found
+
+
+def find_ruling(root: Path, question: str) -> dict[str, Any] | None:
+    """The latest answer to this question. A plain no is an answer; a hedged approval is not: it is asked again."""
+    wanted = _norm(question)
+    for item in reversed(rulings(root)):
+        # A record from before the three-way parser has approved False and no "approval": that was a hedge.
+        hedged = item.get("approval", "hedged" if item.get("approved") is False else "") == "hedged"
+        if _norm(str(item.get("question", ""))) == wanted and not hedged:
+            return item
+    return None
+
+
+def unknown_terms(root: Path, *texts: str) -> list[str]:
+    """Capitalised terms in a brief that GLOSSARY.md does not hold. Empty when there is no glossary.
+    A word that only starts a sentence is not a term. A note, never a failure."""
+    if not (root / GLOSSARY).is_file():
+        return []
+    held = {name.lower() for name in glossary_terms(root)}
+    found: list[str] = []
+    for text in texts:
+        for match in re.finditer(r"\b[A-Z][A-Za-z0-9]*(?:\s[A-Z][A-Za-z0-9]*)*", text):
+            term = match.group(0)
+            if re.search(r"(^|[.!?:]\s+)$", text[:match.start()]):
+                term = term.partition(" ")[2]  # the capital that starts a sentence is not a term
+            if term and term.lower() not in held and term not in found:
+                found.append(term)
+    return found
+
+
+def brief_text(item: dict[str, Any], root: Path | None = None) -> str:
+    """One brief: the decision, the recommendation and reason, the proof, what each answer does. land.py prints the same shape."""
+    lines = [f"Decision: {item['question']}",
+             f"Recommend: {item.get('recommendation') or 'n/a'}, because {item.get('why') or 'n/a'}",
+             f"Proof: {item.get('proof') or 'n/a'}"]
+    if item.get("options"):
+        lines.append(f"Options: {item['options']}")
+    else:
+        lines.append(f"If yes: {item.get('on_yes') or 'n/a'}. If no: {item.get('on_no') or 'n/a'}.")
+    unknown = unknown_terms(root, *(str(item.get(key) or "") for key in ("question", "recommendation", "why", "on_yes", "on_no", "options"))) if root else []
+    if unknown:
+        lines.append(f"Note: not in GLOSSARY.md: {', '.join(unknown)}. Use a glossary term, or add one with studio.py term.")
+    return "\n".join(lines)
+
+
+def queued(root: Path) -> list[dict[str, Any]]:
+    """Questions asked and not yet ruled, oldest first."""
+    path = root / QUESTIONS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict) and item.get("question") and not find_ruling(root, str(item["question"])):
+            found.append(item)
+    return found
+
+
+def enqueue(root: Path, question: str, recommend: str, why: str, *, interrupt: str = "", proof: str = "",
+            on_yes: str = "", on_no: str = "", options: str = "") -> dict[str, Any]:
+    """Record one asked question. An interrupt carries its class; without one it waits for the next report."""
+    if interrupt and interrupt not in INTERRUPT_CLASSES:
+        raise ValueError(f"interrupt class must be one of: {', '.join(INTERRUPT_CLASSES)}")
+    item = {"question": question.strip(), "recommendation": recommend.strip(), "why": why.strip(), "proof": proof.strip(),
+            "on_yes": on_yes.strip(), "on_no": on_no.strip(), "options": options.strip(), "interrupt": interrupt, "at": now()}
+    path = root / QUESTIONS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
+
+
+def _commit(root: Path) -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True)
+    except OSError:
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> dict[str, Any]:
+    """Append one ruling with the answer verbatim. An approval also records whether it was a clear yes."""
+    if not question.strip() or not answer.strip():
+        raise ValueError("a ruling needs a question and the answer, word for word")
+    item: dict[str, Any] = {"question": question.strip(), "answer": answer, "date": dt.date.today().isoformat(),
+                            "at": now(), "commit": _commit(root)}
+    if approval:
+        item["approval"] = parse_approval(answer)
+        item["approved"] = item["approval"] == "yes"
+    path = root / RULINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
+
+
 # --- pinned block -----------------------------------------------------------------
+
+def landing(profile: dict[str, Any]) -> str:
+    """The pinned rule for how work lands, which trunk mode changes."""
+    integration = one_line(profile["merge"]["integration_branch"])
+    if profile.get("integration", {}).get("mode") == "trunk":
+        return (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
+                "which runs the free gate; a sensitive or spine path goes through a pull request and `land.py auto`. "
+                "`land.py checkpoint` reviews the range and asks to promote it. "
+                "The default branch moves only when a person approves: `land.py promote`.")
+    return (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
+            "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote`.")
+
 
 def render_pin(doc: dict[str, Any]) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
@@ -451,18 +1114,17 @@ def render_pin(doc: dict[str, Any]) -> str:
         "## Product Studio",
         "",
         "This project runs on Product Studio. State: `.product-studio/project.json`, written only by",
-        "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`.",
+        "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`. Standards: `docs/agent/CODING_STANDARDS.md`.",
         "",
         f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
-        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once. At {budget['guard_pct']}% of the usage window, stop fanning out and report.",
+        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% of the usage window, stop fanning out and report.",
         f"- Search: {search}",
-        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work, and whenever a general `design` skill is used.",
-        "- Agents: choose the model tier and the effort before writing the brief (`studio.py show capabilities.budget.roles`). Small for lookups, mid for building and review, strong only where judgment decides the result.",
-        "- A decision is written once (`studio.py decide`). It changes only with new data, as a new entry that supersedes the old one.",
-        "- Blocked twice by the same thing: stop working around it. Fix the cause with a rule, a hook or a setting (`studio.py friction`).",
+        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work.",
+        "- Agents: choose the model tier and the effort before the brief (`studio.py show capabilities.budget.roles`).",
+        "- A decision is written once (`studio.py decide`); new data supersedes it as a new entry.",
+        "- Blocked twice by the same thing: fix the cause with a rule, a hook or a setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        f"- Never work on the default branch. Branch first; pull requests target `{one_line(profile['merge']['integration_branch'])}` and land only through `scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote` before a submission or a release.",
-        "- One command per call, absolute paths or `git -C`, no `cd a && b` chains. Quote any argument containing `?`, `*` or `[`.",
+        landing(profile),
         "",
         "| Need | Skill |",
         "|---|---|",
@@ -470,7 +1132,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "| No locked idea yet | `ideation-lab` |",
         "| Lanes, contracts, agent roles, hooks | `team-forge` |",
         "| Deliver a task: review, merge or stack | `review-loop` |",
-        "| After the event or the MVP | `graduate` |",
+        "| After the event or the prototype | `graduate` |",
         PIN_END,
     ])
 
@@ -503,6 +1165,400 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     return "removed" if remove else ("refreshed" if has else "written")
 
 
+# --- growth loop ----------------------------------------------------------------
+# P1-15, spec 3.6. Answers: delegating the work must not mean losing the understanding; the builder should be able to
+# explain every spine decision afterwards (from matt `teach`). The scores read the builder's own answers, never a guess.
+
+SIGNALS = Path(".product-studio/learning/signals.jsonl")  # git-ignored with the rest of learning/; never leaves the repo
+# Weight toward "gap" per event (spec 3.6). A later wait-what on the same decision is the second clarification: also +1.
+SIGNAL_WEIGHTS = {
+    "wait-what": 1,       # /wait-what, or a "what does X mean" follow-up on a brief
+    "explain-off": 2,     # an explain-back the agent rated off
+    "you-decide": 1,      # "you decide" or no reason, counted only on a concept already at +2 or more
+    "reversed": 2,        # a ruling reversed later for a reason the original brief contained
+    "explain-right": -2,  # an explain-back rated right, without help
+    "override": -3,       # an override with a correct reason the agent did not give
+}
+SIGNAL_EVENTS = (*SIGNAL_WEIGHTS, "lesson")  # `lesson`: the agent wrote a lesson on the concept
+GAP, WINDOW, OWNED_DAYS, SILENCE_DAYS, LESSON_DAYS, SKIPS = 4, 10, 7, 30, 7, 3
+
+
+def signals(root: Path) -> list[dict[str, Any]]:
+    return _jsonl(root / SIGNALS)
+
+
+def _day(item: dict[str, Any]) -> dt.date:
+    try:
+        return dt.date.fromisoformat(str(item.get("at", ""))[:10])
+    except ValueError:
+        return dt.date.min
+
+
+def concept_scores(events: list[dict[str, Any]], today: dt.date) -> dict[str, dict[str, Any]]:
+    """Every tracked concept: its score over its last 10 tagged decisions, and whether it is a gap, owned or silenced.
+    Pure: the same log and day give the same answer."""
+    found: dict[str, dict[str, Any]] = {}
+    for concept in dict.fromkeys(str(item.get("concept") or "") for item in events):
+        if not concept:
+            continue
+        mine = [(number, item) for number, item in enumerate(events, 1) if item.get("concept") == concept]
+        decisions = list(dict.fromkeys(str(item["decision"]) for _, item in mine if item.get("decision")))
+        window = set(decisions[-WINDOW:])
+        scored = [(number, item) for number, item in mine
+                  if item.get("event") in SIGNAL_WEIGHTS and str(item.get("decision") or "") in window]
+        unclear = {str(item["decision"]) for _, item in scored if item["event"] == "wait-what"}
+        score, behind = 0, []
+        for number, item in scored:
+            if item["event"] == "wait-what" and len(unclear) < 2:
+                continue  # asking is never penalised as such: only confusion that repeats across decisions counts
+            if item["event"] == "you-decide" and score < 2:
+                continue  # a click alone is never counted against the builder
+            score += SIGNAL_WEIGHTS[item["event"]]
+            behind.append(number)
+        rights = sorted(_day(item) for _, item in mine if item.get("event") == "explain-right")
+        declines = [_day(item) for _, item in mine if item.get("event") == "declined"]
+        owned = len(rights) >= 2 and (rights[-1] - rights[0]).days >= OWNED_DAYS  # storage strength, not fluency
+        silenced = len(declines) >= 2 and (today - declines[-1]).days < SILENCE_DAYS
+        found[concept] = {"score": score, "events": behind, "decisions": len(window),
+                          "unclear": len({str(events[n - 1]["decision"]) for n in behind if SIGNAL_WEIGHTS[events[n - 1]["event"]] > 0}),
+                          "owned": owned, "silenced": silenced, "gap": score >= GAP and not owned}
+    return found
+
+
+def lesson_offer(events: list[dict[str, Any]], today: dt.date) -> str:
+    """At most one line: the lesson offer for the highest gap, or the one-time question about the cadence."""
+    outcomes = [item for item in events if item.get("event") in ("lesson", "declined", "cadence-asked")]
+    if any(item["event"] == "lesson" and (today - _day(item)).days < LESSON_DAYS for item in outcomes):
+        return ""  # at most one lesson a week
+    if outcomes and outcomes[-1]["event"] == "cadence-asked":
+        return ""  # asked once after the skips; no more offers until the builder asks for a lesson
+    if len(outcomes) >= SKIPS and all(item["event"] == "declined" for item in outcomes[-SKIPS:]):
+        return (f"You declined the last {SKIPS} lesson offers. Fewer offers? `studio.py learning off` stops them; "
+                "asking for a lesson starts them again.")
+    gaps = [(found["score"], concept, found) for concept, found in concept_scores(events, today).items()
+            if found["gap"] and not found["silenced"]]
+    if not gaps:
+        return ""
+    _, concept, found = max(gaps, key=lambda gap: gap[0])
+    return (f"Lesson offer: {concept} was unclear on {found['unclear']} of the last {found['decisions']} decisions that rest on it. "
+            f"A 10-minute lesson? Say yes, or `studio.py learning decline {concept}`.")
+
+
+def learning_report(root: Path, doc: dict[str, Any], *, explain: str = "", today: dt.date | None = None) -> list[str]:
+    """What the report adds: at most one explain-back prompt and one lesson offer. Nothing when off or with no signals."""
+    events = signals(root)
+    if doc["profile"].get("learning") != "on" or not events:
+        return []
+    lines = [f"Optional, before you rule on {explain}: why would you choose it? One or two lines; "
+             "the agent says where it agrees or differs. It never blocks the ruling."] if explain else []
+    offer = lesson_offer(events, today or dt.date.today())
+    if offer.startswith("You declined"):
+        log_signal(root, "cadence-asked", "")  # asked once, then never again
+    return lines + ([offer] if offer else [])
+
+
+def log_signal(root: Path, event: str, concept: str, decision: str = "") -> dict[str, Any]:
+    concept = re.sub(r"\s+", " ", concept).strip().lower()
+    if event in SIGNAL_WEIGHTS and not (concept and decision.strip()):
+        raise ValueError(f"{event} needs --concept and --decision: only concepts tagged on spine decisions are tracked")
+    item = {"event": event, "concept": concept, "decision": one_line(decision), "at": now()}
+    path = root / SIGNALS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
+
+
+def learning_show(root: Path, doc: dict[str, Any], today: dt.date | None = None) -> str:
+    events = signals(root)
+    lines = [f"Growth loop: {doc['profile'].get('learning')}. {len(events)} event(s) in {SIGNALS}."]
+    for concept, found in concept_scores(events, today or dt.date.today()).items():
+        state = "owned" if found["owned"] else "gap" if found["gap"] else "tracked"
+        lines.append(f"{concept}: score {found['score']}, {state}" + (", silenced" if found["silenced"] else "")
+                     + f" (events {', '.join(map(str, found['events'])) or 'none counted'})")
+    lines += [f"{number}. {str(item.get('at', ''))[:10]} {item.get('event')} {item.get('concept') or '-'} {item.get('decision') or ''}".rstrip()
+              for number, item in enumerate(events, 1)]
+    if events:
+        lines.append("Delete an event with `studio.py learning forget <n>`.")
+    return "\n".join(lines)
+
+
+# P2-16. Answers: a builder who wants to learn one concept should be asked to say it back once a round has touched it, and
+# only that concept (grilling's learning mode). Off by default: no mark, no question.
+MARKED = Path(".product-studio/learning/marked.txt")  # one concept per line; git-ignored with the rest of learning/
+RATINGS = {"right": "explain-right", "off": "explain-off"}
+
+
+def _tag(concept: str) -> str:
+    return re.sub(r"\s+", " ", concept).strip().lower()
+
+
+def marked(root: Path) -> list[str]:
+    path = root / MARKED
+    return [line for line in path.read_text().splitlines() if line] if path.is_file() else []
+
+
+def mark_concept(root: Path, concept: str) -> str:
+    concept = _tag(concept)
+    if not concept:
+        raise ValueError("mark needs the concept")
+    if concept not in marked(root):
+        path = root / MARKED
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(concept + "\n")
+    return concept
+
+
+def record_teach_back(root: Path, doc: dict[str, Any], concept: str, said: str, rating: str) -> Path:
+    """Write the dated record, then the signal (only while the growth loop is on)."""
+    concept = _tag(concept)
+    if concept not in marked(root):
+        raise ValueError(f"{concept or 'that concept'} is not marked: nothing is asked for it. `studio.py learning mark <concept>` first")
+    if rating not in RATINGS:
+        raise ValueError("--rating is right or off")
+    if not said.strip():
+        raise ValueError("--said needs the builder's own words, verbatim")
+    slug = re.sub(r"[^a-z0-9]+", "-", concept).strip("-") or "concept"
+    path = root / RECORDS / f"{dt.date.today().isoformat()}-{slug}.md"
+    number = 1
+    while path.exists():  # a second teach-back the same day keeps the first
+        number += 1
+        path = path.with_name(f"{dt.date.today().isoformat()}-{slug}-{number}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {dt.date.today().isoformat()} {concept}\n\n- **The builder's explanation:** \"{said.strip()}\"\n"
+                    f"- **Rated:** {rating} (logged with `studio.py signal {RATINGS[rating]}`)\n")
+    if doc["profile"].get("learning") == "on":
+        log_signal(root, RATINGS[rating], concept, "teach-back")
+    return path
+
+
+def forget_signal(root: Path, number: int) -> dict[str, Any]:
+    path = root / SIGNALS
+    events = signals(root)
+    if not 1 <= number <= len(events):
+        raise ValueError(f"no event {number}: `studio.py learning show` numbers them from 1 to {len(events)}")
+    gone = events.pop(number - 1)
+    path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in events))
+    return gone
+
+
+# --- paid calls and private data (spec P2-15) ---------------------------------------
+
+TEST_FILE = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
+                       r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec)\.\w+)$")
+LEDGER_ROW = re.compile(r"^\|\s*\d{4}-\d\d-\d\d\S*\s*\|\s*([0-9]+(?:\.[0-9]+)?)\s*\|")
+
+
+def ledger_total(root: Path) -> float:
+    path = root / LEDGER
+    lines = path.read_text().splitlines() if path.is_file() else []
+    return sum(float(m.group(1)) for m in map(LEDGER_ROW.match, lines) if m)
+
+
+def spend(root: Path, doc: dict[str, Any], usd: float, what: str) -> tuple[bool, str]:
+    """Record one paid call, or refuse it. The cap is the sum the builder allowed; 0 means ask every time.
+    A refused call is not written, so the ledger holds only money that was allowed."""
+    if not usd > 0 or usd == float("inf"):
+        raise ValueError("spend needs an amount above 0 in US dollars")
+    if not what.strip():
+        raise ValueError("spend needs a note on what the money buys")
+    cap, before = float(doc["profile"]["budget"]["paid_cap_usd"]), ledger_total(root)
+    after = before + usd
+    if after > cap:
+        return False, (f"over the paid cap: {before:.2f} spent and {usd:.2f} more is {after:.2f} against a cap of {cap:.2f} USD "
+                       f"(profile.budget.paid_cap_usd). This is a `money` interrupt: ask the builder with "
+                       f"`studio.py ask \"<question>\" --interrupt money`; a yes that raises the cap is theirs to set.")
+    path = root / LEDGER
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file():
+        path.write_text("# Budget ledger\n\nPaid calls the builder allowed. `studio.py spend` adds a row; the sum is checked against `profile.budget.paid_cap_usd`.\n\n"
+                        "| Date | USD | What | Running total |\n|---|---|---|---|\n")
+    with path.open("a") as handle:
+        handle.write(f"| {dt.date.today().isoformat()} | {usd:.2f} | {one_line(what).replace('|', '/')} | {after:.2f} |\n")
+    return True, f"recorded {usd:.2f} USD; {after:.2f} of {cap:.2f} used"
+
+
+def private_pattern(glob: str) -> re.Pattern[str]:
+    """A path pattern as a search over text, so a test that spells the path out is found."""
+    body = re.escape(glob.strip().removeprefix("./")).replace(r"\*\*/", r"(?:[^\s\"']*/)?").replace(r"\*\*", r"[^\s\"']*").replace(r"\*", r"[^/\s\"']*")
+    return re.compile(body)
+
+
+def private_in_tests(root: Path, profile: dict[str, Any]) -> list[str]:
+    """Production: a test file that names a private data path. The data is real, and a test must use fixtures."""
+    if profile["isolation"]["private_guard"] != "always":
+        return []
+    patterns = [private_pattern(p) for p in profile["merge"]["private_paths"]]
+    found: list[str] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".product-studio", ".venv")]
+        for name in files:
+            rel = (Path(folder) / name).relative_to(root).as_posix()
+            if not TEST_FILE.search(rel):
+                continue
+            try:
+                text = (root / rel).read_text(errors="ignore")
+            except OSError:
+                continue
+            found += [f"{rel}: names {m.group(0)}" for pat in patterns for m in [pat.search(text)] if m]
+    return sorted(found)
+
+
+# --- constraints ------------------------------------------------------------------
+# P1-13: the quality bar as numbers, decided once, enforced by checks. Answers: "an agent writes more in an afternoon
+# than you will read that week" (addy constraint-driven-development): a bar nobody checks is a wish.
+
+CONSTRAINTS = "CONSTRAINTS.md"
+CONSTRAINT_COLUMNS = ("id", "constraint", "number", "check command", "on_fail")
+ON_FAIL = ("block", "warn")
+# id, name, question (empty: no question), on_fail. The default number depends on the stack: see constraint_defaults.
+CONSTRAINT_ROWS = (
+    ("C-1", "coverage on new code", "What share of new lines must tests cover?", "block"),
+    ("C-2", "performance budget", "Which performance budget must hold?", "warn"),
+    ("C-3", "accessibility", "Which accessibility bar must hold?", "warn"),
+    ("C-4", "security scanning", "What must a security scan never find?", "block"),
+    ("C-5", "architecture boundaries", "", "warn"),
+)
+CONSTRAINT_TIMEOUT = 600
+NO_NUMBER = ("", "not set", "none")  # a note, not a promise; "none" is the builder's ruling that this row has no bar
+
+
+def detect_stack(root: Path) -> dict[str, Any]:
+    """Stack, test runner, linters and CI, read from the files and the PATH. Never runs anything."""
+    def has(*names: str) -> bool:
+        return any((root / name).exists() or any(root.glob(name)) for name in names)
+    package = ""
+    if (root / "package.json").is_file():
+        package = (root / "package.json").read_text()
+    pyproject = (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else ""
+    if has("Package.swift", "*.xcodeproj", "*.xcworkspace"):
+        stack, runner = "swift", "swift test" if has("Package.swift") else "xcodebuild test"
+    elif package:
+        stack, runner = "node", "npm test"
+    elif pyproject or has("setup.py", "requirements*.txt", "pytest.ini", "tests"):
+        stack, runner = "python", "pytest"
+    elif has("go.mod"):
+        stack, runner = "go", "go test ./..."
+    elif has("Cargo.toml"):
+        stack, runner = "rust", "cargo test"
+    else:
+        stack, runner = "unknown", ""
+    linters = [name for name in ("swiftlint", "ruff", "eslint", "flake8", "golangci-lint", "clippy")
+               if shutil.which(name) or name in package or name in pyproject]
+    ci = "github-actions" if has(".github/workflows") else ("other" if has(".gitlab-ci.yml", ".circleci", "Jenkinsfile") else "none")
+    return {"stack": stack, "test_runner": runner, "linters": linters, "ci": ci}
+
+
+def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str]]:
+    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty.
+    init writes the number only together with a command (Q-004: every number has a check)."""
+    stack = found["stack"]
+    package = (root / "package.json").read_text() if (root / "package.json").is_file() else ""
+    coverage = "python3 -m pytest -q --cov --cov-fail-under=80" if stack == "python" and "pytest-cov" in (
+        (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else "") else ""
+    perf = ("launch under 2 s, memory under 200 MB, under 1% dropped frames" if stack == "swift"
+            else "p95 response under 300 ms")
+    access = "npx --no-install pa11y-ci" if "pa11y" in package else ""
+    security = ("npm audit --audit-level=high" if stack == "node" else
+                "gitleaks detect --no-banner" if shutil.which("gitleaks") else "")
+    return {"C-1": ("80% of new lines", coverage), "C-2": (perf, ""),
+            "C-3": ("no critical violation (WCAG 2.2 AA)", access),
+            "C-4": ("no high-severity vulnerability, no leaked secret", security),
+            "C-5": ("no import crosses a declared boundary", "")}
+
+
+def _cell(text: str) -> str:
+    return one_line(text, 300).replace("|", "\\|")
+
+
+def constraint_rows(root: Path) -> list[dict[str, str]]:
+    """The table of CONSTRAINTS.md. A row with a bad on_fail reads as block: the stricter reading."""
+    path = root / CONSTRAINTS
+    rows: list[dict[str, str]] = []
+    for line in (path.read_text().splitlines() if path.is_file() else []):
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if len(cells) != len(CONSTRAINT_COLUMNS) or cells[0] in ("id", "") or set(cells[0]) <= set("-: "):
+            continue
+        row = dict(zip(CONSTRAINT_COLUMNS, cells))
+        row["on_fail"] = row["on_fail"] if row["on_fail"] in ON_FAIL else "block"
+        rows.append(row)
+    return rows
+
+
+def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, str], on_fail: dict[str, str],
+                     commands: dict[str, str], force: bool = False) -> tuple[Path, list[str]]:
+    """Write CONSTRAINTS.md, detect first. Returns the path and the Q- ids parked for unanswered questions."""
+    if mode == "none":
+        raise ValueError("this state has no constraints file")
+    if mode == "floor" and not floor:
+        raise ValueError("this state applies the floor only, with no question: use --floor")
+    path = root / CONSTRAINTS
+    if path.exists() and not force:
+        raise ValueError(f"{CONSTRAINTS} exists: use --force to replace it")
+    ids = [row[0] for row in CONSTRAINT_ROWS]
+    for key in [*numbers, *on_fail, *commands]:
+        if key not in ids:
+            raise ValueError(f"unknown constraint id: {key} (expected one of {', '.join(ids)})")
+    for key, value in on_fail.items():
+        if value not in ON_FAIL:
+            raise ValueError(f"on_fail for {key} must be block or warn, not {value}")
+    found = detect_stack(root)
+    defaults = constraint_defaults(found, root)
+    lines = ["# Constraints", "",
+             "The quality bar as numbers. `studio.py constraints check` runs each check command; `land.py` puts the result in the merge facts.",
+             "A `block` stops a merge, a `warn` is a note. A row with a number must have a check command, or `check` fails and names it; a row with no number and no command is `unchecked`, a note. A change to this file is a spine change.", "",
+             f"Detected at setup: stack {found['stack']}; test runner {found['test_runner'] or 'none'}; "
+             f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
+             "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
+    parked: list[str] = []
+    old = {row["id"]: row for row in constraint_rows(root)} if force else {}  # --force keeps what the file holds for a row not named
+    for cid, name, question, fail in CONSTRAINT_ROWS:
+        number, command = defaults[cid]
+        kept = cid in old and cid not in numbers and old[cid]["number"].lower() not in NO_NUMBER[:2]
+        if kept:
+            number, command = old[cid]["number"], old[cid]["check command"]
+        command = commands.get(cid, command)
+        if cid in numbers:
+            number = numbers[cid]
+            if number.lower() == "none":
+                command = ""  # a ruling, not a bar: nothing to check
+            elif not command:
+                raise ValueError(f"{cid} has a number and no check command: add --check {cid}=<command>, or leave the number out")
+        elif question and floor and mode == "interview" and not kept:
+            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else "no check command for this stack, so not set") + ")")
+        if not command and not kept and number.lower() != "none":
+            number = "not set"
+        lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, old[cid]["on_fail"] if cid in old else fail))) + " |")
+    path.write_text("\n".join(lines) + "\n")
+    ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
+                  for text in parked]
+    return path, ids_parked
+
+
+def run_constraints(root: Path) -> list[dict[str, str]]:
+    """Run each check command in the project root: pass, warn, block or unchecked (no command: never a silent pass)."""
+    results = []
+    for row in constraint_rows(root):
+        if not row["check command"]:
+            numbered = row["number"].lower() not in NO_NUMBER
+            status = "no_check" if numbered else "unchecked"
+            detail = (f"no check for {row['id']}: add its check command or remove the number" if numbered else
+                      "ruled none: no bar" if row["number"].lower() == "none" else "no number and no check command")
+        else:
+            try:
+                done = subprocess.run(row["check command"], shell=True, capture_output=True, text=True, cwd=root, timeout=CONSTRAINT_TIMEOUT)
+                tail = (done.stdout + done.stderr).strip().splitlines()[-1:]
+                ok, detail = done.returncode == 0, "" if done.returncode == 0 or not tail else one_line(tail[0], 160)
+            except subprocess.TimeoutExpired:
+                ok, detail = False, f"timed out after {CONSTRAINT_TIMEOUT} s"
+            status = "pass" if ok else row["on_fail"]
+        results.append({"id": row["id"], "constraint": row["constraint"], "number": row["number"], "status": status, "detail": detail})
+    return results
+
+
 # --- capability discovery ---------------------------------------------------------
 
 def discover(root: Path) -> dict[str, Any]:
@@ -525,7 +1581,21 @@ def discover(root: Path) -> dict[str, Any]:
         except (json.JSONDecodeError, AttributeError):
             servers = []
     return {"clis": clis, "gh_extensions": extensions, "project_mcp_servers": servers,
-            "stacking": "gh-stack" if any("gh-stack" in item for item in extensions) else "chained"}
+            "stacking": "gh-stack" if any("gh-stack" in item for item in extensions) else "chained",
+            "registries": registries(root)}
+
+
+def registries(root: Path) -> list[str]:
+    """The package registries of the dependency manifests in the project root and one folder down."""
+    found: list[str] = []
+    for path in [*root.glob("*"), *root.glob("*/*")]:
+        relative = path.relative_to(root).as_posix()
+        if not path.is_file() or relative.startswith((".", "node_modules/")):
+            continue
+        for pattern, hosts in DEPENDENCY_REGISTRIES.items():
+            if fnmatch.fnmatch(path.name, pattern.removeprefix("**/")):
+                found += [host for host in hosts if host not in found]
+    return found
 
 
 # --- friction ---------------------------------------------------------------------
@@ -554,6 +1624,468 @@ def friction(root: Path) -> list[dict[str, Any]]:
     return report
 
 
+# --- run trace --------------------------------------------------------------------
+
+def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str], tokens: int | None,
+               duration: float | None, outcome: str | None) -> dict[str, Any]:
+    """Append what only the session knows. A field nobody gave is absent, never guessed; land.py writes the rest."""
+    if not task.strip():
+        raise ValueError("run needs a task")
+    if outcome is not None and outcome not in RUN_OUTCOMES:
+        raise ValueError(f"outcome is one of {', '.join(RUN_OUTCOMES)}, not {outcome}")
+    roles: dict[str, str] = {}
+    for pair in models:
+        role, _, model = pair.partition("=")
+        if not role.strip() or not model.strip():
+            raise ValueError(f"expected role=model id, got {pair}")
+        roles[role.strip()] = model.strip()
+    entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "task": task.strip(), "slice": slice_id,
+             "models": roles, "tokens": tokens, "duration_s": duration, "outcome": outcome}
+    entry = {key: value for key, value in entry.items() if value not in (None, "", {})}
+    path = root / RUNS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    return entry
+
+
+def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
+    path = root / RUNS
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found[-last:] if last else found
+
+
+# --- model bench ---------------------------------------------------------------------
+
+# Answers: a model mix chosen from a benchmark post rather than from this project's own runs (spec P2-17).
+# Counts, not percentages, and two mixes are tied when their landed counts are close: the rule of the builder's model evals.
+BENCH_MIN_SLICES, BENCH_MARGIN = 30, 2
+
+
+def bench_slices(root: Path) -> list[dict[str, Any]]:
+    """The recorded slices: trace lines that name a model per role and an outcome, so a landing line from land.py
+    (no models) is not one. Lines that share a slice id are one slice; a later field wins."""
+    merged: dict[str, dict[str, Any]] = {}
+    for number, item in enumerate(runs(root)):
+        if item.get("models") and item.get("outcome"):
+            key = str(item.get("slice") or f"line-{number}")
+            merged[key] = {**merged.get(key, {}), **item}
+    return list(merged.values())
+
+
+def bench_table(slices: list[dict[str, Any]], margin: int = BENCH_MARGIN) -> list[dict[str, Any]]:
+    """One row per (role, model): counts only. Tokens are those of the whole slice, as the trace holds no tokens per role.
+    "tied" marks the models of a role whose landed count is within the margin of that role's best."""
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in slices:
+        for role, model in sorted(item["models"].items()):
+            row = rows.setdefault((role, str(model)), {"role": role, "model": str(model), "slices": 0, "landed": 0,
+                                                       "stacked": 0, "failed": 0, "rework_rounds": 0, "tokens": 0})
+            row["slices"] += 1
+            if item["outcome"] in ("landed", "stacked", "failed"):
+                row[item["outcome"]] += 1
+            row["rework_rounds"] += int(item.get("rework_rounds") or 0)
+            row["tokens"] += int(item.get("tokens") or 0)
+    best: dict[str, int] = {}
+    for row in rows.values():
+        best[row["role"]] = max(best.get(row["role"], 0), row["landed"])
+    for row in rows.values():
+        peers = [other for other in rows.values() if other["role"] == row["role"]]
+        row["tied"] = len(peers) > 1 and row["landed"] >= best[row["role"]] - margin
+    return sorted(rows.values(), key=lambda row: (row["role"], -row["landed"], row["model"]))
+
+
+def bench_text(root: Path, margin: int = BENCH_MARGIN, plan: list[str] | None = None) -> str:
+    """The cost against quality table, or the replay plan for a mix. It never replays: that is paid model work."""
+    slices = bench_slices(root)
+    if len(slices) < BENCH_MIN_SLICES:
+        raise ValueError(f"not enough runs: {len(slices)} recorded slices, {BENCH_MIN_SLICES} needed. "
+                         f"Record each with studio.py run (it needs --model role=id and --outcome).")
+    rows = bench_table(slices, margin)
+    out = [f"Bench over {len(slices)} recorded slices (counts; two models are tied when their landed counts differ by at most {margin}).",
+           "role | model | slices | landed | stacked | failed | rework rounds | tokens | tie"]
+    out += [f"{r['role']} | {r['model']} | {r['slices']} | {r['landed']} | {r['stacked']} | {r['failed']} | {r['rework_rounds']} | "
+            f"{r['tokens']} | {'tied' if r['tied'] else 'behind'}" for r in rows]
+    mix: dict[str, str] = {}
+    for pair in plan or []:
+        role, _, model = pair.partition("=")
+        if not role.strip() or not model.strip():
+            raise ValueError(f"expected role=model, got {pair}")
+        mix[role.strip()] = model.strip()
+    if mix:
+        replay = [item for item in slices if any(str(item["models"].get(role)) != model for role, model in mix.items())]
+        estimate = sum(int(item.get("tokens") or 0) for item in replay)
+        out += ["", "Replay plan: " + ", ".join(f"{role}={model}" for role, model in sorted(mix.items())),
+                f"Slices to replay: {len(replay)} of {len(slices)}. Token estimate: {estimate} (the recorded tokens of those slices).",
+                "The replay is paid model work, so this command stops here. It is a `money` interrupt: ask the builder with "
+                "studio.py ask \"<question>\" --interrupt money, then record the cost with studio.py spend."]
+    best = [r for r in rows if r["tied"]]
+    if best:
+        out += ["", "A plan-profile default changes only through a decision that cites this table, for example:",
+                f"studio.py decide \"Plan-profile default for {best[0]['role']}: {best[0]['model']}\" "
+                f"--why \"bench table of {len(slices)} slices: landed {best[0]['landed']}, rework {best[0]['rework_rounds']}\"",
+                "This command changes nothing."]
+    return "\n".join(out)
+
+
+# --- instruction audit on model change ---------------------------------------------
+
+AUDITED = Path(".product-studio/audited.json")  # model pairs already audited: a second call for the same change prints nothing
+MANIFEST = Path(".product-studio/scaffold.json")
+
+
+def model_changes(root: Path) -> list[tuple[str, str, str]]:
+    """(from, to, day the old model began) for each role whose last two runs name different model ids."""
+    found: list[tuple[str, str, str]] = []
+    trace = runs(root)
+    roles = sorted({role for item in trace for role in (item.get("models") or {})})
+    for role in roles:
+        seen = [(str(item.get("time", "")), str(item["models"][role])) for item in trace if role in (item.get("models") or {})]
+        if len(seen) < 2 or seen[-1][1] == seen[-2][1]:
+            continue
+        index = len(seen) - 2
+        while index > 0 and seen[index - 1][1] == seen[-2][1]:
+            index -= 1
+        found.append((seen[-2][1], seen[-1][1], seen[index][0][:10]))
+    return found
+
+
+def failure_days(root: Path, stem: str) -> str:
+    """The last day a failure of this mechanism was recorded: a friction line its hook wrote, or a failed or parked run
+    that names it. Empty when none."""
+    days = [str(item.get("ts", ""))[:10] for item in _jsonl(root / FRICTION) if item.get("hook") == stem]
+    days += [str(item.get("time", ""))[:10] for item in runs(root)
+             if item.get("outcome") in ("failed", "parked") and stem in json.dumps(item)]
+    return max(days, default="")
+
+
+def audit_instructions(root: Path, *, from_model: str = "", to_model: str = "") -> str:
+    """On a new model pair, queue one brief: every installed mechanism, its answers, the last day its failure occurred,
+    and those to propose for removal. Removes nothing. A pair audited before prints nothing (P1-22)."""
+    if bool(from_model) != bool(to_model):
+        raise ValueError("--from and --to go together")
+    if from_model:  # the hook knows no role: the old model began at its first run in the trace, if it has one
+        days = [str(item.get("time", ""))[:10] for item in runs(root) if from_model in (item.get("models") or {}).values()]
+        changes = [(from_model, to_model, days[0] if days else "")] if from_model != to_model else []
+    else:
+        changes = model_changes(root)
+    marker = root / AUDITED
+    done = json.loads(marker.read_text()) if marker.is_file() else []
+    fresh: list[tuple[str, str, str]] = []
+    for old, new, since in changes:
+        if f"{old}->{new}" not in done and all(f"{old}->{new}" != f"{a}->{b}" for a, b, _ in fresh):
+            fresh.append((old, new, since))
+    if not fresh:
+        return ""
+    since = min((day for _, _, day in fresh if day), default="")
+    modules = (json.loads((root / MANIFEST).read_text()) if (root / MANIFEST).is_file() else {}).get("modules", {})
+    lines, propose = [], []
+    for module, record in sorted(modules.items()):
+        for key, answers in sorted((record.get("answers") or {}).items()):
+            stem = Path(key).stem
+            last = failure_days(root, stem)
+            lines.append(f"- {key} ({module}): {answers}. Last failure: {last or 'never recorded'}")
+            if not last or (since and last < since):
+                propose.append(key)
+    pairs = "; ".join(f"{old} to {new}" for old, new, _ in fresh)
+    proof = "\n".join(lines) or "No installed mechanism records an answers field."
+    proof += "\nPropose removal: " + (", ".join(propose) if propose else "none")
+    item = enqueue(root, f"Instruction audit: the model changed ({pairs}). Which instructions, hooks and lenses go?",
+                   f"Remove at most one of the {len(propose)} proposed, at the next retro" if propose else "Keep all",
+                   "a harness assumption goes stale as models improve, and a mechanism whose failure has not recurred adds cost for nothing",
+                   proof=proof, on_yes="the lead names each removal as a retro change, one per checkpoint; this audit removes nothing",
+                   on_no="every mechanism stays until the next model change")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps(done + [f"{old}->{new}" for old, new, _ in fresh]) + "\n")
+    return brief_text(item, root)
+
+
+# --- human-load metrics -----------------------------------------------------------
+
+LEAF_LAND_TARGET = 60  # percent; at or under this on leaf slices is below target (spec 3.4)
+
+
+def _jsonl(path: Path) -> list[dict[str, Any]]:
+    found = []
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def _minutes(first: Any, second: Any) -> float | None:
+    try:
+        return (dt.datetime.fromisoformat(str(second)) - dt.datetime.fromisoformat(str(first))).total_seconds() / 60
+    except ValueError:
+        return None
+
+
+def _spoken(minutes: float) -> str:
+    return f"{minutes:.0f} min" if minutes < 120 else f"{minutes / 60:.1f} h" if minutes < 2880 else f"{minutes / 1440:.1f} d"
+
+
+def stacked_records(root: Path, only: list[str] | None = None) -> list[dict[str, Any]]:
+    """What land.py wrote when it stacked a pull request, from the verdict store under the git directory. An older record
+    has no "at": its file time stands in. `only` keeps the pull requests still open (land.py knows them; this script has no gh)."""
+    out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root, capture_output=True, text=True)
+    folder = Path(out.stdout.strip()) / "studio" / "stacked" if out.returncode == 0 else None
+    found = []
+    for path in sorted(folder.glob("*.json")) if folder and folder.is_dir() else []:
+        try:
+            item = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(item, dict) and (only is None or str(item.get("pr", path.stem)) in only):
+            at = item.get("at") or dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).replace(microsecond=0).isoformat()
+            found.append({"pr": item.get("pr", path.stem), "at": at})
+    return found
+
+
+def parked_open(root: Path) -> int:
+    path = root / OPEN_QUESTIONS
+    body = path.read_text() if path.is_file() else ""
+    return sum(1 for entry in re.split(r"^(?=## Q-\d+ )", body, flags=re.MULTILINE)
+               if entry.startswith("## Q-") and re.search(r"^- Status: open$", entry, re.MULTILINE))
+
+
+def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | None = None) -> dict[str, Any]:
+    """The six numbers of spec 3.4, the one place they are computed. Reads the question queue, the rulings, the run trace,
+    the stacking records and the parked questions; writes nothing. A number with no data is None."""
+    at = at or dt.datetime.now(dt.timezone.utc)
+    lines = _jsonl(root / QUESTIONS)
+    marks = sorted(str(item["reported"]) for item in lines if item.get("reported"))
+    marker = marks[-1] if marks else ""
+    asked = [item for item in lines if item.get("question")]
+    since = [item for item in asked if str(item.get("at", "")) > marker]
+    waits = []
+    for item in asked:
+        found = find_ruling(root, str(item["question"]))
+        minutes = _minutes(item.get("at"), found.get("at")) if found else None
+        if minutes is not None and minutes >= 0:
+            waits.append(minutes)
+    leaf = [item for item in runs(root) if item.get("class") == "leaf"]
+    rate = round(100 * sum(1 for item in leaf if item.get("outcome") == "landed") / len(leaf)) if leaf else None
+    ages = [(_minutes(item["at"], at.isoformat()), item["at"]) for item in stacked_records(root, open_prs)]
+    ages = [(minutes, stamp) for minutes, stamp in ages if minutes is not None]
+    # A stacked pull request that was already there at the last report has outlived one report cycle.
+    overdue = [stamp for _, stamp in ages if marker and stamp < marker]
+    result: dict[str, Any] = {
+        "interrupts_since_report": sum(1 for item in since if item.get("interrupt")),
+        "questions_asked": len(since),
+        "median_minutes_to_ruling": statistics.median(waits) if waits else None,
+        "auto_land_rate": rate,
+        "oldest_stacked_minutes": max(minutes for minutes, _ in ages) if ages else None,
+        "open_questions": len(queued(root)) + parked_open(root),
+        "stacked_over_one_cycle": len(overdue),
+    }
+    below = []
+    if rate is not None and rate <= LEAF_LAND_TARGET:
+        below.append(f"auto-land rate {rate}% on leaf slices")
+    if overdue:
+        below.append(f"{len(overdue)} stacked pull request(s) older than one report cycle")
+    result["below_target"] = below
+    return result
+
+
+def metrics_text(found: dict[str, Any]) -> str:
+    wait, age, rate = found["median_minutes_to_ruling"], found["oldest_stacked_minutes"], found["auto_land_rate"]
+    text = ("Human load: " + "; ".join([
+        f"interrupts since the last report: {found['interrupts_since_report']}",
+        f"questions asked: {found['questions_asked']}",
+        f"median time to a ruling: {_spoken(wait) if wait is not None else 'n/a'}",
+        f"auto-land rate: {f'{rate}%' if rate is not None else 'n/a'} (target above {LEAF_LAND_TARGET}%)",
+        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: under one report cycle)",
+        f"open Q- items: {found['open_questions']}"]) + ".")
+    if found["below_target"]:
+        text += f"\nBelow target: {'; '.join(found['below_target'])}. The retro must name why."
+    return text
+
+
+# --- trust ramp --------------------------------------------------------------------
+
+# Answers: autonomy that opens by default is trusted before it has earned it (matt software-factory, "Start slow", spec P1-19).
+# A task type starts at one leaf landing in five audited by the builder after it landed; clean landings open it to one in ten.
+TRUST_EVERY, TRUST_RELAXED, TRUST_AFTER = 5, 10, 20
+
+
+def _run_label(item: dict[str, Any]) -> str:
+    return " ".join(part for part in (f"#{item['pr']}" if item.get("pr") else "", str(item.get("task") or item.get("commit") or "")) if part)
+
+
+def trust(root: Path) -> dict[str, dict[str, Any]]:
+    """The audit level per task type, read from the run trace: leaf landings since the last escaped defect, how many
+    defects escaped, the sampled landings and the sample rate now. A line with no type is the type `general`."""
+    found: dict[str, dict[str, Any]] = {}
+    for item in runs(root):
+        entry = found.setdefault(str(item.get("type") or "general"), {"clean": 0, "escaped": 0, "sampled": []})
+        if item.get("escaped"):
+            entry["clean"], entry["sampled"] = 0, []
+            entry["escaped"] += 1
+        elif item.get("class") == "leaf" and item.get("outcome") == "landed":
+            entry["clean"] += 1
+            if entry["clean"] % (TRUST_EVERY if entry["clean"] <= TRUST_AFTER else TRUST_RELAXED) == 0:
+                entry["sampled"].append(_run_label(item))
+    for entry in found.values():
+        entry["one_in"] = TRUST_RELAXED if entry["clean"] >= TRUST_AFTER else TRUST_EVERY
+    return found
+
+
+def escaped_defect(root: Path, pr: str, kind: str) -> str:
+    """Record a bug traced back to a leaf pull request. The ramp for that type starts again, and the retro gets the
+    check to write (CV-4: a prose rule that failed becomes a check)."""
+    number, kind = pr.strip().lstrip("#"), kind.strip().lower()
+    if not number.isdigit() or not kind:
+        raise ValueError("--escaped needs a pull request number and --type needs a task type")
+    entry = {"time": now(), "task": f"escaped defect traced to #{number}", "pr": number, "type": kind, "escaped": True}
+    path = root / RUNS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    return (f"Trust for {kind} is back to 1 in {TRUST_EVERY}.\n"
+            f"Check proposal: find the rule, prose or habit that let #{number} land, and turn it into a check that fails on this defect "
+            f"(a test, a hook or a row in CONSTRAINTS.md). The retro records it as a D- (studio.py decide). Until then the type stays at 1 in {TRUST_EVERY}.")
+
+
+def trust_text(found: dict[str, dict[str, Any]], *, brief: bool = False) -> str:
+    """One line per task type. The sampled landings are proof the builder may open, never a blocker."""
+    lines = []
+    for kind, entry in sorted(found.items()):
+        shown = entry["sampled"][-3:]
+        if brief and not shown:
+            continue
+        more = f", {TRUST_AFTER - entry['clean']} more clean for 1 in {TRUST_RELAXED}" if entry["one_in"] == TRUST_EVERY else ""
+        lines.append(f"- {kind}: 1 in {entry['one_in']}; {entry['clean']} clean leaf landing(s) since the last reset{more}"
+                     + (f"; audit sample: {'; '.join(shown)}" if shown else ""))
+    if brief:
+        return "Trust ramp (sampled leaf pull requests are proof, never blockers):\n" + "\n".join(lines) if lines else ""
+    return "\n".join(lines) or f"No leaf landings in the run trace yet: every task type starts at 1 in {TRUST_EVERY}."
+
+
+# --- event kit ---------------------------------------------------------------------
+
+# What an empty event repository may already hold: the harness, and the files a new repository starts with.
+HARNESS_TOP = {".git", ".product-studio", ".claude", ".github", ".gitignore", "env.example", "AGENTS.md", "CLAUDE.md",
+               "README.md", "LICENSE"}
+
+
+def product_code(root: Path) -> list[str]:
+    """Paths outside the harness. Any one of them means the repository is not empty, so the from-scratch rule is gone."""
+    found = []
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if rel.parts[0] in HARNESS_TOP or rel.parts[:2] == ("scripts", "studio") or rel.parts[0] == "docs" or path.is_dir():
+            continue
+        found.append(rel.as_posix())
+    return found
+
+
+def key_name(partner: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "_", partner.upper()).strip("_") + "_API_KEY"
+
+
+def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
+    """What the free gate would run, step by step, without running any of it. A step with no command is named."""
+    gates = profile["gates"]
+    steps = [("secrets guard", "on" if gates.get("secrets_guard", True) else ""),
+             ("format", gates.get("format_cmd") if gates.get("format") else ""),
+             ("build", gates.get("build_cmd")), ("test", gates.get("test_cmd")), ("smoke", gates.get("smoke_cmd"))]
+    lines = [f"gate dry run, {profile['integration']['mode']} mode: nothing was run"]
+    lines += [f"  {name}: {command if command else 'not set'}" for name, command in steps]
+    if not (root / "scripts/studio/land.py").is_file():
+        lines.append("  land.py: not installed: run the review-loop scaffold before the event")
+    if not gates.get("test_cmd"):
+        lines.append("  the gate would refuse every commit: set profile.gates.test_cmd")
+    return lines
+
+
+def brief_domains(brief: Path) -> list[str]:
+    """The host of every URL in the partner technology rows of the track brief. No wildcard, no host the brief lacks."""
+    if not brief.is_file():
+        return []
+    text = brief.read_text()
+    match = re.search(r"^## Partner technologies\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    hosts: list[str] = []
+    for row in (match.group(1).splitlines() if match else []):
+        if not row.lstrip().startswith("|"):
+            continue
+        for url in re.findall(r"https?://[^\s|)>\]]+", row):
+            try:
+                host = (urlparse(url).hostname or "").lower().rstrip(".")
+            except ValueError:
+                continue
+            if DOMAIN.fullmatch(host) and not host.startswith("*") and host not in hosts:
+                hosts.append(host)
+    return hosts
+
+
+def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list[str]:
+    """The day-before kit: project file, env.example, key check, gate dry run. Writes no secret and makes no call."""
+    root.mkdir(parents=True, exist_ok=True)
+    code = product_code(root)
+    if code:
+        shown = ", ".join(code[:3]) + (f" and {len(code) - 3} more" if len(code) > 3 else "")
+        raise ValueError(f"not an empty repository: found product code ({shown}). The event kit starts from scratch")
+    names = [p.strip() for p in partners if p.strip()]
+    keys = [key_name(p) for p in names]
+    if len(set(keys)) != len(keys) or any(key == "_API_KEY" for key in keys):
+        raise ValueError("each partner needs a distinct name made of letters or digits")
+    template = Path(__file__).resolve().parent.parent / "templates/event/check_keys.py"
+    if not template.is_file():
+        raise ValueError("run prepare from the skill's own scripts/studio.py: the key-check template is not in this copy")
+    out = []
+    if (root / STATE).exists():
+        doc = load(root)
+        if doc["state"] != "event":
+            raise ValueError(f"the project is in state {doc['state']}: the event kit is for an event")
+        out.append(f"kept {STATE}")
+    else:
+        doc = new_project(root.name, "event", plan)
+        save(root, doc)
+        out.append(f"created {STATE} (state event, plan {plan})")
+    local = root / "scripts/studio/studio.py"
+    if Path(__file__).resolve() != local.resolve():
+        local.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__).resolve(), local)
+    env = ["# Partner keys. Copy with cp env.example .env, fill in, never commit .env. The demo runs with none of them."]
+    env += [f"{key}=" for key in keys]
+    (root / "env.example").write_text("\n".join(env) + "\n")
+    check = root / "scripts/studio/check_keys.py"
+    check.parent.mkdir(parents=True, exist_ok=True)
+    pairs = "[" + ", ".join(f"({p!r}, {k!r})" for p, k in zip(names, keys)) + "]"
+    check.write_text(template.read_text().replace("__PARTNERS__", pairs))
+    ignore = root / ".gitignore"
+    have = ignore.read_text() if ignore.exists() else ""
+    if ".env" not in have.splitlines():
+        ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + ".env\n")
+    added: list[str] = []
+    have = list(doc["profile"]["isolation"]["allowed_domains"])
+    for host in brief_domains(root / ".product-studio/ideation/track-brief.md"):
+        if host not in have:
+            added.append(host)
+            have.append(host)
+    if added:
+        set_value(doc, "profile.isolation.allowed_domains", json.dumps(have))
+        save(root, doc)
+        out += [f"sandbox allowlist: added {host} (partner domain from track-brief.md)" for host in added]
+    elif (root / ".product-studio/ideation/track-brief.md").is_file():
+        out += ["sandbox allowlist: track-brief.md names no new partner domain: the allowlist holds the defaults and what was added before"]
+    else:
+        out += ["sandbox allowlist: no track-brief.md: the allowlist holds only the defaults"]
+    out += [f"wrote env.example ({len(keys)} key name(s)), scripts/studio/check_keys.py (every check is a stub: not wired)"]
+    return out + gate_dry_run(root, doc["profile"])
+
+
 # --- command line -----------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -562,7 +2094,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("init", help="create the state file and copy this script into the project")
     p.add_argument("name")
-    p.add_argument("--state", required=True, choices=sorted(PRESETS), help="how much rigor the project carries")
+    p.add_argument("--state", required=True, choices=sorted(PRESETS) + sorted(STATE_ALIASES),
+                   help="how much rigor the project carries (mvp is the old name of prototype)")
     p.add_argument("--plan", required=True, choices=sorted(PLANS))
     p.add_argument("--research", default="builtin", help="builtin, or the name of an MCP search server")
     p.add_argument("--design", default="none")
@@ -581,14 +2114,101 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--supersedes", default="")
     p.add_argument("--lanes", default="")
     p.add_argument("--revisit", default="")
+    p = sub.add_parser("rule", help="store the builder's answer to a question, word for word")
+    p.add_argument("question")
+    p.add_argument("answer")
+    p.add_argument("--approval", action="store_true", help="the answer is an approval: only a clear yes counts")
+    p.add_argument("--decide", action="store_true", help="also write a D- entry (needs --why)")
+    p.add_argument("--why", default="")
+    p = sub.add_parser("ask", help="check the ruling store, then format a question for the builder")
+    p.add_argument("question")
+    p.add_argument("--recommend", default="", help="what you would choose (required)")
+    p.add_argument("--why", default="", help="the reason for the recommendation")
+    p.add_argument("--interrupt", choices=INTERRUPT_CLASSES, help="stop the builder now: one of the four classes. "
+                   "Without it the question is queued for the next report")
+    p.add_argument("--proof", default="", help="a link to the test, screenshot pair, number or diff")
+    p.add_argument("--on-yes", default="", help="what happens on a yes (with --on-no; required unless --options)")
+    p.add_argument("--on-no", default="", help="what happens on a no")
+    p.add_argument("--options", default="", help="for a question that is not yes or no: each answer and what it does")
+    p = sub.add_parser("park", help="park an open question that blocks one lane or slice, or close one with --close")
+    p.add_argument("question", nargs="?")
+    p.add_argument("--settle", default="", help="the act that would settle it (required)")
+    p.add_argument("--blocks", default="", help="the lane (from team.json) or the id (BH-###, DS-##, FX-###, slice-N) that stops until it is answered (required)")
+    p.add_argument("--close", default="", metavar="Q-NNN", help="close this question")
+    p.add_argument("--answer", default="", help="the ruling, word for word (with --close)")
     p = sub.add_parser("pin", help="write or refresh the block in AGENTS.md")
     p.add_argument("--remove", action="store_true")
     p.add_argument("--decline", action="store_true", help="record that the pin was offered and refused")
     p = sub.add_parser("discover", help="report the tools a script can see")
     p.add_argument("--write", action="store_true")
+    p = sub.add_parser("term", help="add a term to GLOSSARY.md (created at the first term), or list the terms")
+    p.add_argument("term", nargs="?")
+    p.add_argument("definition", nargs="?")
+    p.add_argument("--supersede", action="store_true", help="replace the definition of a term that already has one")
+    p.add_argument("--list", action="store_true", help="print the terms")
+    p = sub.add_parser("run", help="add to the run trace what only the session knows: models, tokens, duration, outcome")
+    p.add_argument("task")
+    p.add_argument("--slice", dest="slice_id")
+    p.add_argument("--model", action="append", default=[], metavar="ROLE=ID")
+    p.add_argument("--tokens", type=int)
+    p.add_argument("--duration", type=float, help="seconds")
+    p.add_argument("--outcome", choices=RUN_OUTCOMES)
+    p = sub.add_parser("runs", help="print the run trace, one line per run")
+    p.add_argument("--last", type=int, help="only the last n")
+    p = sub.add_parser("bench", help=f"cost against quality per role and model from the run trace; needs {BENCH_MIN_SLICES} recorded slices")
+    p.add_argument("--margin", type=int, default=BENCH_MARGIN, help="two models are tied when their landed counts differ by at most this")
+    p.add_argument("--plan", nargs="+", metavar="ROLE=MODEL", help="print the replay plan and token estimate for another mix; replays nothing")
+    p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
+    p = sub.add_parser("trust", help="the audit level per task type from the run trace; --escaped records a defect that got through")
+    p.add_argument("--escaped", metavar="PR", help="a bug traced back to this leaf pull request")
+    p.add_argument("--type", dest="task_type", help="with --escaped: the task type of that pull request")
+    p.add_argument("--brief", action="store_true", help="only the types with a sampled landing (land.py summary uses it)")
+    p = sub.add_parser("constraints", help="CONSTRAINTS.md: write it with init, run its checks with check")
+    p.add_argument("action", choices=("init", "check"))
+    p.add_argument("--floor", action="store_true", help="init: apply the defaults with no question (production parks a Q- per question)")
+    p.add_argument("--set", action="append", default=[], metavar="ID=NUMBER", help="init: the builder's answer for one row")
+    p.add_argument("--on-fail", action="append", default=[], metavar="ID=block|warn")
+    p.add_argument("--check", action="append", default=[], metavar="ID=COMMAND")
+    p.add_argument("--force", action="store_true", help="init: replace an existing file")
+    p.add_argument("--json", action="store_true", help="check: print the results as JSON")
     sub.add_parser("friction", help="list blocks that happened more than once")
+    p = sub.add_parser("audit-instructions", help="after a model change, queue one brief listing each mechanism and its last failure; removes nothing")
+    p.add_argument("--from", dest="from_model", default="", help="the old model id (the PostModelSwitch hook gives it)")
+    p.add_argument("--to", dest="to_model", default="", help="the new model id")
+    p = sub.add_parser("spend", help="record a paid call in docs/agent/budget_ledger.md; exits 3 over profile.budget.paid_cap_usd (a money interrupt)")
+    p.add_argument("usd", type=float)
+    p.add_argument("what")
+    sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
+    p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")
+    p.add_argument("--event", action="store_true", required=True)
+    p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
+    p.add_argument("--plan", default="pro", choices=sorted(PLANS))
+    p = sub.add_parser("signal", help="log one growth-loop event on a concept a spine decision rests on")
+    p.add_argument("event", choices=SIGNAL_EVENTS)
+    p.add_argument("--concept", required=True, help="a short tag, for example quantization")
+    p.add_argument("--decision", default="", help="the D- id or question the event belongs to")
+    p = sub.add_parser("learning", help="the growth loop: show, off, on, forget <n>, decline <concept>; report is what land.py prints")
+    p.add_argument("action", choices=("show", "off", "on", "forget", "decline", "report", "mark", "record"))
+    p.add_argument("target", nargs="?", default="", help="forget: the event number; decline, mark, record: the concept")
+    p.add_argument("--said", default="", help="record: the builder's teach-back, verbatim")
+    p.add_argument("--rating", default="", help="record: right or off")
+    p.add_argument("--explain", default="", help="report: the number of the spine question to offer an explain-back on")
+    p = sub.add_parser("note", help="add a dated note to docs/agent/notes/, or supersede an old one")
+    p.add_argument("title")
+    p.add_argument("text")
+    p.add_argument("--supersedes", default="", help="the id of the note this one replaces (N-###)")
+    p = sub.add_parser("retro", help="no flag: the low findings logged; --due: is this session the retro; --done <D- id>: record its one change")
+    p.add_argument("--due", action="store_true")
+    p.add_argument("--done", default="", metavar="D-ID")
+    p.add_argument("--change", default="", help="with --done: add, move (prose into a check) or remove")
+    p.add_argument("--patch", default="", metavar="WHAT", help="print the branch and pull request body for a patch to .claude/ or the bundle; edits nothing")
+    p.add_argument("--answers", default="", help="with --patch: the failure it answers; it must have occurred twice")
+    sub.add_parser("consolidate", help="production: flag stale ids, orphan notes, duplicate open decisions and date words; fixes nothing")
     sub.add_parser("card", help="a few lines for the start of a session; prints nothing outside a studio project")
     args = parser.parse_args(argv)
     root = args.dir.resolve()
@@ -611,16 +2231,115 @@ def main(argv: list[str] | None = None) -> int:
             if Path(__file__).resolve() != local.resolve():
                 local.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(Path(__file__).resolve(), local)
-            print(f"created {STATE} (state {args.state}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            print(f"created {STATE} (state {doc['state']}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            return 0
+        if args.command == "prepare":
+            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan)))
             return 0
         if args.command == "decide":
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",
                             supersedes=args.supersedes, lanes=args.lanes, revisit=args.revisit)
             print(new_id)
             return 0
+        if args.command == "rule":
+            if args.decide and not args.why.strip():
+                raise ValueError("--decide needs --why")
+            item = rule(root, args.question, args.answer, approval=args.approval)
+            if args.approval and item["approval"] == "hedged":
+                print("recorded as NOT approved: ask once more and require a plain yes or no")
+                return 0
+            if args.approval and item["approval"] == "no":
+                print("recorded: a no. It is a ruling and is not asked again")
+                return 0
+            print("recorded")
+            if args.decide:
+                print(decide(root, f"{args.question.strip()} -> {args.answer.strip()}", args.why))
+            return 0
+        if args.command == "ask":
+            known = find_ruling(root, args.question)
+            if known:
+                print(f"already ruled on {known['date']} (commit {known.get('commit') or 'none'}): {known['answer']}")
+                return 3
+            if not args.recommend.strip() or not args.why.strip():
+                raise ValueError("a question to the builder carries your recommendation and its reason: "
+                                 "--recommend and --why (facts are your job, decisions are theirs)")
+            if any(_norm(str(item["question"])) == _norm(args.question) for item in queued(root)):
+                print("already queued: it waits for the next report; do not ask it again")
+                return 3
+            if not args.proof.strip() or not ((args.on_yes.strip() and args.on_no.strip()) or args.options.strip()):
+                raise ValueError("a brief carries its proof (a path, link or number) and what happens on each answer: "
+                                 "--proof and --on-yes with --on-no, or --options")
+            item = enqueue(root, args.question, args.recommend, args.why, interrupt=args.interrupt or "", proof=args.proof,
+                           on_yes=args.on_yes, on_no=args.on_no, options=args.options)
+            print(brief_text(item, root))
+            if args.interrupt:
+                print(f"Interrupt ({args.interrupt}): stop and put this to the builder now.")
+            else:
+                print("Queued: no interrupt class, so it waits for the next report (land.py summary). Keep working.")
+            return 0
+        if args.command == "note":
+            print(add_note(root, args.title, args.text, supersedes=args.supersedes))
+            return 0
+        if args.command == "park":
+            if args.close:
+                close_park(root, args.close, args.answer)
+                print(f"closed {args.close}: the answer is stored as a ruling")
+            else:
+                print(park(root, args.question or "", args.settle, args.blocks))
+            return 0
+        if args.command == "term":
+            if args.list:
+                print("\n".join(sorted(glossary_terms(root), key=str.lower)))
+                return 0
+            if not args.term or not args.definition:
+                raise ValueError("term needs a term and a definition, or --list")
+            print(f"{add_term(root, args.term, args.definition, supersede=args.supersede)}: {args.term.strip()}")
+            return 0
+        if args.command == "run":
+            print(json.dumps(record_run(root, args.task, slice_id=args.slice_id, models=args.model, tokens=args.tokens,
+                                        duration=args.duration, outcome=args.outcome)))
+            return 0
+        if args.command == "runs":
+            print("\n".join(json.dumps(item) for item in runs(root, args.last)))
+            return 0
+        if args.command == "bench":
+            print(bench_text(root, args.margin, args.plan))
+            return 0
+        if args.command == "metrics":
+            found = metrics(root, open_prs=[n for n in args.open.split(",") if n] if args.open is not None else None)
+            print(json.dumps(found, indent=2) if args.json else metrics_text(found))
+            return 0
+        if args.command == "trust":
+            if args.escaped is not None:
+                print(escaped_defect(root, args.escaped, args.task_type or ""))
+            else:
+                text = trust_text(trust(root), brief=args.brief)
+                if text:
+                    print(text)
+            return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))
             return 0
+        if args.command == "audit-instructions":
+            text = audit_instructions(root, from_model=args.from_model, to_model=args.to_model)
+            if text:
+                print(text)
+            return 0
+        if args.command == "constraints":
+            mode = load(root)["profile"]["constraints"]
+            if args.action == "init":
+                pairs = [dict(item.split("=", 1) for item in group if "=" in item) for group in (args.set, args.on_fail, args.check)]
+                path, parked = init_constraints(root, mode, floor=args.floor, numbers=pairs[0], on_fail=pairs[1], commands=pairs[2], force=args.force)
+                print(f"wrote {path.name}" + (f"; parked {', '.join(parked)}" if parked else ""))
+                return 0
+            if mode == "none" or not (root / CONSTRAINTS).is_file():
+                print("no constraints in this state" if mode == "none" else f"no {CONSTRAINTS}: run `studio.py constraints init`")
+                return 0
+            results = run_constraints(root)
+            print(json.dumps(results) if args.json else "\n".join(
+                r["detail"] if r["status"] == "no_check" else
+                f"{r['status']:9} {r['id']} {r['constraint']} ({r['number']})" + (f": {r['detail']}" if r["detail"] else "") for r in results))
+            return 1 if any(r["status"] in ("block", "no_check") for r in results) else 0
         if args.command == "discover" and not args.write:
             print(json.dumps(discover(root), indent=2))
             return 0
@@ -629,6 +2348,62 @@ def main(argv: list[str] | None = None) -> int:
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))
             return 0
+        if args.command == "retro":
+            if args.patch:
+                print(retro_patch(root, doc, args.patch, args.answers))
+            elif args.done:
+                print(retro_done(root, doc, args.done, args.change))
+            elif args.due:
+                print(retro_due(root, doc))
+            else:
+                print(retro_log(root))
+            return 0
+        if args.command == "consolidate":
+            print(consolidate(root, doc))
+            return 0
+        if args.command == "signal":
+            if doc["profile"]["learning"] != "on":
+                print("learning is off: nothing logged")
+                return 0
+            print(json.dumps(log_signal(root, args.event, args.concept, args.decision)))
+            return 0
+        if args.command == "learning" and args.action not in ("off", "on"):
+            if args.action == "show":
+                print(learning_show(root, doc))
+            elif args.action == "report":
+                lines = learning_report(root, doc, explain=args.explain)
+                if lines:
+                    print("\n".join(lines))
+            elif args.action == "mark":
+                print(f"marked: {mark_concept(root, args.target)}. After a grill round that touches it, ask for one teach-back")
+            elif args.action == "record":
+                print(f"recorded: {record_teach_back(root, doc, args.target, args.said, args.rating)}")
+            elif args.action == "forget":
+                if not args.target.isdigit():
+                    raise ValueError("forget needs the event number from `studio.py learning show`")
+                gone = forget_signal(root, int(args.target))
+                print(f"forgot event {args.target}: {gone.get('event')} {gone.get('concept')}")
+            else:
+                if not args.target.strip():
+                    raise ValueError("decline needs the concept")
+                log_signal(root, "declined", args.target)
+                print(f"declined: {args.target.strip()}. Declined twice, it is not offered for {SILENCE_DAYS} days")
+            return 0
+        if args.command == "spend":
+            ok, message = spend(root, doc, args.usd, args.what)
+            print(message, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 3
+        if args.command == "private-check":
+            hits = private_in_tests(root, doc["profile"])
+            if hits:
+                print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
+            return 1 if hits else 0
+        if args.command == "licences":
+            mode, risky = doc["profile"]["licences"], risky_licences(root)
+            if mode == "silent" or not risky:
+                return 0
+            print(f"licences: {len(risky)} asset(s) cannot ship in a product: " + "; ".join(risky), file=sys.stderr if mode == "block" else sys.stdout)
+            return 1 if mode == "block" else 0
         if args.command == "set":
             for pair in args.pairs:
                 if "=" not in pair:
@@ -641,6 +2416,9 @@ def main(argv: list[str] | None = None) -> int:
             if (root / ".product-studio/scaffold.json").is_file():
                 print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
                       "for each installed module, and `studio.py pin` if the project is pinned.")
+        elif args.command == "learning":
+            set_value(doc, "profile.learning", args.action)
+            print(f"learning {args.action}" + (": no signal is logged and no lesson is offered" if args.action == "off" else ""))
         elif args.command == "audit":
             if args.done:
                 doc["audit"] = {"due": False, "reason": ""}
@@ -658,6 +2436,7 @@ def main(argv: list[str] | None = None) -> int:
             doc["capabilities"]["tools"] = found
             doc["capabilities"]["stacking"] = found["stacking"]
             doc["capabilities"]["discovered_at"] = now()
+            recompile(doc)
             print(json.dumps(found, indent=2))
         doc["project"]["updated_at"] = now()
         save(root, doc)

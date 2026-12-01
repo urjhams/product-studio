@@ -76,6 +76,12 @@ class TeamCheckTests(unittest.TestCase):
     def test_a_directory_with_a_trailing_slash_is_refused(self):
         self.assert_problem(lambda plan: plan["lanes"][0].update(paths=["App/Views/"]), "one exact file or a whole directory")
 
+    def test_the_team_may_add_spine_paths_as_a_list_of_globs(self):
+        self.assertEqual(self.problems(lambda plan: plan.update(spine_paths=["Sources/Ledger/**", "db/seed.sql"])), [])
+        for bad in ("db/**", [3], [""]):
+            with self.subTest(bad=bad):
+                self.assert_problem(lambda plan, bad=bad: plan.update(spine_paths=bad), "spine_paths must be a list of globs")
+
     def test_wrong_types_are_problems_not_tracebacks(self):
         cases = [
             (lambda plan: plan.update(lanes="core"), "lanes must be a list of objects"),
@@ -157,8 +163,121 @@ class TeamCheckTests(unittest.TestCase):
         self.problems(lambda plan: plan["spike"].update(status="passed"))
         self.assertEqual(self.run_main("--fan-out")[0], 0)
 
+    def slices(self, *changes):
+        """A plan with two good slices, then each change applied to the slice list."""
+        def change(plan):
+            plan["slices"] = [
+                {"id": "s1", "behaviour": "A user sees the answer.", "check": "pytest -k answer", "est_min": 20,
+                 "owner": "core", "depends_on": [], "kept_by_builder": False, "riskiest": True, "feature": "ask"},
+                {"id": "s2", "behaviour": "A user sees the history.", "check": "pytest -k history", "est_min": 30,
+                 "owner": "ui", "depends_on": ["s1"], "kept_by_builder": True, "feature": "ask"},
+            ]
+            for item in changes:
+                item(plan["slices"])
+        return change
+
+    def test_a_sound_slice_list_passes_and_a_plan_without_slices_still_does(self):
+        self.assertEqual(self.problems(self.slices()), [])
+        self.assertEqual(self.problems(), [])
+
+    def test_slice_rules(self):
+        cases = [
+            (lambda s: s[1].update(check=""), "has no check"),
+            (lambda s: s[1].pop("check"), "has no check"),
+            (lambda s: s[1].update(est_min=9), "est_min must be 10 to 40"),
+            (lambda s: s[1].update(est_min=41), "est_min must be 10 to 40"),
+            (lambda s: s[1].update(est_min="20"), "est_min must be 10 to 40"),
+            (lambda s: s[1].update(owner="nobody"), "is not a lane"),
+            (lambda s: s[1].update(depends_on=["s9"]), "depends_on"),
+            (lambda s: s[1].update(id="s1"), "listed twice"),
+            (lambda s: s[1].update(behaviour=""), "behaviour in one sentence"),
+            (lambda s: s.extend({**s[1], "id": f"x{n}"} for n in range(9)), "has 11 slices"),
+            (lambda s: (s[0].update(status="active", owner="core"), s[1].update(status="active", owner="core")), "builder agent builder-core has 2 active"),
+        ]
+        for change, word in cases:
+            with self.subTest(word):
+                self.assert_problem(self.slices(change), word)
+
+    def test_ten_slices_under_one_feature_pass_and_other_features_count_apart(self):
+        def ten(s):
+            s.extend({**s[1], "id": f"x{n}", "depends_on": []} for n in range(8))
+        self.assertEqual(self.problems(self.slices(ten)), [])
+        def two_features(s):
+            ten(s)
+            s.extend({**s[1], "id": f"y{n}", "depends_on": [], "feature": "other"} for n in range(5))
+        self.assertEqual(self.problems(self.slices(two_features)), [])
+
+    def test_two_lanes_sharing_one_agent_share_its_one_active_slice(self):
+        def share(plan):
+            self.slices(lambda s: (s[0].update(status="active"), s[1].update(status="active")))(plan)
+            plan["lanes"][1]["agent"] = "builder-core"
+        self.assert_problem(share, "builder agent builder-core has 2 active")
+        def apart(s):
+            s[0].update(status="active")
+            s[1].update(status="active")
+        self.assertEqual(self.problems(self.slices(apart)), [])
+
+    def test_the_stacked_cap_is_read_from_a_count_passed_in(self):
+        self.problems(self.slices())
+        self.assertEqual(self.run_main("--stacked", "core=4")[0], 0)
+        code, text = self.run_main("--stacked", "core=5")
+        self.assertEqual(code, 1)
+        self.assertIn("lane core has 5 stacked pull requests", text)
+        self.assertIn("is no lane", self.run_main("--stacked", "ghost=1")[1])
+        self.assertEqual(self.run_main("--stacked", "core")[0], 2)
+
+    def test_a_first_slice_that_is_not_the_riskiest_warns_but_passes(self):
+        self.problems(self.slices(lambda s: s.reverse()))
+        code, text = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertIn("not the one marked riskiest", text)
+        self.problems(self.slices())
+        self.assertNotIn("riskiest", self.run_main()[1])
+
     def test_a_missing_plan_is_a_problem_not_a_traceback(self):
         self.assertEqual(self.run_main()[0], 1)
+
+class FactoryDocTests(unittest.TestCase):
+    """FACTORY.md: a task row with an empty answer is not wired (P1-17). An event project does not need the file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / ".product-studio").mkdir()
+
+    TEMPLATE = ROOT / "skills/team-forge/templates/docs/FACTORY.md"
+
+    def run_with(self, state: str, text: str | None) -> list[str]:
+        doc = studio.new_project("Demo", state, "max")
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        (self.root / ".product-studio/team.json").write_text(json.dumps(PLAN))
+        if text is not None:
+            (self.root / "docs/agent").mkdir(parents=True, exist_ok=True)
+            (self.root / "docs/agent/FACTORY.md").write_text(text)
+        return team_check.check(self.root)[0]
+
+    def test_the_template_passes_and_an_empty_answer_fails_in_prototype_and_production(self):
+        text = self.TEMPLATE.read_text()
+        broken = text.replace("| a comment on the issue |", "|  |", 1)
+        self.assertNotEqual(text, broken)
+        for state in ("prototype", "production"):
+            with self.subTest(state):
+                self.assertEqual(self.run_with(state, text), [])
+                found = self.run_with(state, broken)
+                self.assertTrue(any("task triage is not wired" in item and "builder re-enters" in item for item in found), found)
+
+    def test_a_missing_task_row_fails_and_an_event_project_is_not_checked(self):
+        text = self.TEMPLATE.read_text()
+        short = "\n".join(line for line in text.splitlines() if not line.startswith("| lesson "))
+        self.assertTrue(any("task lesson has no row" in item for item in self.run_with("production", short)))
+        self.assertEqual(self.run_with("event", short), [])
+        self.assertEqual(self.run_with("event", text.replace("| a comment on the issue |", "|  |")), [])
+
+    def test_the_template_marks_the_runner_rows_for_verification_and_the_linux_claim_stays_unverified(self):
+        text = self.TEMPLATE.read_text()
+        self.assertEqual(text.count("Verify for the installed version"), 4)
+        self.assertIn("not verified", text)
 
 
 if __name__ == "__main__":

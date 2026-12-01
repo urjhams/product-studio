@@ -40,6 +40,22 @@ These came from real sessions. They are in the pinned block or the generated bri
 | A test command left a tracked file changed, and the next landing saw a dirty tree | Generated files are ignored by git, not tracked. `land.py` names the changed files: commit or restore them |
 | A page of the host's own documentation was not in the local copy, and a field name was guessed | Fetch the page and read the field's name before relying on it |
 
+## The retro
+
+In production, `python3 scripts/studio/studio.py retro --due` runs once at the start of a session. It counts the session and answers about 1 in 5; the first session after logged friction goes first, else the fifth. In an event or a prototype it prints "one retro, at graduate", and `graduate` runs it.
+
+A retro reads `friction.jsonl`, the human-load numbers and the gate history, and looks at navigation, missing checks, standards, instruction-file bloat, tool economy and information access. It makes one change at most: add a mechanism, move prose into a check, or remove one. Record it with `studio.py decide ... --why "<the failure it answers>"`, then `studio.py retro --done <D- id> --change add|move|remove`. A second change in the same checkpoint is refused. Notes go in `docs/agent/notes/` (`studio.py note`); a change to one is a new note with `--supersedes N-###`. Coding standards live in `docs/agent/CODING_STANDARDS.md`, which the lenses read; `AGENTS.md` and the pinned block hold pointers only.
+
+## Self-patch and consolidation (production)
+
+A failure that recurs is fixed in the project's own loop through a pull request, never in place. `studio.py retro --patch "<what>" --answers "<failure>"` prints the branch name and the pull request body (it edits nothing) and refuses unless the failure appears at least twice in `friction.jsonl` or the run trace. The change touches `.claude/**`, `scripts/studio/**` or the product-studio bundle, which are always sensitive paths: under every merge policy it is stacked for the builder, and `land.py commit` refuses it. Answers: a patch made in place edits the files that gate every later change, with no review.
+
+`studio.py consolidate` is the weekly pass over `docs/agent/notes/`, the decision log and `docs/learning/records/`. It flags and fixes nothing: an id cited after it was superseded, a note no other file links to, two open decisions with the same lanes and near-identical titles, a relative date word (today, yesterday, currently). Contradictions need meaning, so it prints a brief for one agent. Fix a flag with a new dated note or `decide --supersedes`. For the host's own memory, use the host's memory consolidation if the installed version has it (not verified here).
+
+## Mechanisms that answer nothing
+
+A hook, lens, agent or rule stays only while it answers an observed failure. Each one names that failure in `answers` in its `module.json`, as "seen here" (this bundle's own runs) or "seen elsewhere" (a source of the spec); `validate_bundle.py --ledger` lists them, and the README shows the list. A prose rule broken once moves up into a check. One whose failure has not recurred is removed at the retro.
+
 ## What is never a fix
 
 - Turning a guard off to get one command through.

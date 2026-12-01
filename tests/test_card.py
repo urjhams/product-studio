@@ -42,7 +42,7 @@ class CardTests(unittest.TestCase):
         self.assertEqual(self.studio("init", "Demo", "--state", "mvp", "--plan", "pro").returncode, 0)
         self.studio("phase", "ideation-lab", "--next", "team-forge")
         card = self.studio("card").stdout
-        self.assertIn("State mvp, plan profile pro, merge policy stack_on_doubt. Phase: ideation-lab, next: team-forge.", card)
+        self.assertIn("State prototype, plan profile pro, merge policy trunk_gate. Phase: ideation-lab, next: team-forge.", card)
         self.assertEqual(len(card.strip().splitlines()), 1)
         self.studio("set", "state=production")
         log = self.root / ".product-studio/friction.jsonl"
@@ -66,7 +66,7 @@ class CardTests(unittest.TestCase):
 
     def test_the_machine_local_files_are_ignored_by_git(self):
         self.studio("init", "Demo", "--state", "mvp", "--plan", "pro")
-        self.assertEqual((self.root / ".product-studio/.gitignore").read_text(), "friction.jsonl\nusage.json\n")
+        self.assertEqual((self.root / ".product-studio/.gitignore").read_text(), "friction.jsonl\nusage.json\nruns.jsonl\nretro.json\naudited.json\nlearning/\n")
 
     def test_an_event_is_told_when_the_default_branch_is_behind(self):
         origin = self.base / "origin.git"

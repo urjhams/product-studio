@@ -65,7 +65,32 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 | 45 | `9f6a48e` | the whole suite and both replays, run with `TMPDIR` set to an empty folder, leave nothing in it | none (a cleanup in test_studio) |
 | 46 | `7d7dcba` | wider gate; Q-035 | test_land: test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out, test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote; test_studio: test_force_keeps_the_rows_a_call_does_not_name |
 | 47 | `4bd3955` | documents only; the wider gate ran once more on it | none (documents) |
-| 48 | `this commit` | wider gate; D-004 narrowed | test_merge_policy: test_without_a_fixer_nothing_is_routed, two ROUTING_TABLE rows (D-004 narrowed); test_land: test_without_a_fixer_no_retro_log_and_no_ticket_is_written |
+| 48 | `0409f01` | wider gate; D-004 narrowed | test_merge_policy: test_without_a_fixer_nothing_is_routed, two ROUTING_TABLE rows (D-004 narrowed); test_land: test_without_a_fixer_no_retro_log_and_no_ticket_is_written |
+
+## v3.1
+
+Six layers on d6bc6b8, the merge of pull request #18 into `dev`, one per item of the builder's order (D-006 to D-011 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-06 the suite has 19 test files and 655 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+
+The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5972 of 6000, the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). No SKILL.md changed, no ceiling was raised, no lens was added.
+
+| v3.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.1-01 | `c7c4ee2` | wider gate; D-006 | test_ideation: test_the_win_row_and_a_reason_for_every_not_applicable_row, test_the_template_carries_the_win_row |
+| 3.1-02 | `5af32ed` | wider gate; D-007 | test_ideation: test_first_value_within_n_seconds_is_set_at_lock, test_bh001_then_names_n_and_no_account_no_key_and_sample_data; test_merge_policy: test_hero_flows_are_read_from_behaviors |
+| 3.1-03 | `be3b0a1` | wider gate; D-008 | test_ideation: test_copyleft_is_a_class_and_a_borrowed_row_names_what_it_embeds, test_a_map_without_the_embeds_column_says_what_to_add; test_studio: test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it |
+| 3.1-04 | `0ab56d4` | wider gate; D-009 | test_ideation: test_a_prototype_lock_needs_a_return_reason_and_a_deletion_test |
+| 3.1-05 | `edf22d8` | wider gate; D-010 | test_ideation: AiTierTests |
+| 3.1-06 | `ca97c9e` | wider gate; D-011 | test_ideation: test_a_genre_name_needs_two_or_three_yes_no_statements; test_modules: test_the_taste_lens_reads_the_genre_statements_of_the_lock |
+| 3.1-07 | `this commit` | documents only; the wider gate ran once more on it | none (documents) |
+
+What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add.
+
+Not verified in v3.1:
+
+- No model-backed eval ran. The ideation flows that write these templates (`flow ideation-pro`, `flow ideation-max`) and a taste review with a genre were not run, so no run shows an agent filling the new rows or the lens quoting a genre statement.
+- The copyleft check ran on fixtures only, never on a real leverage map. The script does not derive a row's class from what it embeds: the writer of the row does.
+- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. None of these readings has been confirmed by the builder.
+- The manifests still say 3.0.0: v3.1 is the builder's name for this work, and no version was bumped.
 
 ## Layers the orchestrator sent back after reading the diff
 

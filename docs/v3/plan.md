@@ -64,6 +64,20 @@ History of this plan:
 | 47 | `v3/47-plan-results` | this plan and the results, brought to layer 46 | record |
 | 48 | `v3/48-routing-production-only` | The D-004 routing applies only where there is a fixer | D-004, narrowed |
 
+## v3.1 (2026-12-01)
+
+Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The builder's order, word for word: "v3.1, after PR v3 → dev merges. Record each as a D- entry. Re-run validate_bundle.py --budget; touch no SKILL.md if the budget cannot absorb it." and "No new review lens (the Q-004 ruling applies)." One layer per item, each built from the item's words, which its D- entry in `docs/v3/DECISIONS.md` holds unchanged. No spec slice.
+
+| v3.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.1-01 | `v3.1/01-win-state` | The completion bar gets BH-012 Win; every not-applicable state needs a reason | D-006 |
+| 3.1-02 | `v3.1/02-first-value` | BH-001 in prototype and production: value within N seconds of first launch, no account, no key, sample data labelled; BH-001 counts as a hero row for UI proof | D-007 |
+| 3.1-03 | `v3.1/03-copyleft` | Licence class `copyleft`, the Embeds column, and the licence check on a closed-source distributed app | D-008 |
+| 3.1-04 | `v3.1/04-return-deletion` | A prototype lock names a return reason and a deletion test | D-009 |
+| 3.1-05 | `v3.1/05-ai-tier` | The leverage map has an AI tier section; the lock checks each row | D-010 |
+| 3.1-06 | `v3.1/06-genre` | The lock names an optional genre; the taste lens reads its statements | D-011 |
+| 3.1-07 | `v3.1/07-plan-results` | this plan and the results, brought to v3.1 | record |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

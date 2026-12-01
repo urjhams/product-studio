@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1098,6 +1099,7 @@ class ConstraintsTests(unittest.TestCase):
 class EventKitTests(unittest.TestCase):
     def kit(self, *extra: str, files: dict[str, str] | None = None):
         root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         for name, text in (files or {}).items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text)
@@ -1184,6 +1186,7 @@ Minimum count to use: 2
 
     def test_prepare_needs_the_event_flag_and_distinct_partner_names(self):
         root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         self.assertNotEqual(run("prepare", cwd=root).returncode, 0)
         self.assertEqual(run("prepare", "--event", "--partners", "a b,a-b", cwd=root).returncode, 2)
 

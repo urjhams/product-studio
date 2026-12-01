@@ -89,7 +89,9 @@ class LicenceTests(unittest.TestCase):
                            (("- Overruled gate: piper, the builder ships the source on request",), 1),
                            (("- Overruled gate: Voice: GPL accepted, the app goes open source at launch",), 1),
                            (("- Licence exception: piper: the builder ships the source on request",), 0),
-                           (("- Licence exception: Voice: GPL accepted, the app goes open source at launch",), 0),
+                           (("- Licence exception: Voice: GPL accepted, the app goes open source at launch",), 1),  # D-021: the row names a library
+                           (("- License exception: Piper: the builder ships the source on request",), 0),
+                           (("- Distribution: Open-source",), 0), (("- Distribution: open-source, MIT",), 0),
                            (("- Licence exception: Atlas: cleared with the owner", "- Licence exception: Piper: the source ships on request"), 0),
                            (("- Licence exception: Piper",), 1), (("- Licence exception: Piper:",), 1),
                            (("- Licence exception: Piper: none",), 1), (("- Licence exception: Piper: <reason>",), 1),
@@ -97,6 +99,76 @@ class LicenceTests(unittest.TestCase):
                            (("<!-- - Licence exception: Piper: the source ships on request -->",), 1),
                            (("- Overruled gate: N2 track fit, the builder's own pain",), 1)):
             self.assertEqual(licences("production", *lock).returncode, code, lock)
+
+    def test_a_licence_exception_names_the_library_when_the_row_names_one(self):
+        # D-021: "Voice (Piper)" is exempted by Piper; a row with no library by its component.
+        piper, atlas = "| Voice (Piper) | copyleft | MIT | x | unchanged | none |\n", "| Atlas | copyleft | MIT | x | unchanged | none |\n"
+        for row, line, code in ((piper, "- Licence exception: Piper: the source ships on request", 0),
+                                (piper, "- Licence exception: Voice (Piper): the source ships on request", 0),
+                                (piper, "- Licence exception: Voice: the source ships on request", 1),
+                                (atlas, "- Licence exception: Atlas: the source ships on request", 0),
+                                (atlas, "- Licence exception: Piper: the source ships on request", 1),
+                                ("| Map tiles (offline) (Tilemaker) | copyleft | MIT | x | unchanged | none |\n", "- Licence exception: Tilemaker: ok on request", 0),
+                                ("| Map tiles (offline) (Tilemaker) | copyleft | MIT | x | unchanged | none |\n", "- Licence exception: Map tiles: ok on request", 1)):
+            root = self.project("production", row)
+            self.write_lock(root, line)
+            self.land(root)
+            done = run("licences", cwd=root)
+            self.assertEqual(done.returncode, code, (row, line))
+            if row is piper and "Voice:" in line:
+                self.assertIn('names only the component Voice, and the row names the library Piper: write "- Licence exception: Piper: <reason>"',
+                              done.stderr)
+            elif code:
+                self.assertNotIn("names only the component", done.stderr)
+
+    def test_a_component_only_line_that_is_not_landed_still_gets_the_library_message(self):
+        root = self.project("production", "| Voice (Piper) | copyleft | MIT | x | unchanged | none |\n")
+        self.write_lock(root, "- Distribution: closed source")
+        self.land(root)
+        self.write_lock(root, "- Distribution: closed source", "- Licence exception: Voice: the source ships on request")
+        done = run("licences", cwd=root)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('write "- Licence exception: Piper: <reason>"', done.stderr)
+
+    def test_a_licence_text_counts_as_copyleft_by_name_unless_the_order_lifts_it(self):
+        # D-021. Each text is read in the Licence cell and in the Embeds cell; True means the row blocks.
+        table = (("MIT OR GPL-3.0", False), ("MIT (GPL-compatible)", False), ("not GPL", False),
+                 ("GPL-2.0 with linking exception", False), ("GPL-3.0 with GCC Runtime Library exception", False),
+                 ("GPL-3.0", True), ("GPLv2+", True), ("AGPLv3", True), ("GNU GPL", True),
+                 # readings: the order implies these rows
+                 ("GPL-2.0 OR GPL-3.0", True), ("MIT AND GPL-3.0", True), ("GPL-3.0 AND (MIT OR BSD)", True),
+                 ("GPL-3.0 or later", True), ("GPL-3.0-or-later", True), ("GPL-3.0 with Autoconf exception", True),
+                 ("GPL-2.0-only WITH Classpath-exception-2.0", False), ("GPL-3.0 OR GPL-2.0 with linking exception", False),
+                 ("MIT or GPL-3.0", False), ("non-GPL", False), ("MIT, GPL-3.0", True),
+                 ("espeak-ng (GPL-3.0), tiny (MIT)", True), ("tiny (MIT); espeak-ng (GPL-3.0)", True),
+                 ("tiny (MIT OR GPL-3.0), other (MIT)", False), ("tiny (MIT), other (MIT)", False), ("none", False),
+                 # only the three exceptions lift, and only as an exception
+                 ("GPL-3.0 with linking", True), ("GPL with linking", True), ("GPL-3.0 with linking restrictions", True),
+                 ("GPL-3.0-or-later WITH GCC-exception-3.1", False), ("GPL-3.0 WITH GPL-3.0-linking-exception", False),
+                 ("GPL-3.0 (with linking exception)", False),
+                 # an OR lifts only when an option names a licence
+                 ("GPL-2.0 or (at your option) any later version", True), ("GPL v2 or v3", True), ("GPL 2 or 3", True),
+                 ("GPL-2.0 or 3.0", True), ("GPL-2.0 or above", True), ("GPL-2.0 or higher", True), ("GPL-3.0 or similar", True),
+                 ("TBD OR GPL-3.0", True), ("see repo OR GPL-3.0", True), ("Proprietary OR AGPL-3.0", True),
+                 ("GPL-3.0 OR commercial licence", True), ("LGPL-2.1 OR GPL-2.0", False), ("MIT OR Apache-2.0", False),
+                 # a bracket never hides the part after it
+                 ("phonemizer (MIT OR Apache-2.0) + espeak-ng (GPL-3.0)", True), ("a (MIT OR Apache-2.0) / b (GPL-3.0)", True),
+                 ("a (MIT OR Apache-2.0)<br>b (GPL-3.0)", True), ("espeak-ng (MIT OR BSD, GPL-3.0 data)", True),
+                 ("GPL-3.0 incompatible", True), ("GPL-3.0 (not compatible)", True), ("GPL-3.0 compatible", False),
+                 # (c) by name
+                 ("EUPL-1.2", True), ("OSL-3.0", True), ("SSPL-1.0", True), ("European Union Public Licence", True),
+                 ("SSPLv1", True), ("EUPLv1.2", True), ("OSLv3", True), ("Server-Side Public License", True), ("Oslo", False),
+                 ("Open Software License 3.0", True), ("Server Side Public License", True), ("MIT OR EUPL-1.2", False),
+                 ("LGPL-2.1", False), ("GNU Lesser General Public License", False))
+        for text, blocked in table:
+            for licence, embeds in ((text, "none"), ("MIT", text)):
+                row = ["Voice (Piper)", "permissive", licence, "x", "unchanged", embeds]
+                self.assertEqual(bool(studio.row_risk(row, "", "why")), blocked, (text, row))
+            self.assertEqual(studio.names_copyleft(text), blocked, text)
+        # the same through the command: a lifted text passes in production, a named one blocks
+        for text, code in (("MIT OR GPL-3.0", 0), ("GPL-3.0 with Autoconf exception", 1), ("SSPL-1.0", 1)):
+            done = run("licences", cwd=self.project("production", f"| Voice (Piper) | permissive | {text} | x | unchanged | none |\n"))
+            self.assertEqual(done.returncode, code, text)
 
     def test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft(self):
         def licences(state: str, licence: str, embeds: str | None, *lock: str) -> subprocess.CompletedProcess[str]:
@@ -140,7 +212,7 @@ class LicenceTests(unittest.TestCase):
         obligation = "link it dynamically, or ship what lets a user relink the app"
         lgpl = ("LGPL-2.1", "LGPLv3", "lgpl-3.0-or-later", "GNU Lesser General Public License", "GNU Library General Public License")
         for name in lgpl:
-            self.assertTrue(studio.LGPL.search(name) and not studio.GPL.search(name), name)
+            self.assertTrue(studio.LGPL.search(name) and not studio.COPYLEFT.search(name), name)
             for row, cell in ((f"| Audio (FFmpeg) | permissive | {name} | x | unchanged | none |\n", "Licence"),
                               (f"| Audio (FFmpeg) | permissive | MIT | x | unchanged | libav ({name}) |\n", "Embeds"),
                               (f"| Audio (FFmpeg) | permissive | {name} | x | unchanged |\n", "Licence")):
@@ -157,6 +229,8 @@ class LicenceTests(unittest.TestCase):
         row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
         for lock in ("- Distribution: open source", "- Distribution: not distributed", "- Licence exception: FFmpeg: dynamic linking, checked"):
             self.assertEqual(licences("production", row, lock=lock).stdout, "", lock)
+        done = licences("production", row, lock="- Licence exception: Audio: dynamic linking, checked")  # D-021: the component alone no longer exempts it
+        self.assertIn('names only the component Audio: write "- Licence exception: FFmpeg: <reason>"', done.stdout)
         done = licences("production", row, "| Atlas | NC | CC BY-NC | x | cropped | none |\n")
         self.assertEqual(done.returncode, 1)
         self.assertIn("Atlas (NC)", done.stderr)

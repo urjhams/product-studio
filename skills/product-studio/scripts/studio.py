@@ -608,25 +608,56 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
-GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general public licen[cs]e", re.IGNORECASE)  # not LGPL
+COPYLEFT = re.compile(r"(?<![a-z])(?:a?gpl|eupl|osl|sspl)(?:v\d)?(?![a-z])|\b(?:gnu (?:affero )?general|european union|server[\s-]side) public licen[cs]e"
+                     r"|\bopen software licen[cs]e", re.IGNORECASE)  # GPL, AGPL, EUPL, OSL, SSPL by name (D-021); not LGPL
+EXCEPTION = re.compile(r"with[\s-]+(?:the\s+)?(?:(?:gpl-[\d.]+-)?linking|classpath|gcc[\s-]+runtime[\s-]+library|gcc)[\s-]+exception[\w.-]*",
+                       re.IGNORECASE)  # the three exceptions of the order, in prose and as SPDX ids (D-021)
+LIFTED = re.compile(rf"[\s\d.+v(-]*(?:only|or[- ]later)?[\s-]*(?:compatible|{EXCEPTION.pattern})",
+                    re.IGNORECASE)  # what may follow the name and lift it: "-compatible", "with linking exception" (D-021)
+LICENCE_ID = re.compile(r"(?<![a-z])(?:mit|bsd|isc|apache|zlib|unlicense|mpl)(?![a-z])|[a-z]{2,}[\w.+-]*\d", re.IGNORECASE)  # an option that names a licence
 LGPL = re.compile(r"(?<![a-z])lgpl(?:v\d)?(?![a-z])|\bgnu (?:lesser|library) general public licen[cs]e", re.IGNORECASE)  # D-014
+
+
+def names_copyleft(cell: str) -> bool:
+    """D-021. Answers: a Licence or Embeds cell that names a licence which forces publishing the app's source. A name does not
+    count after "not" or "non", before "compatible", or before "with" and the linking, Classpath or GCC Runtime Library
+    exception. A part (split at commas, semicolons, "/", "&", " + " and a line break) blocks when one of its options names
+    copyleft and no option is clean: an option of its "OR" is clean when it names a licence (MIT, BSD, an id with a digit)
+    and no copyleft. "AND" does not split, so it never lifts. No SPDX parser: a part with an AND is one option."""
+    def named(option: str) -> bool:
+        bare = EXCEPTION.sub(lambda e: " " * len(e.group()), option)  # a GPL id inside the exception's own name is not a name
+        return any(not (LIFTED.match(option, m.end()) or re.search(r"\b(?:not|non)[\s-]*$", option[:m.start()], re.IGNORECASE))
+                   for m in COPYLEFT.finditer(bare))
+
+    def blocks(part: str) -> bool:
+        options = [part] if re.search(r"\sand\s", part, re.IGNORECASE) else re.split(r"\s+or\s+(?!(?:any\s+)?(?:later|newer)\b)", part, flags=re.IGNORECASE)
+        return any(named(option) for option in options) and not any(LICENCE_ID.search(option) and not named(option) for option in options)
+
+    return any(blocks(part) for part in re.split(r"<br\s*/?>|[,;&/]|\s\+\s", cell, flags=re.IGNORECASE))
+
+
+def split_asset(asset: str) -> tuple[str, str]:
+    """A table asset "component (library)" as its component and library; the library is empty for a row with none."""
+    component, _, library = asset.rpartition("(")  # the last bracket is the library: "Map tiles (offline) (Tilemaker)"
+    return component.strip(), library.rstrip().rstrip(")").strip()
 
 
 def copyleft_allowed(lock: str, asset: str) -> bool:
     """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
     lock.md says the app is open source or not distributed (absent means closed and distributed), or when one of its
-    "- Licence exception: <asset>: <reason>" lines names the asset (component or library) and gives a reason. "Overruled
+    "- Licence exception: <asset>: <reason>" lines names the asset and gives a reason: the library when the row names one,
+    the component when it names none (D-021). "Licence" and "License", "open source" and "open-source" read alike. "Overruled
     gate" waives idea gates only and is not read here (D-012)."""
     lock = re.sub(r"<!--.*?-->", "", lock, flags=re.DOTALL)
     found = re.search(r"^- Distribution:\s*(.+)$", lock, re.MULTILINE)
-    if found and found.group(1).strip().lower().startswith(("open source", "not distributed")):
+    if found and re.match(r"open[ -]source|not distributed", found.group(1).strip(), re.IGNORECASE):
         return True
-    names = [n.strip() for n in re.split(r"[()]", asset) if n.strip()]  # "Voice (Piper)": the component and the library
-    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licence exception:[ \t]*(.*)$", lock, re.MULTILINE)):
+    name = split_asset(asset)[1] or split_asset(asset)[0]  # "Voice (Piper)": the library; "Atlas": the component
+    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licen[cs]e exception:[ \t]*(.*)$", lock, re.MULTILINE)):
         reason = reason.strip()
         if not reason or re.fullmatch(r"<[^<>]*>", reason) or reason.lower() in ("none", "n/a", "na", "tbd", "-", "?"):
             continue  # no answer, no exception
-        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE) for name in names):
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE):
             return True
     return False
 
@@ -665,14 +696,17 @@ def lgpl_flags(root: Path, lock: str | None = None) -> list[str]:
         named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
                                                          ("Embeds", row[5] if len(row) > 5 else "")) if LGPL.search(cell)), None)
         if named:
+            component, library = split_asset(row[0])
+            hint = (f"; a Licence exception names only the component {component}: write \"- Licence exception: {library}: <reason>\""
+                    if library and copyleft_allowed(words, component) else "")
             flags.append(f"licences: {row[0]}: its {named[0]} cell names {named[1]}, an LGPL licence: "
-                         "link it dynamically, or ship what lets a user relink the app")
+                         f"link it dynamically, or ship what lets a user relink the app{hint}")
     return flags
 
 
 def row_risk(row: list[str], words: str, why: str, note: str = "") -> str:
     """The entry for one row of the table when its class is NC, research-only, or copyleft with no exemption in words (the text
-    of lock.md), or its Licence or Embeds cell names GPL or AGPL (D-008). Empty when the row raises nothing. The argument why
+    of lock.md), or its Licence or Embeds cell names a copyleft licence (D-008, D-021). Empty when the row raises nothing. The argument why
     ends a copyleft entry and note ends an NC one."""
     if len(row) < 2:
         return ""
@@ -684,7 +718,7 @@ def row_risk(row: list[str], words: str, why: str, note: str = "") -> str:
         return f"{row[0]} (copyleft: {why})"
     # A class that hides embedded GPL fails open (D-008, orchestrator); before D-008 the file has no Embeds cell.
     named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
-                                                     ("Embeds", row[5] if len(row) > 5 else "")) if GPL.search(cell)), None)
+                                                     ("Embeds", row[5] if len(row) > 5 else "")) if names_copyleft(cell)), None)
     return f"{row[0]} ({row[1]}, but its {named[0]} cell names {named[1]}: the class of the row should be copyleft; {why})" if named else ""
 
 
@@ -702,6 +736,10 @@ def risky_licences(root: Path, lock: str | None = None, ref: str = "", table: st
             return (f"lock.md in this checkout exempts it, but that line is not on {ref} (run git fetch if the builder has "
                     "landed it): an exemption counts once the builder "
                     "has landed it (a change to lock.md is a pull request for the builder)")
+        component, library = split_asset(row[0])
+        if library and (copyleft_allowed(words, component) or copyleft_allowed(checkout, component)):
+            return (f"a Licence exception names only the component {component}, and the row names the library {library}: "
+                    f"write \"- Licence exception: {library}: <reason>\" in lock.md (it counts once it is on {ref or 'the integration branch'})")
         return standing
 
     found = [(row[0], row_risk(row, words, why(row))) for row in cells if len(row) > 1]

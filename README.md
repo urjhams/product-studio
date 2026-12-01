@@ -296,20 +296,20 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 - Prototype: `- Return reason: <why a tester comes back a second time>` and `- Deletion test: <what stops working if it is removed>`, each with an answer.
 - Prototype and production: `- First value within: 5 seconds` (any positive number).
 - Optional, any state: `- Distribution: closed source | open source | not distributed`. Without it the app counts as closed source and distributed.
-- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
+- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, naming its library when the row names one and its component when it names none, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
 - Optional: `- Genre: <name>` with two or three indented yes/no statements under it, which the taste lens reads. `none` or no line adds nothing.
 
 **`.product-studio/ideation/leverage-map.md`**
 
 - Add the section `## AI tier` with the table `| Component | Chosen tier | Why the tier below fails |`: one row per AI component, the tier one of rules, OS API, OS model, small own model, cloud model, no empty cell. With no AI component, delete the rows and write `No AI component.` on its own line.
 - Add `Embeds` as the last column of the Components table (what the component embeds with its licence, or "none"). `ideation.py attribution` fails a borrowed row without it. `check --lock` does not read this column.
-- The licence class `copyleft` is new (GPL, AGPL). LGPL is not one.
+- The licence class `copyleft` is new (GPL, AGPL, EUPL, OSL, SSPL). LGPL is not one.
 
 **`docs/agent/BEHAVIORS.md`**
 
 - BH-001 says `- Hero: yes` in prototype and production. `check --lock` does not read the file, but a BH-001 that says `- Hero: no` stacks every pull request there.
 
-**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
+**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL, AGPL, EUPL, OSL or SSPL asset (unless its text says "not", "compatible", an OR with a non-copyleft licence, or the linking, Classpath or GCC Runtime Library exception) in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
 
 ## Development
 

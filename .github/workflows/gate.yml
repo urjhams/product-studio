@@ -1,0 +1,43 @@
+# The gate of this repository: the suite, the bundle check and the replays (D-019).
+# No model-backed eval runs here. The README, Development, gives the same gate to run locally.
+name: gate
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: python scripts/validate_bundle.py --report --budget
+      - run: python evals/run.py replay event
+      - run: python evals/run.py replay production
+      - run: python evals/run.py policy
+
+  floor:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: /usr/bin/python3 is 3.9, the declared minimum
+        run: /usr/bin/python3 -c "import sys; print(sys.version); sys.exit(sys.version_info[:2] != (3, 9))"
+      - run: /usr/bin/python3 scripts/validate_bundle.py --report --budget
+      - run: /usr/bin/python3 evals/run.py replay event
+      - run: /usr/bin/python3 evals/run.py replay production
+      - run: /usr/bin/python3 evals/run.py policy

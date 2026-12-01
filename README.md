@@ -274,6 +274,7 @@ commands/                       the wait-what command (a plugin command; scripts
 hooks/hooks.json                the session hook
 scripts/install.py              install on other hosts
 scripts/validate_bundle.py      the bundle's own checks
+.github/workflows/gate.yml      the CI gate: the suite, the bundle checks and the no-model evals
 tests/                          unit tests for every script and hook
 evals/                          trigger cases, flows, the loop eval and the no-model replays
 docs/v3/                        the v3 plan, the spec, the open questions and the results
@@ -313,12 +314,22 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 ## Development
 
 ```sh
-python3 -m pytest -q                            # every script and hook, about 3 minutes
+python3 -m venv /tmp/gate-venv && /tmp/gate-venv/bin/python -m pip install -r requirements-dev.txt   # pytest 9.0.3, as CI pins it; it needs Python 3.10 or later
+/tmp/gate-venv/bin/python -m pytest -q          # every script and hook, about 12 minutes
 python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
 python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
+python3 evals/run.py replay event               # the no-model replays and the policy table
+python3 evals/run.py replay production
+python3 evals/run.py policy
+/usr/bin/python3 scripts/validate_bundle.py --report --budget   # the floor job: the same four on Python 3.9
+/usr/bin/python3 evals/run.py replay event
+/usr/bin/python3 evals/run.py replay production
+/usr/bin/python3 evals/run.py policy
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
 ```
+
+The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request and on a push to `dev` or `main`. The job `suite` runs pytest, `validate_bundle.py --report --budget` and the three evals on Ubuntu with Python 3.12. The job `floor` runs the bundle check and the three evals on macOS with `/usr/bin/python3`, and fails first unless that is 3.9, the declared minimum. To run the gate locally, run the lines from `venv` to the last `/usr/bin/python3` line above. The virtual environment sits outside the checkout, so the bundle check does not read it, and it avoids a Python that refuses a global pip install. Make it with Python 3.10 or later, since pytest 9.0.3 needs that. The four `/usr/bin/python3` lines are the floor job, and need that interpreter to be 3.9, as on a Mac. No model-backed eval runs in CI: `evals/run.py units`, `triggers`, `flow` and `loop` call `claude`, and run only by hand.
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 

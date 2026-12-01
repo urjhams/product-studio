@@ -10,10 +10,26 @@ sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
 import studio  # noqa: E402
 
 MANIFESTS = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json")
+GATE = ".github/workflows/gate.yml"
 
 
 def read(rel: str) -> str:
     return (ROOT / rel).read_text()
+
+
+def gate_problems(text: str) -> list[str]:
+    """What breaks the D-019 rules in a workflow: an action not pinned by a 40-hex SHA, no top-level
+    permissions of contents read alone or a job with permissions of its own, a job with no timeout-minutes."""
+    problems = [f"not pinned by a full commit SHA: {use}"
+                for use in re.findall(r"^\s*(?:- )?uses:\s*(\S+)", text, re.M) if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use)]
+    if not re.search(r"^permissions:\n  contents: read\n(?!  )", text, re.M):
+        problems.append("permissions is not contents: read alone")
+    problems += [f"a job sets its own permissions: {line.strip()}" for line in re.findall(r"^ +permissions:.*", text, re.M)]
+    jobs = text.split("\njobs:\n", 1)[-1]
+    for name, body in re.findall(r"^  (\w[\w-]*):\n((?:(?:    .*)?\n)*)", jobs + "\n", re.M):
+        if not re.search(r"^    timeout-minutes: \d+$", body, re.M):
+            problems.append(f"job {name} has no timeout-minutes")
+    return problems
 
 
 class ReleaseTest(unittest.TestCase):
@@ -60,6 +76,29 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
         self.assertIn("3.0.0", read("README.md"))
+
+    def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
+        # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
+        self.assertEqual(gate_problems(read(GATE)), [])
+
+    def test_the_gate_check_fails_each_broken_shape(self):
+        good = read(GATE)
+        sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+        cases = (
+            ("an action pinned by tag", good.replace(sha + " # v7.0.1", "v7", 1), "not pinned"),
+            ("an action pinned by a short sha", good.replace(sha, sha[:12], 1), "not pinned"),
+            ("no permissions", good.replace("permissions:\n  contents: read\n", ""), "contents: read"),
+            ("write permission", good.replace("contents: read", "contents: write"), "contents: read"),
+            ("a job with write permission", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n"), "its own permissions"),
+            ("a job with write-all", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions: write-all\n"), "write-all"),
+            ("a job with no timeout", good.replace("    timeout-minutes: 15\n", ""), "floor"),
+        )
+        for name, text, words in cases:
+            with self.subTest(name):
+                self.assertNotEqual(text, good)
+                problems = gate_problems(text)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(words, problems[0])
 
     def test_the_readme_lists_what_a_3_0_0_lock_must_add(self):
         readme = read("README.md")

@@ -46,7 +46,7 @@ A product that demos itself to judges at a fixed deadline. The deliverable is on
 Light automated gates and review lenses are ON. Agents run them, so they cost tokens, not the builder's time. They catch a broken demo path before a judge does. Review happens at the checkpoint, not per change: a review round per small commit costs minutes and rounds an event does not have, and a trunk with a free local gate is how a winning team landed 880 commits in about 25 hours.
 
 - Integration: `trunk` (`profile.integration.mode`). A leaf slice lands on the integration branch (`dev` by default) with `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test) and commits exactly those paths. No pull request.
-- A sensitive path (auth, payments, dependency manifests, CI, the loop's own files) or a spine change is refused by `land.py commit`. A spine change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`), a test tagged with a `BH-` id, or an irreversible class (a schema, a migration, a cache format, auth, payments, a permission prompt). It goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder. A stacked spine change is named in the checkpoint report for the builder's ruling. A UI change with no spine lands, and the taste lens judges it at the checkpoint.
+- A sensitive path (auth, payments, dependency manifests, CI, the loop's own files) or a spine change is refused by `land.py commit`. A spine change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`, `.product-studio/ideation/lock.md`), a test tagged with a `BH-` id, or an irreversible class (a schema, a migration, a cache format, auth, payments, a permission prompt). It goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder. A stacked spine change is named in the checkpoint report for the builder's ruling. A UI change with no spine lands, and the taste lens judges it at the checkpoint.
 - `review.verifier` is `off`: no verifier agent; the lead triages the batch.
 - `review.mutation` is `off`: no revert-and-rerun.
 - `gates.citations` is `off`.
@@ -64,7 +64,7 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
-- Licence check: `studio.py licences` is silent. An `NC` or `research-only` asset is allowed and recorded in `docs/ATTRIBUTION.md`.
+- Licence check: `studio.py licences` is silent. Every licence class is allowed and recorded in `docs/ATTRIBUTION.md`.
 - CI and a release process: none.
 - Growth loop: `off` until `graduate`.
 

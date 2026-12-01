@@ -321,6 +321,9 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["diff_missing"] = facts["diff"] is None
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
     behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
+    # D-013: the base's file, and this head's, so the pull request that writes `- Hero: no` on BH-001 is told too.
+    facts["hero_rule"] = merge_policy.hero_rule(behaviors) or merge_policy.hero_rule(
+        run("git", "show", f"{head}:docs/agent/BEHAVIORS.md", check=False).stdout)
     facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
                                               profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
@@ -1063,8 +1066,12 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         return EXIT["hold"]
     if change == "taste":
         behaviors = (root() / "docs/agent/BEHAVIORS.md")
-        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, behaviors.read_text() if behaviors.is_file() else "",
-                                      profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
+        text = behaviors.read_text() if behaviors.is_file() else ""
+        mode = profile.get("review", {}).get("ui_proof", "off")
+        if mode != "off" and merge_policy.hero_rule(text):
+            print(f"refused: {merge_policy.hero_rule(text)}. Set it in a pull request (an intent file). Nothing was committed.")
+            return EXIT["hold"]
+        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, text, mode, profile.get("merge", {}).get("ui_paths", []))
         gaps = merge_policy.proof_gaps(flows)
         if gaps:
             print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "

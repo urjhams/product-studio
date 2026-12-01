@@ -64,6 +64,28 @@ History of this plan:
 | 47 | `v3/47-plan-results` | this plan and the results, brought to layer 46 | record |
 | 48 | `v3/48-routing-production-only` | The D-004 routing applies only where there is a fixer | D-004, narrowed |
 
+## v3.1 (2026-12-01)
+
+Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The builder's order, word for word: "v3.1, after PR v3 → dev merges. Record each as a D- entry. Re-run validate_bundle.py --budget; touch no SKILL.md if the budget cannot absorb it." and "No new review lens (the Q-004 ruling applies)." One layer per item, each built from the item's words, which its D- entry in `docs/v3/DECISIONS.md` holds unchanged. No spec slice.
+
+| v3.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.1-01 | `v3.1/01-win-state` | The completion bar gets BH-012 Win; every not-applicable state needs a reason | D-006 |
+| 3.1-02 | `v3.1/02-first-value` | BH-001 in prototype and production: value within N seconds of first launch, no account, no key, sample data labelled; BH-001 counts as a hero row for UI proof | D-007 |
+| 3.1-03 | `v3.1/03-copyleft` | Licence class `copyleft`, the Embeds column, and the licence check on a closed-source distributed app | D-008 |
+| 3.1-04 | `v3.1/04-return-deletion` | A prototype lock names a return reason and a deletion test | D-009 |
+| 3.1-05 | `v3.1/05-ai-tier` | The leverage map has an AI tier section; the lock checks each row | D-010 |
+| 3.1-06 | `v3.1/06-genre` | The lock names an optional genre; the taste lens reads its statements | D-011 |
+| 3.1-07 | `v3.1/07-plan-results` | this plan and the results, brought to v3.1 | record |
+| 3.1-08 | `v3.1/08-embedded-copyleft` | The licence check reads GPL and AGPL in the Licence and Embeds cells | D-008, orchestrator's decision |
+| 3.1-09 | `v3.1/09-licence-exception` | The copyleft exception has its own lock line, Licence exception; Overruled gate waives idea gates only | D-012 |
+| 3.1-10 | `v3.1/10-bh001-hero-rule` | BH-001 is hero by rule: `- Hero: no` on it is a doubt on a pull request and refuses a trunk UI commit; the BEHAVIORS template writes `- Hero: yes` | D-013 |
+| 3.1-11 | `v3.1/11-lgpl-flag` | LGPL in the Licence or Embeds cell is flagged with its obligation, never blocked | D-014 |
+| 3.1-12 | `v3.1/12-no-ai-component` | an empty AI tier table passes only with the line `No AI component.`; rows and the line together fail | D-015 |
+| 3.1-13 | `v3.1/13-release-3-1` | version 3.1.0 in the three manifests, and a README section "Migrating from 3.0.0" that lists what a lock written under 3.0.0 must add | D-016 |
+| 3.1-14 | `v3.1/14-lock-is-the-builders` | lock.md is an intent file, so a change to it is spine; in production `studio.py licences` reads the exemptions from `origin/<integration>` and fails closed when it cannot | D-017 |
+| 3.1-15 | `v3.1/15-attribution-is-the-builders` | `docs/ATTRIBUTION.md` is a spine path in production; in production `studio.py licences` also counts a risky row of the table on `origin/<integration>` that the checkout drops or changes | D-018 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

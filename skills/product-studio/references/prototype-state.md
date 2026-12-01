@@ -14,7 +14,7 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 
 | Rule | What it says |
 |---|---|
-| Validation question | Written at lock, with the testers and a kill metric: for example "7 of 10 testers finish the hero flow unaided". Without them the lock fails (`ideation.py check --lock`). |
+| Validation question | Written at lock, with the testers, a kill metric ("7 of 10 finish the flow"), a return reason and a deletion test. Without them the lock fails (`ideation.py check --lock`). |
 | Timebox | `timebox_days` in the profile, 14 by default. When it ends, run `graduate` with the evidence, even if the question is not answered. |
 | Research | Required. Cover the idea, the testers, libraries and design tools. Record every source with its access date. Agents do the reading, so it costs tokens, not the builder's time. |
 | Lived problem | The builder's lived problems come first. |
@@ -67,7 +67,7 @@ Research, ideation follow-ups and leaf lanes may run unattended overnight, as in
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
-- Licence check: `studio.py licences` prints a flag for an `NC` or `research-only` asset and exits 0. `graduate` to `production` needs it gone.
+- Licence check: `studio.py licences` flags an `NC`, `research-only` or `copyleft` asset and exits 0. `graduate` to `production` needs it gone.
 - CI: not required. The local gate is the gate.
 - Release process: none. No verifier agent and no revert-and-rerun check.
 

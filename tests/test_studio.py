@@ -34,6 +34,25 @@ class LicenceTests(unittest.TestCase):
             (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
         return root
 
+    @staticmethod
+    def write_lock(root: Path, *lines: str) -> None:
+        (root / ".product-studio/ideation").mkdir(parents=True, exist_ok=True)
+        (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lines))
+
+    def write_table(self, root: Path, *rows: str) -> None:
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
+
+    @staticmethod
+    def land(root: Path, branch: str = "dev") -> None:
+        """D-017, D-018: a local stand-in for what has landed: refs/remotes/origin/<branch> points at a commit that holds
+        lock.md and docs/ATTRIBUTION.md, whichever exist."""
+        held = [name for name in (".product-studio/ideation/lock.md", "docs/ATTRIBUTION.md") if (root / name).is_file()]
+        for args in (("init", "-q"), ("add", "-f", *held),
+                     ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "lock"),
+                     ("update-ref", f"refs/remotes/origin/{branch}", "HEAD")):
+            subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
     def test_each_state_has_its_own_reaction_to_an_nc_asset(self):
         nc = "| Atlas | NC | CC BY-NC | x | cropped |\n"
         for state, code, where in (("event", 0, ""), ("prototype", 0, "stdout"), ("production", 1, "stderr")):
@@ -47,6 +66,233 @@ class LicenceTests(unittest.TestCase):
         self.assertEqual(run("licences", cwd=self.project("production", "| Weights | research-only | x | y | none |\n")).returncode, 1)
         self.assertEqual(run("licences", cwd=self.project("production", "| Tiles | attribution | x | y | none |\n", "| Lib | permissive | x | y | none |\n")).returncode, 0)
         self.assertEqual(run("licences", cwd=self.project("production")).returncode, 0)
+
+    def test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it(self):
+        piper = "| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n"
+
+        def licences(state: str, *lock: str) -> subprocess.CompletedProcess[str]:
+            root = self.project(state, piper)
+            if lock:
+                self.write_lock(root, *lock)
+                if state == "production":
+                    self.land(root)  # in block mode only a landed lock exempts (D-017)
+            return run("licences", cwd=root)
+
+        done = licences("production")
+        self.assertEqual(done.returncode, 1)
+        for words in ("Voice (Piper)", "publishing the app's source", "replace it", "Licence exception"):
+            self.assertIn(words, done.stderr)
+        self.assertEqual((licences("prototype").returncode, licences("event").stdout), (0, ""))
+        self.assertIn("copyleft", licences("prototype").stdout)
+        for lock, code in ((("- Distribution: closed source",), 1), (("- Distribution: open source",), 0),
+                           (("- Distribution: Not distributed",), 0), (("- Distribution: <closed source | open source | not distributed>",), 1),
+                           (("- Overruled gate: piper, the builder ships the source on request",), 1),
+                           (("- Overruled gate: Voice: GPL accepted, the app goes open source at launch",), 1),
+                           (("- Licence exception: piper: the builder ships the source on request",), 0),
+                           (("- Licence exception: Voice: GPL accepted, the app goes open source at launch",), 0),
+                           (("- Licence exception: Atlas: cleared with the owner", "- Licence exception: Piper: the source ships on request"), 0),
+                           (("- Licence exception: Piper",), 1), (("- Licence exception: Piper:",), 1),
+                           (("- Licence exception: Piper: none",), 1), (("- Licence exception: Piper: <reason>",), 1),
+                           (("- Licence exception: Atlas: cleared with the owner",), 1),
+                           (("<!-- - Licence exception: Piper: the source ships on request -->",), 1),
+                           (("- Overruled gate: N2 track fit, the builder's own pain",), 1)):
+            self.assertEqual(licences("production", *lock).returncode, code, lock)
+
+    def test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft(self):
+        def licences(state: str, licence: str, embeds: str | None, *lock: str) -> subprocess.CompletedProcess[str]:
+            row = f"| Voice (Piper) | permissive | {licence} | x | unchanged |" + ("" if embeds is None else f" {embeds} |") + "\n"
+            root = self.project(state, row)
+            if lock:
+                self.write_lock(root, *lock)
+                if state == "production":
+                    self.land(root)
+            return run("licences", cwd=root)
+
+        flagged = ("GPL-3.0", "GPLv3", "AGPL-3.0", "gpl-2.0-only", "GNU General Public License", "GNU Affero General Public License")
+        for name in flagged:
+            for licence, embeds, cell in (("MIT", f"espeak-ng ({name})", "Embeds"), (name, "none", "Licence"), (name, None, "Licence")):
+                done = licences("production", licence, embeds)
+                self.assertEqual(done.returncode, 1, (name, cell))
+                for words in (f"{cell} cell names", "should be copyleft", "publishing the app's source", "Licence exception"):
+                    self.assertIn(words, done.stderr, (name, cell))
+        for name in ("LGPL-2.1", "GNU Lesser General Public License", "MIT", "none"):
+            self.assertEqual(licences("production", name, f"lib ({name})").returncode, 0, name)
+            self.assertEqual(licences("production", name, None).returncode, 0, name)
+        embedded = ("MIT", "espeak-ng (GPL-3.0)")
+        self.assertEqual(licences("production", *embedded, "- Distribution: open source").returncode, 0)
+        self.assertEqual(licences("production", *embedded, "- Licence exception: Piper: the builder publishes the source").returncode, 0)
+        self.assertEqual(licences("production", *embedded, "- Overruled gate: Piper, the builder publishes the source").returncode, 1)
+        done = licences("prototype", *embedded)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("should be copyleft", done.stdout)
+        done = licences("event", *embedded)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
+    def test_lgpl_is_flagged_with_its_obligation_and_never_blocks(self):
+        def licences(state: str, *rows: str, lock: str = "") -> subprocess.CompletedProcess[str]:
+            root = self.project(state, *rows)
+            if lock:
+                self.write_lock(root, lock)
+                if state == "production":
+                    self.land(root)
+            return run("licences", cwd=root)
+
+        obligation = "link it dynamically, or ship what lets a user relink the app"
+        lgpl = ("LGPL-2.1", "LGPLv3", "lgpl-3.0-or-later", "GNU Lesser General Public License", "GNU Library General Public License")
+        for name in lgpl:
+            self.assertTrue(studio.LGPL.search(name) and not studio.GPL.search(name), name)
+            for row, cell in ((f"| Audio (FFmpeg) | permissive | {name} | x | unchanged | none |\n", "Licence"),
+                              (f"| Audio (FFmpeg) | permissive | MIT | x | unchanged | libav ({name}) |\n", "Embeds"),
+                              (f"| Audio (FFmpeg) | permissive | {name} | x | unchanged |\n", "Licence")):
+                for state in ("production", "prototype"):
+                    done = licences(state, row)
+                    self.assertEqual(done.returncode, 0, (name, cell, state))
+                    lines = [line for line in done.stdout.splitlines() if "LGPL" in line]
+                    self.assertEqual(len(lines), 1, (name, cell, state))
+                    for words in ("Audio (FFmpeg)", f"{cell} cell", obligation):
+                        self.assertIn(words, lines[0], (name, cell, state))
+                self.assertEqual(licences("event", row).stdout + licences("event", row).stderr, "", name)
+        for name in ("GPL-3.0", "GPLv3", "AGPL-3.0", "GNU General Public License", "MIT"):
+            self.assertFalse(studio.LGPL.search(name), name)
+        row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
+        for lock in ("- Distribution: open source", "- Distribution: not distributed", "- Licence exception: FFmpeg: dynamic linking, checked"):
+            self.assertEqual(licences("production", row, lock=lock).stdout, "", lock)
+        done = licences("production", row, "| Atlas | NC | CC BY-NC | x | cropped | none |\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Atlas (NC)", done.stderr)
+        self.assertIn(obligation, done.stdout)
+        done = licences("production", "| Voice (Piper) | permissive | GPL-3.0 and LGPL-2.1 | x | unchanged | none |\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("should be copyleft", done.stderr)
+        self.assertIn(obligation, done.stdout)
+        done = licences("production", "| Audio (FFmpeg) | copyleft | LGPL-2.1 | x | unchanged | none |\n")
+        self.assertEqual(done.returncode, 1, "a copyleft class blocks by its class")
+        self.assertNotIn(obligation, done.stdout)
+
+    def test_only_a_landed_exemption_lifts_a_block(self):
+        piper = "| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n"
+        lines = ("- Licence exception: Piper: the builder ships the source on request", "- Distribution: open source",
+                 "- Distribution: not distributed")
+        for line in lines:
+            with self.subTest(line=line):
+                # (a) the line is in the checkout only: the lock on origin/dev has none, or there is no lock there
+                for landed in (("- Distribution: closed source",), ()):
+                    root = self.project("production", piper)
+                    self.write_lock(root, *landed)
+                    self.land(root)
+                    if not landed:
+                        subprocess.run(["git", "-C", str(root), "rm", "-q", "--cached", ".product-studio/ideation/lock.md"], check=True)
+                        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "no lock"], check=True)
+                        subprocess.run(["git", "-C", str(root), "update-ref", "refs/remotes/origin/dev", "HEAD"], check=True)
+                    self.write_lock(root, line)
+                    done = run("licences", cwd=root)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    for words in ("Voice (Piper)", "lock.md in this checkout exempts it", "not on origin/dev", "pull request for the builder"):
+                        self.assertIn(words, done.stderr)
+                # a commit on the local branch that never reached origin/dev does not count either
+                root = self.project("production", piper)
+                self.write_lock(root, "- Distribution: closed source")
+                self.land(root)
+                self.write_lock(root, line)
+                subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "mine"], check=True)
+                self.assertEqual(run("licences", cwd=root).returncode, 1)
+                # (b) the same line landed on origin/dev lifts the block
+                root = self.project("production", piper)
+                self.write_lock(root, line)
+                self.land(root)
+                done = run("licences", cwd=root)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+                # (c) no git repository at all: fail closed
+                root = self.project("production", piper)
+                self.write_lock(root, line)
+                done = run("licences", cwd=root)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("not on origin/dev", done.stderr)
+                # (d) the prototype blocks nothing and still reads the checkout
+                root = self.project("prototype", piper)
+                done = run("licences", cwd=root)
+                self.assertIn("copyleft", done.stdout)
+                self.write_lock(root, line)
+                done = run("licences", cwd=root)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        # the integration branch is the one the profile names, and a bad name fails closed
+        root = self.project("production", piper)
+        self.write_lock(root, lines[0])
+        self.land(root, "dev")
+        self.assertEqual(run("set", "profile.merge.integration_branch=trunk", cwd=root).returncode, 0)
+        done = run("licences", cwd=root)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("not on origin/trunk", done.stderr)
+        # a lock with a bad name cannot make git read another file
+        self.assertEqual(studio.landed_file(root, "origin/nothing", ".product-studio/ideation/lock.md"), "")
+
+    def test_a_dropped_or_retyped_row_blocks_until_the_change_has_landed(self):
+        rows = {"Voice (Piper)": ("| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n",
+                                  "| Voice (Piper) | permissive | MIT | x | unchanged | none |\n"),
+                "Atlas": ("| Atlas | NC | CC BY-NC | x | cropped | none |\n", "| Atlas | permissive | MIT | x | cropped | none |\n")}
+        for asset, (risky, retyped) in rows.items():
+            for how, new in (("drops", ()), ("retypes", (retyped,))):
+                with self.subTest(asset=asset, how=how):
+                    root = self.project("production", risky)
+                    self.land(root)
+                    self.write_table(root, *new)
+                    done = run("licences", cwd=root)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    for words in (asset, "origin/dev", "pull request for the builder", "git fetch"):
+                        self.assertIn(words, done.stderr)
+                    self.assertEqual(done.stderr.count(asset), 1)
+                    self.land(root)  # the edit has landed: it counts
+                    done = run("licences", cwd=root)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+            # an unchanged row, and a changed one that is still risky, are reported once
+            root = self.project("production", risky)
+            self.land(root)
+            self.assertEqual(run("licences", cwd=root).stderr.count(asset), 1)
+            self.write_table(root, risky.replace("| x |", "| y |"))
+            self.assertEqual(run("licences", cwd=root).stderr.count(asset), 1)
+        # a landed exemption still applies to a landed row, and one that is not landed does not
+        piper = rows["Voice (Piper)"][0]
+        root = self.project("production", piper)
+        self.write_lock(root, "- Distribution: open source")
+        self.land(root)
+        self.write_table(root)
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        # no git repository: the checkout alone is read, as before
+        root = self.project("production", "| Lib | permissive | MIT | x | none | none |\n")
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        root = self.project("production", rows["Atlas"][0])
+        self.assertEqual(run("licences", cwd=root).returncode, 1)
+        # a git repository with no table on origin/dev reads the checkout alone too
+        root = self.project("production")
+        self.write_lock(root, "- Distribution: closed source")
+        self.land(root)
+        self.write_table(root, "| Lib | permissive | MIT | x | none | none |\n")
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        # the prototype only flags, from the checkout: a dropped row raises nothing
+        root = self.project("prototype", piper)
+        self.land(root)
+        self.write_table(root)
+        done = run("licences", cwd=root)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
+    def test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode(self):
+        row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
+        line = "- Licence exception: FFmpeg: dynamic linking, checked"
+        obligation = "link it dynamically, or ship what lets a user relink the app"
+        root = self.project("production", row)
+        self.write_lock(root, "- Distribution: closed source")
+        self.land(root)
+        self.write_lock(root, line)
+        done = run("licences", cwd=root)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn(obligation, done.stdout)
+        root = self.project("production", row)
+        self.write_lock(root, line)
+        self.land(root)
+        self.assertEqual(run("licences", cwd=root).stdout, "")
+        root = self.project("prototype", row)
+        self.write_lock(root, line)
+        self.assertEqual(run("licences", cwd=root).stdout, "")
 
     def test_the_presets_set_the_licence_reaction(self):
         profile = studio.compile_profile("mvp")
@@ -117,7 +363,7 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"],
                                   profile["review"]["leaf_doubt"]), expected)
                 # Production adds the dependency manifests: a new package is spine there (spec P0-6).
-                extra = list(studio.DEPENDENCY_MANIFESTS) if state == "production" else []
+                extra = list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md"] if state == "production" else []
                 self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
                 self.assertEqual(profile["gates"]["smoke_cmd"], "")
 
@@ -158,6 +404,20 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual((loaded["profile"]["merge"]["spine_paths"], loaded["profile"]["review"]["leaf_doubt"]),
                          (list(studio.SPINE_PATHS), "next_slice"))
 
+    def test_the_licence_table_is_a_spine_path_in_production_only(self):
+        # D-018: the check reads docs/ATTRIBUTION.md, so a change to it waits for the builder in production.
+        for state, expected in (("production", True), ("prototype", False), ("mvp", False), ("event", False)):
+            self.assertEqual("docs/ATTRIBUTION.md" in studio.compile_profile(state)["merge"]["spine_paths"], expected, state)
+        for state, expected in (("production", True), ("prototype", False)):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(state=state):
+                root = Path(tmp)
+                doc = studio.new_project("Old", state, "max")
+                doc["profile"]["merge"]["spine_paths"] = [path for path in doc["profile"]["merge"]["spine_paths"] if path != "docs/ATTRIBUTION.md"]
+                (root / ".product-studio").mkdir()
+                (root / ".product-studio/project.json").write_text(json.dumps(doc))
+                loaded = studio.load(root)
+                self.assertEqual("docs/ATTRIBUTION.md" in loaded["profile"]["merge"]["spine_paths"], expected)
+
     def test_a_production_project_that_ran_on_ask_keeps_it(self):
         for policy, expected in (("ask", "ask"), ("stack_on_doubt", "stack_on_doubt")):
             with tempfile.TemporaryDirectory() as tmp, self.subTest(policy=policy):
@@ -167,7 +427,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_spine_paths_can_be_added_and_never_removed(self):
         profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
-        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["Sources/Ledger/**"])
+        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md", "Sources/Ledger/**"])
         self.assertEqual(studio.compile_profile("event", {"merge": {"spine_paths": []}})["merge"]["spine_paths"], list(studio.SPINE_PATHS))
         with self.assertRaisesRegex(ValueError, "review.leaf_doubt"):
             studio.compile_profile("production", {"review": {"leaf_doubt": "stack"}})

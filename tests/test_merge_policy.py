@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +98,8 @@ SPINE_FIXTURES = [
     ("a CONTRACTS change", ["docs/agent/CONTRACTS.md"], diff("docs/agent/CONTRACTS.md", " ## route\n-- name: string\n+- name: string, at most 80 characters\n"),
      "spine", "intent files touched: docs/agent/CONTRACTS.md"),
     ("a GLOSSARY edit", ["GLOSSARY.md"], diff("GLOSSARY.md", " # Glossary\n+- **Fork**: a point where the route splits.\n"), "spine", "intent files touched: GLOSSARY.md"),
+    ("a lock edit", [".product-studio/ideation/lock.md"], diff(".product-studio/ideation/lock.md", " ## Decision\n+- Distribution: open source\n"),
+     "spine", "intent files touched: .product-studio/ideation/lock.md"),
 ]
 # name, diff, class, a word the reasons must contain: the tag conventions and the ways a tagged test changes.
 TAGGED_TESTS = [
@@ -222,6 +225,7 @@ TABLE = [
     ("a cache key is spine", facts(files=["App/Cache/CacheKey.swift"]), profile("production"), "stack", "a spine change"),
     ("the auth model is spine", facts(files=["App/Session/AuthModel.swift"]), profile("production"), "stack", "a spine change"),
     ("a new package is spine in production", facts(files=["Package.resolved"]), profile("production"), "stack", "a spine change"),
+    ("the licence table is spine in production", facts(files=["docs/ATTRIBUTION.md"]), profile("production"), "stack", "spine paths touched: docs/ATTRIBUTION.md"),
     ("a new package keeps its manifests spine when the project adds spine paths", facts(files=["web/package.json"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
     ("a spine path the project adds", facts(files=["Sources/Ledger/Book.swift"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
     ("a spine path the team plan adds", facts(files=["Sources/Ledger/Book.swift"], spine_paths=["Sources/Ledger/**"]), profile("production"), "stack", "a spine change"),
@@ -482,9 +486,42 @@ class MergePolicyTests(unittest.TestCase):
         off = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("event"))
         self.assertNotIn("no UI proof for BH-012", " ".join(off["reasons"]))
 
+    def test_bh001_says_hero_no_is_a_doubt_in_prototype_and_production(self):
+        no = "## BH-001 start\n\n- Hero: NO\n- Status: active\n"
+        # (state, BEHAVIORS.md, the hero rule in the doubts)
+        table = [
+            ("production", no, True), ("prototype", no, True),
+            ("production", "## BH-001 start\n\n- Hero: yes\n", False), ("prototype", "## BH-001 start\n\n- Status: active\n", False),
+            ("production", "## BH-002 empty\n\n- Hero: no\n", False), ("event", no, False),
+        ]
+        for state, behaviors, expected in table:
+            with self.subTest(state=state, behaviors=behaviors):
+                result = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(behaviors)), profile(state))
+                self.assertEqual(merge_policy.HERO_RULE in result["doubt"], expected)
+                if expected:
+                    self.assertNotEqual(result["decision"], "merge")
+        self.assertIn("hero by rule in prototype and production", merge_policy.HERO_RULE)
+        waived = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(no), approved_by_person=True), profile("production"))
+        self.assertEqual(waived["decision"], "merge", "a person can land the pull request that repairs the file")
+        self.assertIn("BH-001", merge_policy.hero_ids(no), "the rule still holds for the UI proof")
+
+    def test_the_behaviors_template_writes_hero_yes_for_bh001(self):
+        template = (ROOT / "skills/team-forge/templates/docs/BEHAVIORS.md").read_text()
+        block = re.split(r"(?m)^## (?=BH-\d)", template)[1]
+        self.assertTrue(block.startswith("BH-001"))
+        self.assertRegex(block, r"(?m)^- Hero: yes\b")
+        self.assertEqual(merge_policy.hero_rule(template), "")
+
     def test_hero_flows_are_read_from_behaviors(self):
         self.assertEqual(merge_policy.hero_ids(self.BEHAVIORS), ["BH-001"])
         self.assertEqual(merge_policy.hero_ids(""), [])
+        # BH-001, value on first launch, counts as hero in every project that has it (D-007)
+        self.assertEqual(merge_policy.hero_ids("## BH-001 start\n\n- Hero: no\n\n## BH-012 x\n\n- Hero: yes\n"), ["BH-001", "BH-012"])
+        self.assertEqual(merge_policy.hero_ids("## BH-002 empty\n\n- Hero: no\n"), [])
+        ui = ["App/Views/HomeView.swift"]
+        found = merge_policy.ui_flows(ui, "", "serves BH-001", "## BH-001 start\n\n- Status: active\n", "hero",
+                                      list(profile("production")["merge"]["ui_paths"]))
+        self.assertEqual(found, {"BH-001": False})
 
     def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
         # (state, constraints fact): (decision, floor mentions, notes mention)

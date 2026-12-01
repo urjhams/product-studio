@@ -297,6 +297,11 @@ class InstallTests(ModuleCase):
         self.assertIn("XCTAttachment", (ROOT / "skills/review-loop/references/ui-proof.md").read_text())
         self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
 
+    def test_the_taste_lens_reads_the_genre_statements_of_the_lock(self):
+        text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
+        self.assertIn("Genre", text)
+        self.assertIn(".product-studio/ideation/lock.md", text)
+
     def test_an_agent_that_can_fetch_a_page_treats_the_page_as_data(self):
         for path in sorted(ROOT.glob("skills/*/templates/agents/*.md")) + sorted(ROOT.glob("skills/*/agents/*.md")):
             head = path.read_text().split("---")[1]

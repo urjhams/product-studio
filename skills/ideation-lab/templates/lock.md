@@ -8,12 +8,23 @@ This file records the one decision that ends ideation and starts the build.
 
 - Idea in one sentence: <sentence>
 - Idea ID: <its ID in the gate filter, such as user-pain-2>
-- Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>
+- Overruled gate: <none. Only the builder can overrule an idea gate: then name the gate and their reason here>
 - Project state: <event | prototype | production>
 - Track: <track, or "the validation question" in the prototype state>
-<!-- Prototype state: add two more lines here, both required by `ideation.py check --lock`:
+<!-- Prototype state: add five more lines here, all required by `ideation.py check --lock`:
 - Validation question: the one question real users will answer, and who the testers are
-- Kill metric: the number that ends the prototype, with its target -->
+- Kill metric: the number that ends the prototype, with its target
+- Return reason: <why a tester comes back a second time>
+- Deletion test: <what stops working if it is removed>
+- First value within: <N> seconds
+Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it.
+Any state, optional: - Distribution: closed source | open source | not distributed
+Absent means closed source and distributed: a copyleft asset then blocks `studio.py licences` in production unless the builder lands, one line per asset (it counts once it is on the integration branch):
+- Licence exception: <asset>: <reason>
+Any state, optional, two or three yes/no statements a reviewer can answer, like the taste board's:
+- Genre: <name or none>
+  - Every screen offers one action.
+  - <second statement> -->
 
 ## Why this one
 

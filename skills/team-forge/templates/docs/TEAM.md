@@ -12,7 +12,7 @@ No two lanes own the same files. `python3 scripts/studio/team_check.py` fails wh
 
 ## Spine
 
-A spine path is a class `git revert` cannot undo: a schema, a migration, a cache format, auth, payments, a permission prompt. A change to one, to an intent file (BEHAVIORS, CONTRACTS, CONSTRAINTS, GLOSSARY) or to a `BH-` tagged test is always a pull request a person rules on, and never lands on its own. The defaults apply in every project (`python3 scripts/studio/studio.py show profile.merge.spine_paths`). Add this project's own to `spine_paths` in `.product-studio/team.json`, and list them here.
+A spine path is a class `git revert` cannot undo: a schema, a migration, a cache format, auth, payments, a permission prompt. A change to one, to an intent file (BEHAVIORS, CONTRACTS, CONSTRAINTS, GLOSSARY, the lock) or to a `BH-` tagged test is always a pull request a person rules on, and never lands on its own. The defaults apply in every project (`python3 scripts/studio/studio.py show profile.merge.spine_paths`). Add this project's own to `spine_paths` in `.product-studio/team.json`, and list them here.
 
 | Spine path | What breaks if it goes wrong, and why it is hard to undo |
 |---|---|

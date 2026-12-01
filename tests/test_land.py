@@ -245,6 +245,19 @@ class LandTests(LandCase):
         out = self.ui_proof_case("on", ["App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png"])
         self.assertNotIn("no UI proof", out)
 
+    def test_bh001_hero_no_on_the_base_is_a_doubt_on_any_pull_request(self):
+        def behaviors(doc):  # the same commit on dev writes BEHAVIORS.md with BH-001 set to no
+            (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+            (self.repo / "docs/agent/BEHAVIORS.md").write_text("# Behaviors\n\n## BH-001 start\n\n- Hero: no\n")
+            sh(self.repo, "git", "add", "docs/agent/BEHAVIORS.md")
+            doc["profile"]["review"]["ui_proof"] = "on"
+        self.change_base_project(behaviors)
+        self.pr(files=[{"path": "App/Logic/Score.swift"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertIn("hero by rule in prototype and production", done.stdout)
+
     def test_with_the_proof_off_a_ui_change_needs_none(self):
         self.assertNotIn("no UI proof", self.ui_proof_case("off", ["App/Views/HomeView.swift"]))
 
@@ -1190,6 +1203,26 @@ class TrunkTests(LandCase):
                            "App/Views/HomeView.swift", "docs/agent/proof/BH-012/empty.png")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    def test_a_ui_commit_is_refused_while_bh001_says_hero_no(self):
+        (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/agent/BEHAVIORS.md").write_text("# Behaviors\n\n## BH-001 start\n\n- Hero: no\n")
+        proof = self.repo / "docs/agent/proof/BH-001/start.png"
+        proof.parent.mkdir(parents=True)
+        proof.write_bytes(b"png")
+        for mode, refused in (("hero", True), ("on", True), ("off", False)):
+            with self.subTest(mode=mode):
+                if mode != "hero":  # the trunk project here is a prototype: hero is its own setting
+                    self.change_project(lambda doc: doc["profile"]["review"].update(ui_proof=mode))
+                before = sh(self.repo, "git", "rev-parse", "HEAD")
+                (self.repo / "App/Views").mkdir(parents=True, exist_ok=True)
+                (self.repo / "App/Views/HomeView.swift").write_text(f"struct HomeView {{}} // {mode}\n")
+                done = self.script("land.py", "commit", "-m", "First launch, BH-001, proof from testBH001Start", "--",
+                                   "App/Views/HomeView.swift", "docs/agent/proof/BH-001/start.png")
+                self.assertEqual("hero by rule" in done.stdout, refused, done.stdout + done.stderr)
+                self.assertEqual(done.returncode, 11 if refused else 0, done.stdout + done.stderr)
+                if refused:
+                    self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), before)
+
     def test_a_ui_commit_that_names_no_behavior_is_refused(self):
         before = sh(self.repo, "git", "rev-parse", "HEAD")
         done = self.land("App/Views/HomeView.swift", "struct HomeView {}\n", message="Restyle the home screen")
@@ -1328,6 +1361,7 @@ class TrunkTests(LandCase):
         # review of P0, F2: run from a subdirectory, each of these landed
         cases = [(".github", "workflows/ci.yml", "on: push\n", "sensitive paths: .github/workflows/ci.yml"),
                  ("docs/agent", "BEHAVIORS.md", "# Behaviours\n", "intent files touched: docs/agent/BEHAVIORS.md"),
+                 (".product-studio/ideation", "lock.md", "- Distribution: open source\n", "intent files touched: .product-studio/ideation/lock.md"),
                  ("config", "keys.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n", "AWS access key in config/keys.txt")]
         dev = self.remote("dev")
         for folder, name, text, word in cases:

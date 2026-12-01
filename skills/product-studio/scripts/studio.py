@@ -72,7 +72,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
 CONSTRAINT_MODES = ("none", "floor", "interview")
-LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC or research-only asset (spec P2-14)
+LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC, research-only or copyleft asset (spec P2-14)
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 
 # Held in every state. An override may add to these lists; nothing removes an entry.
@@ -205,7 +205,8 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required", spine_paths=DEPENDENCY_MANIFESTS,
+        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required",
+        spine_paths=(*DEPENDENCY_MANIFESTS, str(ATTRIBUTION)),  # D-018: the licence table is the builder's in production
         constraints="interview", learning="on", retro="sampled",
         rubric="users who came back",
         done_bar=(
@@ -477,7 +478,8 @@ def load(root: Path) -> dict[str, Any]:
           or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"]
-          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES):
+          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES
+          or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -606,12 +608,113 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
-def risky_licences(root: Path) -> list[str]:
-    """The assets in docs/ATTRIBUTION.md whose class is NC or research-only. No file, no assets."""
-    path = root / ATTRIBUTION
-    lines = path.read_text().splitlines() if path.is_file() else []
-    cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
-    return [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
+GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general public licen[cs]e", re.IGNORECASE)  # not LGPL
+LGPL = re.compile(r"(?<![a-z])lgpl(?:v\d)?(?![a-z])|\bgnu (?:lesser|library) general public licen[cs]e", re.IGNORECASE)  # D-014
+
+
+def copyleft_allowed(lock: str, asset: str) -> bool:
+    """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
+    lock.md says the app is open source or not distributed (absent means closed and distributed), or when one of its
+    "- Licence exception: <asset>: <reason>" lines names the asset (component or library) and gives a reason. "Overruled
+    gate" waives idea gates only and is not read here (D-012)."""
+    lock = re.sub(r"<!--.*?-->", "", lock, flags=re.DOTALL)
+    found = re.search(r"^- Distribution:\s*(.+)$", lock, re.MULTILINE)
+    if found and found.group(1).strip().lower().startswith(("open source", "not distributed")):
+        return True
+    names = [n.strip() for n in re.split(r"[()]", asset) if n.strip()]  # "Voice (Piper)": the component and the library
+    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licence exception:[ \t]*(.*)$", lock, re.MULTILINE)):
+        reason = reason.strip()
+        if not reason or re.fullmatch(r"<[^<>]*>", reason) or reason.lower() in ("none", "n/a", "na", "tbd", "-", "?"):
+            continue  # no answer, no exception
+        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE) for name in names):
+            return True
+    return False
+
+
+def attribution_cells(root: Path) -> tuple[list[list[str]], str]:
+    """The rows of docs/ATTRIBUTION.md as cells, and the text of lock.md. No file, no rows; no lock, no text."""
+    path, lock = root / ATTRIBUTION, root / ".product-studio/ideation/lock.md"
+    return table_cells(path.read_text() if path.is_file() else ""), lock.read_text() if lock.is_file() else ""
+
+
+def table_cells(text: str) -> list[list[str]]:
+    """The rows of the Markdown table in a text as cells, without its header and rule lines."""
+    return [[c.strip() for c in line.strip().strip("|").split("|")] for line in text.splitlines() if line.lstrip().startswith("|")][2:]
+
+
+def landed_file(root: Path, ref: str, path: str | Path) -> str:
+    """D-017, D-018. A file as it is on a local ref, for example origin/dev. Empty on any failure. No fetch."""
+    try:
+        done = subprocess.run(["git", "-C", str(root), "show", f"{ref}:./{path}"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def lgpl_flags(root: Path, lock: str | None = None) -> list[str]:
+    """D-014. LGPL in a Licence or Embeds cell is flagged with its obligation, never blocked. Open source, not distributed,
+    a Licence exception, or a row the writer classed copyleft (it blocks by its class) raise no flag. The argument lock is
+    the landed text of lock.md (D-017); None reads the checkout."""
+    cells, words = attribution_cells(root)
+    words = words if lock is None else lock
+    flags = []
+    for row in cells:
+        if len(row) < 2 or row[1].lower() == "copyleft" or copyleft_allowed(words, row[0]):
+            continue
+        named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
+                                                         ("Embeds", row[5] if len(row) > 5 else "")) if LGPL.search(cell)), None)
+        if named:
+            flags.append(f"licences: {row[0]}: its {named[0]} cell names {named[1]}, an LGPL licence: "
+                         "link it dynamically, or ship what lets a user relink the app")
+    return flags
+
+
+def row_risk(row: list[str], words: str, why: str, note: str = "") -> str:
+    """The entry for one row of the table when its class is NC, research-only, or copyleft with no exemption in words (the text
+    of lock.md), or its Licence or Embeds cell names GPL or AGPL (D-008). Empty when the row raises nothing. The argument why
+    ends a copyleft entry and note ends an NC one."""
+    if len(row) < 2:
+        return ""
+    if row[1].lower() in ("nc", "research-only"):
+        return f"{row[0]} ({row[1]}{': ' + note if note else ''})"
+    if copyleft_allowed(words, row[0]):
+        return ""
+    if row[1].lower() == "copyleft":
+        return f"{row[0]} (copyleft: {why})"
+    # A class that hides embedded GPL fails open (D-008, orchestrator); before D-008 the file has no Embeds cell.
+    named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
+                                                     ("Embeds", row[5] if len(row) > 5 else "")) if GPL.search(cell)), None)
+    return f"{row[0]} ({row[1]}, but its {named[0]} cell names {named[1]}: the class of the row should be copyleft; {why})" if named else ""
+
+
+def risky_licences(root: Path, lock: str | None = None, ref: str = "", table: str = "") -> list[str]:
+    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets.
+    The argument lock is the landed text of lock.md on ref (D-017) and table the landed text of the table (D-018); None and
+    "" read the checkout alone. A risky row of the landed table that the checkout drops or changes still counts."""
+    cells, checkout = attribution_cells(root)
+    words = checkout if lock is None else lock
+    standing = ("its licence forces publishing the app's source; replace it, or the builder lands "
+                "\"- Licence exception: <asset>: <reason>\" in lock.md (it counts once it is on the integration branch)")
+
+    def why(row: list[str]) -> str:
+        if lock is not None and copyleft_allowed(checkout, row[0]):
+            return (f"lock.md in this checkout exempts it, but that line is not on {ref} (run git fetch if the builder has "
+                    "landed it): an exemption counts once the builder "
+                    "has landed it (a change to lock.md is a pull request for the builder)")
+        return standing
+
+    found = [(row[0], row_risk(row, words, why(row))) for row in cells if len(row) > 1]
+    risky = [entry for _, entry in found if entry]
+    named = {asset for asset, entry in found if entry}
+    dropped = (f"docs/ATTRIBUTION.md on {ref} lists it; this checkout drops or changes the row: that counts once the builder has "
+               "landed it (a change to docs/ATTRIBUTION.md is a pull request for the builder; run git fetch if it has landed)")
+    for row in table_cells(table):
+        entry = row_risk(row, words, dropped, dropped) if len(row) > 1 and row[0] not in named else ""
+        if entry:
+            risky.append(entry)
+            named.add(row[0])
+    return risky
 
 
 # --- dated memory and the retro ---------------------------------------------------
@@ -2181,7 +2284,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
-    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
+    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
     p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")
@@ -2399,8 +2502,16 @@ def main(argv: list[str] | None = None) -> int:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
         if args.command == "licences":
-            mode, risky = doc["profile"]["licences"], risky_licences(root)
-            if mode == "silent" or not risky:
+            mode = doc["profile"]["licences"]
+            if mode == "silent":
+                return 0
+            ref = f"origin/{doc['profile']['merge']['integration_branch']}"
+            lock = landed_file(root, ref, ".product-studio/ideation/lock.md") if mode == "block" else None  # D-017: only a landed exemption lifts a block
+            table = landed_file(root, ref, ATTRIBUTION) if mode == "block" else ""  # D-018
+            risky = risky_licences(root, lock, ref, table)
+            for flag in lgpl_flags(root, lock):  # flagged in prototype and production, never a change of exit code (D-014)
+                print(flag)
+            if not risky:
                 return 0
             print(f"licences: {len(risky)} asset(s) cannot ship in a product: " + "; ".join(risky), file=sys.stderr if mode == "block" else sys.stdout)
             return 1 if mode == "block" else 0

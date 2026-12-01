@@ -22,7 +22,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Pull request for | every slice |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
-| Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
+| Licences | `studio.py licences` fails on `NC`, `research-only` or unwaived `copyleft` rows of `docs/ATTRIBUTION.md`; a row that `origin/<integration>` lists still counts until the change that drops it has landed |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
 | Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |
@@ -41,7 +41,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 
 ## Spine, taste and leaf
 
-`merge_policy.py` computes the class from the diff, which `land.py` reads with git; no label an agent sets changes it. A **spine** change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`), adds, edits, deletes or skips a `BH-` tagged test, or touches a spine path: the irreversible classes, such as a schema, a migration, a cache format, auth and permissions, payments, a public API (`studio.py show profile.merge.spine_paths`; `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the list, nothing removes from it). A **taste** change touches UI and no spine. Every other change is a **leaf**. The rules and the tag convention: `../../review-loop/references/merge-policy.md`.
+`merge_policy.py` computes the class from the diff, which `land.py` reads with git; no label an agent sets changes it. A **spine** change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`, `.product-studio/ideation/lock.md`), adds, edits, deletes or skips a `BH-` tagged test, or touches a spine path: the irreversible classes, such as a schema, a migration, a cache format, auth and permissions, payments, a public API (`studio.py show profile.merge.spine_paths`; `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the list, nothing removes from it). A **taste** change touches UI and no spine. Every other change is a **leaf**. The rules and the tag convention: `../../review-loop/references/merge-policy.md`.
 
 - A leaf whose only doubt is a failed lens or an open finding gets the decision `fix` from `land.py auto` (exit 13), never `stack`. The verifier checks each finding (`verdict.py verify`, recorded for the commit), then the fixer fixes what is confirmed; a refuted finding counts for nothing, and a finding not yet checked gives the decision `wait` (exit 12): `python3 scripts/studio/verdict.py round --pr <n>` counts the round, the lenses review the new commit, and `land.py auto` runs again. When the rounds in `profile.review.fixer_rounds` are used up, the decision is `hold`: park the doubt as a `Q-` (an open question that blocks only this branch) or as a fix slice.
 - A leaf with any other doubt is stacked as before: the policy not read from the base branch, changed gate files, an incomplete file list, a base other than the integration branch, a sensitive path, the size, the confidence, a lens that did not report. These guard the decision itself.
@@ -57,7 +57,7 @@ Unchanged in every state: work happens on a task branch, never on the default br
 
 The scaffold of `review-loop` first checks that the Bash sandbox can start: `/usr/bin/sandbox-exec` on macOS, `bwrap` and `socat` on Linux (the bubblewrap and socat packages). In production the sandbox is `required`. When it cannot start, the scaffold exits 2 and writes nothing: the builder installs the packages and runs it again. When it can, `.claude/settings.json` gets `sandbox.enabled`, `sandbox.failIfUnavailable` and `sandbox.network.allowedDomains`, so a command never runs unconfined and reaches only GitHub, the Apple developer endpoints and the project's package registries. Credentials are injected as environment variables, never read from a file (`house-rules.md`, Isolation).
 
-The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. Answers: spec P0-6.
+The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. `docs/ATTRIBUTION.md` is a spine path here too: the licence check reads it, so dropping a row is a pull request for the builder. Answers: spec P0-6.
 
 ## Done bar
 

@@ -21,7 +21,7 @@ A verdict is `fail` if any finding is medium or higher, else `pass`. A finding i
 | tests | Each touched `BH-###` has a test naming it; no orphans; no tautologies; the result of the project's test command | Calling a thin glue test an orphan when it names its behavior; failures from a missing local service |
 | security | Boundary validation; secrets; authorization; output encoding; external and model data untrusted; new permissions | Test fixtures with fake keys; internal-only inputs already validated upstream |
 | scope | Unasked work; options that dodge a decision; one-user abstractions; fewer lines; dead code; split candidates | A refactor the task required; a small rename forced by the change |
-| taste | Screenshots against the taste board and completion bar, quoting the statement failed | Personal preference not on the board; differences from simulator rendering |
+| taste | Screenshots against the taste board, the lock's Genre statements and the completion bar, quoting the statement failed | Personal preference not on the board; differences from simulator rendering |
 | demo-impact | The `DS-##` step improved; risk to steps, fixtures, reset step, offline path | Treating a needed refactor as off-demo when it unblocks a later step |
 | validation-impact | The part of the validation question or kill metric served; risk to the hero flow or to reading the metric | Treating a fix for a defect testers would hit as off-question |
 
@@ -64,7 +64,7 @@ Both are production only (spec P1-18).
 
 ## UI proof
 
-`profile.review.ui_proof` is `off` (event), `hero` (prototype: only behaviors marked `- Hero: yes` in BEHAVIORS.md) or `on` (production). Failure it answers: the taste lens judging a described screen, not the screen (spec P1-21). A proof is a screenshot or short recording under `docs/agent/proof/<BH-id>/`, committed with the change, plus the test that produced it, named in the pull request body ("UI proof") or the commit message. `land.py` lists the `BH-` ids a UI change names (body, commit message or diff) and whether a proof file changed for each. A UI change that names no `BH-` id is a gap too ("name the BH- id it serves"). A taste-class change with a gap is a doubt, "no UI proof for BH-012", and never lands on its own; `land.py commit` refuses it. The taste lens opens the proof and fails a flow it can only judge from a description. How to produce the proof: `references/ui-proof.md`.
+`profile.review.ui_proof` is `off` (event), `hero` (prototype: only behaviors marked `- Hero: yes` in BEHAVIORS.md; BH-001 must say yes) or `on` (production). Failure it answers: the taste lens judging a described screen, not the screen (spec P1-21). A proof is a screenshot or short recording under `docs/agent/proof/<BH-id>/`, committed with the change, plus the test that produced it, named in the pull request body ("UI proof") or the commit message. `land.py` lists the `BH-` ids a UI change names (body, commit message or diff) and whether a proof file changed for each. A UI change that names no `BH-` id is a gap too ("name the BH- id it serves"). A taste-class change with a gap is a doubt, "no UI proof for BH-012", and never lands on its own; `land.py commit` refuses it. The taste lens opens the proof and fails a flow it can only judge from a description. How to produce the proof: `references/ui-proof.md`.
 
 ## Rules every lens follows
 

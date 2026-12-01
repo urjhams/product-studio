@@ -289,34 +289,93 @@ def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
     return ideas, problems
 
 
-def table(text: str, heading: str) -> list[list[str]]:
+def table(text: str, heading: str, keep_empty: bool = False) -> list[list[str]]:
     section = re.search(rf"^## {re.escape(heading)}.*?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     rows = [line for line in (section.group(1).splitlines() if section else []) if line.lstrip().startswith("|")][2:]
     cells = [[cell.strip().strip("`") for cell in row.strip().strip("|").split("|")] for row in rows]
-    return [row for row in cells if row and row[0] and not row[0].startswith("<")]
+    return cells if keep_empty else [row for row in cells if row and row[0] and not row[0].startswith("<")]
+
+
+def completion_problems(text: str, first_value: float | None = None, launch: bool = False) -> list[str]:
+    """BH-012 (Win) is a row or a reasoned Not applicable entry; every not-applicable state has a reason. With `launch`
+    (prototype and production), BH-001's Then names lock.md's `first_value` seconds, no account, no key and sample data (D-007)."""
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in text.partition("\n## Not applicable")[0].splitlines() if line.lstrip().startswith("|")]
+    rows = [row for row in rows if re.fullmatch(r"BH-\d{3}", row[0])]
+    reasons = {row[0]: row[1] if len(row) > 1 else "" for row in table(text, "Not applicable")}
+    problems = []
+    if "BH-012" not in {row[0] for row in rows} | set(reasons):
+        problems.append("completion-bar.md has no BH-012, the Win state: given the user finishes the hero flow, when the result arrives, "
+                        "then a visible success state with the next step; add the row, or list BH-012 under Not applicable with a reason")
+    marked = {row[0] for row in rows if any("not applicable" in cell.lower() for cell in row)}
+    for bid in sorted(marked | set(reasons)):
+        if blank(reasons.get(bid, "")):
+            problems.append(f"completion-bar.md: {bid} is marked not applicable with no reason in the Not applicable table"
+                            if bid not in reasons else f"completion-bar.md: {bid} has no reason in the Not applicable table")
+    if launch and "BH-001" not in reasons:
+        then = next((row[4] for row in rows if row[0] == "BH-001" and len(row) > 4), "")
+        named = {float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b", then, re.IGNORECASE)}
+        if first_value is None or first_value not in named:
+            problems.append("completion-bar.md: BH-001's Then does not name the first-value time from lock.md: "
+                            "write \"within N seconds\" with the N of \"- First value within:\"")
+        for part, why in (("no account", "first value comes before any sign-up"), ("no key", "first value needs no API key"),
+                          ("sample", "first launch shows sample data, labelled as sample")):
+            if part not in then.lower():
+                problems.append(f"completion-bar.md: BH-001's Then does not say \"{part}\": {why}")
+    return problems
+
+
+AI_TIERS = ("rules", "OS API", "OS model", "small own model", "cloud model")  # cheapest first (D-010)
+
+
+def ai_tier_problems(text: str) -> list[str]:
+    """Every AI component names its tier and why the tier below fails (D-010). A table with no row passes only with the line "No AI component." (D-015)."""
+    if not re.search(r"^## AI tier\b", text, re.MULTILINE):
+        return ['leverage-map.md has no AI tier section: add "## AI tier" with the table | Component | Chosen tier | Why the tier below fails |']
+    problems = []
+    rows = table(text, "AI tier", keep_empty=True)
+    section = re.search(r"^## AI tier.*?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL).group(1)
+    none = re.search(r"^[ \t]*(?:-[ \t]+)?no ai component\.?[ \t]*$", section, re.MULTILINE | re.IGNORECASE)  # its own line: the template's instruction never counts
+    if not rows and not none:
+        problems.append("leverage-map.md AI tier has no row and no line No AI component.: write a row per AI component, or the line No AI component. on its own")
+    if rows and none:
+        problems.append("leverage-map.md AI tier has both rows and the line No AI component.: keep the rows, or delete them and keep the line")
+    for number, row in enumerate(rows, 1):  # keep_empty: a row with no component must be reported
+        row = row + [""] * (3 - len(row))
+        who = f"row {row[0]}" if not blank(row[0]) else f"row {number}"
+        for label, cell in zip(("component", "chosen tier", "why the tier below fails"), row):
+            if blank(cell) or FIELD.search(cell):
+                problems.append(f"leverage-map.md AI tier {who} has no {label}")
+        tier = row[1]
+        if not blank(tier) and not FIELD.search(tier) and tier.lower() not in {t.lower() for t in AI_TIERS}:
+            problems.append(f"leverage-map.md AI tier {who}: {tier} is not a tier ({', '.join(AI_TIERS)})")
+    return problems
 
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only")
+LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only", "copyleft")
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
-COMPONENT_COLUMNS = 10  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk
+COMPONENT_COLUMNS = 11  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk, Embeds
 
 
 def attribution_rows(text: str) -> tuple[list[list[str]], list[str]]:
-    """The borrowed rows of a leverage map as [asset, class, licence, source, changed], and what is wrong with them."""
+    """The borrowed rows of a leverage map as [asset, class, licence, source, changed, embeds], and what is wrong with them."""
     rows, problems = [], []
     for row in table(text, "Components"):
         if row[1].lower() != "borrow":
             continue  # a built component has no outside licence
         row = row + [""] * (COMPONENT_COLUMNS - len(row))
-        asset, tool, licence, klass, source, changed = row[0], row[2], row[3], row[4], row[5], row[6]
+        asset, tool, licence, klass, source, changed, embeds = row[0], row[2], row[3], row[4], row[5], row[6], row[10]
         match = next((c for c in LICENCE_CLASSES if c.lower() == klass.lower()), "")
         if not match:
             problems.append(f"leverage map row {asset} has no licence class: write one of {', '.join(LICENCE_CLASSES)}")
         for label, value in (("source", source), ("what was changed", changed)):
             if not value or FIELD.fullmatch(value):
                 problems.append(f"leverage map row {asset} has no {label}: write it, or \"not verified\" / \"unchanged\"")
-        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed])
+        if not embeds or FIELD.fullmatch(embeds):  # "none" is an answer here, so not blank() (D-008)
+            problems.append(f"leverage map row {asset} has no embeds: write what it embeds, each with its licence, or \"none\" "
+                            "(a map written before D-008 needs the Embeds column added as its last column)")
+        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed, embeds])
     return rows, problems
 
 
@@ -333,7 +392,7 @@ def attribution(root: Path) -> int:
         return 1
     head = ("# Attribution\n\nEvery borrowed asset, with its licence class. Written by `ideation.py attribution` from the locked "
             "leverage map: change the map, then write this file again. `studio.py licences` reads it.\n\n## Assets\n\n"
-            "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n")
+            "| Asset | Licence class | Licence | Source | What was changed | Embeds |\n|---|---|---|---|---|---|\n")
     body = "".join("| " + " | ".join(cell.replace("|", "/") for cell in row) + " |\n" for row in rows)
     target = root / ATTRIBUTION
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -355,6 +414,28 @@ def reference_problems(text: str) -> list[str]:
         if not DATE.search(date):
             found.append(f"taste board reference {source} has no date in \"verified on\"")
     return found
+
+
+def genre_problems(text: str) -> list[str]:
+    """A named genre carries two or three yes/no statements, the lines indented under it (D-011)."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        found = re.match(r"^- Genre:[ \t]*(.*)$", line)
+        if not found:
+            continue
+        name = found.group(1).strip()
+        if blank(name):
+            return []
+        count = 0
+        for below in lines[i + 1:]:
+            if not re.match(r"^[ \t]+- \S", below):
+                break
+            count += 1
+        if 2 <= count <= 3:
+            return []
+        return [f"lock.md names the genre {name} with {count} statement{'' if count == 1 else 's'}: a genre needs two or three yes/no "
+                "statements, each indented under it, as \"- Genre: <name>\" then \"  - Every screen offers one action.\""]
+    return []
 
 
 def check(root: Path, lock: bool) -> int:
@@ -411,12 +492,22 @@ def check(root: Path, lock: bool) -> int:
         elif chosen and chosen.group(1) not in finalists and not waived:
             problems.append(f"lock.md locks {chosen.group(1)}, which did not pass the gates: only the builder can overrule a gate, "
                             "and the lock then names it under Overruled gate")
+        launch = project(root).get("state") in PROTOTYPE + ("production",)  # BH-001 is value on first launch (D-007)
+        found = re.search(r"^- First value within:[ \t]*(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)?[ \t]*$",
+                          re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE | re.IGNORECASE)
+        first_value = float(found.group(1)) if found and float(found.group(1)) > 0 else None
+        if text and launch and first_value is None:
+            problems.append("lock.md has no first value within: prototype and production lock the seconds from first launch "
+                            "to visible value, as \"- First value within: 5 seconds\", which BH-001's Then repeats")
+        problems.extend(genre_problems(re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)))
         if text and project(root).get("state") in PROTOTYPE:
-            for label in ("Validation question", "Kill metric"):
+            asks = {"Validation question": "the one question testers answer", "Kill metric": "the number that ends the prototype",
+                    "Return reason": "why a tester comes back a second time", "Deletion test": "what stops working if it is removed"}
+            for label, ask in asks.items():
                 found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
                 value = found.group(1).strip() if found else ""
                 if not value or value.startswith("<") or value.lower() in EMPTY_WORDS:
-                    problems.append(f"lock.md has no {label.lower()}: a prototype is locked with one")
+                    problems.append(f"lock.md has no {label.lower()} ({ask}): a prototype is locked with one")
         for name in LOCK_FILES:
             path = folder / name
             if not path.is_file():
@@ -433,6 +524,10 @@ def check(root: Path, lock: bool) -> int:
                     problems.append("live-demo.md has no reset step (DS-00)")
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
+            if name == "completion-bar.md":
+                problems.extend(completion_problems(text, first_value, launch))
+            if name == "leverage-map.md":
+                problems.extend(ai_tier_problems(text))
         board = bank(root, "taste-board.md")
         if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")

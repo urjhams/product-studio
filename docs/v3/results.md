@@ -65,7 +65,41 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 | 45 | `9f6a48e` | the whole suite and both replays, run with `TMPDIR` set to an empty folder, leave nothing in it | none (a cleanup in test_studio) |
 | 46 | `7d7dcba` | wider gate; Q-035 | test_land: test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out, test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote; test_studio: test_force_keeps_the_rows_a_call_does_not_name |
 | 47 | `4bd3955` | documents only; the wider gate ran once more on it | none (documents) |
-| 48 | `this commit` | wider gate; D-004 narrowed | test_merge_policy: test_without_a_fixer_nothing_is_routed, two ROUTING_TABLE rows (D-004 narrowed); test_land: test_without_a_fixer_no_retro_log_and_no_ticket_is_written |
+| 48 | `0409f01` | wider gate; D-004 narrowed | test_merge_policy: test_without_a_fixer_nothing_is_routed, two ROUTING_TABLE rows (D-004 narrowed); test_land: test_without_a_fixer_no_retro_log_and_no_ticket_is_written |
+
+## v3.1
+
+Fifteen layers on d6bc6b8, the merge of pull request #18 into `dev`: thirteen for the items of the builder's order, one for a note the builder answered "ok cover it" (D-017) and one for a note answered "handle this" (D-018). The decisions are D-006 to D-018 in `docs/v3/DECISIONS.md`. Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-15 the suite has 19 test files and 668 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+
+The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5981 of 6000 (event; it was 5972, layer 3.1-14 added a clause to the lock template), `review-loop` before work 4708 of 6000 (it was 4699), `product-studio` before work in production 5218 of 6000 (it was 5161; layer 3.1-15 added two sentences to `production-state.md`), the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). Layer 3.1-14 added the lock to the list of intent files in one line of `skills/review-loop/SKILL.md`. No ceiling was raised, no lens was added.
+
+| v3.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.1-01 | `c7c4ee2` | wider gate; D-006 | test_ideation: test_the_win_row_and_a_reason_for_every_not_applicable_row, test_the_template_carries_the_win_row |
+| 3.1-02 | `5af32ed` | wider gate; D-007 | test_ideation: test_first_value_within_n_seconds_is_set_at_lock, test_bh001_then_names_n_and_no_account_no_key_and_sample_data; test_merge_policy: test_hero_flows_are_read_from_behaviors |
+| 3.1-03 | `be3b0a1` | wider gate; D-008 | test_ideation: test_copyleft_is_a_class_and_a_borrowed_row_names_what_it_embeds, test_a_map_without_the_embeds_column_says_what_to_add; test_studio: test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it |
+| 3.1-04 | `0ab56d4` | wider gate; D-009 | test_ideation: test_a_prototype_lock_needs_a_return_reason_and_a_deletion_test |
+| 3.1-05 | `edf22d8` | wider gate; D-010 | test_ideation: AiTierTests |
+| 3.1-06 | `ca97c9e` | wider gate; D-011 | test_ideation: test_a_genre_name_needs_two_or_three_yes_no_statements; test_modules: test_the_taste_lens_reads_the_genre_statements_of_the_lock |
+| 3.1-07 | `b42d88a` | documents only; the wider gate ran once more on it | none (documents) |
+| 3.1-08 | `3c4b589` | wider gate; D-008 | test_studio: test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft |
+| 3.1-09 | `f4ae9d1` | wider gate; D-012 | test_studio: test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it, test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft; test_ideation: test_an_idea_that_failed_a_gate_is_never_locked_silently |
+| 3.1-10 | `1710791` | wider gate; D-013 | test_merge_policy: test_bh001_says_hero_no_is_a_doubt_in_prototype_and_production, test_the_behaviors_template_writes_hero_yes_for_bh001; test_land: test_bh001_hero_no_on_the_base_is_a_doubt_on_any_pull_request, test_a_ui_commit_is_refused_while_bh001_says_hero_no |
+| 3.1-11 | `02c327e` | wider gate; D-014 | test_studio: test_lgpl_is_flagged_with_its_obligation_and_never_blocks |
+| 3.1-12 | `0d99d4a` | wider gate; D-015 | test_ideation: test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own, test_the_template_with_only_its_placeholder_row_deleted_still_fails |
+| 3.1-13 | `e13b747` | wider gate; D-016 | test_release: test_all_three_manifests_say_3_1_0, test_the_readme_lists_what_a_3_0_0_lock_must_add |
+| 3.1-14 | `b83f3f0` | wider gate; D-017 | test_studio: test_only_a_landed_exemption_lifts_a_block, test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode; test_merge_policy: a lock row in SPINE_FIXTURES; test_land: the lock case in test_paths_are_read_from_the_repository_root_wherever_commit_runs |
+
+What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add. The README section "Migrating from 3.0.0" lists the fields by file.
+
+Not verified in v3.1:
+
+- No model-backed eval ran. The ideation flows that write these templates (`flow ideation-pro`, `flow ideation-max`) and a taste review with a genre were not run, so no run shows an agent filling the new rows or the lens quoting a genre statement.
+- The copyleft check ran on fixtures only, never on a real leverage map. `studio.py licences` reads GPL and AGPL by name in the Licence and Embeds cells; any other copyleft licence still depends on the class the writer of the row gives.
+- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. The builder confirmed the readings of D-007, D-008 and D-010, with changes (D-013, D-014, D-015). The readings of D-006, D-009, D-011, D-012 and D-013 to D-018 are not confirmed.
+- The exemption is read from a local ref, `origin/<integration>`, in a scratch git repository whose ref was set with `git update-ref`, never from a real remote after a real pull request merge (D-017). Nothing fetches, so a stale `origin/<integration>` is read as it is.
+- What D-018 does not catch: an asset that was never listed in `docs/ATTRIBUTION.md` (a new package is already spine through the dependency manifests; a vendored file or a model weight is not); a row dropped or retyped while the project was a prototype, which has already landed when the state becomes production; a row classed permissive with cells that do not name GPL or AGPL, and the leverage map, which the agent still writes. The landed table is read from a local ref, so it can be stale or moved by hand, as in D-017.
+- The manifests say 3.1.0 from layer 3.1-13. The migration list in the README was checked against `check --lock` on a lock built from the 3.0.0 templates, in a scratch folder, and not on a real project.
 
 ## Layers the orchestrator sent back after reading the diff
 
@@ -92,7 +126,7 @@ The builder found both after "all green" was reported, so they are named here.
 
 ## Open questions
 
-Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (35 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
 
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
@@ -268,6 +302,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (35 entries), with its settling act. "
 
 - **Settling act:** the builder confirms, or asks for `not set` to stack every pull request, or for no gate.
 - **State:** open
+
+### Q-036 Who may write docs/ATTRIBUTION.md and the leverage map? (2026-12-01, layer 3.1-14)
+
+- **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
+- **State:** Partly settled 2026-12-01 by the builder: D-018 (layer 3.1-15) in `docs/v3/DECISIONS.md` makes `docs/ATTRIBUTION.md` a spine path in production and keeps a landed risky row blocking until its removal has landed. The leverage map, a row classed wrong and an asset never listed stay as chosen.
 
 ## Model-backed evals that were not run
 

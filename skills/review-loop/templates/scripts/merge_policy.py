@@ -60,7 +60,8 @@ SELF_PATCH = (".claude/**", "scripts/studio/**")
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
-INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md")
+INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md",
+                ".product-studio/ideation/lock.md")
 # A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
 BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
 # The first line of a test, per stack: Swift Testing, JUnit and Kotlin; XCTest and Go; Python; Rust; JavaScript.
@@ -249,12 +250,24 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> t
 
 
 def hero_ids(behaviors: str) -> list[str]:
-    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`."""
+    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`, and BH-001, value on first launch, always (D-007)."""
     found = []
     for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
-        if re.search(r"(?mi)^- Hero:\s*yes\b", block):
+        if block.split()[0] == "BH-001" or re.search(r"(?mi)^- Hero:\s*yes\b", block):
             found.append(block.split()[0])
     return found
+
+
+HERO_RULE = ("BEHAVIORS.md says `- Hero: no` for BH-001: BH-001 is value on first launch, hero by rule in prototype and "
+             "production, so its block says `- Hero: yes` (D-013)")
+
+
+def hero_rule(behaviors: str) -> str:
+    """HERO_RULE when the BH-001 block of BEHAVIORS.md says `- Hero: no`, else "". A block with no Hero line is no problem."""
+    for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
+        if block.split()[0] == "BH-001" and re.search(r"(?mi)^- Hero:\s*no\b", block):
+            return HERO_RULE
+    return ""
 
 
 def ui_flows(files: list[str], diff_text: str, text: str, behaviors: str, mode: str, ui_paths: list[str]) -> dict[str, bool]:
@@ -391,6 +404,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A taste change that needs a UI proof and has none never lands on its own.
     if change == "taste" and review.get("ui_proof", "off") != "off":
         doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
+    # BH-001 is hero by rule where a UI proof is asked (prototype and production): a `- Hero: no` on it is said, never overridden.
+    if review.get("ui_proof", "off") != "off" and facts.get("hero_rule"):
+        doubt.append(str(facts["hero_rule"]))
     if screens:
         doubt.append(named("a new screen, which the builder judges", screens))
     # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -481,6 +482,32 @@ class MergePolicyTests(unittest.TestCase):
         self.assertEqual(waived["decision"], "merge")
         off = merge_policy.decide(facts(files=UI, diff=CHANGED_FLOW, verdicts=passed, ui_proof={"BH-012": False}), profile("event"))
         self.assertNotIn("no UI proof for BH-012", " ".join(off["reasons"]))
+
+    def test_bh001_says_hero_no_is_a_doubt_in_prototype_and_production(self):
+        no = "## BH-001 start\n\n- Hero: NO\n- Status: active\n"
+        # (state, BEHAVIORS.md, the hero rule in the doubts)
+        table = [
+            ("production", no, True), ("prototype", no, True),
+            ("production", "## BH-001 start\n\n- Hero: yes\n", False), ("prototype", "## BH-001 start\n\n- Status: active\n", False),
+            ("production", "## BH-002 empty\n\n- Hero: no\n", False), ("event", no, False),
+        ]
+        for state, behaviors, expected in table:
+            with self.subTest(state=state, behaviors=behaviors):
+                result = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(behaviors)), profile(state))
+                self.assertEqual(merge_policy.HERO_RULE in result["doubt"], expected)
+                if expected:
+                    self.assertNotEqual(result["decision"], "merge")
+        self.assertIn("hero by rule in prototype and production", merge_policy.HERO_RULE)
+        waived = merge_policy.decide(facts(hero_rule=merge_policy.hero_rule(no), approved_by_person=True), profile("production"))
+        self.assertEqual(waived["decision"], "merge", "a person can land the pull request that repairs the file")
+        self.assertIn("BH-001", merge_policy.hero_ids(no), "the rule still holds for the UI proof")
+
+    def test_the_behaviors_template_writes_hero_yes_for_bh001(self):
+        template = (ROOT / "skills/team-forge/templates/docs/BEHAVIORS.md").read_text()
+        block = re.split(r"(?m)^## (?=BH-\d)", template)[1]
+        self.assertTrue(block.startswith("BH-001"))
+        self.assertRegex(block, r"(?m)^- Hero: yes\b")
+        self.assertEqual(merge_policy.hero_rule(template), "")
 
     def test_hero_flows_are_read_from_behaviors(self):
         self.assertEqual(merge_policy.hero_ids(self.BEHAVIORS), ["BH-001"])

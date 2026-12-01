@@ -257,6 +257,18 @@ def hero_ids(behaviors: str) -> list[str]:
     return found
 
 
+HERO_RULE = ("BEHAVIORS.md says `- Hero: no` for BH-001: BH-001 is value on first launch, hero by rule in prototype and "
+             "production, so its block says `- Hero: yes` (D-013)")
+
+
+def hero_rule(behaviors: str) -> str:
+    """HERO_RULE when the BH-001 block of BEHAVIORS.md says `- Hero: no`, else "". A block with no Hero line is no problem."""
+    for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
+        if block.split()[0] == "BH-001" and re.search(r"(?mi)^- Hero:\s*no\b", block):
+            return HERO_RULE
+    return ""
+
+
 def ui_flows(files: list[str], diff_text: str, text: str, behaviors: str, mode: str, ui_paths: list[str]) -> dict[str, bool]:
     """UI proof (spec P1-21). Failure it answers: a taste lens that judges a described screen, not the screen.
     The BH- ids a UI change names (in the pull request body or commit message `text`, or in the diff), each with whether a
@@ -391,6 +403,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A taste change that needs a UI proof and has none never lands on its own.
     if change == "taste" and review.get("ui_proof", "off") != "off":
         doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
+    # BH-001 is hero by rule where a UI proof is asked (prototype and production): a `- Hero: no` on it is said, never overridden.
+    if review.get("ui_proof", "off") != "off" and facts.get("hero_rule"):
+        doubt.append(str(facts["hero_rule"]))
     if screens:
         doubt.append(named("a new screen, which the builder judges", screens))
     # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.

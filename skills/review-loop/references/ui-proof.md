@@ -6,7 +6,7 @@ Spec P1-21. Failure it answers: the taste lens passing a screen it never saw. It
 
 - A screenshot or a short recording under `docs/agent/proof/<BH-id>/`, committed in the same range as the UI change.
 - The test that produced it, named in the pull request body ("UI proof" section) or in the commit message.
-- Needed for a `BH-` id on a UI flow when `profile.review.ui_proof` is `on`, or `hero` and the behavior is BH-001 or marked `- Hero: yes` in BEHAVIORS.md.
+- Needed for a `BH-` id on a UI flow when `profile.review.ui_proof` is `on`, or `hero` and the behavior is marked `- Hero: yes` in BEHAVIORS.md. BH-001 is hero by rule: `- Hero: no` on it is a doubt, and `land.py commit` refuses a UI change.
 
 ## XCUITest attachment pattern
 

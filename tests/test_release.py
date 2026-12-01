@@ -1,4 +1,4 @@
-"""Version 3.1.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.2.0: the manifests agree, the results document covers the stack, the schema id stays."""
 import json
 import re
 import subprocess
@@ -21,14 +21,18 @@ def read(rel: str) -> str:
     return (ROOT / rel).read_text()
 
 
-def gate_problems(text: str) -> list[str]:
+def gate_problems(text: str, fetches: bool = False) -> list[str]:
     """What breaks the D-019 rules in a workflow: an action not pinned by a 40-hex SHA, no top-level
-    permissions of contents read alone or a job with permissions of its own, a job with no timeout-minutes."""
+    permissions of contents read alone or a job with permissions of its own, a job with no timeout-minutes, a checkout that
+    leaves the job token in .git/config (D-024)."""
     problems = [f"not pinned by a full commit SHA: {use}"
                 for use in re.findall(r"^\s*(?:- )?uses:\s*(\S+)", text, re.M) if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use)]
     if not re.search(r"^permissions:\n  contents: read\n(?!  )", text, re.M):
         problems.append("permissions is not contents: read alone")
     problems += [f"a job sets its own permissions: {line.strip()}" for line in re.findall(r"^ +permissions:.*", text, re.M)]
+    # A workflow that fetches a branch after checkout (studio-gate.yml, D-023) keeps the token for that fetch.
+    if not fetches and text.count("persist-credentials: false") != len(re.findall(r"uses: actions/checkout@", text)):
+        problems.append("a checkout does not say persist-credentials: false")
     jobs = text.split("\njobs:\n", 1)[-1]
     for name, body in re.findall(r"^  (\w[\w-]*):\n((?:(?:    .*)?\n)*)", jobs + "\n", re.M):
         if not re.search(r"^    timeout-minutes: \d+$", body, re.M):
@@ -37,12 +41,12 @@ def gate_problems(text: str) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_1_0(self):
+    def test_all_three_manifests_say_3_2_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.1.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.2.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -85,6 +89,10 @@ class ReleaseTest(unittest.TestCase):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
         self.assertEqual(gate_problems(read(GATE)), [])
 
+    def test_the_gate_never_runs_on_pull_request_target(self):
+        # D-024: that trigger runs fork code with a privileged token.
+        self.assertNotIn("pull_request_target", read(GATE))
+
     def test_the_gate_check_fails_each_broken_shape(self):
         good = read(GATE)
         sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
@@ -95,6 +103,7 @@ class ReleaseTest(unittest.TestCase):
             ("write permission", good.replace("contents: read", "contents: write"), "contents: read"),
             ("a job with write permission", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n"), "its own permissions"),
             ("a job with write-all", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions: write-all\n"), "write-all"),
+            ("a checkout that keeps the token", good.replace("          persist-credentials: false\n", "", 1), "persist-credentials"),
             ("a job with no timeout", good.replace("    timeout-minutes: 15\n", ""), "floor"),
         )
         for name, text, words in cases:
@@ -112,6 +121,23 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_1_0_project_must_change(self):
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.1.0"), readme.index("## Migrating from 3.0.0"))
+        section = readme[readme.index("## Migrating from 3.1.0"):readme.index("## Migrating from 3.0.0")]
+        for words in ("Licence exception", "Piper", "EUPL, OSL and SSPL", "SPDX", "leverage-map.md", "Spike, Result", "not run yet",
+                      "studio-gate.yml"):
+            self.assertIn(words, section)
+
+    def test_the_spike_result_is_written_in_the_leverage_map_and_never_in_the_lock(self):
+        # D-024: lock.md is an intent file; a lock keeps what was written at lock.
+        self.assertIn("- Result: not run yet", read("skills/ideation-lab/templates/lock.md"))
+        self.assertIn("Spike, Result", read("README.md"))
+        self.assertIn("leverage-map.md, Spike, Result", read("skills/ideation-lab/templates/lock.md"))
+        self.assertIn("Its result goes in `leverage-map.md`, never in lock.md.", read("skills/team-forge/SKILL.md"))
+        self.assertIn("| Result | not run yet |", read("skills/ideation-lab/templates/leverage-map.md"))
+        self.assertIn("lock.md keeps", read("skills/ideation-lab/templates/leverage-map.md"))
 
 
 class ProjectGateTest(unittest.TestCase):
@@ -141,7 +167,7 @@ class ProjectGateTest(unittest.TestCase):
                 done = self.ci_gate(root)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 text = (root / WRITTEN).read_text()
-                self.assertEqual(gate_problems(text), [])
+                self.assertEqual(gate_problems(text, fetches=True), [])
                 self.assertNotIn("{{INTEGRATION_BRANCH}}", text)
                 self.assertNotIn("{{RUNS_ON}}", text)
                 self.assertIn(f'branches: ["{branch}"]', text)

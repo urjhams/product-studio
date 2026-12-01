@@ -487,6 +487,32 @@ class CheckTests(IdeationCase):
         self.assertIn("lock complete", done.stdout)
 
 
+class SealGraderTests(unittest.TestCase):
+    """D-024: the flow graders read the log with a JavaScript regex, which has no \\A or \\Z."""
+    GRADERS = ("evals/flows/ideation-pro/graders/rough-idea-sealed-before-generators.md",
+               "evals/flows/ideation-max/graders/rough-idea-sealed-before-generators.md")
+    SEAL = '{"agent": "seal", "output": "ideas/builder.md"}\n'
+    DIVERGER = '{"agent": "idea-diverger", "output": "ideas/user-pain.md"}\n'
+
+    def pattern(self, rel: str) -> str:
+        found = re.search(r"^pattern: '(.*)'$", (ROOT / rel).read_text(), re.M)
+        self.assertIsNotNone(found, rel)
+        return found.group(1)
+
+    def test_the_seal_pattern_uses_no_anchor_javascript_lacks_and_reads_a_sealed_log(self):
+        cases = (("sealed first", self.SEAL + self.DIVERGER, True), ("diverger first", self.DIVERGER + self.SEAL, False),
+                 ("no seal", self.DIVERGER, False), ("empty", "", False), ("seal only", self.SEAL, True))
+        for rel in self.GRADERS:
+            pattern = self.pattern(rel)
+            self.assertNotRegex(pattern, r"\\[AZz]", rel)
+            for name, log, matches in cases:
+                with self.subTest(rel=rel, log=name):
+                    self.assertEqual(re.search(pattern, log) is not None, matches)
+
+    def test_both_graders_hold_the_same_pattern(self):
+        self.assertEqual(len({self.pattern(rel) for rel in self.GRADERS}), 1)
+
+
 class AiTierTests(IdeationCase):
     """check --lock reads the AI tier table of the leverage map (D-010): every row has all three cells and a tier of the five."""
     lock_with = CheckTests.lock_with

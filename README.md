@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.1.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.2.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -281,6 +281,18 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.1.0
+
+Version 3.2.0 adds no field that `ideation.py check --lock` asks for: a lock written under 3.1.0 still passes it, with "Result: not run yet" in the spike. The changes below are what a 3.1.0 project meets in use. Checked by running the 3.2.0 checks on a lock and a leverage map built from the 3.1.0 templates: `check --lock` and `attribution` pass, and `studio.py licences` gives the two messages in the first two items.
+
+- **A Licence exception names the library when the row names one.** `- Licence exception: Voice: <reason>` no longer exempts the row `Voice (Piper)`. The message says to write `- Licence exception: Piper: <reason>`. In production the line counts once lock.md with it is on `origin/<integration>`. A row with no library keeps the component name.
+- **EUPL, OSL and SSPL block like GPL.** A row of one of those licences classed `permissive` now blocks in production. Class it `copyleft`, replace it, or have the builder land a Licence exception. The reverse also holds: a GPL name after "not", before "compatible", in an OR with a non-copyleft option or with the linking, Classpath or GCC Runtime Library exception no longer blocks.
+- **The Licence cell holds the one licence the project uses**, as an SPDX id. The check does not read SPDX: write the option you use, not the expression.
+- **The spike result moves to the leverage map.** Write it in `leverage-map.md`, Spike, Result. Leave `lock.md` at "Result: not run yet": lock.md is an intent file, so a change to it is a pull request for the builder, and a result is not a change to the lock. Nothing reads the result from lock.md, so an old lock needs no edit. `team.json` keeps `spike.status` for the fan-out gate.
+- **A production project with no CI:** run step 5 of graduate's section 8, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
+
+Layers 2 and 2b (the references the skills read, and the budget count for team-forge) change only the bundle: a project does nothing for them.
+
 ## Migrating from 3.0.0
 
 Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock written under 3.0.0 until it gets the fields below, and nothing migrates it: add them by hand. Each line is the one the check reads. Checked against the 3.0.0 templates, a prototype lock fails on nine messages and a production lock on seven.
@@ -337,7 +349,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0 and 3.1.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0 and 3.2.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

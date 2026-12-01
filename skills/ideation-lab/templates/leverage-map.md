@@ -13,7 +13,7 @@ This file labels every component build or borrow, so build time goes only to the
 - Build only what makes the idea different. Everything else is borrowed.
 - Every row needs a build or borrow label. A blank label blocks lock.
 - Every borrowed row needs a licence class: `permissive`, `attribution`, `NC` (non-commercial), `research-only` or `copyleft` (the licence forces publishing the source of the app that ships it: GPL, AGPL, EUPL, OSL, SSPL; LGPL is not `copyleft` here, the check flags it with its obligation). `ideation.py attribution` writes `docs/ATTRIBUTION.md` from these rows and fails on a borrowed row with no class, source, "what was changed" or Embeds. Answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
-- Embeds: what the component embeds, each with its licence, or "none". Example: Piper embeds espeak-ng, both GPL-3.0. The class of a row is the strictest among the component and what it embeds. A `copyleft` row in a closed-source distributed app fails `studio.py licences` in production unless lock.md names it in a "Licence exception" line with the builder's reason: the library when the row names one, the component only when it names none. The check also reads those names in the Licence and Embeds cells, each part of Embeds on its own. Answers: shipping a component whose licence forces publishing the app's source.
+- Embeds: what the component embeds, each with its licence, or "none". Example: Piper embeds espeak-ng, both GPL-3.0. The class of a row is the strictest among the component and what it embeds. A `copyleft` row in a closed-source distributed app fails `studio.py licences` in production unless lock.md names it in a "Licence exception" line with the builder's reason: the library when the row names one, the component only when it names none. The check also reads those names in the Licence and Embeds cells, each part of Embeds on its own. Answers: shipping a component whose licence forces publishing the app's source. An `NC` or `research-only` row also blocks `studio.py licences` in production.
 - Licence: the one licence the project uses, as an SPDX id (`MIT`, `GPL-3.0-only`). When a component offers a choice, write the option you use, not the expression. The check does not count a GPL name after "not" or before "compatible", in an OR with an option that names a non-copyleft licence (MIT, BSD, an id with a digit), or with "WITH" the linking, Classpath or GCC Runtime Library exception. An AND never lifts it, nor does any other exception, "TBD" or "commercial".
 
 ## AI tier
@@ -40,7 +40,9 @@ Marked for spike: <yes>
 | Time box | <hours> |
 | Pass rule (written before the spike runs) | <observable result, with a number or a visible behavior> |
 | Fail rule | <what happens on fail: reopen or kill per scorecard> |
-| Result | <filled after the run: pass or fail, with evidence> |
+| Result | not run yet |
+
+<!-- After the run, replace "not run yet" with pass or fail and the evidence. This is the one place the result is written; lock.md keeps "not run yet". -->
 
 ## Notes
 

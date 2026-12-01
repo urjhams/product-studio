@@ -3,6 +3,7 @@
 This file records the one decision that ends ideation and starts the build.
 <!-- Filled at the end of ideation by the builder, once the timebox ends (L6). -->
 <!-- After lock, reopen only if the spike fails. team-forge reads the Handoff section next. -->
+<!-- Leave the spike Result as "not run yet". The result goes in leverage-map.md, Spike, Result: a change to this file is the builder's. -->
 
 ## Decision
 
@@ -38,7 +39,7 @@ Any state, optional, two or three yes/no statements a reviewer can answer, like 
 
 - What: <experiment>
 - Pass rule: <copied from leverage-map.md, unchanged>
-- Result: <pass, fail, or not run yet>
+- Result: not run yet
 
 ## Slice scope (N4)
 

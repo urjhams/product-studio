@@ -69,7 +69,7 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 
 ## v3.1
 
-Six layers on d6bc6b8, the merge of pull request #18 into `dev`, one per item of the builder's order (D-006 to D-011 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-06 the suite has 19 test files and 655 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+Six layers on d6bc6b8, the merge of pull request #18 into `dev`, one per item of the builder's order (D-006 to D-011 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-08 the suite has 19 test files and 656 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
 
 The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5972 of 6000, the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). No SKILL.md changed, no ceiling was raised, no lens was added.
 
@@ -81,14 +81,15 @@ The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of
 | 3.1-04 | `0ab56d4` | wider gate; D-009 | test_ideation: test_a_prototype_lock_needs_a_return_reason_and_a_deletion_test |
 | 3.1-05 | `edf22d8` | wider gate; D-010 | test_ideation: AiTierTests |
 | 3.1-06 | `ca97c9e` | wider gate; D-011 | test_ideation: test_a_genre_name_needs_two_or_three_yes_no_statements; test_modules: test_the_taste_lens_reads_the_genre_statements_of_the_lock |
-| 3.1-07 | `this commit` | documents only; the wider gate ran once more on it | none (documents) |
+| 3.1-07 | `b42d88a` | documents only; the wider gate ran once more on it | none (documents) |
+| 3.1-08 | `this commit` | wider gate; D-008 | test_studio: test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft |
 
 What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add.
 
 Not verified in v3.1:
 
 - No model-backed eval ran. The ideation flows that write these templates (`flow ideation-pro`, `flow ideation-max`) and a taste review with a genre were not run, so no run shows an agent filling the new rows or the lens quoting a genre statement.
-- The copyleft check ran on fixtures only, never on a real leverage map. The script does not derive a row's class from what it embeds: the writer of the row does.
+- The copyleft check ran on fixtures only, never on a real leverage map. `studio.py licences` reads GPL and AGPL by name in the Licence and Embeds cells; any other copyleft licence still depends on the class the writer of the row gives.
 - Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. None of these readings has been confirmed by the builder.
 - The manifests still say 3.0.0: v3.1 is the builder's name for this work, and no version was bumped.
 

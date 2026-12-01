@@ -73,6 +73,34 @@ class LicenceTests(unittest.TestCase):
                            (("- Overruled gate: N2 track fit, the builder's own pain",), 1)):
             self.assertEqual(licences("production", *lock).returncode, code, lock)
 
+    def test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft(self):
+        def licences(state: str, licence: str, embeds: str | None, *lock: str) -> subprocess.CompletedProcess[str]:
+            row = f"| Voice (Piper) | permissive | {licence} | x | unchanged |" + ("" if embeds is None else f" {embeds} |") + "\n"
+            root = self.project(state, row)
+            if lock:
+                (root / ".product-studio/ideation").mkdir(parents=True)
+                (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lock))
+            return run("licences", cwd=root)
+
+        flagged = ("GPL-3.0", "GPLv3", "AGPL-3.0", "gpl-2.0-only", "GNU General Public License", "GNU Affero General Public License")
+        for name in flagged:
+            for licence, embeds, cell in (("MIT", f"espeak-ng ({name})", "Embeds"), (name, "none", "Licence"), (name, None, "Licence")):
+                done = licences("production", licence, embeds)
+                self.assertEqual(done.returncode, 1, (name, cell))
+                for words in (f"{cell} cell names", "should be copyleft", "publishing the app's source", "Overruled gate"):
+                    self.assertIn(words, done.stderr, (name, cell))
+        for name in ("LGPL-2.1", "GNU Lesser General Public License", "MIT", "none"):
+            self.assertEqual(licences("production", name, f"lib ({name})").returncode, 0, name)
+            self.assertEqual(licences("production", name, None).returncode, 0, name)
+        embedded = ("MIT", "espeak-ng (GPL-3.0)")
+        self.assertEqual(licences("production", *embedded, "- Distribution: open source").returncode, 0)
+        self.assertEqual(licences("production", *embedded, "- Overruled gate: Piper, the builder publishes the source").returncode, 0)
+        done = licences("prototype", *embedded)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("should be copyleft", done.stdout)
+        done = licences("event", *embedded)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
     def test_the_presets_set_the_licence_reaction(self):
         profile = studio.compile_profile("mvp")
         self.assertEqual(profile["licences"], "flag")

@@ -606,6 +606,9 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
+GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general public licen[cs]e", re.IGNORECASE)  # not LGPL
+
+
 def copyleft_allowed(lock: str, asset: str) -> bool:
     """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
     lock.md says the app is open source or not distributed (absent means closed and distributed), or when its Overruled gate
@@ -633,9 +636,20 @@ def risky_licences(root: Path) -> list[str]:
     cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
     risky = [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
     words = lock.read_text() if lock.is_file() else ""
-    return risky + [f"{row[0]} (copyleft: its licence forces publishing the app's source; replace it, or the builder names it "
-                    "under \"Overruled gate\" in lock.md with the reason)"
-                    for row in cells if len(row) > 1 and row[1].lower() == "copyleft" and not copyleft_allowed(words, row[0])]
+    why = ("its licence forces publishing the app's source; replace it, or the builder names it under \"Overruled gate\" "
+           "in lock.md with the reason")
+    for row in cells:
+        if len(row) < 2 or row[1].lower() in ("nc", "research-only") or copyleft_allowed(words, row[0]):
+            continue
+        if row[1].lower() == "copyleft":
+            risky.append(f"{row[0]} (copyleft: {why})")
+            continue
+        # A class that hides embedded GPL fails open (D-008, orchestrator); before D-008 the file has no Embeds cell.
+        named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
+                                                         ("Embeds", row[5] if len(row) > 5 else "")) if GPL.search(cell)), None)
+        if named:
+            risky.append(f"{row[0]} ({row[1]}, but its {named[0]} cell names {named[1]}: the class of the row should be copyleft; {why})")
+    return risky
 
 
 # --- dated memory and the retro ---------------------------------------------------

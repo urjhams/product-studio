@@ -1937,7 +1937,7 @@ def trust_text(found: dict[str, dict[str, Any]], *, brief: bool = False) -> str:
 # --- event kit ---------------------------------------------------------------------
 
 # What an empty event repository may already hold: the harness, and the files a new repository starts with.
-HARNESS_TOP = {".git", ".product-studio", ".claude", ".github", ".gitignore", ".env.example", "AGENTS.md", "CLAUDE.md",
+HARNESS_TOP = {".git", ".product-studio", ".claude", ".github", ".gitignore", "env.example", "AGENTS.md", "CLAUDE.md",
                "README.md", "LICENSE"}
 
 
@@ -1972,7 +1972,7 @@ def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
 
 
 def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list[str]:
-    """The day-before kit: project file, .env.example, key check, gate dry run. Writes no secret and makes no call."""
+    """The day-before kit: project file, env.example, key check, gate dry run. Writes no secret and makes no call."""
     root.mkdir(parents=True, exist_ok=True)
     code = product_code(root)
     if code:
@@ -1999,9 +1999,9 @@ def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list
     if Path(__file__).resolve() != local.resolve():
         local.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(Path(__file__).resolve(), local)
-    env = ["# Partner keys. Copy to .env, fill in, never commit .env. The demo runs with none of them."]
+    env = ["# Partner keys. Copy with cp env.example .env, fill in, never commit .env. The demo runs with none of them."]
     env += [f"{key}=" for key in keys]
-    (root / ".env.example").write_text("\n".join(env) + "\n")
+    (root / "env.example").write_text("\n".join(env) + "\n")
     check = root / "scripts/studio/check_keys.py"
     check.parent.mkdir(parents=True, exist_ok=True)
     pairs = "[" + ", ".join(f"({p!r}, {k!r})" for p, k in zip(names, keys)) + "]"
@@ -2010,7 +2010,7 @@ def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list
     have = ignore.read_text() if ignore.exists() else ""
     if ".env" not in have.splitlines():
         ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + ".env\n")
-    out += [f"wrote .env.example ({len(keys)} key name(s)), scripts/studio/check_keys.py (every check is a stub: not wired)"]
+    out += [f"wrote env.example ({len(keys)} key name(s)), scripts/studio/check_keys.py (every check is a stub: not wired)"]
     return out + gate_dry_run(root, doc["profile"])
 
 
@@ -2112,7 +2112,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
-    p = sub.add_parser("prepare", help="the day before an event: .env.example, key check, gate dry run, in an empty repository")
+    p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")
     p.add_argument("--event", action="store_true", required=True)
     p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
     p.add_argument("--plan", default="pro", choices=sorted(PLANS))

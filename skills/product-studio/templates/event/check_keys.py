@@ -5,7 +5,7 @@ Answers: a partner key that fails on stage, found at the venue instead of the da
 
 Each partner below is a stub that prints `not wired` and exits non-zero until you fill it in. A wired check makes one
 cheap call that costs nothing (a list or a whoami endpoint, never a generation) and returns True or False.
-Keys come from the environment (copy .env.example to .env and export it). A key is never printed.
+Keys come from the environment (cp env.example .env and export it). A key is never printed.
 The demo itself runs with zero keys: this check is for the live part only. Standard library only.
 """
 from __future__ import annotations

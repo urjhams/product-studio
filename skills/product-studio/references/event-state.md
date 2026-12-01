@@ -21,7 +21,7 @@ A product that demos itself to judges at a fixed deadline. The deliverable is on
 | Side challenges | Decide at lock which side challenges to enter. Do not reopen the decision. |
 | Default branch | Judges open the default branch. Work lands on the integration branch. Every checkpoint report asks the builder to promote, with a recommendation; the builder runs `scripts/studio/land.py promote`, whose permission prompt is the approval, and the default branch moves forward to the checkpoint tag. Run a checkpoint and promote before submitting, and again after any late fix. |
 | Checkpoint | Every 3 hours, plus the rehearsal on the evening of day 1. At each: integrate, one batch review, one report that asks to promote. |
-| Partner keys | The demo runs with zero partner keys, and demo credentials are fixed. The day before, `studio.py prepare --event` writes `.env.example` and a key check (`setup.md`). |
+| Partner keys | The demo runs with zero partner keys, and demo credentials are fixed. The day before, `studio.py prepare --event` writes `env.example` and a key check (`setup.md`). |
 | Spike | The riskiest real integration goes in the first spike. If it cannot work, the demo changes while there is time. |
 
 ## Demo-ready app

@@ -91,6 +91,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice keeps `.env.example` readable, but the decided rule `Read(**/.env.*)` matches it, and in Claude Code a deny rule wins over every allow rule, so no rule can exempt it.
 - **Chosen for now:** the decided rules, unchanged (the conservative side: the Read tool cannot open `.env.example` either). `guard_secrets` exempts `.env.example` and `.env.sample`, so `cat .env.example` through Bash works.
 - **Settling act:** the builder chooses between keeping the wide rule and naming the real files instead (`.env.local`, `.env.production`, ...), or Claude Code documents a negated pattern in permission rules.
+- Settled 2026-12-01 by the builder: see D-001.
 
 ## Q-015 Is the sandbox on in every state? (2026-11-30, layer 15a)
 

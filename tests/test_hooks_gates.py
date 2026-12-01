@@ -171,11 +171,11 @@ class GuardSecretsTests(unittest.TestCase):
         self.assertEqual(self.fire("n.ipynb", {"new_source": "t = 'sk-" + "z" * 24 + "'"}, tool="NotebookEdit").returncode, 2)
 
     def test_secret_shaped_names(self):
-        for name in (".env", ".env.local", "deploy/cert.pem", "AuthKey.p8", "credentials.json"):
+        for name in (".env", ".env.local", ".env.example", ".env.sample", "deploy/cert.pem", "AuthKey.p8", "credentials.json"):
             done = self.fire(name, {"content": "x=1"})
             self.assertEqual(done.returncode, 2, name)
             self.assertIn("secret-shaped file name", done.stderr)
-        for name in (".env.example", ".env.sample", "readme.md"):
+        for name in ("env.example", "readme.md"):
             self.assertEqual(self.fire(name, {"content": "x=1"}).returncode, 0, name)
 
     def test_clean_text_allowed_and_gate_off(self):

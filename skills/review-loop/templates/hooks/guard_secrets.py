@@ -43,7 +43,6 @@ PATTERNS = [
     ("hard-coded credential", r'(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*["\'][A-Za-z0-9_\-/+]{24,}["\']'),
 ]
 SECRET_NAMES = ["*.pem", "*.p8", "*.p12", "keys.env", "credentials.json"]
-EXAMPLES = (".env.example", ".env.sample")  # templates with no values: readable and writable
 RULE = re.compile(r"(?:Read|Edit)\((.+)\)")
 FRAGMENT = re.compile(r"[\"'(),:]")  # what separates a path from the code around it in a one-liner
 WALK_LIMIT = 20_000
@@ -52,8 +51,6 @@ WALK_SKIP = {".git", "node_modules"}
 
 def secret_shaped(name: str) -> bool:
     lower = name.lower()
-    if lower in EXAMPLES:
-        return False
     return lower == ".env" or lower.startswith(".env.") or any(Path(lower).match(p) for p in SECRET_NAMES)
 
 
@@ -105,8 +102,6 @@ def denied(path: str, patterns: list[str], root: Path, cwd: Path) -> str:
     """The deny pattern this path falls under, or "". A directory falls under it when a file inside it would."""
     expanded = expand(path)
     full = os.path.normpath(expanded if os.path.isabs(expanded) else os.path.join(cwd, expanded))
-    if Path(full).name.lower() in EXAMPLES:
-        return ""
     for pattern in patterns:
         if any(glob_match(candidate, absolute(pattern, root)) for candidate in (full, full + "/x")):
             return pattern

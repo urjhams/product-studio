@@ -1048,7 +1048,7 @@ class EventKitTests(unittest.TestCase):
         root, done = self.kit("--partners", "Acme Cloud,Beta")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads((root / ".product-studio/project.json").read_text())["state"], "event")
-        self.assertEqual((root / ".env.example").read_text().splitlines()[1:], ["ACME_CLOUD_API_KEY=", "BETA_API_KEY="])
+        self.assertEqual((root / "env.example").read_text().splitlines()[1:], ["ACME_CLOUD_API_KEY=", "BETA_API_KEY="])
         self.assertIn(".env", (root / ".gitignore").read_text().splitlines())
         self.assertIn("gate dry run", done.stdout)
         self.assertIn("test: not set", done.stdout)
@@ -1070,7 +1070,7 @@ class EventKitTests(unittest.TestCase):
         root, done = self.kit("--partners", "acme", files={"src/app.py": "print(1)\n"})
         self.assertEqual(done.returncode, 2)
         self.assertIn("product code", done.stderr)
-        self.assertFalse((root / ".product-studio").exists() or (root / ".env.example").exists())
+        self.assertFalse((root / ".product-studio").exists() or (root / "env.example").exists())
 
     def test_harness_files_do_not_count_as_product_code(self):
         root, done = self.kit("--partners", "acme", files={"README.md": "x", "docs/notes.md": "x", ".claude/settings.json": "{}"})
@@ -1082,7 +1082,7 @@ class EventKitTests(unittest.TestCase):
         again = run("prepare", "--event", "--partners", "acme,beta", cwd=root)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("test: true", again.stdout)
-        self.assertIn("BETA_API_KEY=", (root / ".env.example").read_text())
+        self.assertIn("BETA_API_KEY=", (root / "env.example").read_text())
 
     def test_prepare_needs_the_event_flag_and_distinct_partner_names(self):
         root = Path(tempfile.mkdtemp())

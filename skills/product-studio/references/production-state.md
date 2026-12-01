@@ -22,7 +22,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Pull request for | every slice |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
-| Licences | `studio.py licences` fails on `NC`, `research-only` or unwaived `copyleft` rows of `docs/ATTRIBUTION.md` |
+| Licences | `studio.py licences` fails on `NC`, `research-only` or unwaived `copyleft` rows of `docs/ATTRIBUTION.md`; a row that `origin/<integration>` lists still counts until the change that drops it has landed |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
 | Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |
@@ -57,7 +57,7 @@ Unchanged in every state: work happens on a task branch, never on the default br
 
 The scaffold of `review-loop` first checks that the Bash sandbox can start: `/usr/bin/sandbox-exec` on macOS, `bwrap` and `socat` on Linux (the bubblewrap and socat packages). In production the sandbox is `required`. When it cannot start, the scaffold exits 2 and writes nothing: the builder installs the packages and runs it again. When it can, `.claude/settings.json` gets `sandbox.enabled`, `sandbox.failIfUnavailable` and `sandbox.network.allowedDomains`, so a command never runs unconfined and reaches only GitHub, the Apple developer endpoints and the project's package registries. Credentials are injected as environment variables, never read from a file (`house-rules.md`, Isolation).
 
-The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. Answers: spec P0-6.
+The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. `docs/ATTRIBUTION.md` is a spine path here too: the licence check reads it, so dropping a row is a pull request for the builder. Answers: spec P0-6.
 
 ## Done bar
 

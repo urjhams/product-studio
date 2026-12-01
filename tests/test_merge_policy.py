@@ -225,6 +225,7 @@ TABLE = [
     ("a cache key is spine", facts(files=["App/Cache/CacheKey.swift"]), profile("production"), "stack", "a spine change"),
     ("the auth model is spine", facts(files=["App/Session/AuthModel.swift"]), profile("production"), "stack", "a spine change"),
     ("a new package is spine in production", facts(files=["Package.resolved"]), profile("production"), "stack", "a spine change"),
+    ("the licence table is spine in production", facts(files=["docs/ATTRIBUTION.md"]), profile("production"), "stack", "spine paths touched: docs/ATTRIBUTION.md"),
     ("a new package keeps its manifests spine when the project adds spine paths", facts(files=["web/package.json"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
     ("a spine path the project adds", facts(files=["Sources/Ledger/Book.swift"]), profile("production", merge={"spine_paths": ["Sources/Ledger/**"]}), "stack", "a spine change"),
     ("a spine path the team plan adds", facts(files=["Sources/Ledger/Book.swift"], spine_paths=["Sources/Ledger/**"]), profile("production"), "stack", "a spine change"),

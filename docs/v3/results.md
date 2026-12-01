@@ -69,9 +69,9 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 
 ## v3.1
 
-Fourteen layers on d6bc6b8, the merge of pull request #18 into `dev`: thirteen for the items of the builder's order and one for a note the builder answered "ok cover it" (D-006 to D-017 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-14 the suite has 19 test files and 666 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+Fifteen layers on d6bc6b8, the merge of pull request #18 into `dev`: thirteen for the items of the builder's order, one for a note the builder answered "ok cover it" (D-017) and one for a note answered "handle this" (D-018). The decisions are D-006 to D-018 in `docs/v3/DECISIONS.md`. Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-15 the suite has 19 test files and 668 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
 
-The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5981 of 6000 (event; it was 5972, layer 3.1-14 added a clause to the lock template), `review-loop` before work 4708 of 6000 (it was 4699), the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). Layer 3.1-14 added the lock to the list of intent files in one line of `skills/review-loop/SKILL.md`. No ceiling was raised, no lens was added.
+The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5981 of 6000 (event; it was 5972, layer 3.1-14 added a clause to the lock template), `review-loop` before work 4708 of 6000 (it was 4699), `product-studio` before work in production 5218 of 6000 (it was 5161; layer 3.1-15 added two sentences to `production-state.md`), the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). Layer 3.1-14 added the lock to the list of intent files in one line of `skills/review-loop/SKILL.md`. No ceiling was raised, no lens was added.
 
 | v3.1 layer | Commit | Gate that passed | Tests that prove it |
 |---|---|---|---|
@@ -88,7 +88,7 @@ The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of
 | 3.1-11 | `02c327e` | wider gate; D-014 | test_studio: test_lgpl_is_flagged_with_its_obligation_and_never_blocks |
 | 3.1-12 | `0d99d4a` | wider gate; D-015 | test_ideation: test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own, test_the_template_with_only_its_placeholder_row_deleted_still_fails |
 | 3.1-13 | `e13b747` | wider gate; D-016 | test_release: test_all_three_manifests_say_3_1_0, test_the_readme_lists_what_a_3_0_0_lock_must_add |
-| 3.1-14 | `this commit` | wider gate; D-017 | test_studio: test_only_a_landed_exemption_lifts_a_block, test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode; test_merge_policy: a lock row in SPINE_FIXTURES; test_land: the lock case in test_paths_are_read_from_the_repository_root_wherever_commit_runs |
+| 3.1-14 | `b83f3f0` | wider gate; D-017 | test_studio: test_only_a_landed_exemption_lifts_a_block, test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode; test_merge_policy: a lock row in SPINE_FIXTURES; test_land: the lock case in test_paths_are_read_from_the_repository_root_wherever_commit_runs |
 
 What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add. The README section "Migrating from 3.0.0" lists the fields by file.
 
@@ -96,9 +96,9 @@ Not verified in v3.1:
 
 - No model-backed eval ran. The ideation flows that write these templates (`flow ideation-pro`, `flow ideation-max`) and a taste review with a genre were not run, so no run shows an agent filling the new rows or the lens quoting a genre statement.
 - The copyleft check ran on fixtures only, never on a real leverage map. `studio.py licences` reads GPL and AGPL by name in the Licence and Embeds cells; any other copyleft licence still depends on the class the writer of the row gives.
-- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. The builder confirmed the readings of D-007, D-008 and D-010, with changes (D-013, D-014, D-015). The readings of D-006, D-009, D-011, D-012 and D-013 to D-017 are not confirmed.
+- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. The builder confirmed the readings of D-007, D-008 and D-010, with changes (D-013, D-014, D-015). The readings of D-006, D-009, D-011, D-012 and D-013 to D-018 are not confirmed.
 - The exemption is read from a local ref, `origin/<integration>`, in a scratch git repository whose ref was set with `git update-ref`, never from a real remote after a real pull request merge (D-017). Nothing fetches, so a stale `origin/<integration>` is read as it is.
-- `docs/ATTRIBUTION.md` and the leverage map are still written by the agent. A row left out, or classed permissive with cells that do not name GPL, AGPL or LGPL, is caught by nothing in D-017 (Q-036).
+- What D-018 does not catch: an asset that was never listed in `docs/ATTRIBUTION.md` (a new package is already spine through the dependency manifests; a vendored file or a model weight is not); a row dropped or retyped while the project was a prototype, which has already landed when the state becomes production; a row classed permissive with cells that do not name GPL or AGPL, and the leverage map, which the agent still writes. The landed table is read from a local ref, so it can be stale or moved by hand, as in D-017.
 - The manifests say 3.1.0 from layer 3.1-13. The migration list in the README was checked against `check --lock` on a lock built from the 3.0.0 templates, in a scratch folder, and not on a real project.
 
 ## Layers the orchestrator sent back after reading the diff
@@ -126,7 +126,7 @@ The builder found both after "all green" was reported, so they are named here.
 
 ## Open questions
 
-Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (35 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
 
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
@@ -306,7 +306,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (35 entries), with its settling act. "
 ### Q-036 Who may write docs/ATTRIBUTION.md and the leverage map? (2026-12-01, layer 3.1-14)
 
 - **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
-- **State:** open
+- **State:** Partly settled 2026-12-01 by the builder: D-018 (layer 3.1-15) in `docs/v3/DECISIONS.md` makes `docs/ATTRIBUTION.md` a spine path in production and keeps a landed risky row blocking until its removal has landed. The leverage map, a row classed wrong and an asset never listed stay as chosen.
 
 ## Model-backed evals that were not run
 

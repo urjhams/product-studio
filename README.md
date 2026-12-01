@@ -308,7 +308,7 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 
 - BH-001 says `- Hero: yes` in prototype and production. `check --lock` does not read the file, but a BH-001 that says `- Hero: no` stacks every pull request there.
 
-**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. A prototype only flags.
+**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
 
 ## Development
 

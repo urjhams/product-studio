@@ -232,3 +232,4 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** D-017 makes the exemption a line the builder has landed. The rows that decide whether an exemption is needed, `docs/ATTRIBUTION.md` and the leverage map, are still written by the agent. A copyleft asset left out, or classed permissive with cells that do not name GPL or AGPL, never meets the block.
 - **Chosen for now:** unchanged. The agent writes them. A wrong class is caught only by the GPL, AGPL and LGPL names in the Licence and Embeds cells, and by review.
 - **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
+- Partly settled 2026-12-01 by the builder: see D-018. The licence table is a spine path in production; the leverage map, a row classed wrong and an asset never listed stay as chosen.

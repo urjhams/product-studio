@@ -39,10 +39,16 @@ class LicenceTests(unittest.TestCase):
         (root / ".product-studio/ideation").mkdir(parents=True, exist_ok=True)
         (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lines))
 
+    def write_table(self, root: Path, *rows: str) -> None:
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/ATTRIBUTION.md").write_text("# Attribution\n\n## Assets\n\n" + self.ROWS + "".join(rows))
+
     @staticmethod
     def land(root: Path, branch: str = "dev") -> None:
-        """D-017: a local stand-in for the landed lock: refs/remotes/origin/<branch> points at a commit that holds lock.md."""
-        for args in (("init", "-q"), ("add", "-f", ".product-studio/ideation/lock.md"),
+        """D-017, D-018: a local stand-in for what has landed: refs/remotes/origin/<branch> points at a commit that holds
+        lock.md and docs/ATTRIBUTION.md, whichever exist."""
+        held = [name for name in (".product-studio/ideation/lock.md", "docs/ATTRIBUTION.md") if (root / name).is_file()]
+        for args in (("init", "-q"), ("add", "-f", *held),
                      ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "lock"),
                      ("update-ref", f"refs/remotes/origin/{branch}", "HEAD")):
             subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
@@ -218,7 +224,56 @@ class LicenceTests(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("not on origin/trunk", done.stderr)
         # a lock with a bad name cannot make git read another file
-        self.assertEqual(studio.landed_lock(root, "origin/nothing"), "")
+        self.assertEqual(studio.landed_file(root, "origin/nothing", ".product-studio/ideation/lock.md"), "")
+
+    def test_a_dropped_or_retyped_row_blocks_until_the_change_has_landed(self):
+        rows = {"Voice (Piper)": ("| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n",
+                                  "| Voice (Piper) | permissive | MIT | x | unchanged | none |\n"),
+                "Atlas": ("| Atlas | NC | CC BY-NC | x | cropped | none |\n", "| Atlas | permissive | MIT | x | cropped | none |\n")}
+        for asset, (risky, retyped) in rows.items():
+            for how, new in (("drops", ()), ("retypes", (retyped,))):
+                with self.subTest(asset=asset, how=how):
+                    root = self.project("production", risky)
+                    self.land(root)
+                    self.write_table(root, *new)
+                    done = run("licences", cwd=root)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    for words in (asset, "origin/dev", "pull request for the builder", "git fetch"):
+                        self.assertIn(words, done.stderr)
+                    self.assertEqual(done.stderr.count(asset), 1)
+                    self.land(root)  # the edit has landed: it counts
+                    done = run("licences", cwd=root)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+            # an unchanged row, and a changed one that is still risky, are reported once
+            root = self.project("production", risky)
+            self.land(root)
+            self.assertEqual(run("licences", cwd=root).stderr.count(asset), 1)
+            self.write_table(root, risky.replace("| x |", "| y |"))
+            self.assertEqual(run("licences", cwd=root).stderr.count(asset), 1)
+        # a landed exemption still applies to a landed row, and one that is not landed does not
+        piper = rows["Voice (Piper)"][0]
+        root = self.project("production", piper)
+        self.write_lock(root, "- Distribution: open source")
+        self.land(root)
+        self.write_table(root)
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        # no git repository: the checkout alone is read, as before
+        root = self.project("production", "| Lib | permissive | MIT | x | none | none |\n")
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        root = self.project("production", rows["Atlas"][0])
+        self.assertEqual(run("licences", cwd=root).returncode, 1)
+        # a git repository with no table on origin/dev reads the checkout alone too
+        root = self.project("production")
+        self.write_lock(root, "- Distribution: closed source")
+        self.land(root)
+        self.write_table(root, "| Lib | permissive | MIT | x | none | none |\n")
+        self.assertEqual(run("licences", cwd=root).returncode, 0)
+        # the prototype only flags, from the checkout: a dropped row raises nothing
+        root = self.project("prototype", piper)
+        self.land(root)
+        self.write_table(root)
+        done = run("licences", cwd=root)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
     def test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode(self):
         row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
@@ -308,7 +363,7 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual((profile["merge_policy"], profile["integration"]["mode"], profile["review"]["timing"],
                                   profile["review"]["leaf_doubt"]), expected)
                 # Production adds the dependency manifests: a new package is spine there (spec P0-6).
-                extra = list(studio.DEPENDENCY_MANIFESTS) if state == "production" else []
+                extra = list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md"] if state == "production" else []
                 self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
                 self.assertEqual(profile["gates"]["smoke_cmd"], "")
 
@@ -349,6 +404,20 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual((loaded["profile"]["merge"]["spine_paths"], loaded["profile"]["review"]["leaf_doubt"]),
                          (list(studio.SPINE_PATHS), "next_slice"))
 
+    def test_the_licence_table_is_a_spine_path_in_production_only(self):
+        # D-018: the check reads docs/ATTRIBUTION.md, so a change to it waits for the builder in production.
+        for state, expected in (("production", True), ("prototype", False), ("mvp", False), ("event", False)):
+            self.assertEqual("docs/ATTRIBUTION.md" in studio.compile_profile(state)["merge"]["spine_paths"], expected, state)
+        for state, expected in (("production", True), ("prototype", False)):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(state=state):
+                root = Path(tmp)
+                doc = studio.new_project("Old", state, "max")
+                doc["profile"]["merge"]["spine_paths"] = [path for path in doc["profile"]["merge"]["spine_paths"] if path != "docs/ATTRIBUTION.md"]
+                (root / ".product-studio").mkdir()
+                (root / ".product-studio/project.json").write_text(json.dumps(doc))
+                loaded = studio.load(root)
+                self.assertEqual("docs/ATTRIBUTION.md" in loaded["profile"]["merge"]["spine_paths"], expected)
+
     def test_a_production_project_that_ran_on_ask_keeps_it(self):
         for policy, expected in (("ask", "ask"), ("stack_on_doubt", "stack_on_doubt")):
             with tempfile.TemporaryDirectory() as tmp, self.subTest(policy=policy):
@@ -358,7 +427,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_spine_paths_can_be_added_and_never_removed(self):
         profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
-        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["Sources/Ledger/**"])
+        self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md", "Sources/Ledger/**"])
         self.assertEqual(studio.compile_profile("event", {"merge": {"spine_paths": []}})["merge"]["spine_paths"], list(studio.SPINE_PATHS))
         with self.assertRaisesRegex(ValueError, "review.leaf_doubt"):
             studio.compile_profile("production", {"review": {"leaf_doubt": "stack"}})

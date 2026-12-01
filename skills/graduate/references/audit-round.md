@@ -40,7 +40,7 @@ Record existing violations per rule in a committed file. A count may fall, never
 
 ## Licences
 
-Before the round closes, run `python3 scripts/studio/studio.py licences`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset, or a `copyleft` one in a closed-source distributed app that no Licence exception line names with the builder's reason, in lock.md as landed on the integration branch (`origin/<integration>`, local ref): replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+Before the round closes, run `python3 scripts/studio/studio.py licences`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset, or a `copyleft` one in a closed-source distributed app that no Licence exception line names with the builder's reason, in lock.md as landed on the integration branch (`origin/<integration>`, local ref): replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. In production a change to `docs/ATTRIBUTION.md` is a pull request for the builder, and a row on the integration branch counts until the change that drops it has landed. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
 
 ## Close the round
 

@@ -22,6 +22,8 @@ import json, os, sys
 home = os.environ["FAKE_GH"]
 args = sys.argv[1:]
 entry = {"args": args}
+if os.environ.get("STUDIO_BASE_COPY"):
+    entry["copy"] = os.environ["STUDIO_BASE_COPY"]  # which copy of land.py ran this call (D-005)
 if "--body-file" in args:
     entry["body"] = open(args[args.index("--body-file") + 1]).read()
 with open(os.path.join(home, "calls.jsonl"), "a") as log:
@@ -704,6 +706,87 @@ class LandTests(LandCase):
         self.assertIn("2 pull request(s) wait for you", done.stdout)
         self.assertIn("gh pr checkout 8", done.stdout)
         self.assertNotIn("gh pr checkout 7", done.stdout)
+
+
+class BaseCopyTests(LandCase):
+    """D-005 (Q-016): auto, approved and status run the base branch's scripts/studio, never the checkout's."""
+    ALWAYS_MERGE = ("\n_decide = decide\n\n\ndef decide(facts, profile):\n"
+                    "    return {**_decide(facts, profile), 'decision': 'merge'}\n")
+    GATES = 'facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0'
+
+    def tamper(self, name: str, change) -> None:
+        """What a pull request does to get itself merged: edit a decision script in its own branch."""
+        path = self.repo / "scripts/studio" / name
+        path.write_text(change(path.read_text()))
+        sh(self.repo, "git", "commit", "-q", "-am", f"loosen {name}")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": f"scripts/studio/{name}"}])
+        self.record("correctness", "tests", "security", "scope")
+
+    def assert_base_decided(self, done: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(self.called("pr", "merge"), [], done.stdout + done.stderr)
+        self.assertIn("gate files in this checkout differ", done.stdout)
+        copies = {call.get("copy") for call in self.calls() if call["args"][:2] == ["pr", "view"]}
+        self.assertTrue(copies - {None}, "the decision ran from a copy")
+
+    def test_a_checkout_policy_that_always_merges_does_not_decide(self):
+        self.tamper("merge_policy.py", lambda text: text + self.ALWAYS_MERGE)
+        shown = self.script("land.py", "status", "7")
+        self.assertEqual(self.decision(shown)["decision"], "stack", shown.stdout + shown.stderr)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assert_base_decided(done)
+
+    def test_a_checkout_land_py_without_the_gate_comparison_does_not_decide(self):
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
+        self.tamper("land.py", lambda text: text.replace(self.GATES, 'facts["gates_intact"] = True'))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assert_base_decided(done)
+
+    def test_the_marker_set_by_hand_does_not_skip_the_base_copy(self):
+        self.tamper("merge_policy.py", lambda text: text + self.ALWAYS_MERGE)
+        for value in (str(self.repo / "scripts/studio"), str((self.repo / "scripts/studio").resolve()), "/tmp", "1"):
+            with self.subTest(value=value):
+                self.env["STUDIO_BASE_COPY"] = value
+                done = self.script("land.py", "auto", "7")
+                self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+                self.assert_base_decided(done)
+                edits = self.called("pr", "edit")
+                self.assertTrue(edits and all(call.get("copy") not in (None, value) for call in edits), edits)
+                (self.fake / "calls.jsonl").unlink()
+
+    def test_no_land_py_on_the_base_branch_holds(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "rm", "-q", "scripts/studio/land.py")
+        sh(self.repo, "git", "commit", "-q", "-m", "drop land.py on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        result = self.decision(done)
+        self.assertEqual(result["decision"], "hold")
+        self.assertIn("the first setup lands by a person", " ".join(result["reasons"]))
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def decision(self, done: subprocess.CompletedProcess[str]) -> dict:
+        return json.JSONDecoder().raw_decode(done.stdout)[0]
+
+    def test_the_copy_is_removed_on_success_and_on_failure(self):
+        scratch = Path(self.tmp.name) / "tmp"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        landed = self.script("land.py", "auto", "7")
+        self.assertEqual(landed.returncode, 0, landed.stdout + landed.stderr)
+        copy = self.called("pr", "merge")[0].get("copy")
+        self.assertTrue(copy and Path(copy).resolve().parent == scratch.resolve(), copy)
+        self.pr(state="CLOSED")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 1)
+        self.assertEqual(sorted(scratch.iterdir()), [], "the run leaves nothing in the temporary folder")
 
 
 class MutationTests(LandCase):

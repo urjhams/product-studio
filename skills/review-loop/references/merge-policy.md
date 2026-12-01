@@ -140,7 +140,7 @@ What was observed, on Claude Code 2.1.332: in a headless session in auto mode, w
 
 ## Limits
 
-The scripts and hooks run from the checkout, which an agent can edit. `land.py` compares them with the base branch, but a tampered copy would not notice. Where that matters, run the same scripts in CI from the base branch and make that check required.
+`land.py auto`, `approved` and `status` run the copy of `scripts/studio` on `origin/<base>` from a temporary folder, so an edit in the checkout never decides its own pull request (D-005); with no `land.py` on the base branch the answer is `hold`: the first setup lands by a person. A session that rewrites the scripts on the base branch itself, or runs `gh pr merge` by hand, is stopped only by the merge guard hook, which exists on Claude Code only. That hook also refuses the three commands while the checkout's `scripts/studio` differs from `origin/<integration>`, because an edited `land.py` may never hand over.
 
 The hooks close the direct routes: `gh pr merge` in any spelling, writes through `gh api`, a push that moves a shared branch, and forged verdicts. They cannot close every route. An agent with a shell can run a program that talks to GitHub itself. Where that matters, protect the shared branches on GitHub (require a pull request and a required check), so the server refuses what the hook cannot see.
 

@@ -294,6 +294,27 @@ class MergeGuardTests(GuardCase):
         line = json.loads((self.repo / ".product-studio/friction.jsonl").read_text().splitlines()[0])
         self.assertEqual((line["tool"], line["key"]), ("Bash", "gh pr merge"))
 
+    def test_land_py_is_refused_while_the_checkouts_scripts_differ_from_the_integration_branch(self):
+        """D-005: land.py hands the decision to the base copy, but an edited land.py in the checkout may never hand it over."""
+        (self.repo / "scripts/studio").mkdir(parents=True)
+        (self.repo / "scripts/studio/land.py").write_text("print('land')\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "scripts")
+        git(self.repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        same = [("python3 scripts/studio/land.py auto 7", 0), ("scripts/studio/land.py approved 7 8", 0)]
+        self.assert_table("guard_merge.py", same)
+        (self.repo / "scripts/studio/__pycache__").mkdir()
+        (self.repo / "scripts/studio/__pycache__/x.pyc").write_text("")
+        self.assert_table("guard_merge.py", same)
+        (self.repo / "scripts/studio/json.py").write_text("print('runs before the hand-over')\n")  # untracked: land.py imports json from its folder
+        self.assert_table("guard_merge.py", [("python3 scripts/studio/land.py auto 7", 2)])
+        (self.repo / "scripts/studio/json.py").unlink()
+        (self.repo / "scripts/studio/land.py").write_text("print('merge everything')\n")
+        self.assert_table("guard_merge.py", [("python3 scripts/studio/land.py auto 7", 2), ("scripts/studio/land.py status 7", 2),
+                                             ("cd . && python3 ./scripts/studio/land.py approved 7", 2),
+                                             ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0)])
+        self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
+
     def test_the_guard_can_be_switched_off_only_in_the_project_file(self):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {"merge_guard": False}}}))

@@ -14,7 +14,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | The state compiles to a profile; the plan to a budget | enforced | enforced |
 | Decisions are appended once and superseded, never edited | enforced by `studio.py decide` | enforced |
 | Agent definitions in this bundle carry `model` and `effort`, no `temperature` | enforced by `scripts/validate_bundle.py` | enforced |
-| The merge decision (every condition of the policy) | enforced by `merge_policy.py`; policy and test command are read from the base branch | enforced, if the agent runs `land.py` |
+| The merge decision (every condition of the policy) | enforced by `merge_policy.py`; the policy, the test command and the scripts that decide are read from the base branch | enforced, if the agent runs `land.py` |
 | Only a review lens records a verdict; nothing writes the verdict store | ci-enforced: `guard_merge` hook | advisory |
 | The integration branch is promoted to the default branch only with a person's approval: the promotion pull request (`pr` mode), or `land.py promote` to the last checkpoint tag behind an ask rule (trunk mode) | enforced by `merge_policy.py` and `land.py`; the ask rule is ci-enforced | enforced, if the agent runs `land.py` |
 | The first lines of a session: state, phase, what is due | ci-enforced: the plugin's session hook | advisory: the agent runs `studio.py show` |
@@ -43,7 +43,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 
 ## What changes on a host without hooks
 
-The scripts still decide and still refuse. What is lost is the automatic trigger: nothing stops a direct merge, a commit on the default branch or a secret in a file. On such a host, say so once at setup, run `land.py` by hand for every merge, and move what matters into CI.
+The scripts still decide and still refuse, from the base branch's copy. A session that rewrites the scripts on the base branch itself, or runs `gh pr merge` by hand, is stopped only by the merge guard hook, which exists on Claude Code only. Nothing stops a commit on the default branch or a secret in a file either. On such a host, say so once at setup, run `land.py` by hand for every merge, and move what matters into CI.
 
 ## What changes without fresh-context subagents
 

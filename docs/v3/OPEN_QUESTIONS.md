@@ -108,6 +108,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** suspected by the review of P0, not verified: in pull request mode `land.py auto` computes `gates_intact` with the local `land.py`, so a session that edits `scripts/studio/` controls its own check. In Claude Code the merge guard hook protects those files; on other hosts nothing does.
 - **Chosen for now:** recorded only, no change.
 - **Settling act:** run the loop eval on a host without hooks.
+- Settled 2026-12-01 by the builder: see D-005.
 
 ## Q-017 Trunk mode takes the name of the integration branch from the checkout (2026-11-30, layer 15a)
 

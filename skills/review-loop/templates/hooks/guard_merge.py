@@ -10,10 +10,14 @@ The policy reads review verdicts, so those are guarded too: only a lens agent
 (`agent_type` starting with `lens-`) may run `verdict.py record`, only the verifier agent may run `verdict.py verify`, and nothing
 touches the verdict store directly, not even by asking git where its directory is or by working from inside it. A session that could record its own pass
 would be reviewing its own work.
+
+It also refuses `land.py auto`, `approved` and `status` while the checkout's `scripts/studio` differs from
+`origin/<integration>` (D-005): `land.py` hands the decision to the base branch's copy, which an edited one may not.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
 
@@ -31,6 +35,20 @@ LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, 
 VERIFIER_ONLY = ("Blocked by the merge guard: only the verifier agent records a verifier result, for the commit it checked. "
                  "Spawn the verifier agent and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
+DECIDES = {"auto", "approved", "status"}
+
+
+def drifted(root: Path, words: list[str]) -> str:
+    """D-005: land.py hands a decision to the base branch's copy, but an edited land.py in the checkout may never hand it over."""
+    if not (any(named(word, "land.py") for word in words) and DECIDES & set(words)):
+        return ""
+    integration = profile(root).get("merge", {}).get("integration_branch", "dev")
+    changed = git(root, "diff", "--name-only", f"origin/{integration}", "--", "scripts/studio").split()
+    # An untracked module runs too: land.py imports from its own folder before the hand-over. A .pyc never blocks.
+    changed += [name for name in git(root, "ls-files", "--others", "--", "scripts/studio").split() if name.endswith(".py")]
+    return (f"Blocked by the merge guard: scripts/studio in this checkout differs from origin/{integration} ({', '.join(changed[:3])}), "
+            f"so this land.py may not hand the decision to the base branch's copy. Run it from a checkout whose scripts/studio "
+            f"matches origin/{integration}: a pull request that changes them is stacked for a person from there.") if changed else ""
 
 
 def gh_args(words: list[str]) -> list[str] | None:
@@ -177,6 +195,9 @@ def main() -> None:
         reason = check(words)
         if reason:
             block(f"Blocked by the merge guard: {reason}. {ADVICE}", root=root, tool="Bash", key=command_key(" ".join(words)))
+        refusal = drifted(root, words)
+        if refusal:
+            block(refusal, root=root, tool="Bash", key=command_key(" ".join(words)))
 
 
 if __name__ == "__main__":

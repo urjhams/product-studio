@@ -27,7 +27,8 @@
                                It never moves the default branch: the report asks the person to promote
 
 In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
-checkout, and promote moves only to a tag the checkpoint recorded and pushed.
+checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
+base branch's copy of scripts/studio from a temporary folder (D-005), so a pull request never judges itself.
 
 `auto` is the command the project pre-approves. `approved`, and `promote` in trunk mode, are
 deliberately not pre-approved: the permission prompt each raises is the person's approval. Neither
@@ -66,6 +67,7 @@ RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line 
 RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets.jsonl"  # D-004: low findings, findings outside the diff
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
+BASE_COPY = "STUDIO_BASE_COPY"  # D-005: the folder of the base branch's copy that decides; set by the run that made it
 
 
 def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -1238,6 +1240,35 @@ def checkpoint(project: dict[str, Any]) -> int:
     return code
 
 
+def from_base(argv: list[str], pr: str) -> int | None:
+    """D-005 (Q-016): run the base branch's scripts/studio, which the pull request cannot edit, on the same arguments.
+
+    None when this run is that copy: the marker names this file's folder, a temporary one outside the repository,
+    so a marker set by hand never lets the checkout's copy decide.
+    """
+    here, top = Path(__file__).resolve().parent, root()
+    if os.environ.get(BASE_COPY) == str(here) and top != here and top not in here.parents:
+        return None
+    info = gh_json("pr", "view", pr, "--json", "number,baseRefName")
+    base = info["baseRefName"]
+    git("fetch", "--quiet", "origin", base, check=False)
+    names = [name for name in run("git", "ls-tree", "-r", "-z", "--name-only", f"origin/{base}", "--", "scripts/studio",
+                                  check=False).stdout.split("\0") if name]
+    if "scripts/studio/land.py" not in names:
+        print(json.dumps({"pr": info.get("number"), "decision": "hold", "reasons": [
+            f"origin/{base} has no scripts/studio/land.py to decide with: the first setup lands by a person"]}, indent=2))
+        return EXIT["hold"]
+    with tempfile.TemporaryDirectory(prefix="studio-base-") as folder:  # removed on success and on failure
+        copy = Path(folder).resolve()
+        if top == copy or top in copy.parents:
+            raise SystemExit(f"error: the temporary folder {copy} is inside the repository; set TMPDIR outside it")
+        for name in names:
+            target = copy / Path(name).relative_to("scripts/studio")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(subprocess.run(["git", "show", f"origin/{base}:{name}"], capture_output=True, check=True).stdout)
+        return subprocess.run([sys.executable, str(copy / "land.py"), *argv], env={**os.environ, BASE_COPY: str(copy)}).returncode
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint"))
@@ -1252,6 +1283,10 @@ def main() -> int:
     tail = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     args.prs = args.prs + tail
+    if args.command in ("auto", "approved", "status") and args.prs:
+        code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
+        if code is not None:
+            return code
     project = load_project()
     if args.command == "summary":
         return summary(project)

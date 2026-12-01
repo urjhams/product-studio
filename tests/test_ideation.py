@@ -505,7 +505,7 @@ class AiTierTests(IdeationCase):
     def test_a_row_needs_three_cells_and_a_tier_of_the_five(self):
         good = "| Fork decision | rules | no tier below: a lookup does it |\n"
         cases = [
-            ("", None),
+            ("\nNo AI component.\n", None),
             (good, None),
             ("| Caption | OS API | the platform call is too coarse |\n| Voice | cloud model | on-device models miss the accent |\n", None),
             ("| Caption | os MODEL | the API cannot summarise |\n", None),
@@ -526,6 +526,37 @@ class AiTierTests(IdeationCase):
                     self.assertNotIn("AI tier", found)
                 else:
                     self.assertIn(expected, found)
+
+    def test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own(self):
+        cases = [
+            ("", "has no row and no line No AI component."),
+            ("\nNo AI component.\n", None),
+            ("\nno ai component\n", None),
+            ("\n- No AI component.\n", None),
+            ("\n  NO AI COMPONENT.  \n", None),
+            ("\nThis product has No AI component.\n", "has no row and no line No AI component."),
+            ("\nNo AI component here.\n", "has no row and no line No AI component."),
+            ("\n`No AI component.`\n", "has no row and no line No AI component."),
+            ("| Fork decision | rules | no tier below: a lookup does it |\n\nNo AI component.\n", "has both rows and the line No AI component."),
+        ]
+        for rows, expected in cases:
+            with self.subTest(rows=rows):
+                found = self.tier(rows)
+                if expected is None:
+                    self.assertNotIn("AI tier", found)
+                else:
+                    self.assertIn(expected, found)
+
+    def test_the_template_with_only_its_placeholder_row_deleted_still_fails(self):
+        text = (TEMPLATES / "leverage-map.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith("| <component> | <rules")]
+        self.assertEqual(len(rows), 1)
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        deleted = text.replace(rows[0] + "\n", "")
+        self.write(".product-studio/ideation/leverage-map.md", deleted)
+        self.assertIn("has no row and no line No AI component.", self.run_script("check", "--lock").stderr)
+        self.write(".product-studio/ideation/leverage-map.md", deleted.replace("## Riskiest assumption", "No AI component.\n\n## Riskiest assumption"))
+        self.assertNotIn("AI tier", self.run_script("check", "--lock").stderr)
 
     def test_a_map_with_no_ai_tier_section_says_to_add_it(self):
         self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")

@@ -23,7 +23,7 @@ Every AI component takes the cheapest tier that does the job, in this order: rul
 |---|---|---|
 | <component> | <rules/OS API/OS model/small own model/cloud model> | <what the cheaper tier cannot do, with a number or an example> |
 
-- A product with no AI component deletes the placeholder row and leaves the table empty.
+- A product with no AI component deletes the placeholder row and writes `No AI component.` on its own line under the table. An empty table with no such line fails the lock.
 - `rules` has no tier below: write "no tier below" and what the rules cover.
 
 ## Riskiest assumption

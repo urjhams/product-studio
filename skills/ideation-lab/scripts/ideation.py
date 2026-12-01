@@ -329,11 +329,18 @@ AI_TIERS = ("rules", "OS API", "OS model", "small own model", "cloud model")  # 
 
 
 def ai_tier_problems(text: str) -> list[str]:
-    """Every AI component names its tier and why the tier below fails (D-010). A table with no row passes: no AI component."""
+    """Every AI component names its tier and why the tier below fails (D-010). A table with no row passes only with the line "No AI component." (D-015)."""
     if not re.search(r"^## AI tier\b", text, re.MULTILINE):
         return ['leverage-map.md has no AI tier section: add "## AI tier" with the table | Component | Chosen tier | Why the tier below fails |']
     problems = []
-    for number, row in enumerate(table(text, "AI tier", keep_empty=True), 1):  # keep_empty: a row with no component must be reported
+    rows = table(text, "AI tier", keep_empty=True)
+    section = re.search(r"^## AI tier.*?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL).group(1)
+    none = re.search(r"^[ \t]*(?:-[ \t]+)?no ai component\.?[ \t]*$", section, re.MULTILINE | re.IGNORECASE)  # its own line: the template's instruction never counts
+    if not rows and not none:
+        problems.append("leverage-map.md AI tier has no row and no line No AI component.: write a row per AI component, or the line No AI component. on its own")
+    if rows and none:
+        problems.append("leverage-map.md AI tier has both rows and the line No AI component.: keep the rows, or delete them and keep the line")
+    for number, row in enumerate(rows, 1):  # keep_empty: a row with no component must be reported
         row = row + [""] * (3 - len(row))
         who = f"row {row[0]}" if not blank(row[0]) else f"row {number}"
         for label, cell in zip(("component", "chosen tier", "why the tier below fails"), row):

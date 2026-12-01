@@ -296,6 +296,8 @@ ROUTING_TABLE = [
     ("D-004: the size still stacks", facts(additions=900, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "stack", "over the limit"),
     ("D-004: the confidence still stacks", facts(verdicts=[verdict("correctness", confidence="medium"), verdict("tests", confidence="medium"), verdict("security"), verdict("scope", "fail")]), profile("production"), "stack", "high confidence"),
     ("D-004: a missing verdict still stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
+    ("D-004 narrowed: in a prototype a finding outside the diff still fails its lens", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail", "high", [outside("high")])]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
+    ("D-004 narrowed: in an event a finding outside the diff still fails its lens", facts(verdicts=[verdict(lens) for lens in EVENT_LENSES[1:]] + [verdict(EVENT_LENSES[0], "fail", "high", [outside("high")])]), profile("event", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
     ("D-004: a hand-opened leaf pull request in a prototype still stacks", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail")]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
     ("D-004: a hand-opened leaf pull request in an event still stacks", facts(verdicts=[verdict(lens) for lens in EVENT_LENSES[1:]] + [verdict(EVENT_LENSES[0], "fail")]), profile("event", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
 ]
@@ -316,6 +318,15 @@ class MergePolicyTests(unittest.TestCase):
         self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["retro"]],
                          [("scope", "low", "App/Logic/Score.swift"), ("scope", "low", "App/Other/Elsewhere.swift")])
         self.assertEqual([(item["lens"], item["severity"], item["path"]) for item in result["tickets"]], [("scope", "high", "App/Other/Elsewhere.swift")])
+
+    def test_without_a_fixer_nothing_is_routed(self):
+        """D-004, narrowed by the builder: the routing applies only in production, where there is a fixer."""
+        for state in ("event", "prototype"):
+            lenses = profile(state)["review"]["lenses"]
+            given = facts(verdicts=[verdict(lens) for lens in lenses[1:]] + [verdict(lenses[0], "fail", "high", [finding("low"), outside("high"), outside("low")])])
+            with self.subTest(state=state):
+                result = merge_policy.decide(given, profile(state, merge_policy="stack_on_doubt"))
+                self.assertEqual((result["decision"], result["retro"], result["tickets"]), ("stack", [], []))
 
     def test_on_a_spine_change_no_finding_is_filtered(self):
         """D-004: a low finding and one outside the diff on a spine change still reach the builder, one per message."""

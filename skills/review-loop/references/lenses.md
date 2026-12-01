@@ -52,7 +52,7 @@ One fresh read-only agent per finding of medium severity or higher, in productio
 
 - The brief gives the lens, the finding's position in that lens's list (from 0), the finding and the head commit. The verifier tries to refute the claim from the code, then runs `python3 scripts/studio/verdict.py verify --lens <lens> --finding <n> --result confirmed|refuted --reason "<why>"`. Only the verifier agent can record it, and a hook holds that.
 - The result belongs to one commit, like a verdict. A new commit has none.
-- Leaf: only a confirmed finding counts toward `fix`; a lens whose findings are all refuted no longer fails, and one with no result gives `wait`. Low findings go to the retro log, findings outside the diff to a ticket (D-004, `merge-policy.md`). The taste lens is not verified: taste is the builder's to judge.
+- Leaf: only a confirmed finding counts toward `fix`; a lens whose findings are all refuted no longer fails, and one with no result gives `wait`. In production low findings go to the retro log, findings outside the diff to a ticket (D-004, `merge-policy.md`). The taste lens is not verified: taste is the builder's to judge.
 - Spine: the result is attached to the finding as advice in the message to the person. It filters nothing.
 
 ## The doubt pass and framework sources

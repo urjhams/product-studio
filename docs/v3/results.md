@@ -8,7 +8,7 @@ Brought to layer 46 on 2026-12-01, the same day: the builder reviewed the stack 
 
 Every layer ended on `python3 -m pytest -q` and `python3 scripts/validate_bundle.py`, both green. Layer 36 ran both again on the final commit. The stack has 17 test files and 594 test functions plus the ones added by layer 36. At layer 36 the context budget measures: always loaded 1481 of 1500 tokens, `ideation-lab` before work 5999 of 6000 (event), the longest agent brief 399 of 400 words. No ceiling was raised.
 
-From layer 37 on, the gate is wider, because the gate above missed two defects (see "What the gate at layer 36 missed"): the whole suite, `validate_bundle.py`, `python3 evals/run.py replay event`, `replay production` and `policy`, and the validator and the three evals again under `/usr/bin/python3` (3.9.6). At layer 46 the suite has 19 test files and 636 tests, all passing on Python 3.12. The orchestrator ran this gate itself on layers 42, 43, 44 and 46, not only the implementer.
+From layer 37 on, the gate is wider, because the gate above missed two defects (see "What the gate at layer 36 missed"): the whole suite, `validate_bundle.py`, `python3 evals/run.py replay event`, `replay production` and `policy`, and the validator and the three evals again under `/usr/bin/python3` (3.9.6). At layer 48 the suite has 19 test files and 638 tests, all passing on Python 3.12. The orchestrator ran this gate itself on layers 42, 43, 44 and 46, not only the implementer.
 
 ## Per layer
 
@@ -64,7 +64,8 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 | 44 | `8456344` | wider gate; D-005 | test_land: test_a_checkout_policy_that_always_merges_does_not_decide, test_a_checkout_land_py_without_the_gate_comparison_does_not_decide, test_the_marker_set_by_hand_does_not_skip_the_base_copy; test_hooks_guards: test_land_py_is_refused_while_the_checkouts_scripts_differ_from_the_integration_branch |
 | 45 | `9f6a48e` | the whole suite and both replays, run with `TMPDIR` set to an empty folder, leave nothing in it | none (a cleanup in test_studio) |
 | 46 | `7d7dcba` | wider gate; Q-035 | test_land: test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out, test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote; test_studio: test_force_keeps_the_rows_a_call_does_not_name |
-| 47 | `this commit` | documents only; the wider gate ran once more on it | none (documents) |
+| 47 | `4bd3955` | documents only; the wider gate ran once more on it | none (documents) |
+| 48 | `this commit` | wider gate; D-004 narrowed | test_merge_policy: test_without_a_fixer_nothing_is_routed, two ROUTING_TABLE rows (D-004 narrowed); test_land: test_without_a_fixer_no_retro_log_and_no_ticket_is_written |
 
 ## Layers the orchestrator sent back after reading the diff
 

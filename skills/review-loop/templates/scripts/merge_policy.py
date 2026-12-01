@@ -343,7 +343,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # D-004 (Q-007, Q-008), off the spine: a low finding goes to the retro log and one outside the diff (a finding with no
     # path is inside) to a ticket; neither reaches the fixer, and an outside finding fails no lens. land.py writes both.
     # A taste finding is the builder's to judge wherever it points.
-    routed = change != "spine"
+    # Narrowed by the builder: only where there is a fixer (production's verifier_fixer); elsewhere every finding counts.
+    routed = change != "spine" and review.get("leaf_doubt") == "verifier_fixer"
     retro = [{"lens": lens, **item} for lens, _, item in every if routed and item.get("severity") not in BLOCKING_SEVERITIES]
     inside = lambda lens, item: not routed or lens == "taste" or not item.get("path") or finding_path(item["path"]) in files  # noqa: E731
     tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]

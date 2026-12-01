@@ -620,6 +620,7 @@ class LandTests(LandCase):
 
     def test_a_low_finding_goes_to_the_retro_log_once_per_commit(self):
         """D-004: a low finding never reaches the fixer; land.py logs it for the retro."""
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift", "line": 1}])
@@ -636,6 +637,18 @@ class LandTests(LandCase):
                                capture_output=True, text=True, env=self.env)
         self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
         self.assertIn("scope: a long name (Score.swift", shown.stdout)
+
+    def test_without_a_fixer_no_retro_log_and_no_ticket_is_written(self):
+        """D-004, narrowed to production: a prototype keeps every finding on the pull request."""
+        self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift"},
+                                                       {"severity": "high", "summary": "elsewhere", "path": "App/Parser.swift"}])
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertNotIn("gh issue create", done.stdout)
+        self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
+        self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
 
     def test_a_finding_outside_the_diff_becomes_a_ticket_and_the_command_is_printed_not_run(self):
         """D-004: a finding outside the pull request's own diff is a new ticket, never a fix in this pull request."""

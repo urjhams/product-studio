@@ -62,6 +62,7 @@ History of this plan:
 | 45 | `v3/45-test-temp-cleanup` | The event kit tests remove their scratch folders | the disk incident |
 | 46 | `v3/46-constraints-release-gate` | `promote` and `release` stop on a `block` constraint with no bar | Q-035 |
 | 47 | `v3/47-plan-results` | this plan and the results, brought to layer 46 | record |
+| 48 | `v3/48-routing-production-only` | The D-004 routing applies only where there is a fixer | D-004, narrowed |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

@@ -9,7 +9,7 @@
       "name": "product-studio",
       "source": "./",
       "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "category": "workflow"
     }
   ]

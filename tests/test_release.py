@@ -1,4 +1,4 @@
-"""Version 3.0.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.1.0: the manifests agree, the results document covers the stack, the schema id stays."""
 import json
 import re
 import sys
@@ -17,12 +17,12 @@ def read(rel: str) -> str:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_0_0(self):
+    def test_all_three_manifests_say_3_1_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.0.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.1.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -60,6 +60,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
         self.assertIn("3.0.0", read("README.md"))
+
+    def test_the_readme_lists_what_a_3_0_0_lock_must_add(self):
+        readme = read("README.md")
+        self.assertIn("## Migrating from 3.0.0", readme)
+        self.assertLess(readme.index("## Migrating from 3.0.0"), readme.index("## Development"))
+        section = readme[readme.index("## Migrating from 3.0.0"):readme.index("## Development")]
+        for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
+                      "Embeds", "Hero: yes", "Licence exception"):
+            self.assertIn(field, section)
 
 
 if __name__ == "__main__":

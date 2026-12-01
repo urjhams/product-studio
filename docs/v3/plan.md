@@ -82,6 +82,7 @@ Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The b
 | 3.1-10 | `v3.1/10-bh001-hero-rule` | BH-001 is hero by rule: `- Hero: no` on it is a doubt on a pull request and refuses a trunk UI commit; the BEHAVIORS template writes `- Hero: yes` | D-013 |
 | 3.1-11 | `v3.1/11-lgpl-flag` | LGPL in the Licence or Embeds cell is flagged with its obligation, never blocked | D-014 |
 | 3.1-12 | `v3.1/12-no-ai-component` | an empty AI tier table passes only with the line `No AI component.`; rows and the line together fail | D-015 |
+| 3.1-13 | `v3.1/13-release-3-1` | version 3.1.0 in the three manifests, and a README section "Migrating from 3.0.0" that lists what a lock written under 3.0.0 must add | D-016 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

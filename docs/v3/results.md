@@ -69,7 +69,7 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 
 ## v3.1
 
-Six layers on d6bc6b8, the merge of pull request #18 into `dev`, one per item of the builder's order (D-006 to D-011 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-12 the suite has 19 test files and 663 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+Thirteen layers on d6bc6b8, the merge of pull request #18 into `dev`, one per item of the builder's order (D-006 to D-016 in `docs/v3/DECISIONS.md`). Each was gated twice on the wider gate: by its implementer in the worktree, and by the orchestrator on a separate checkout of the commit. None was sent back. At layer 3.1-13 the suite has 19 test files and 664 tests, all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
 
 The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of 1500 tokens (unchanged), `ideation-lab` before work 5972 of 6000, the `lens-taste` brief 374 of 400 words (it was 361; layer 3.1-06 added the genre sentence). No SKILL.md changed, no ceiling was raised, no lens was added.
 
@@ -86,16 +86,17 @@ The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of
 | 3.1-09 | `f4ae9d1` | wider gate; D-012 | test_studio: test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it, test_gpl_or_agpl_in_the_licence_or_embeds_cell_counts_as_copyleft; test_ideation: test_an_idea_that_failed_a_gate_is_never_locked_silently |
 | 3.1-10 | `1710791` | wider gate; D-013 | test_merge_policy: test_bh001_says_hero_no_is_a_doubt_in_prototype_and_production, test_the_behaviors_template_writes_hero_yes_for_bh001; test_land: test_bh001_hero_no_on_the_base_is_a_doubt_on_any_pull_request, test_a_ui_commit_is_refused_while_bh001_says_hero_no |
 | 3.1-11 | `02c327e` | wider gate; D-014 | test_studio: test_lgpl_is_flagged_with_its_obligation_and_never_blocks |
-| 3.1-12 | `this commit` | wider gate; D-015 | test_ideation: test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own, test_the_template_with_only_its_placeholder_row_deleted_still_fails |
+| 3.1-12 | `0d99d4a` | wider gate; D-015 | test_ideation: test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own, test_the_template_with_only_its_placeholder_row_deleted_still_fails |
+| 3.1-13 | `this commit` | wider gate; D-016 | test_release: test_all_three_manifests_say_3_1_0, test_the_readme_lists_what_a_3_0_0_lock_must_add |
 
-What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add.
+What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add. The README section "Migrating from 3.0.0" lists the fields by file.
 
 Not verified in v3.1:
 
 - No model-backed eval ran. The ideation flows that write these templates (`flow ideation-pro`, `flow ideation-max`) and a taste review with a genre were not run, so no run shows an agent filling the new rows or the lens quoting a genre statement.
 - The copyleft check ran on fixtures only, never on a real leverage map. `studio.py licences` reads GPL and AGPL by name in the Licence and Embeds cells; any other copyleft licence still depends on the class the writer of the row gives.
-- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. None of these readings has been confirmed by the builder.
-- The manifests still say 3.0.0: v3.1 is the builder's name for this work, and no version was bumped.
+- Each D- entry has a bullet "A reading, not the ruling" for what the item's words did not decide. The builder confirmed the readings of D-007, D-008 and D-010, with changes (D-013, D-014, D-015). The readings of D-006, D-009, D-011, D-012 and D-013 to D-016 are not confirmed.
+- The manifests say 3.1.0 from layer 3.1-13. The migration list in the README was checked against `check --lock` on a lock built from the 3.0.0 templates, in a scratch folder, and not on a real project.
 
 ## Layers the orchestrator sent back after reading the diff
 

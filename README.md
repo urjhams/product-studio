@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.1.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -280,6 +280,36 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.0.0
+
+Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock written under 3.0.0 until it gets the fields below, and nothing migrates it: add them by hand. Each line is the one the check reads. Checked against the 3.0.0 templates, a prototype lock fails on nine messages and a production lock on seven.
+
+**`.product-studio/ideation/completion-bar.md`**
+
+- Add the row `| BH-012 | Win | the user finishes the hero flow | the result arrives | a visible success state with the next step | planned | |`. Or list BH-012 in the "Not applicable" table with a reason.
+- A state marked "not applicable" needs its ID and a reason in the "Not applicable" table, a blank reason fails.
+- Prototype and production only: BH-001's Then says it appears within N seconds (the N of lock.md), with no account, no key and sample data labelled. For example: "the route card within 5 seconds, no account, no key, sample route labelled".
+
+**`.product-studio/ideation/lock.md`**
+
+- Prototype: `- Return reason: <why a tester comes back a second time>` and `- Deletion test: <what stops working if it is removed>`, each with an answer.
+- Prototype and production: `- First value within: 5 seconds` (any positive number).
+- Optional, any state: `- Distribution: closed source | open source | not distributed`. Without it the app counts as closed source and distributed.
+- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, and only that line exempts one. "Overruled gate" waives idea gates only.
+- Optional: `- Genre: <name>` with two or three indented yes/no statements under it, which the taste lens reads. `none` or no line adds nothing.
+
+**`.product-studio/ideation/leverage-map.md`**
+
+- Add the section `## AI tier` with the table `| Component | Chosen tier | Why the tier below fails |`: one row per AI component, the tier one of rules, OS API, OS model, small own model, cloud model, no empty cell. With no AI component, delete the rows and write `No AI component.` on its own line.
+- Add `Embeds` as the last column of the Components table (what the component embeds with its licence, or "none"). `ideation.py attribution` fails a borrowed row without it. `check --lock` does not read this column.
+- The licence class `copyleft` is new (GPL, AGPL). LGPL is not one.
+
+**`docs/agent/BEHAVIORS.md`**
+
+- BH-001 says `- Hero: yes` in prototype and production. `check --lock` does not read the file, but a BH-001 that says `- Hero: no` stacks every pull request there.
+
+**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset. It flags LGPL with its obligation and never blocks it. A prototype only flags.
+
 ## Development
 
 ```sh
@@ -296,7 +326,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0 and 3.1.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

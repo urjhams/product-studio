@@ -8,6 +8,7 @@ History of this plan:
 - 2026-11-30, at c575844: first plan, from spec rev 2 (28 layers). Layers 01 and 02 were built from it.
 - 2026-11-30, at 9dd2e03: the builder replaced the spec twice (rev 6, then rev 8). This plan follows rev 8, and `docs/v3/spec.md` is rev 8. The sections behind layers 01 and 02 (the ruling store of P0-3, P1-11) did not change, so both layers stand. What changed: CV-9 and CV-10, `mvp` renamed `prototype` and rebuilt on the event model (§2, §2.1b, P0-7), the isolation floor (P0-6), the runner map and the run trace (§4.11, §4.12), P1-21 to P1-23, P2-17, and eval items 10 to 12.
 - 2026-11-30, at 035ef54 (layer 15a, `v3/15a-p0-review-fixes`): an independent review of the P0 layers broke five of seven safety claims. All ten findings and Q-017 were closed with a test each.
+- 2026-12-01, at e843b4e (after layer 36): the builder reviewed the stack before any push. Layers 37 to 46 answer that review: two defects the final gate missed (37, 38), a guard on the budget cuts (39), the builder's rulings on Q-014, Q-015, Q-004, Q-007 with Q-008, and Q-016 (40 to 44, recorded as D-001 to D-005 in `docs/v3/DECISIONS.md`), a leak in the tests (45), and one decision of the orchestrator's that waits for a ruling (46, Q-035). These layers have no spec slice: each was built from the builder's words or from a failure, and its commit message says what it did.
 - One choice against the spec's order: P0-7 (the rename) is built as layer 04, before the rest of order 0, so that every later layer writes `prototype` once. The gates of §8.2 are unchanged.
 
 | Layer | Branch | Change | Spec |
@@ -50,6 +51,17 @@ History of this plan:
 | 34 | `v3/34-learning-mode` | Learning mode: teach-back after a grill round | P2-16 |
 | 35 | `v3/35-bench` | Model routing from the project's own traces | P2-17 |
 | 36 | `v3/36-release-3` | Version 3.0.0: manifests, README, results | release |
+| 37 | `v3/37-python-floor` | Python 3.9 declared as the minimum; `land.py` splits at `--` itself | the builder's review |
+| 38 | `v3/38-replay-metrics` | The replays install `studio.py` and fail on "Human load: unavailable" | the builder's review |
+| 39 | `v3/39-protected-lines` | Protected lines no ceiling may cut; a warning at 90% of a ceiling | the builder's review (Q-034) |
+| 40 | `v3/40-env-example` | The key template is `env.example`; no `.env` path is readable | D-001 (Q-014) |
+| 41 | `v3/41-sandbox-every-state` | The sandbox is on in every state; the event allowlist comes from the track brief | D-002 (Q-015) |
+| 42 | `v3/42-constraints-have-checks` | Every constraint number has a check; production says it runs five lenses | D-003 (Q-004) |
+| 43 | `v3/43-fixer-routing` | Only a confirmed finding inside the diff reaches the fixer | D-004 (Q-007, Q-008) |
+| 44 | `v3/44-base-copy-policy` | `land.py` decides a pull request with the base branch's copy of the scripts | D-005 (Q-016) |
+| 45 | `v3/45-test-temp-cleanup` | The event kit tests remove their scratch folders | the disk incident |
+| 46 | `v3/46-constraints-release-gate` | `promote` and `release` stop on a `block` constraint with no bar | Q-035 |
+| 47 | `v3/47-plan-results` | this plan and the results, brought to layer 46 | record |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

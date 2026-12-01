@@ -2,9 +2,13 @@
 
 Written 2026-12-01 at the end of the stack (layer 36), on top of commit 173fcc9. It says what each layer was gated on, which tests prove it, which questions are still open, and what was not checked. It is a record, not a promise: read "Not verified" first.
 
+Brought to layer 46 on 2026-12-01, the same day: the builder reviewed the stack before any push, and layers 37 to 46 answer that review. The rows, the sent-back list, the question states and "Not verified" below include them.
+
 ## The gate
 
 Every layer ended on `python3 -m pytest -q` and `python3 scripts/validate_bundle.py`, both green. Layer 36 ran both again on the final commit. The stack has 17 test files and 594 test functions plus the ones added by layer 36. At layer 36 the context budget measures: always loaded 1481 of 1500 tokens, `ideation-lab` before work 5999 of 6000 (event), the longest agent brief 399 of 400 words. No ceiling was raised.
+
+From layer 37 on, the gate is wider, because the gate above missed two defects (see "What the gate at layer 36 missed"): the whole suite, `validate_bundle.py`, `python3 evals/run.py replay event`, `replay production` and `policy`, and the validator and the three evals again under `/usr/bin/python3` (3.9.6). At layer 46 the suite has 19 test files and 636 tests, all passing on Python 3.12. The orchestrator ran this gate itself on layers 42, 43, 44 and 46, not only the implementer.
 
 ## Per layer
 
@@ -49,7 +53,18 @@ The gate column is what the layer's own gate required (spec 8.2 for the order it
 | 33 | `9e741b8` | unit suite | test_modules: test_a_labelled_script_is_denied_until_the_marker_names_it, test_a_bash_command_cannot_write_the_marker, test_the_private_guard_follows_the_state_and_real_user_data; test_studio: test_the_ledger_sums_and_the_cap_stops_the_call_that_would_pass_it |
 | 34 | `b94b8e8` | unit suite | test_studio: test_teach_back_is_asked_only_for_a_marked_concept_and_recorded_with_its_signal |
 | 35 | `173fcc9` | unit suite; `bench` refuses to run before 30 recorded slices | test_studio: test_it_refuses_below_thirty_slices, test_the_table_counts_and_calls_ties_by_margin, test_plan_stops_at_the_money_interrupt_and_changes_nothing |
-| 36 | `this commit` | release gate: three manifests agree on 3.0.0, results cover every layer and every Q- | test_release (new) |
+| 36 | `e843b4e` | release gate: three manifests agree on 3.0.0, results cover every layer and every Q- | test_release (new) |
+| 37 | `f8ca86e` | the replays and the validator pass under Python 3.9.6 | test_python_floor (new): test_the_minimum_is_declared_once, test_replays_pass_on_the_minimum_python, test_land_splits_at_the_first_double_dash_itself |
+| 38 | `5420b53` | a replay fails when the report says "Human load: unavailable" | test_replay: test_the_replays_pass_on_the_system_python; test_land: test_the_summary_says_how_to_get_a_missing_studio_py_back |
+| 39 | `10cb200` | the validator fails a missing protected sentence and warns at 90% of a ceiling | test_bundle: test_a_protected_sentence_that_is_missing_or_altered_fails, test_the_pinned_safety_floor_is_protected, test_a_measure_at_90_percent_of_its_ceiling_warns_and_does_not_fail |
+| 40 | `f61a8cb` | wider gate; D-001 | the `env.example` and secret-path cases in test_hooks_gates, test_modules and test_studio |
+| 41 | `eca3834` | wider gate; D-002 | test_studio: test_a_project_file_from_before_layer_41_loads_with_the_sandbox_on, test_a_prototype_with_real_user_data_requires_the_sandbox_and_an_event_does_not; test_modules: test_an_on_sandbox_that_cannot_start_warns_and_installs |
+| 42 | `2627cda` | wider gate; D-003 | test_studio: test_init_writes_a_number_only_with_a_check_command, test_a_number_given_with_no_check_is_refused, test_check_names_each_numbered_row_with_no_check_and_fails |
+| 43 | `9fc7d92` | wider gate; D-004 | test_merge_policy: test_the_routing_table, test_on_a_spine_change_no_finding_is_filtered; test_land: test_a_low_finding_goes_to_the_retro_log_once_per_commit, test_a_finding_outside_the_diff_becomes_a_ticket_and_the_command_is_printed_not_run |
+| 44 | `8456344` | wider gate; D-005 | test_land: test_a_checkout_policy_that_always_merges_does_not_decide, test_a_checkout_land_py_without_the_gate_comparison_does_not_decide, test_the_marker_set_by_hand_does_not_skip_the_base_copy; test_hooks_guards: test_land_py_is_refused_while_the_checkouts_scripts_differ_from_the_integration_branch |
+| 45 | `9f6a48e` | the whole suite and both replays, run with `TMPDIR` set to an empty folder, leave nothing in it | none (a cleanup in test_studio) |
+| 46 | `7d7dcba` | wider gate; Q-035 | test_land: test_a_block_row_with_no_bar_stops_promote_and_release_and_names_both_ways_out, test_a_ruled_none_a_checked_number_or_a_warn_row_does_not_stop_promote; test_studio: test_force_keeps_the_rows_a_call_does_not_name |
+| 47 | `this commit` | documents only; the wider gate ran once more on it | none (documents) |
 
 ## Layers the orchestrator sent back after reading the diff
 
@@ -62,10 +77,21 @@ The gate was green each time. The diff showed a claim the tests did not cover.
 - **24 (UI proof).** A UI change that named no `BH-` id skipped the proof check. It is now a doubt in `hero` and `on`, and `land.py commit` refuses it (Q-027).
 - **26 (mechanism ledger).** The ledger under-cited the failures behind its mechanisms. Rows were corrected to cite their sources, and `validate_bundle.py` fails a missing or malformed `answers`.
 - **33 (paid calls).** The agent could write the paid marker itself. `guard_paid_run` now denies any command that names the marker, and the generated settings deny Write and Edit on it (Q-031).
+- **43 (fixer routing).** The filter for findings outside the diff stripped every leading dot, so a finding on a dot-file inside the diff (`.swiftlint.yml`), or one written as `path:line`, was read as outside: it became a ticket, its lens stopped failing and the change merged. Only a leading `./` and a trailing `:line` are removed now, with a table row per case. A hand-edited project file with the fixer on and the verifier off stacks.
+- **44 (base copy).** The merge guard compared the checkout's scripts with the integration branch but did not see an untracked module (`scripts/studio/json.py`), which the checkout's `land.py` would import before the hand-over. Untracked `.py` files count now.
+- **46 (release gate on constraints).** The gap line told the builder to run `constraints init --force --set C-1=none`, and `--force` reset every other row to its default, so a second answer destroyed the first. `--force` keeps every row the call does not name.
+
+## What the gate at layer 36 missed
+
+The builder found both after "all green" was reported, so they are named here.
+
+- **Python 3.9.** The suite ran on Python 3.12 only. `land.py` did not run on the system Python of macOS (3.9.6). Layer 37 declares 3.9 as the minimum and tests it.
+- **A hollow replay.** `replay production` passed while its report said "Human load: unavailable": the scratch project had no `studio.py`. Layer 38 installs it and fails the replay on that line.
+- **The disk.** The disk of the build machine filled during layer 42 and no command could start. The tests were suspected. Measured afterwards: the suite left about 30 small folders per run (44 MB in a day), which layer 45 removes; the two large folders in the temporary directory were not made by this suite. What filled the disk was not found.
 
 ## Open questions
 
-Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (35 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
 
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
@@ -85,7 +111,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "
 ### Q-004 Which six lenses production runs (2026-11-30, layer 08)
 
 - **Settling act:** the builder names the sixth lens for production, or confirms the five.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-003 (layer 42) in `docs/v3/DECISIONS.md`.
 
 ### Q-005 The checkpoint promotes without a person (2026-11-30, layer 08)
 
@@ -100,12 +126,12 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "
 ### Q-007 Which leaf doubts go to the fixer (2026-11-30, layer 09)
 
 - **Settling act:** the builder says which of size, confidence and a missing verdict a fixer round may answer.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-004 (layer 43) in `docs/v3/DECISIONS.md`.
 
 ### Q-008 A leaf pull request in event and prototype (2026-11-30, layer 09)
 
 - **Settling act:** the builder says whether a leaf pull request in these states merges and writes its findings as fix slices.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-004 (layer 43) in `docs/v3/DECISIONS.md`.
 
 ### Q-009 What the auto-land rate counts (2026-11-30, layer 10)
 
@@ -135,17 +161,17 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "
 ### Q-014 `.env.example` and the `Read(**/.env.*)` deny rule (2026-11-30, layer 13)
 
 - **Settling act:** the builder chooses between keeping the wide rule and naming the real files instead (`.env.local`, `.env.production`, ...), or Claude Code documents a negated pattern in permission rules.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-001 (layer 40) in `docs/v3/DECISIONS.md`.
 
 ### Q-015 Is the sandbox on in every state? (2026-11-30, layer 15a)
 
 - **Settling act:** the builder decides whether the sandbox is on in every state.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-002 (layer 41) in `docs/v3/DECISIONS.md`.
 
 ### Q-016 `land.py auto` checks the gate files with the code it checks (2026-11-30, layer 15a)
 
 - **Settling act:** run the loop eval on a host without hooks.
-- **State:** open
+- **State:** Settled 2026-12-01 by the builder: D-005 (layer 44) in `docs/v3/DECISIONS.md`.
 
 ### Q-017 Trunk mode takes the name of the integration branch from the checkout (2026-11-30, layer 15a)
 
@@ -259,6 +285,10 @@ None of these ran after any change in this stack. Each costs usage and each prin
 - Nothing ran through a real model switch: the instruction audit was tested with a changed model id in a fixture.
 - The official `claude plugin validate` was not run in this layer.
 - `docs/dry-run.md` was updated by reading the scripts' `--help`, not by following it in a session.
+- The unit suite did not run on Python 3.9: that Python has no pytest. On 3.9 only the validator, the two replays, the policy eval and `tests/test_python_floor.py` (which compiles every script for 3.9) ran.
+- Layers 37 to 46 had no independent review like the one behind layer 15a. Each was accepted on the wider gate and a read of its diff by the orchestrator, which wrote the briefs.
+- The base copy of layer 44 was tested in a scratch repository with a fake `gh`. The guard that refuses a drifted checkout never ran in a real Claude Code session.
+- D-004 lets a pull request merge when its only findings of medium or higher point outside its diff. No test or eval shows how often a lens points at a file the change broke without touching it.
 
 Skill descriptions, from `git diff c575844..HEAD --stat -- skills/*/SKILL.md`: five SKILL.md files changed. Two changed their description line. `product-studio` now says `prototype` where it said `mvp`, and `review-loop` now names landing a slice and a checkpoint in trunk mode. `graduate`, `ideation-lab` and `team-forge` changed only below the description. A changed description needs the trigger eval, and it was not run (Q-033).
 

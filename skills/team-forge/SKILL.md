@@ -18,7 +18,7 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 | The roster | the builder: solo, or people with their skills | Assume solo and say so. |
 | The time left | the lock, or the builder | Ask. Nothing is planned without it. |
 | The plan profile and the budget | `python3 scripts/studio/studio.py show capabilities.budget` | No project file: run setup with `product-studio` first. |
-| The state | `studio.py show state`, then its reference in `../product-studio/references/` | The same. |
+| The state | `studio.py show state`, then its reference in `../product-studio/references/`: `<state>-state.md`, and `<state>-build.md` for `event` and `prototype` | The same. |
 
 ## 1. Research before generating
 

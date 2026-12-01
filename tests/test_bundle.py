@@ -266,6 +266,38 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertIn("in prototype", done.stderr)
         self.assertNotIn("in event", done.stderr)
 
+    def test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab(self):
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("in event", done.stderr)
+        self.assertNotIn("ideation-lab loads", done.stderr)
+        self.assertNotIn("in prototype", done.stderr)
+
+    def test_a_state_file_that_grows_counts_for_both_skills_and_the_build_file_names_no_production_reference(self):
+        self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.setUp()
+        self.rewrite("skills/product-studio/references/prototype-build.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("prototype-build.md points at production-state.md")
+        self.setUp()
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "\nSee `house-rules.md`.\n")
+        self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("house-rules.md points at production-state.md")
+
+    def test_the_before_work_numbers_stay_at_or_under_the_v3_2_layer_2_targets(self):
+        shown = script("validate_bundle.py", "--budget").stdout
+        # ideation-lab: at most 4800 (was 5981 and 5972). product-studio: the numbers it had before the split (4384, 4375, 5218).
+        for row, ceiling in (("ideation-lab before work, event", 4800), ("ideation-lab before work, prototype", 4800),
+                             ("product-studio before work, event", 4384), ("product-studio before work, prototype", 4375),
+                             ("product-studio before work, production", 5218)):
+            with self.subTest(row=row):
+                count = int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", shown).group(1))
+                self.assertLessEqual(count, ceiling)
+
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")
         self.assert_fails("must not load production machinery")

@@ -487,6 +487,32 @@ class CheckTests(IdeationCase):
         self.assertIn("lock complete", done.stdout)
 
 
+class SealGraderTests(unittest.TestCase):
+    """D-024: the flow graders read the log with a JavaScript regex, which has no \\A or \\Z."""
+    GRADERS = ("evals/flows/ideation-pro/graders/rough-idea-sealed-before-generators.md",
+               "evals/flows/ideation-max/graders/rough-idea-sealed-before-generators.md")
+    SEAL = '{"agent": "seal", "output": "ideas/builder.md"}\n'
+    DIVERGER = '{"agent": "idea-diverger", "output": "ideas/user-pain.md"}\n'
+
+    def pattern(self, rel: str) -> str:
+        found = re.search(r"^pattern: '(.*)'$", (ROOT / rel).read_text(), re.M)
+        self.assertIsNotNone(found, rel)
+        return found.group(1)
+
+    def test_the_seal_pattern_uses_no_anchor_javascript_lacks_and_reads_a_sealed_log(self):
+        cases = (("sealed first", self.SEAL + self.DIVERGER, True), ("diverger first", self.DIVERGER + self.SEAL, False),
+                 ("no seal", self.DIVERGER, False), ("empty", "", False), ("seal only", self.SEAL, True))
+        for rel in self.GRADERS:
+            pattern = self.pattern(rel)
+            self.assertNotRegex(pattern, r"\\[AZz]", rel)
+            for name, log, matches in cases:
+                with self.subTest(rel=rel, log=name):
+                    self.assertEqual(re.search(pattern, log) is not None, matches)
+
+    def test_both_graders_hold_the_same_pattern(self):
+        self.assertEqual(len({self.pattern(rel) for rel in self.GRADERS}), 1)
+
+
 class AiTierTests(IdeationCase):
     """check --lock reads the AI tier table of the leverage map (D-010): every row has all three cells and a tier of the five."""
     lock_with = CheckTests.lock_with
@@ -859,6 +885,77 @@ class SealTests(IdeationCase):
         self.two_lists_and_a_verdict()
         (self.root / IDEAS / "builder.md").write_text("SEALED: now\n\nThe builder has no idea yet.\n\nIDEAS\n")
         self.assertEqual(self.run_script("check").returncode, 0)
+
+
+SKILL = ROOT / "skills/ideation-lab/SKILL.md"
+# The step that uses each reference. Every file in references/ has a row, and SKILL.md names it inside that step.
+# The first three are sections that moved out of SKILL.md (D-020): they are named at step 0, read before it.
+# A sentence of each moved section, word for word, and the reference that now holds it (D-020).
+MOVED_SENTENCES = (
+    ("expert-forge", "its notes go to the completer and the scorecard, never to a generator, and it adds no idea. Every claim carries a source and an access date."),
+    ("taste-board", "`ideation.py check --lock` fails a References row with no \"what we take\", tokens or date."),
+    ("taste-board", "If it is empty when a UI decision comes up, ask the builder to fill it before any visual work is scored."),
+    ("enforced", "`ideation.py log` and `check` exit non-zero on a generator logged before the seal, a wrong input or lens, an idea with an empty or placeholder field, a critic that added an idea, a finalist with no case against it, and a lock with a missing document or an empty field."),
+    ("enforced", "Generators running in fresh contexts is advisory, weaker on a host without subagents."),
+)
+STEP_OF = {"expert-forge": "0", "taste-board": "0", "enforced": "2", "design-tools": "0", "past-winners": "0", "library-bank": "0",
+           "blind-protocol": "1", "divergence": "1", "repair-round": "2"}
+MOVED_SECTIONS = ("## The field expert", "## The taste board", "## What is enforced")
+
+
+def unnamed(text: str, names: list[str]) -> list[str]:
+    """The references that no step names, or that the step which uses them does not name."""
+    steps = {found.group(1): found.group(0) for found in re.finditer(r"^\*\*(\d)\. .*?(?=^\*\*\d\. |^## |\Z)", text, re.S | re.M)}
+    problems = [f"references/{name}.md has no step in STEP_OF" for name in names if name not in STEP_OF]
+    problems += [f"references/{name}.md is not named at step {step}" for name, step in STEP_OF.items()
+                 if f"references/{name}.md" not in steps.get(step, "")]
+    return problems
+
+
+class ReferenceNamingTests(unittest.TestCase):
+    def names(self) -> list[str]:
+        return sorted(path.stem for path in (SKILL.parent / "references").glob("*.md"))
+
+    def test_every_reference_is_named_at_the_step_that_uses_it(self):
+        self.assertEqual(unnamed(SKILL.read_text(), self.names()), [])
+
+    def test_the_moved_sections_are_gone_from_skill_md_and_their_references_exist(self):
+        text = SKILL.read_text()
+        for heading in MOVED_SECTIONS:
+            with self.subTest(heading=heading):
+                self.assertNotIn(heading + "\n", text)
+        for name in ("expert-forge", "taste-board", "enforced"):
+            self.assertTrue((SKILL.parent / "references" / f"{name}.md").is_file(), name)
+
+    def test_every_moved_sentence_is_in_its_reference_word_for_word(self):
+        for name, sentence in MOVED_SENTENCES:
+            with self.subTest(reference=name, sentence=sentence[:40]):
+                self.assertIn(sentence, (SKILL.parent / "references" / f"{name}.md").read_text())
+
+    def test_the_budget_measures_the_reads_that_are_unconditional(self):
+        # The budget counts SKILL.md and the state file. A reference of this skill named before the first step, or read at
+        # step 0 with no condition, would be read every run and left out of the number: it must carry a condition.
+        text = SKILL.read_text()
+        first = text.split("## Before the first step")[1].split("## Principles")[0]
+        self.assertNotRegex(first, r"(?<![/\w])references/[\w-]+\.md")
+        step_zero = re.search(r"^\*\*0\. .*?(?=^\*\*1\. )", text, re.S | re.M).group(0)
+        for name in ("expert-forge", "taste-board"):
+            lines = [line for line in step_zero.splitlines() if f"references/{name}.md" in line]
+            self.assertTrue(lines, name)
+            for line in lines:
+                with self.subTest(reference=name):
+                    self.assertRegex(line, r"(?i)\b(unless|when|if)\b")
+
+    def test_a_reference_the_step_does_not_name_fails(self):
+        text = SKILL.read_text()
+        for name, step in STEP_OF.items():
+            with self.subTest(reference=name):
+                self.assertEqual(unnamed(text.replace(f"references/{name}.md", "references/other.md"), self.names()),
+                                 [f"references/{name}.md is not named at step {step}"])
+        self.assertEqual(unnamed(text, self.names() + ["new-one"]), ["references/new-one.md has no step in STEP_OF"])
+        # named in the reference map only, not at its step: still a failure
+        step_zero = text.split("**1. Seal")[0].replace("references/expert-forge.md", "the expert reference")
+        self.assertIn("references/expert-forge.md is not named at step 0", unnamed(step_zero + "**1. Seal" + text.split("**1. Seal")[1], self.names()))
 
 
 if __name__ == "__main__":

@@ -77,11 +77,12 @@ Each step has a timebox; the whole run takes about two hours. When one ends, dec
 - *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, past winners, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `prototype` state the tracks table becomes "The validation question": the question, the testers and the kill metric. `ideation.py check --lock` fails a lock without a validation question and a kill metric.
 - *Past winners.* Send one researcher the brief in `references/past-winners.md`. The answer fills the "Past winners" section of the track brief.
 - *Library bank.* `references/library-bank.md` is the starting list. Verify any entry before relying on it.
-- *Taste board* and *field expert*: see their sections below.
+- *Field expert.* Ask once: "Which field is this for?" with your guess and "no expert" as a choice, and again whenever the builder asks. Unless the answer is "no expert", read `references/expert-forge.md` first.
+- *Taste board.* When `ideation.py start` reports it empty, and when a UI decision comes up, read `references/taste-board.md` first; `references/design-tools.md` helps choose a design tool.
 
-**1. Seal, then diverge.** Before any generator or proposal runs, ask for the builder's rough idea in their own words, and seal it: `python3 scripts/ideation.py seal --idea "<their words>"` (repeat `--idea` for more), or `seal --none` if they have no idea yet. It writes `ideas/builder.md` with a timestamp. Silence is not a seal: ask. Then follow the blind protocol. Every list crosses the problem bank with the tracks. After the generators have run, ask for the 10-second demo sentence and the visual layer of each sealed idea and add them to the same rows, leaving the sealed words alone. If they have none, write `none`: the critic judges the builder's ideas like any other, and a favourite gets no pass.
+**1. Seal, then diverge.** Before any generator or proposal runs, ask for the builder's rough idea in their own words, and seal it: `python3 scripts/ideation.py seal --idea "<their words>"` (repeat `--idea` for more), or `seal --none` if they have no idea yet. It writes `ideas/builder.md` with a timestamp. Silence is not a seal: ask. Then follow the blind protocol (`references/blind-protocol.md`; the techniques behind the lenses: `references/divergence.md`). Every list crosses the problem bank with the tracks. After the generators have run, ask for the 10-second demo sentence and the visual layer of each sealed idea and add them to the same rows, leaving the sealed words alone. If they have none, write `none`: the critic judges the builder's ideas like any other, and a favourite gets no pass.
 
-**2. Filter.** Give the critic every list, the track brief, the problem bank, the library bank and `templates/gate-filter.md`. Save its answer as `gate-filter.md`, as written. Run `python3 scripts/ideation.py check`: it fails when an idea has no demo sentence or no visual layer, when an idea was never judged, when the critic judged an idea no generator wrote, or when a finalist has no case against it. Four hard gates, no scoring (the critic's brief lists them). A submission requirement, such as a minimum number of partner technologies, is not a gate: it belongs to the leverage map and the scorecard.
+**2. Filter.** Give the critic every list, the track brief, the problem bank, the library bank and `templates/gate-filter.md`. Save its answer as `gate-filter.md`, as written. Run `python3 scripts/ideation.py check` (what it enforces and what stays advisory: `references/enforced.md`): it fails when an idea has no demo sentence or no visual layer, when an idea was never judged, when the critic judged an idea no generator wrote, or when a finalist has no case against it. Four hard gates, no scoring (the critic's brief lists them). A submission requirement, such as a minimum number of partner technologies, is not a gate: it belongs to the leverage map and the scorecard.
 
 If fewer than two ideas pass, no gate is lowered: rerun the lens the critic names, then repair near misses, then the builder decides (L6). The order and its rules are in `references/repair-round.md`.
 
@@ -92,14 +93,6 @@ If fewer than two ideas pass, no gate is lowered: rerun the lens the critic name
 **5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the critic's case against each finalist; do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one with your reason; the builder picks. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
 
 **6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief requires a video. Decide the open lock choices (spike pass rule, time allocation, side challenge) in a grill round too. Then run `python3 scripts/ideation.py check --lock`, and `python3 scripts/ideation.py attribution` to write `docs/ATTRIBUTION.md` from the leverage map (it fails on a borrowed row with no licence class). It fails on a missing document, an empty field, a demo script without a reset step, an empty taste board, or a taste-board row with no "what we take", tokens or date.
-
-## The field expert
-
-A field expert is an agent with the working life of one profession, created for this project's field. At step 0, ask once: "Which field is this for?" with your guess and "no expert" as a choice, and again whenever the builder asks. After the filter it researches the field and judges the finalists; its notes go to the completer and the scorecard, never to a generator, and it adds no idea. Every claim carries a source and an access date. How to create and use one: `references/expert-forge.md`.
-
-## The taste board
-
-The taste board is the builder's quality bar, written as yes or no statements a reviewer can check, in `~/.product-studio/taste-board.md`, reused by every project. If it is empty when a UI decision comes up, ask the builder to fill it before any visual work is scored. `ideation.py check --lock` fails a References row with no "what we take", tokens or date. How to fill it: `references/taste-board.md`.
 
 ## States
 
@@ -128,10 +121,6 @@ The decisions at score and lock run as grill rounds: at most 4 questions per rou
 2. `python3 scripts/studio/studio.py phase ideation-lab --next team-forge`.
 3. Tell the builder in three lines: the idea, the spike with its pass rule, and that `team-forge` is next. Then stop. This skill does not start the next phase.
 
-## What is enforced
-
-`ideation.py log` and `check` exit non-zero on a generator logged before the seal, a wrong input or lens, an idea with an empty or placeholder field, a critic that added an idea, a finalist with no case against it, and a lock with a missing document or an empty field. Generators running in fresh contexts is advisory, weaker on a host without subagents. The table with each rule and its label: `references/enforced.md`.
-
 ## Reference map
 
 | Read | When |
@@ -142,7 +131,7 @@ The decisions at score and lock run as grill rounds: at most 4 questions per rou
 | `references/past-winners.md` | prep, when the track brief names the event |
 | `references/library-bank.md` | prep, the leverage map, and any visual layer |
 | `references/design-tools.md` | the taste board, and choosing a design tool |
-| `references/expert-forge.md` | before creating a field expert, and for how to use one |
-| `references/taste-board.md` | filling the taste board |
+| `references/expert-forge.md` | step 0, unless the builder wants no expert, and for how to use a field expert |
+| `references/taste-board.md` | step 0, when the taste board is empty or a UI decision comes up |
 | `references/enforced.md` | checking which rule is enforced and which is advisory |
 | `templates/` | each step names its template; copy it, fill it, save it in `.product-studio/ideation/` |

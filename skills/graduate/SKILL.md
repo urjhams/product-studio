@@ -84,8 +84,9 @@ Moving to `production` is a decision, not a default. A project that continues as
    ```
    The module refuses while guardrails are `off`. Only a Swift template exists so far: another stack gets the written rules, and its template is added after a real repository has run it. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
 4. Run `python3 scripts/studio/studio.py licences` (`references/audit-round.md`, Licences). It must exit 0 in `production`.
-5. Close the round: `python3 scripts/studio/studio.py audit --done`. Then the one retro (`../product-studio/references/friction.md`, The retro): `studio.py retro --due`.
-6. **The learning mission.** Read `docs/learning/MISSION.md` with the builder and write what changed. From an event, where the growth loop was off, write it now from `../product-studio/templates/learning/MISSION.md` (`../product-studio/references/growth-loop.md`).
+5. **Project CI.** Run `python3 scripts/studio/studio.py ci-gate --template <this skill's directory>/templates/studio-gate.yml` from the project root. With no CI it writes `.github/workflows/studio-gate.yml`: it fetches the integration branch and runs the project gate and `studio.py licences` against the fetched ref. With a workflow or another CI it edits nothing and prints the steps to add. `.github` is a sensitive path (except under merge policy `auto_on_approve`, where only `.claude/**` and `scripts/studio/**` stack): land the file as a pull request for the builder, and ask them to make the check `studio-gate` required for the integration branch in the repository settings. Until then it only reports.
+6. Close the round: `python3 scripts/studio/studio.py audit --done`. Then the one retro (`../product-studio/references/friction.md`, The retro): `studio.py retro --due`.
+7. **The learning mission.** Read `docs/learning/MISSION.md` with the builder and write what changed. From an event, where the growth loop was off, write it now from `../product-studio/templates/learning/MISSION.md` (`../product-studio/references/growth-loop.md`).
 
 The audit round is the same when a project moves between any two states: apply the new state's bar once to what already exists, record each accepted gap as a `D-###`, then close it.
 

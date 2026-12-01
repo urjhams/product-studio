@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.1.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.2.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -274,11 +274,24 @@ commands/                       the wait-what command (a plugin command; scripts
 hooks/hooks.json                the session hook
 scripts/install.py              install on other hosts
 scripts/validate_bundle.py      the bundle's own checks
+.github/workflows/gate.yml      the CI gate: the suite, the bundle checks and the no-model evals
 tests/                          unit tests for every script and hook
 evals/                          trigger cases, flows, the loop eval and the no-model replays
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.1.0
+
+Version 3.2.0 adds no field that `ideation.py check --lock` asks for: a lock written under 3.1.0 still passes it, with "Result: not run yet" in the spike. The changes below are what a 3.1.0 project meets in use. Checked by running the 3.2.0 checks on a lock and a leverage map built from the 3.1.0 templates: `check --lock` and `attribution` pass, and `studio.py licences` gives the two messages in the first two items.
+
+- **A Licence exception names the library when the row names one.** `- Licence exception: Voice: <reason>` no longer exempts the row `Voice (Piper)`. The message says to write `- Licence exception: Piper: <reason>`. In production the line counts once lock.md with it is on `origin/<integration>`. A row with no library keeps the component name.
+- **EUPL, OSL and SSPL block like GPL.** A row of one of those licences classed `permissive` now blocks in production. Class it `copyleft`, replace it, or have the builder land a Licence exception. The reverse also holds: a GPL name after "not", before "compatible", in an OR with a non-copyleft option or with the linking, Classpath or GCC Runtime Library exception no longer blocks.
+- **The Licence cell holds the one licence the project uses**, as an SPDX id. The check does not read SPDX: write the option you use, not the expression.
+- **The spike result moves to the leverage map.** Write it in `leverage-map.md`, Spike, Result. Leave `lock.md` at "Result: not run yet": lock.md is an intent file, so a change to it is a pull request for the builder, and a result is not a change to the lock. Nothing reads the result from lock.md, so an old lock needs no edit. `team.json` keeps `spike.status` for the fan-out gate.
+- **A production project with no CI:** run step 5 of graduate's section 8, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
+
+Layers 2 and 2b (the references the skills read, and the budget count for team-forge) change only the bundle: a project does nothing for them.
 
 ## Migrating from 3.0.0
 
@@ -295,30 +308,40 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 - Prototype: `- Return reason: <why a tester comes back a second time>` and `- Deletion test: <what stops working if it is removed>`, each with an answer.
 - Prototype and production: `- First value within: 5 seconds` (any positive number).
 - Optional, any state: `- Distribution: closed source | open source | not distributed`. Without it the app counts as closed source and distributed.
-- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
+- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, naming its library when the row names one and its component when it names none, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
 - Optional: `- Genre: <name>` with two or three indented yes/no statements under it, which the taste lens reads. `none` or no line adds nothing.
 
 **`.product-studio/ideation/leverage-map.md`**
 
 - Add the section `## AI tier` with the table `| Component | Chosen tier | Why the tier below fails |`: one row per AI component, the tier one of rules, OS API, OS model, small own model, cloud model, no empty cell. With no AI component, delete the rows and write `No AI component.` on its own line.
 - Add `Embeds` as the last column of the Components table (what the component embeds with its licence, or "none"). `ideation.py attribution` fails a borrowed row without it. `check --lock` does not read this column.
-- The licence class `copyleft` is new (GPL, AGPL). LGPL is not one.
+- The licence class `copyleft` is new (GPL, AGPL, EUPL, OSL, SSPL). LGPL is not one.
 
 **`docs/agent/BEHAVIORS.md`**
 
 - BH-001 says `- Hero: yes` in prototype and production. `check --lock` does not read the file, but a BH-001 that says `- Hero: no` stacks every pull request there.
 
-**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
+**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL, AGPL, EUPL, OSL or SSPL asset (unless its text says "not", "compatible", an OR with a non-copyleft licence, or the linking, Classpath or GCC Runtime Library exception) in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
 
 ## Development
 
 ```sh
-python3 -m pytest -q                            # every script and hook, about 3 minutes
+python3 -m venv /tmp/gate-venv && /tmp/gate-venv/bin/python -m pip install -r requirements-dev.txt   # pytest 9.0.3, as CI pins it; it needs Python 3.10 or later
+/tmp/gate-venv/bin/python -m pytest -q          # every script and hook, about 12 minutes
 python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
 python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
+python3 evals/run.py replay event               # the no-model replays and the policy table
+python3 evals/run.py replay production
+python3 evals/run.py policy
+/usr/bin/python3 scripts/validate_bundle.py --report --budget   # the floor job: the same four on Python 3.9
+/usr/bin/python3 evals/run.py replay event
+/usr/bin/python3 evals/run.py replay production
+/usr/bin/python3 evals/run.py policy
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
 ```
+
+The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request and on a push to `dev` or `main`. The job `suite` runs pytest, `validate_bundle.py --report --budget` and the three evals on Ubuntu with Python 3.12. The job `floor` runs the bundle check and the three evals on macOS with `/usr/bin/python3`, and fails first unless that is 3.9, the declared minimum. To run the gate locally, run the lines from `venv` to the last `/usr/bin/python3` line above. The virtual environment sits outside the checkout, so the bundle check does not read it, and it avoids a Python that refuses a global pip install. Make it with Python 3.10 or later, since pytest 9.0.3 needs that. The four `/usr/bin/python3` lines are the floor job, and need that interpreter to be 3.9, as on a Mac. No model-backed eval runs in CI: `evals/run.py units`, `triggers`, `flow` and `loop` call `claude`, and run only by hand.
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 
@@ -326,7 +349,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0 and 3.1.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0 and 3.2.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

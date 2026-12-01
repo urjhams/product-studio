@@ -41,12 +41,17 @@ MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
 ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
 STATES = ("event", "prototype", "production")
-STATE_REFERENCE = {state: f"product-studio/references/{state}-state.md" for state in STATES}
-# What each skill's first step has the model read before work begins, besides SKILL.md. The state's own
-# reference is added for the skills that read it (READS_STATE); the first step names it.
+# A state's reference. Event and prototype are two files: <state>-state.md says what the state is, <state>-build.md holds
+# the build phase (gates and review, what is off, the done bar, overnight runs, exit). Production is one file.
+STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in (("state", "build") if state != "production" else ("state",))]
+                   for state in STATES}
+# What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
+# for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab reads
+# the state file only, product-studio reads both, team-forge reads both in event and prototype (production is not counted).
 FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
               "review-loop": [], "graduate": []}
-READS_STATE = {"product-studio": STATES, "ideation-lab": ("event", "prototype")}
+READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
+               "team-forge": {state: STATE_REFERENCE[state] for state in ("event", "prototype")}}
 # Protected lines: safety sentences a ceiling may never cut. A file that matches a pattern must hold each sentence
 # word for word (version 2, c575844, unless a comment says otherwise); the validator fails when one is missing or
 # altered, and a protected sentence does not count toward the brief ceiling. Layers 15, 23 and 30 met the 400-word
@@ -425,10 +430,8 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
                         f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
     for name in SKILLS:
         skill_text = ROOT / "skills" / name / "SKILL.md"
-        for state in READS_STATE.get(name, ("",)):
-            files = [skill_text] + [ROOT / "skills" / item for item in FIRST_STEP[name]]
-            if state:
-                files.append(ROOT / "skills" / STATE_REFERENCE[state])
+        for state, reads in READS_STATE.get(name, {"": []}).items():
+            files = [skill_text] + [ROOT / "skills" / item for item in FIRST_STEP[name] + reads]
             missing = [item for item in files if not item.is_file()]
             if missing:
                 problems.append(f"budget: {name} first step reads {missing[0].relative_to(ROOT)}, which does not exist")
@@ -440,10 +443,10 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
                 problems.append(f"budget: {name} loads {count} tokens before work in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
                                 "Move detail into a reference the first step does not need")
     for state in ("event", "prototype"):
-        top = ROOT / "skills" / STATE_REFERENCE[state]
-        for path in [top] + named_files(top):
-            for hit in sorted(set(PRODUCTION_REFERENCE.findall(path.read_text()))):
-                problems.append(f"budget: {path.relative_to(ROOT)} points at {hit}. A {state} session must not load production machinery")
+        for top in (ROOT / "skills" / item for item in STATE_REFERENCE[state]):
+            for path in [top] + named_files(top):
+                for hit in sorted(set(PRODUCTION_REFERENCE.findall(path.read_text()))):
+                    problems.append(f"budget: {path.relative_to(ROOT)} points at {hit}. A {state} session must not load production machinery")
     agents = sorted(ROOT.glob("skills/*/agents/*.md")) + sorted(ROOT.glob("skills/*/templates/agents/*.md")) + [ROOT / "skills/ideation-lab/templates/expert-agent.md"]
     longest = max(agents, key=agent_words)
     for path in agents:

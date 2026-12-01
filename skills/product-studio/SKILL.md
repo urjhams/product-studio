@@ -53,11 +53,11 @@ Why a pin and not an always-loaded skill: `AGENTS.md` is read by Claude Code, Co
 
 | State | For | Reference |
 |---|---|---|
-| `event` | a hackathon or any deadline with judges | `references/event-state.md` |
-| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md` |
+| `event` | a hackathon or any deadline with judges | `references/event-state.md`, `event-build.md` |
+| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`, `prototype-build.md` |
 | `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md` |
 
-Read the state's reference before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
+Read the state's references before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
 
 An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
 
@@ -92,7 +92,6 @@ Every rule in this bundle is labelled `enforced` (a script exits non-zero), `ci-
 | Read | When |
 |---|---|
 | `references/setup.md` | setting a project up, or changing the search or design tool |
-| `references/event-state.md`, `prototype-state.md`, `production-state.md` | before any phase in that state |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
 | `references/human-loop.md` | before asking the builder anything, and before writing a report |

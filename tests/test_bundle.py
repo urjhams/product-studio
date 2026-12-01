@@ -187,11 +187,11 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assert_fails("always-loaded context is")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         done = self.validate()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("warning: skills/team-forge/SKILL.md has", done.stderr)
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.assertIn("warning: skills/graduate/SKILL.md has", done.stderr)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         self.assert_fails("the hard limit is 500")
 
     def test_an_agent_brief_over_400_words_fails(self):
@@ -265,6 +265,48 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertIn("ideation-lab loads", done.stderr)
         self.assertIn("in prototype", done.stderr)
         self.assertNotIn("in event", done.stderr)
+
+    def test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab(self):
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("in event", done.stderr)
+        self.assertNotIn("ideation-lab loads", done.stderr)
+        self.assertNotIn("in prototype", done.stderr)
+
+    def test_a_state_file_that_grows_counts_for_both_skills_and_the_build_file_names_no_production_reference(self):
+        self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.setUp()
+        self.rewrite("skills/product-studio/references/prototype-build.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("prototype-build.md points at production-state.md")
+        self.setUp()
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "\nSee `house-rules.md`.\n")
+        self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("house-rules.md points at production-state.md")
+
+    def test_the_before_work_numbers_stay_at_or_under_the_v3_2_layer_2_targets(self):
+        shown = script("validate_bundle.py", "--budget").stdout
+        # ideation-lab: at most 4800 (was 5981 and 5972). product-studio: the numbers it had before the split (4384, 4375, 5218).
+        for row, ceiling in (("ideation-lab before work, event", 4800), ("ideation-lab before work, prototype", 4800),
+                             ("product-studio before work, event", 4384), ("product-studio before work, prototype", 4375),
+                             ("product-studio before work, production", 5218)):
+            with self.subTest(row=row):
+                count = int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", shown).group(1))
+                self.assertLessEqual(count, ceiling)
+
+    def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
+        # Its first step reads both (the "The state" row of its inputs table). Production is not counted for it.
+        for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
+                                    ("prototype", "build", True), ("production", "state", False)):
+            with self.subTest(state=state, file=name):
+                self.setUp()
+                self.rewrite(f"skills/product-studio/references/{state}-{name}.md", lambda text: text + "word " * 2000)
+                done = self.validate()
+                self.assertEqual(bool(re.search(rf"team-forge loads \d+ tokens before work in {state}", done.stderr)), failed, done.stderr)
 
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")

@@ -3,6 +3,7 @@
 This file records the one decision that ends ideation and starts the build.
 <!-- Filled at the end of ideation by the builder, once the timebox ends (L6). -->
 <!-- After lock, reopen only if the spike fails. team-forge reads the Handoff section next. -->
+<!-- Leave the spike Result as "not run yet". The result goes in leverage-map.md, Spike, Result: a change to this file is the builder's. -->
 
 ## Decision
 
@@ -20,7 +21,7 @@ This file records the one decision that ends ideation and starts the build.
 Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it.
 Any state, optional: - Distribution: closed source | open source | not distributed
 Absent means closed source and distributed: a copyleft asset then blocks `studio.py licences` in production unless the builder lands, one line per asset (it counts once it is on the integration branch):
-- Licence exception: <asset>: <reason>
+- Licence exception: <asset>: <reason>   (the asset is the library when the row names one, else the component)
 Any state, optional, two or three yes/no statements a reviewer can answer, like the taste board's:
 - Genre: <name or none>
   - Every screen offers one action.
@@ -38,7 +39,7 @@ Any state, optional, two or three yes/no statements a reviewer can answer, like 
 
 - What: <experiment>
 - Pass rule: <copied from leverage-map.md, unchanged>
-- Result: <pass, fail, or not run yet>
+- Result: not run yet
 
 ## Slice scope (N4)
 

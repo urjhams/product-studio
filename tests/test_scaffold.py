@@ -206,6 +206,12 @@ class ScaffoldTests(unittest.TestCase):
         self.install("LANE=ui")
         self.assertEqual(self.domains(), ["mine.example.com"])
 
+    def test_an_on_sandbox_that_cannot_start_warns_and_installs(self):
+        self.sandbox_module()
+        with mock.patch.object(scaffold, "sandbox_available", return_value=False):
+            self.assertEqual(self.install("LANE=ui"), 0)
+        self.assertEqual(self.domains(), list(studio.ALLOWED_DOMAINS))
+
     def test_a_required_sandbox_that_cannot_start_stops_the_install_before_anything_is_written(self):
         self.sandbox_module()
         path = self.dest / ".product-studio/project.json"

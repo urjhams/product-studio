@@ -463,8 +463,10 @@ class IsolationTests(ModuleCase):
         self.assertEqual(self.hook(dest, "Write", {"file_path": str(dest / "env.example"), "content": "KEY=\n"}).returncode, 0)
 
     def test_the_sandbox_follows_the_state_and_real_user_data(self):
-        for state, real_data, expected in (("event", False, False), ("event", True, False), ("prototype", False, False),
-                                           ("prototype", True, True), ("production", False, True)):
+        # failIfUnavailable: true where the sandbox is required, false where it is on and may warn and continue.
+        for state, real_data, fails in (("event", False, False), ("event", True, False), ("prototype", False, False),
+                                        ("prototype", True, True), ("production", False, True)):
+            expected = True
             with self.subTest(state=state, real_data=real_data):
                 dest = self.project(state)
                 doc = studio.load(dest)
@@ -475,7 +477,7 @@ class IsolationTests(ModuleCase):
                 self.assertEqual("sandbox" in settings, expected)
                 if expected:
                     sandbox = settings["sandbox"]
-                    self.assertEqual((sandbox["enabled"], sandbox["failIfUnavailable"]), (True, True))
+                    self.assertEqual((sandbox["enabled"], sandbox["failIfUnavailable"]), (True, fails))
                     self.assertEqual(sandbox["network"]["allowedDomains"], list(studio.ALLOWED_DOMAINS))
                     self.assertNotIn("*", sandbox["network"]["allowedDomains"])
 
@@ -489,15 +491,25 @@ class IsolationTests(ModuleCase):
         self.assertEqual(self.settings(dest)["sandbox"]["network"]["allowedDomains"][-1], "*.sentry.io")
 
     def test_the_production_scaffold_stops_when_the_sandbox_cannot_start(self):
-        for state, expected in (("production", 2), ("event", 0)):
+        dest = self.project("production")
+        with mock.patch.object(scaffold, "sandbox_available", return_value=False):
+            code, text = self.install(dest, REVIEW)
+        self.assertEqual(code, 2, text)
+        self.assertIn("requires the Bash sandbox", text)
+        self.assertFalse((dest / ".claude").exists(), "nothing is written")
+
+    def test_an_event_and_a_prototype_warn_once_and_continue_when_the_sandbox_cannot_start(self):
+        for state in ("event", "prototype"):
             with self.subTest(state=state):
                 dest = self.project(state)
-                with mock.patch.object(scaffold, "sandbox_available", return_value=False):
+                with mock.patch.object(scaffold, "sandbox_available", return_value=False), \
+                        mock.patch.object(scaffold, "sandbox_missing", return_value="/usr/bin/sandbox-exec"):
                     code, text = self.install(dest, REVIEW)
-                self.assertEqual(code, expected, text)
-                if expected:
-                    self.assertIn("requires the Bash sandbox", text)
-                    self.assertFalse((dest / ".claude").exists(), "nothing is written")
+                self.assertEqual(code, 0, text)
+                self.assertEqual(text.count("the Bash sandbox cannot start"), 1, text)
+                self.assertIn("/usr/bin/sandbox-exec", text)
+                sandbox = self.settings(dest)["sandbox"]
+                self.assertEqual((sandbox["enabled"], sandbox["failIfUnavailable"]), (True, False))
 
 
 class PaidAndPrivateTests(ModuleCase):

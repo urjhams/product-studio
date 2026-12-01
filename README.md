@@ -88,7 +88,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
 | Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
-| Isolation | secret deny rules; the Bash sandbox recommended | secret deny rules; the Bash sandbox and a network allowlist once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
+| Isolation | secret deny rules; the Bash sandbox on, with the partner domains of the track brief in its allowlist; it warns and continues when it cannot start | secret deny rules; the Bash sandbox on and a network allowlist, required once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
 | Private data paths (`profile.merge.private_paths`) | a rule in prose | a rule; the guard once real user data is collected | the guard always, and a test that reads them fails the gate |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC` or `research-only` blocks `graduate` |
@@ -211,6 +211,7 @@ A rule lives in the cheapest layer that can hold it, and a mechanism that answer
 | rule paid script guard (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
 | rule private data path guard (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15 |
 | rule bash sandbox (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
+| rule bash sandbox, warn and continue (review-loop) | settings rule (permission, sandbox, flag) | seen here: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002 |
 | rule auto-land allow rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
 | rule trunk-mode land rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
 | rule promote allow rule outside trunk (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
@@ -226,9 +227,9 @@ A rule lives in the cheapest layer that can hold it, and a mechanism that answer
 | hook teammate_idle.py (team) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
 | rule team check allow rule (team) | settings rule (permission, sandbox, flag) | none observed; review for removal after 2026-12-07 |
 
-Seen here: 20. Seen elsewhere: 18. None observed: 10.
+Seen here: 21. Seen elsewhere: 18. None observed: 10.
 
-Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (28 of 48):
+Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (28 of 49):
 
 - lint swiftlint.standard.yml (guardrails-swift)
 - lint swiftlint.strict.yml (guardrails-swift)

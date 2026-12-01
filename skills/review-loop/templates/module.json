@@ -440,9 +440,9 @@
       "add": {
         "permissions": {
           "deny": [
-          "Write(.product-studio/paid-ok)",
-          "Edit(.product-studio/paid-ok)"
-        ]
+            "Write(.product-studio/paid-ok)",
+            "Edit(.product-studio/paid-ok)"
+          ]
         },
         "hooks": {
           "PreToolUse": [
@@ -508,29 +508,9 @@
       "name": "bash sandbox",
       "answers": "seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015",
       "when": {
-        "any": [
-          {
-            "field": "profile.isolation.sandbox",
-            "in": [
-              "required"
-            ]
-          },
-          {
-            "all": [
-              {
-                "field": "profile.isolation.sandbox",
-                "in": [
-                  "on_real_user_data"
-                ]
-              },
-              {
-                "field": "profile.isolation.real_user_data",
-                "in": [
-                  true
-                ]
-              }
-            ]
-          }
+        "field": "profile.isolation.sandbox",
+        "in": [
+          "required"
         ]
       },
       "add": {
@@ -538,6 +518,27 @@
           "sandbox": {
             "enabled": true,
             "failIfUnavailable": true,
+            "network": {
+              "allowedDomains": "{{ALLOWED_DOMAINS}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bash sandbox, warn and continue",
+      "answers": "seen here: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002",
+      "when": {
+        "field": "profile.isolation.sandbox",
+        "in": [
+          "on"
+        ]
+      },
+      "add": {
+        "set": {
+          "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": false,
             "network": {
               "allowedDomains": "{{ALLOWED_DOMAINS}}"
             }

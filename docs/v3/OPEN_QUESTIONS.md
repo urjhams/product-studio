@@ -98,6 +98,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the review of P0 (F6) read `.env` and `~/.ssh` past `guard_secrets` eight ways. Layer 15a closes those eight, but a guard on the command text cannot be complete: a variable, a script file or a program that builds the path at run time gets past it. Only the sandbox holds, and an event, or a prototype without real user data, runs with no sandbox.
 - **Chosen for now:** the bounded fix of the slice, and the limit stated in the hook's docstring and in `house-rules.md`. `profile.isolation.sandbox` keeps its defaults per state.
 - **Settling act:** the builder decides whether the sandbox is on in every state.
+- Settled 2026-12-01 by the builder: see D-002.
 
 ## Q-016 `land.py auto` checks the gate files with the code it checks (2026-11-30, layer 15a)
 

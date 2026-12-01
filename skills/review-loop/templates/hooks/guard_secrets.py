@@ -19,7 +19,7 @@ read, copy or archive of a directory (`cp -r`, `tar`, `zip`, `rsync`, `scp -r`, 
 the first hit, skips `.git` and `node_modules`, and gives up (and allows) after 20,000 entries.
 Answers: the independent review of P0 read `.env` and `~/.ssh` past this hook eight ways (review of P0, F6).
 The limit: a guard on the command text cannot be complete (a variable, a script file, a program that builds the path
-at run time). The sandbox is what holds, and an event or a prototype without real user data runs with no sandbox.
+at run time). The sandbox is what holds, and it is on in every state (Q-015, D-002).
 """
 from __future__ import annotations
 

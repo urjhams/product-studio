@@ -25,6 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 VERSION = "product-studio/v2"
 STATE = Path(".product-studio/project.json")
@@ -128,9 +129,10 @@ SPINE_PATHS = (
 # The sandbox network allowlist every project starts with: GitHub and the Apple developer endpoints. The registries
 # of the dependency manifests `discover` finds are added to it.
 ALLOWED_DOMAINS = ("github.com", "api.github.com", "developer.apple.com", "appstoreconnect.apple.com")
-# recommended: written in the references, not in the settings. on_real_user_data: on once
-# profile.isolation.real_user_data is true. required: on, and the scaffold stops when it cannot start.
-SANDBOX_MODES = ("recommended", "on_real_user_data", "required")
+# on: the sandbox is on, and the scaffold warns and goes on when it cannot start. required: on with failIfUnavailable,
+# and the scaffold stops. A project file written before layer 41 says recommended or on_real_user_data: both load as on.
+SANDBOX_MODES = ("on", "required")
+OLD_SANDBOX_MODES = ("recommended", "on_real_user_data")
 PRIVATE_GUARDS = ("prose", "on_real_user_data", "always")
 DOMAIN = re.compile(r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 UI_PATHS = (
@@ -142,7 +144,7 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "recommended",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
             spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off", retro: str = "graduate") -> dict[str, Any]:
     return {
         # Retro (spec P1-20): `graduate` is one retro, at graduate; `sampled` is about 1 session in 5, friction first.
@@ -239,8 +241,7 @@ PRESETS["prototype"]["licences"] = "flag"
 PRESETS["prototype"]["constraints"] = "floor"
 # An event has no time to learn; a prototype is where the builder starts to own the decisions.
 PRESETS["prototype"]["learning"] = "on"
-# A prototype collects real user data at some point: from then on the sandbox and the allowlist hold.
-PRESETS["prototype"]["isolation"]["sandbox"] = "on_real_user_data"
+# The sandbox is on in event and prototype; a prototype that holds real user data requires it (compile_profile).
 PRESETS["prototype"]["isolation"]["private_guard"] = "on_real_user_data"
 PRESETS["production"]["isolation"]["private_guard"] = "always"
 PRESETS["production"]["budget"]["paid_guard"] = True
@@ -320,6 +321,12 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
     profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
     merge = profile["merge"]
+    isolation = profile["isolation"]
+    if isolation.get("sandbox") in OLD_SANDBOX_MODES:
+        isolation["sandbox"] = "on"
+    # Reading of Q-015 (D-002): spec P0-6 requires the sandbox once a prototype holds real user data.
+    if name == "prototype" and isolation.get("real_user_data") is True and isolation.get("sandbox") == "on":
+        isolation["sandbox"] = "required"
     # Floors go back in after the override, so an override can add and never remove.
     profile["safety_floor"] = sorted(set(profile["safety_floor"]) | set(SAFETY_FLOOR))
     merge["sensitive_paths"] = _union(SENSITIVE_PATHS, merge["sensitive_paths"])
@@ -466,7 +473,8 @@ def load(root: Path) -> dict[str, Any]:
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
           or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
-          or "private_guard" not in doc["profile"]["isolation"]):
+          or "private_guard" not in doc["profile"]["isolation"]
+          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
         # keeps it until the builder changes it, so an upgrade never lands what used to wait.
@@ -1971,6 +1979,26 @@ def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
     return lines
 
 
+def brief_domains(brief: Path) -> list[str]:
+    """The host of every URL in the partner technology rows of the track brief. No wildcard, no host the brief lacks."""
+    if not brief.is_file():
+        return []
+    text = brief.read_text()
+    match = re.search(r"^## Partner technologies\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    hosts: list[str] = []
+    for row in (match.group(1).splitlines() if match else []):
+        if not row.lstrip().startswith("|"):
+            continue
+        for url in re.findall(r"https?://[^\s|)>\]]+", row):
+            try:
+                host = (urlparse(url).hostname or "").lower().rstrip(".")
+            except ValueError:
+                continue
+            if DOMAIN.fullmatch(host) and not host.startswith("*") and host not in hosts:
+                hosts.append(host)
+    return hosts
+
+
 def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list[str]:
     """The day-before kit: project file, env.example, key check, gate dry run. Writes no secret and makes no call."""
     root.mkdir(parents=True, exist_ok=True)
@@ -2010,6 +2038,20 @@ def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list
     have = ignore.read_text() if ignore.exists() else ""
     if ".env" not in have.splitlines():
         ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + ".env\n")
+    added: list[str] = []
+    have = list(doc["profile"]["isolation"]["allowed_domains"])
+    for host in brief_domains(root / ".product-studio/ideation/track-brief.md"):
+        if host not in have:
+            added.append(host)
+            have.append(host)
+    if added:
+        set_value(doc, "profile.isolation.allowed_domains", json.dumps(have))
+        save(root, doc)
+        out += [f"sandbox allowlist: added {host} (partner domain from track-brief.md)" for host in added]
+    elif (root / ".product-studio/ideation/track-brief.md").is_file():
+        out += ["sandbox allowlist: track-brief.md names no new partner domain: the allowlist holds the defaults and what was added before"]
+    else:
+        out += ["sandbox allowlist: no track-brief.md: the allowlist holds only the defaults"]
     out += [f"wrote env.example ({len(keys)} key name(s)), scripts/studio/check_keys.py (every check is a stub: not wired)"]
     return out + gate_dry_run(root, doc["profile"])
 

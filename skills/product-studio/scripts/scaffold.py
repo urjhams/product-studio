@@ -222,6 +222,15 @@ def sandbox_available() -> bool:
     return False
 
 
+def sandbox_missing() -> str:
+    """What the Bash sandbox lacks on this machine, for the one warning."""
+    if sys.platform == "darwin":
+        return "/usr/bin/sandbox-exec"
+    if sys.platform.startswith("linux"):
+        return " and ".join(name for name in ("bwrap", "socat") if not shutil.which(name)) or "bwrap and socat"
+    return f"a sandbox backend for {sys.platform}"
+
+
 def inside(dest: Path, relative: str) -> bool:
     """True when the path stays inside the project, symlinks resolved. A placeholder value must not walk out of it."""
     try:
@@ -289,7 +298,13 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             pieces.append(fill_tree(part["add"], values, absent, broken))
             if absent:
                 unfilled[str(SETTINGS)] = sorted(set(unfilled.get(str(SETTINGS), []) + absent))
-    if (lookup(project, "profile.isolation.sandbox") == "required" and any("sandbox" in piece.get("set", {}) for piece in pieces)
+    wanted = lookup(project, "profile.isolation.sandbox")
+    if wanted == "on" and any("sandbox" in piece.get("set", {}) for piece in pieces) and not sandbox_available():
+        # Q-015 (D-002): event and prototype warn and go on. The settings still turn the sandbox on, with failIfUnavailable false.
+        print(f"warning: the Bash sandbox cannot start on this machine: missing {sandbox_missing()}. macOS has it built in; Linux needs "
+              "the bubblewrap and socat packages. The settings turn it on anyway and Bash runs unconfined until it can start; the "
+              "secret deny rules still hold. Continuing.", file=sys.stderr)
+    if (wanted == "required" and any("sandbox" in piece.get("set", {}) for piece in pieces)
             and not sandbox_available()):
         # Answers CV-10: with no sandbox, Bash runs unconfined and a deny rule does not stop a subprocess reading a key.
         print("error: this state requires the Bash sandbox and it cannot start on this machine. macOS has it built in "

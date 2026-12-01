@@ -25,7 +25,7 @@ Verified against Claude Code 2.1.332. Hooks, agent teams, dynamic workflows and 
 | After a model change, one brief lists each mechanism, its last failure and the ones to propose for removal (`studio.py audit-instructions`; production) | ci-enforced: the `PostModelSwitch` hook runs it | advisory: the lead runs it when the run trace shows a new model id |
 | No secret written to a tracked file | ci-enforced: `guard_secrets` hook | advisory |
 | No agent reads or writes a secret file | ci-enforced: `Read(...)` and `Edit(...)` deny rules, and `guard_secrets` on Bash; a command that hides the path gets past the hook | advisory |
-| The Bash sandbox and its network allowlist, where the state applies it | ci-enforced by the host's sandbox; macOS has it built in, Linux needs bubblewrap and socat | advisory: nothing confines a command |
+| The Bash sandbox and its network allowlist | ci-enforced by the host's sandbox; macOS has it built in, Linux needs bubblewrap and socat | advisory: nothing confines a command |
 | Tests pass before a turn ends | ci-enforced: `verify_on_stop` hook | advisory |
 | Format after an edit | ci-enforced: `format` hook | advisory |
 | The project's search tool is used when it is present | ci-enforced: `guard_search` hook | advisory |

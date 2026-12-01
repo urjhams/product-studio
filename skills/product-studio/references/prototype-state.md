@@ -58,7 +58,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 
 ## Real user data
 
-The secret deny rules hold from the first day. The Bash sandbox waits for real user data (`profile.isolation.sandbox` is `on_real_user_data`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on Bash runs in the sandbox with `failIfUnavailable` and reaches only the allowlist (`house-rules.md`, Isolation), and tests use fake data only.
+The secret deny rules hold from the first day. The Bash sandbox is on (`profile.isolation.sandbox` is `on`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on the sandbox is `required` (`failIfUnavailable`) and Bash reaches only the allowlist (`house-rules.md`, Isolation), and tests use fake data only.
 
 ## Overnight runs
 

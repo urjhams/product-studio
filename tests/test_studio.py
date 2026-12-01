@@ -266,7 +266,7 @@ class IsolationTests(unittest.TestCase):
     """The isolation floor in the profile (spec P0-6). The settings it compiles to are in test_modules.py."""
 
     def test_each_state_has_its_sandbox_and_the_same_starting_allowlist(self):
-        for state, sandbox in (("event", "recommended"), ("prototype", "on_real_user_data"), ("production", "required")):
+        for state, sandbox in (("event", "on"), ("prototype", "on"), ("production", "required")):
             with self.subTest(state=state):
                 isolation = studio.compile_profile(state)["isolation"]
                 self.assertEqual(isolation, {"sandbox": sandbox, "real_user_data": False, "allowed_domains": list(studio.ALLOWED_DOMAINS),
@@ -314,6 +314,30 @@ class IsolationTests(unittest.TestCase):
             loaded = studio.load(root)
         self.assertEqual(loaded["profile"]["isolation"]["sandbox"], "required")
         self.assertIn("Package.resolved", loaded["profile"]["merge"]["spine_paths"])
+
+
+    def test_a_project_file_from_before_layer_41_loads_with_the_sandbox_on(self):
+        for state, old, expected in (("event", "recommended", "on"), ("prototype", "on_real_user_data", "on"), ("production", "required", "required")):
+            with self.subTest(state=state, old=old), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                doc = studio.new_project("Old", state, "max")
+                doc["profile"]["isolation"]["sandbox"] = old
+                (root / ".product-studio").mkdir()
+                (root / ".product-studio/project.json").write_text(json.dumps(doc))
+                self.assertEqual(studio.load(root)["profile"]["isolation"]["sandbox"], expected)
+
+    def test_a_prototype_with_real_user_data_requires_the_sandbox_and_an_event_does_not(self):
+        for state, real, expected in (("prototype", False, "on"), ("prototype", True, "required"), ("event", True, "on"), ("production", False, "required")):
+            with self.subTest(state=state, real=real):
+                doc = studio.new_project("P", state, "max")
+                studio.set_value(doc, "profile.isolation.real_user_data", json.dumps(real))
+                self.assertEqual(doc["profile"]["isolation"]["sandbox"], expected)
+
+    def test_an_old_mode_name_is_not_a_value_to_set_but_still_reads(self):
+        profile = studio.compile_profile("event", {"isolation": {"sandbox": "recommended"}})
+        self.assertEqual(profile["isolation"]["sandbox"], "on")
+        with self.assertRaises(ValueError):
+            studio.check_isolation({**profile["isolation"], "sandbox": "never"})
 
 
 class BudgetTests(unittest.TestCase):
@@ -1052,6 +1076,45 @@ class EventKitTests(unittest.TestCase):
         self.assertIn(".env", (root / ".gitignore").read_text().splitlines())
         self.assertIn("gate dry run", done.stdout)
         self.assertIn("test: not set", done.stdout)
+
+    BRIEF = """# Track brief
+
+## Partner technologies
+
+Minimum count to use: 2
+
+| Partner tech | Bonus offered | Planned use | Source |
+|---|---|---|---|
+| Acme | credits | the search | https://docs.Acme.io/start and (https://api.acme.io:8443/v1) |
+| Beta | prize | the maps | <https://beta.example.com/x> |
+| Placeholder | none | none | <link> |
+
+## Side challenges
+
+| Challenge | Prize | Compete | Reason |
+|---|---|---|---|
+| Side | cash | yes | https://not-a-partner.example.org/rules |
+"""
+
+    def test_it_adds_the_hosts_of_the_partner_rows_of_the_track_brief_to_the_allowlist(self):
+        root, done = self.kit("--partners", "Acme,Beta", files={".product-studio/ideation/track-brief.md": self.BRIEF})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        added = ["docs.acme.io", "api.acme.io", "beta.example.com"]
+        for host in added:
+            self.assertIn(f"added {host}", done.stdout)
+        self.assertNotIn("not-a-partner", done.stdout)
+        domains = json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS) + added)
+        self.assertFalse([d for d in domains if "*" in d])
+        again = run("prepare", "--event", "--partners", "Acme,Beta", cwd=root)
+        self.assertNotIn("allowlist: added", again.stdout)
+        self.assertEqual(json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"], domains)
+
+    def test_with_no_track_brief_it_says_the_allowlist_holds_only_the_defaults(self):
+        root, done = self.kit("--partners", "acme")
+        self.assertIn("no track-brief.md: the allowlist holds only the defaults", done.stdout)
+        domains = json.loads((root / ".product-studio/project.json").read_text())["profile"]["isolation"]["allowed_domains"]
+        self.assertEqual(domains, list(studio.ALLOWED_DOMAINS))
 
     def test_the_key_check_is_a_stub_that_fails_and_never_prints_a_key(self):
         root, _ = self.kit("--partners", "acme")

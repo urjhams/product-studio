@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -126,6 +126,7 @@ task branch -> local gates (format, secrets, build and tests when the turn ends)
                  stack   a doubt: needs-human, the body says why and how to run it, next task
                  hold    the policy does not merge on its own
                  fix     a leaf with only a lens finding goes back to the fixer (production)
+            -> scripts/studio/mutation_check.py     production: revert a spine change and rerun the tests, to show a test pins it
             -> scripts/studio/land.py summary     one message for you
             -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
 ```
@@ -144,6 +145,8 @@ integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
                         permission prompt is your approval
 ```
 
+Other `land.py` commands: `inbox` reads your comments on waiting pull requests and prints what the next run does (it never merges on a comment), `labels` prints the five ticket-state labels, `ready-for-human` labels a pull request only when its body is a brief, and `release --stage <n> --crash-free <percent>` prints the answer `docs/agent/release.md` gives for that stage (production; `promote` refuses until that file is filled).
+
 An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
@@ -159,7 +162,10 @@ docs/agent/                     TEAM, CONTRACTS, BEHAVIORS, DECISIONS, handoff n
 .claude/agents/                 lead, builders, eval, design-polish, researcher, lenses, fixer, experts
 .claude/hooks/studio/           the guards and gates
 .claude/settings.json           hooks, and narrow permission rules
-scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py
+scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py; in production also mutation_check.py and citation_check.py
+.product-studio/runs.jsonl      the run trace, one line per run (git-ignored)
+CONSTRAINTS.md, GLOSSARY.md     the quality bar as numbers; the terms, created at the first term (prototype and production)
+docs/agent/                     also FACTORY.md, CODING_STANDARDS.md, release.md (production), notes, proof, budget_ledger.md
 ```
 
 Every generated file is recorded with a checksum. The scaffold never overwrites a file it did not write, and an uninstall removes only what is unchanged.
@@ -263,18 +269,20 @@ skills/<skill>/templates/       what a project gets: documents, agents, hooks, s
 skills/<skill>/scripts/         deterministic work
 .claude-plugin/                 plugin and marketplace manifests for Claude Code
 .codex-plugin/                  the manifest for Codex
+commands/                       the wait-what command (a plugin command; scripts/install.py does not copy it, Q-002)
 hooks/hooks.json                the session hook
 scripts/install.py              install on other hosts
 scripts/validate_bundle.py      the bundle's own checks
 tests/                          unit tests for every script and hook
-evals/                          trigger cases and the scenario replay
+evals/                          trigger cases, flows, the loop eval and the no-model replays
+docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
 ## Development
 
 ```sh
-python3 -m unittest discover -s tests          # every script and hook
+python3 -m pytest -q                            # every script and hook, about 3 minutes
 python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
@@ -285,6 +293,8 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 ## Version 1
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
+
+A project file written by version 2 still loads in 3.0.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

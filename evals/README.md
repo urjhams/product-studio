@@ -8,6 +8,7 @@ Model-backed runs cost usage. Each command prints its cost ceiling before it sta
 python3 evals/run.py units                  # unit tests, bundle validator with the context budget table, official plugin validator. No model call
 python3 evals/run.py policy                 # the two merge decisions the replay names. No model call
 python3 evals/run.py replay event           # trunk mode: 20 leaf slices, checkpoints, promotion. No model call
+python3 evals/run.py replay prototype       # the same on the prototype state. No model call
 python3 evals/run.py replay production      # pull requests: leaf, spine, taste and an unpinned spine change. No model call
 python3 evals/run.py triggers               # 80 trigger cases, one run each
 python3 evals/run.py triggers --skill ideation-lab --runs 3
@@ -50,6 +51,8 @@ Trigger cases and flows go through the official `claude plugin eval` command. Ea
 `evals/results/<name>/aggregate-result.json` and `report.html` hold each run. `python3 evals/run.py summary <name>` prints it again. One run of a case is noisy: confirm a change with `--runs 3` before trusting it.
 
 The results of the runs made before version 2.0.0 was merged are in [docs/research/2026-11-eval-results.md](../docs/research/2026-11-eval-results.md).
+
+No model-backed run (`triggers`, `flow`, `loop`) was made after any change of version 3.0.0, and two skill descriptions changed. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
 
 ## One thing to know in a worktree session
 

@@ -1,0 +1,257 @@
+# Version 3.0.0: results
+
+Written 2026-12-01 at the end of the stack (layer 36), on top of commit 173fcc9. It says what each layer was gated on, which tests prove it, which questions are still open, and what was not checked. It is a record, not a promise: read "Not verified" first.
+
+## The gate
+
+Every layer ended on `python3 -m pytest -q` and `python3 scripts/validate_bundle.py`, both green. Layer 36 ran both again on the final commit. The stack has 17 test files and 594 test functions plus the ones added by layer 36. At layer 36 the context budget measures: always loaded 1481 of 1500 tokens, `ideation-lab` before work 5999 of 6000 (event), the longest agent brief 399 of 400 words. No ceiling was raised.
+
+## Per layer
+
+The gate column is what the layer's own gate required (spec 8.2 for the order it sits in). The tests column names tests added by that commit, in `tests/`. Layers 00 and 03 are documents.
+
+| Layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 00 | `15a9b60` | plan, spec and open questions written; no code | none (documents) |
+| 01 | `240987a` | unit suite; approval parsing table | test_studio: test_approval_parsing, test_a_ruling_is_stored_verbatim_and_asked_once, test_a_hedged_approval_is_not_approved_and_is_asked_again |
+| 02 | `9dd2e03` | unit suite; the anchoring test (seal before any generator) | test_ideation: test_no_generator_is_logged_before_the_seal, test_a_seal_is_written_once, test_check_fails_without_a_seal_and_with_a_late_one |
+| 03 | `56f6242` | plan and spec brought to rev 8; no code | none (documents) |
+| 04 | `cacdf94` | unit suite; a version 2 file with `mvp` loads as `prototype` | test_studio: test_mvp_is_read_as_prototype_everywhere_and_written_nowhere, test_a_version_2_project_file_with_mvp_loads_as_prototype_and_saves_so; test_ideation: test_a_lock_without_a_validation_question_or_a_kill_metric_fails |
+| 05 | `489f69f` | unit suite; the validator checks the command file | test_studio: test_a_definition_is_replaced_only_with_supersede; test_bundle: test_a_missing_wait_what_command_fails |
+| 06 | `ee8a866` | unit suite | test_ideation: test_a_reference_row_needs_what_we_take_tokens_and_a_date |
+| 07 | `948e1c8` | unit suite | test_ideation: test_it_writes_the_borrowed_rows_with_their_class, test_a_borrowed_row_without_a_known_class_fails_and_writes_nothing; test_studio: test_research_only_blocks_and_open_classes_pass |
+| 08 | `653d234` | event replay: 20 leaf slices, checkpoints, promotion, no pull request | test_replay: test_twenty_leaf_slices_land_with_no_pull_request_and_one_review_per_checkpoint; test_land: test_a_sensitive_path_is_refused_and_sent_to_a_pull_request, test_a_failing_free_gate_commits_nothing, test_promote_moves_the_default_branch_only_to_the_last_checkpoint |
+| 09 | `d7d82a2` | spine classifier fixtures | test_merge_policy: test_the_classifier_reads_the_file_list, test_a_spine_stack_carries_one_message_per_finding; test_land: test_a_leaf_doubt_goes_to_the_fixer_and_is_never_stacked |
+| 10 | `a5495a0` | report: at most 3 questions, interrupt classes | test_land: test_the_report_shows_at_most_three_briefs_with_both_answers, test_thirty_slices_give_at_most_three_interrupts_and_a_rate; test_studio: test_an_interrupt_names_one_of_four_classes |
+| 11 | `b681c42` | a parked question blocks only its lane or slice | test_hooks_team: test_an_open_q_blocks_a_named_slice_only, test_other_lanes_and_closed_questions_go_on; test_studio: test_park_appends_numbered_open_entries_with_the_settling_act |
+| 12 | `3cfe3d1` | production replay and the six spine fixtures | test_replay: test_production_lands_a_leaf_stacks_a_spine_and_asks_when_unpinned; test_merge_policy: test_the_six_spine_fixtures, test_a_taste_pass_lands_with_the_before_and_after_pair |
+| 13 | `3c51e49` | isolation floor: secret deny rules, sandbox by state | test_modules: test_every_state_denies_reading_and_editing_the_secret_paths, test_the_production_scaffold_stops_when_the_sandbox_cannot_start; test_studio: test_an_allowlist_that_opens_every_host_is_refused |
+| 14 | `b6ccb65` | run trace, one line per run | test_studio: test_run_records_the_given_fields_and_leaves_the_rest_out, test_the_trace_is_git_ignored_even_in_a_project_made_before_it_existed; test_land: test_a_merge_is_traced_as_landed_with_its_verdicts_and_commit |
+| 15 | `f33e443` | context budget passes on the P0 layers | test_bundle: test_an_always_loaded_sum_over_1500_tokens_fails, test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only, test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails |
+| 15a | `035ef54` | an independent review of the P0 layers broke five of seven safety claims; all ten findings and Q-017 closed | test_land: test_a_project_file_edited_in_the_checkout_is_not_the_policy_of_a_commit, test_the_integration_branch_named_in_the_checkout_must_be_the_one_its_own_file_names, test_promote_moves_only_to_a_tag_the_checkpoint_recorded_and_pushed; test_modules: test_the_bash_guard_follows_indirect_reads; test_hooks_team: test_a_parked_question_blocks_by_its_tokens_with_or_without_a_team_file |
+| 16 | `d89ba90` | unit suite; the replays still pass; budget holds | test_merge_policy: test_the_verifier_table; test_hooks_guards: test_only_the_verifier_records_a_verifier_result; test_modules: test_only_a_state_with_a_verifier_installs_its_agent |
+| 17 | `3a43e56` | revert-and-rerun status table; the replay runs it for real | test_mutation_check: test_the_status_table, test_a_test_that_fails_with_the_change_reverted_pins_it, test_the_working_tree_is_never_touched; test_replay |
+| 18 | `d526f32` | unit suite | test_citation_check: test_production_fails_on_an_unresolved_id_and_names_it, test_event_and_prototype_do_not_check; test_hooks_gates: test_an_unresolved_citation_blocks_when_the_profile_says_all |
+| 19 | `3f542a8` | unit suite | test_team_check: test_slice_rules, test_ten_slices_under_one_feature_pass_and_other_features_count_apart; test_hooks_team: test_a_slice_that_failed_its_gate_three_times_goes_back_to_decide |
+| 20 | `fdd58ec` | unit suite | test_merge_policy: test_a_block_beats_a_persons_approval; test_studio: test_check_prints_pass_warn_block_and_unchecked_and_exits_one_on_a_block, test_the_event_state_has_no_constraints_file |
+| 21 | `16a3065` | unit suite | test_land: test_a_hedge_is_not_an_approval_and_asks_once_more, test_a_change_request_becomes_a_fix_task, test_an_agent_comment_after_the_builder_means_no_new_answer |
+| 22 | `7b3cd22` | unit suite | test_land: test_ready_for_human_is_refused_without_a_brief_and_set_with_one, test_a_comment_from_a_stranger_is_listed_and_never_read_as_the_builder, test_a_comment_body_never_becomes_shell_syntax_in_a_printed_command; test_team_check: test_a_missing_task_row_fails_and_an_event_project_is_not_checked |
+| 23 | `4f4d197` | unit suite; budget holds | test_modules: test_only_production_installs_the_doubt_agent_and_it_cannot_write, test_the_sources_rule_is_in_both_correctness_lenses_and_the_pull_request_body |
+| 24 | `35cb7de` | unit suite; production replay still passes | test_land: test_a_ui_commit_that_names_no_behavior_is_refused, test_a_ui_commit_with_no_proof_is_refused_and_one_with_a_proof_lands; test_merge_policy: test_a_taste_change_without_a_proof_is_a_doubt_and_never_lands_on_its_own |
+| 25 | `f539bed` | unit suite on synthetic runs | test_studio: test_the_auto_land_rate_is_leaf_runs_only_and_at_or_under_sixty_is_below_target, test_questions_rulings_and_the_last_report_marker |
+| 26 | `3699104` | the README matrix is the generated ledger | test_bundle: test_the_readme_matrix_is_the_ledger, test_a_hook_without_answers_fails, test_removing_a_mechanism_removes_its_ledger_row |
+| 27 | `c879eff` | the kit builds in an empty repository | test_studio: test_it_writes_the_kit_in_an_empty_repository, test_a_repository_with_product_code_is_refused_and_left_alone, test_the_key_check_is_a_stub_that_fails_and_never_prints_a_key |
+| 28 | `baca4f8` | unit suite on a replayed `signals.jsonl` | test_studio: test_the_weights_and_thresholds_are_the_spec_table, test_two_declines_silence_the_concept_for_thirty_days, test_it_is_on_after_an_event_and_says_nothing_until_signals_exist |
+| 29 | `fd94f7d` | dry-run release: `land.py release` and the `promote` refusal | test_land: test_promote_refuses_without_a_release_plan_and_names_what_is_missing, test_release_prints_the_default_answer_as_one_brief; test_studio: test_twenty_clean_leaf_landings_lower_the_sample_to_one_in_ten, test_one_escaped_defect_resets_that_type_only_and_prints_the_check_to_write |
+| 30 | `af4dda5` | unit suite | test_studio: test_one_session_in_five_without_friction, test_done_records_one_change_per_checkpoint, test_the_word_currently_is_refused_in_what_the_script_writes |
+| 31 | `e8283e6` | unit suite | test_studio: test_a_changed_model_id_queues_exactly_one_brief_and_a_repeat_adds_none, test_the_command_takes_from_and_to_and_removes_nothing; test_modules: test_the_hook_queues_one_brief_for_a_model_pair_and_nothing_for_a_repeat |
+| 32 | `d0661b5` | unit suite | test_merge_policy: test_a_change_to_the_loop_is_never_merged_under_any_policy; test_land: test_a_commit_to_the_loop_itself_is_refused_it_is_a_pull_request; test_studio: test_a_patch_needs_a_failure_that_happened_twice, test_consolidate_flags_and_never_fixes |
+| 33 | `9e741b8` | unit suite | test_modules: test_a_labelled_script_is_denied_until_the_marker_names_it, test_a_bash_command_cannot_write_the_marker, test_the_private_guard_follows_the_state_and_real_user_data; test_studio: test_the_ledger_sums_and_the_cap_stops_the_call_that_would_pass_it |
+| 34 | `b94b8e8` | unit suite | test_studio: test_teach_back_is_asked_only_for_a_marked_concept_and_recorded_with_its_signal |
+| 35 | `173fcc9` | unit suite; `bench` refuses to run before 30 recorded slices | test_studio: test_it_refuses_below_thirty_slices, test_the_table_counts_and_calls_ties_by_margin, test_plan_stops_at_the_money_interrupt_and_changes_nothing |
+| 36 | `this commit` | release gate: three manifests agree on 3.0.0, results cover every layer and every Q- | test_release (new) |
+
+## Layers the orchestrator sent back after reading the diff
+
+The gate was green each time. The diff showed a claim the tests did not cover.
+
+- **08 (event trunk mode).** The checkpoint moved the default branch. Promotion became the builder's act: `land.py promote` fast-forwards to the last checkpoint tag and its permission prompt is the approval (Q-005).
+- **15a (P0 review fixes).** The independent review found that the integration branch name was taken from the checkout, so a local edit could name the default branch. The project file on `origin/<integration>` must now name the same branch, and the integration branch is never the default branch (Q-017).
+- **21 and 22 (briefs, factory).** The inbox got the comment author and the quoting wrong. The fix is tested: a stranger's comment is listed and never read as the builder, and a comment body never becomes shell syntax in a printed command.
+- **23 (doubt pass, sources).** A lens safety rule was lost to the word ceiling. It was restored inside the ceiling.
+- **24 (UI proof).** A UI change that named no `BH-` id skipped the proof check. It is now a doubt in `hero` and `on`, and `land.py commit` refuses it (Q-027).
+- **26 (mechanism ledger).** The ledger under-cited the failures behind its mechanisms. Rows were corrected to cite their sources, and `validate_bundle.py` fails a missing or malformed `answers`.
+- **33 (paid calls).** The agent could write the paid marker itself. `guard_paid_run` now denies any command that names the marker, and the generated settings deny Write and Edit on it (Q-031).
+
+## Open questions
+
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (33 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+
+### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
+
+- **Settling act:** the builder runs `python3 evals/run.py flow ideation-pro` (then `ideation-max`) and reads the summary.
+- **State:** open
+
+### Q-002 The installer for other hosts does not copy `commands/` (2026-11-30, layer 05)
+
+- **Settling act:** the builder decides whether to move the text into `skills/product-studio/references/` (reachable everywhere) with the command pointing at it, or to teach the installer to copy `commands/`.
+- **State:** open
+
+### Q-003 Which leverage-map rows need a licence class (2026-11-30, layer 07)
+
+- **Settling act:** the builder says whether built components that embed borrowed data (for example a trained model) must be listed too.
+- **State:** open
+
+### Q-004 Which six lenses production runs (2026-11-30, layer 08)
+
+- **Settling act:** the builder names the sixth lens for production, or confirms the five.
+- **State:** open
+
+### Q-005 The checkpoint promotes without a person (2026-11-30, layer 08)
+
+- **Settling act:** the builder confirms, or asks for a high or critical finding to hold the promotion.
+- **State:** Settled 2026-11-30 by the orchestrator: CV-7 holds in trunk mode; the checkpoint asks, `land.py promote` moves the branch with the person's approval.
+
+### Q-006 Production's merge policy stays `ask` (2026-11-30, layer 08)
+
+- **Settling act:** layer 09 (spine and leaf) changes the production policy, or the builder keeps `ask`.
+- **State:** Settled 2026-11-30 by layer 09: production defaults to `stack_on_doubt` with spine; `ask` stays valid, and a production project that ran on `ask` keeps it on load.
+
+### Q-007 Which leaf doubts go to the fixer (2026-11-30, layer 09)
+
+- **Settling act:** the builder says which of size, confidence and a missing verdict a fixer round may answer.
+- **State:** open
+
+### Q-008 A leaf pull request in event and prototype (2026-11-30, layer 09)
+
+- **Settling act:** the builder says whether a leaf pull request in these states merges and writes its findings as fix slices.
+- **State:** open
+
+### Q-009 What the auto-land rate counts (2026-11-30, layer 10)
+
+- **Settling act:** layer 14 writes a landing record, or the builder names the denominator they want.
+- **State:** Settled (2026-11-30, layer 14): the rate is leaf runs with outcome `landed` over all leaf runs in `.product-studio/runs.jsonl`, `n/a` with none.
+
+### Q-010 When a report says BLOCKED (2026-11-30, layer 10)
+
+- **Settling act:** the builder reads one real report and says whether a failing verdict should also block.
+- **State:** open
+
+### Q-011 What "an unpinned spine change asks" does (2026-11-30, layer 12)
+
+- **Settling act:** layer 17 writes the status where `land.py` reads it, or the builder says asking should be a queued question in the report instead of a hold.
+- **State:** Settled (2026-11-30, layer 17): `mutation_check.py` writes the status to `<git dir>/studio/mutation/<sha>.json`, where `land.py` reads it. Asking is now a question in the stack message: an `unpinned` spine change is a doubt and stacks under `stack_on_doubt`, instead of the hold.
+
+### Q-012 Shared code beside a tagged test (2026-11-30, layer 12)
+
+- **Settling act:** the builder reads the first stacked change of this kind and says whether shared test code should be leaf.
+- **State:** open
+
+### Q-013 Skips the classifier cannot see (2026-11-30, layer 12)
+
+- **Settling act:** the builder names the test plan and data-deletion paths of the first production project, and they join the defaults.
+- **State:** Partly settled 2026-11-30 by layer 13: `**/*.xctestplan` is a sensitive path, so a test plan change stacks like CI configuration. A runner's own configuration and data-deletion paths stay open.
+
+### Q-014 `.env.example` and the `Read(**/.env.*)` deny rule (2026-11-30, layer 13)
+
+- **Settling act:** the builder chooses between keeping the wide rule and naming the real files instead (`.env.local`, `.env.production`, ...), or Claude Code documents a negated pattern in permission rules.
+- **State:** open
+
+### Q-015 Is the sandbox on in every state? (2026-11-30, layer 15a)
+
+- **Settling act:** the builder decides whether the sandbox is on in every state.
+- **State:** open
+
+### Q-016 `land.py auto` checks the gate files with the code it checks (2026-11-30, layer 15a)
+
+- **Settling act:** run the loop eval on a host without hooks.
+- **State:** open
+
+### Q-017 Trunk mode takes the name of the integration branch from the checkout (2026-11-30, layer 15a)
+
+- **Settling act:** the builder decides whether the trunk commands read the branch name from the default branch's project file instead.
+- **State:** Settled 2026-11-30 in layer 15a by the orchestrator: the project file on `origin/<integration>` must name that same branch as `merge.integration_branch`, and the integration branch is never the default branch, or the trunk commands refuse.
+
+### Q-018 Verifier: unchecked findings, the taste lens and the severity cut (2026-11-30, layer 16)
+
+- **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.
+- **State:** open
+
+### Q-019 What counts as a test file for revert-and-rerun (2026-11-30, layer 17)
+
+- **Settling act:** the builder reads the first production `unpinned` or `no_drill` record and says whether a project needs its own test paths (a `profile.merge` list) or whether intent files should be left out of the revert.
+- **State:** open
+
+### Q-020 What the citation check scans and what counts as a citation (2026-11-30, layer 18)
+
+- **Settling act:** the builder reads the first production run where the check fails and says whether markdown files, lists such as `(D-001, D-002)`, or closed entries should be treated differently.
+- **State:** open
+
+### Q-021 Who keeps the slice fields current (2026-11-30, layer 19)
+
+- **Settling act:** the builder reads the first production run with slices and says whether `land.py` or `studio.py run` should count gate failures itself.
+- **State:** open
+
+### Q-022 What the constraint defaults are and what an unchecked row means (2026-11-30, layer 20)
+
+- **Settling act:** the builder reads the first production `CONSTRAINTS.md` and says which numbers, commands and on_fail values they want as the defaults, and whether an unchecked `block` row should stop a merge.
+- **State:** open
+
+### Q-023 How a comment is told from a hedge, and who is the builder (2026-11-30, layer 21)
+
+- **Settling act:** the builder reads the first production `land.py inbox` output that sorted a comment wrongly and says which words should move.
+- **State:** open
+
+### Q-024 Glossary note rule (2026-11-30, layer 21)
+
+- **Settling act:** the builder reads the first brief with a note they did not want and says whether a stop list is needed.
+- **State:** open
+
+### Q-025 What counts as a brief, and whether a missing FACTORY.md fails (2026-11-30, layer 22)
+
+- **Settling act:** the builder reads the first production `ready-for-human` item and says whether the brief may live in a comment, and whether a missing FACTORY.md should fail.
+- **State:** open
+
+### Q-026 Where the doubt pass is switched on, and how the lens reads the doc (2026-11-30, layer 23)
+
+- **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
+- **State:** open
+
+### Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
+
+- **Settling act:** the builder reads the first prototype or production UI change and says whether an unnamed UI change should be a doubt, and whether a proof needs a stricter check than its path.
+- **State:** Settled (orchestrator, 2026-11-30): a UI change that names no `BH-` id is a doubt in `hero` and `on`, and `land.py commit` refuses it: "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves". In `hero`, naming only non-hero behaviors needs no proof.
+
+### Q-028 What a repeat is, and what "three skips in a row" means (2026-11-30, layer 28)
+
+- **Settling act:** the builder reads the first real lesson offer (or its absence) after a week of signals and says whether it came too early, too late, or on the wrong concept.
+- **State:** open
+
+### Q-029 Task type, the sampled landing, and where the release plan is read from (2026-11-30, layer 29)
+
+- **Settling act:** the builder labels a few pull requests, reads the first report with a sample and says whether the types and the sampling are useful, and whether the release plan should be read from `origin/<integration>` instead.
+- **State:** open
+
+### Q-030 What a session is, what a checkpoint is, and where CODING_STANDARDS.md installs (2026-11-30, layer 30)
+
+- **Settling act:** the builder runs a week of production sessions, then says whether 1 in 5 felt right and whether a prototype wants the standards file at all.
+- **State:** open
+
+### Q-031 Who can write the paid-run marker, and what a refused spend does to the ledger (2026-12-01, layer 33)
+
+- **Settling act:** the builder says whether a refused spend should leave a row marked refused.
+- **State:** Settled (2026-12-01, orchestrator review): the marker half. `guard_paid_run` denies any Bash command that names the marker, and the generated settings deny Write and Edit on it. The ledger half stays as chosen.
+
+### Q-032 What counts as a recorded slice, and the tokens per role (2026-12-01, layer 35)
+
+- **Settling act:** the builder runs `bench` on the first 30 real slices and says whether the rows mean what they expected, and whether `land.py` should write the models too.
+- **State:** open
+
+### Q-033 The trigger eval did not run after two skill descriptions changed (2026-12-01, layer 36)
+
+- **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.
+- **State:** open
+
+## Model-backed evals that were not run
+
+None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.
+
+- `python3 evals/run.py triggers` (80 cases). Two skill descriptions changed since c575844 (see below).
+- `python3 evals/run.py flow setup`, `flow ideation-pro`, `flow ideation-max` (Q-001), `flow team-forge-pro`, `flow team-forge-max`.
+- `python3 evals/run.py loop` (one full loop in a scratch project with real lens agents).
+
+## Not verified
+
+- No model-backed eval ran after any change: not the triggers, not the flows, not the loop. Every layer was proved by unit tests and the two no-model replays (`replay event`, `replay production`) only.
+- Nothing ran against real GitHub. The tests use a scratch repository and a fake `gh`.
+- Nothing ran in a real sandbox, so the Bash sandbox and its network allowlist are settings that were written and checked as text, not shown to confine a command.
+- Nothing ran on a simulator: UI proof is checked as a file under `docs/agent/proof/`, not as a real screenshot.
+- Nothing ran through a real model switch: the instruction audit was tested with a changed model id in a fixture.
+- The official `claude plugin validate` was not run in this layer.
+- `docs/dry-run.md` was updated by reading the scripts' `--help`, not by following it in a session.
+
+Skill descriptions, from `git diff c575844..HEAD --stat -- skills/*/SKILL.md`: five SKILL.md files changed. Two changed their description line. `product-studio` now says `prototype` where it said `mvp`, and `review-loop` now names landing a slice and a checkpoint in trunk mode. `graduate`, `ideation-lab` and `team-forge` changed only below the description. A changed description needs the trigger eval, and it was not run (Q-033).
+
+## The project file schema
+
+`VERSION` in `studio.py` stays `product-studio/v2` on purpose: a version 2 project file must keep loading, and a new field gets its default when the file is loaded.

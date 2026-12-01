@@ -202,3 +202,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice does not say which trace lines are slices, nor how to charge tokens to a role when the trace holds one token count per run.
 - **Chosen for now:** a slice is a trace line with a model per role and an outcome (lines of `studio.py run`; the landing lines of `land.py` carry no models); lines with the same slice id merge. Rework rounds come from `rework_rounds` when that line has it. A row's tokens are the whole slice's tokens for each role in it. A model counts as tied when its landed count is within the margin of the best model of its role, whatever the sample sizes.
 - **Settling act:** the builder runs `bench` on the first 30 real slices and says whether the rows mean what they expected, and whether `land.py` should write the models too.
+
+## Q-033 The trigger eval did not run after two skill descriptions changed (2026-12-01, layer 36)
+
+- **Question:** `git diff c575844..HEAD -- skills/*/SKILL.md` shows two changed descriptions: `product-studio` (`mvp` became `prototype`) and `review-loop` (it now names trunk mode, landing a slice and a checkpoint). A changed description needs the trigger eval. It is a paid model run, so it was not started.
+- **Chosen for now:** the descriptions stay as the layers wrote them, and the context budget holds (always loaded 1481 of 1500 tokens).
+- **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.

@@ -2,7 +2,7 @@
 
 The whole path on a toy idea, to see every part work once. Nothing here is worth keeping: use a scratch folder.
 
-It runs on the `pro` plan profile so it stays small: two idea generators one after the other, two merged review agents. Expect it to use a noticeable slice of a usage window anyway, mostly in step 2.
+It was brought in line with the 3.0.0 scripts by reading them, not by running it again (see [docs/v3/results.md](v3/results.md)). It runs on a prototype on the `pro` plan profile so it stays small: two idea generators one after the other, two merged review agents. Expect it to use a noticeable slice of a usage window anyway, mostly in step 2.
 
 ## 0. Before you start (2 minutes)
 
@@ -32,7 +32,7 @@ Start `claude` in `~/scratch/toy-studio`.
 
 Type:
 
-> Set this folder up with Product Studio. It is an MVP, I am on the pro plan, use the built-in search and no design tool. Pin it.
+> Set this folder up with Product Studio. It is a prototype, I am on the pro plan, use the built-in search and no design tool. Pin it.
 
 Look for: `.product-studio/project.json`, an `AGENTS.md` with a block of about 25 lines, and three lines telling you the state, the phase and that `ideation-lab` is next.
 
@@ -60,9 +60,11 @@ Type:
 
 Look for: `.product-studio/team.json`, `docs/agent/TEAM.md` and `CONTRACTS.md`, agents in `.claude/agents/` with a model and an effort each, hooks in `.claude/settings.json`, and the line `team plan ok: 2 lanes, spike pending`.
 
-Commit the generated files on a branch, open a pull request into `dev`, and approve it when asked (`land.py approved <n>`). Until that lands, every pull request is stacked, because the policy is read from the base branch. The guard will stop you if you commit on `main`: that is the branch-first rule working.
+The generated `.claude/` files are a sensitive path, so they go through one pull request into `dev`: commit them on a branch, open it, and approve it when asked (`land.py approved <n>`). Until that lands, every pull request is stacked, because the policy is read from the base branch. The guard will stop you if you commit on `main`: that is the branch-first rule working.
 
 ## 4. Deliver one task (4 minutes)
+
+A prototype works in trunk mode: a leaf slice lands on `dev` with no pull request.
 
 Type:
 
@@ -70,8 +72,8 @@ Type:
 
 Look for:
 
-- A task branch, a pull request into `dev`, and two review agents, each recording two verdicts.
-- `scripts/studio/land.py auto <n>` and its answer. A small clean change merges into `dev`, once the first pull request has landed. Anything that touches `.claude/`, a dependency manifest or CI is stacked instead, with the reason in the pull request body.
+- A slice landed with `scripts/studio/land.py commit -m <message> -- <paths>`: the free gate runs (format, secrets, build, tests, smoke test) and the commit goes to `dev`. A path under `.claude/`, a dependency manifest, CI configuration or a spine file such as `BEHAVIORS.md` is refused and goes through a pull request (`land.py auto <n>`), where it is stacked with the reason in the body.
+- `scripts/studio/land.py checkpoint`: one batch review of the slices since the last tag, a smoke test, the tag `checkpoint-1`, and one report of at most 3 questions. The first asks you to promote.
 - `scripts/studio/land.py summary`: one message with what waits for you.
 
 Then try the two things only you can do:
@@ -80,9 +82,9 @@ Then try the two things only you can do:
 
 It runs `scripts/studio/land.py approved <n>`, and Claude Code asks you to allow that command: the prompt is your approval.
 
-> Promote dev to main.
+> Promote the checkpoint.
 
-It opens the promotion pull request and waits for the same approval.
+It runs `scripts/studio/land.py promote`, which fast-forwards `main` to the last checkpoint tag. Its permission prompt is your approval. In a production project the same command opens a promotion pull request instead.
 
 ## 5. Throw it away
 

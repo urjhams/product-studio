@@ -7,6 +7,7 @@ The spec is the record of the reasoning and is read once, by the orchestrator. A
 History of this plan:
 - 2026-11-30, at c575844: first plan, from spec rev 2 (28 layers). Layers 01 and 02 were built from it.
 - 2026-11-30, at 9dd2e03: the builder replaced the spec twice (rev 6, then rev 8). This plan follows rev 8, and `docs/v3/spec.md` is rev 8. The sections behind layers 01 and 02 (the ruling store of P0-3, P1-11) did not change, so both layers stand. What changed: CV-9 and CV-10, `mvp` renamed `prototype` and rebuilt on the event model (§2, §2.1b, P0-7), the isolation floor (P0-6), the runner map and the run trace (§4.11, §4.12), P1-21 to P1-23, P2-17, and eval items 10 to 12.
+- 2026-11-30, at 035ef54 (layer 15a, `v3/15a-p0-review-fixes`): an independent review of the P0 layers broke five of seven safety claims. All ten findings and Q-017 were closed with a test each.
 - One choice against the spec's order: P0-7 (the rename) is built as layer 04, before the rest of order 0, so that every later layer writes `prototype` once. The gates of §8.2 are unchanged.
 
 | Layer | Branch | Change | Spec |
@@ -27,6 +28,7 @@ History of this plan:
 | 13 | `v3/13-isolation` | Isolation floor: sandbox, secret deny rules, dependency spine | P0-6 |
 | 14 | `v3/14-traces` | Run trace: runs.jsonl | §4.12 |
 | 15 | `v3/15-context-budget` | Context budget with ceilings | §8.3 |
+| 15a | `v3/15a-p0-review-fixes` | Fixes from an independent review of the P0 layers: ten findings and Q-017 | review of 15 |
 | 16 | `v3/16-verifier` | Verifier agent between finding and fixer | P1-5 |
 | 17 | `v3/17-mutation-check` | Revert-and-rerun for spine ranges | P1-6 |
 | 18 | `v3/18-citation-check` | Citation check for decision and behaviour ids | P1-7 |

@@ -107,6 +107,46 @@ class LicenceTests(unittest.TestCase):
         done = licences("event", *embedded)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
+    def test_lgpl_is_flagged_with_its_obligation_and_never_blocks(self):
+        def licences(state: str, *rows: str, lock: str = "") -> subprocess.CompletedProcess[str]:
+            root = self.project(state, *rows)
+            if lock:
+                (root / ".product-studio/ideation").mkdir(parents=True)
+                (root / ".product-studio/ideation/lock.md").write_text(f"# Lock\n\n## Decision\n\n{lock}\n")
+            return run("licences", cwd=root)
+
+        obligation = "link it dynamically, or ship what lets a user relink the app"
+        lgpl = ("LGPL-2.1", "LGPLv3", "lgpl-3.0-or-later", "GNU Lesser General Public License", "GNU Library General Public License")
+        for name in lgpl:
+            self.assertTrue(studio.LGPL.search(name) and not studio.GPL.search(name), name)
+            for row, cell in ((f"| Audio (FFmpeg) | permissive | {name} | x | unchanged | none |\n", "Licence"),
+                              (f"| Audio (FFmpeg) | permissive | MIT | x | unchanged | libav ({name}) |\n", "Embeds"),
+                              (f"| Audio (FFmpeg) | permissive | {name} | x | unchanged |\n", "Licence")):
+                for state in ("production", "prototype"):
+                    done = licences(state, row)
+                    self.assertEqual(done.returncode, 0, (name, cell, state))
+                    lines = [line for line in done.stdout.splitlines() if "LGPL" in line]
+                    self.assertEqual(len(lines), 1, (name, cell, state))
+                    for words in ("Audio (FFmpeg)", f"{cell} cell", obligation):
+                        self.assertIn(words, lines[0], (name, cell, state))
+                self.assertEqual(licences("event", row).stdout + licences("event", row).stderr, "", name)
+        for name in ("GPL-3.0", "GPLv3", "AGPL-3.0", "GNU General Public License", "MIT"):
+            self.assertFalse(studio.LGPL.search(name), name)
+        row = "| Audio (FFmpeg) | permissive | LGPL-2.1 | x | unchanged | none |\n"
+        for lock in ("- Distribution: open source", "- Distribution: not distributed", "- Licence exception: FFmpeg: dynamic linking, checked"):
+            self.assertEqual(licences("production", row, lock=lock).stdout, "", lock)
+        done = licences("production", row, "| Atlas | NC | CC BY-NC | x | cropped | none |\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Atlas (NC)", done.stderr)
+        self.assertIn(obligation, done.stdout)
+        done = licences("production", "| Voice (Piper) | permissive | GPL-3.0 and LGPL-2.1 | x | unchanged | none |\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("should be copyleft", done.stderr)
+        self.assertIn(obligation, done.stdout)
+        done = licences("production", "| Audio (FFmpeg) | copyleft | LGPL-2.1 | x | unchanged | none |\n")
+        self.assertEqual(done.returncode, 1, "a copyleft class blocks by its class")
+        self.assertNotIn(obligation, done.stdout)
+
     def test_the_presets_set_the_licence_reaction(self):
         profile = studio.compile_profile("mvp")
         self.assertEqual(profile["licences"], "flag")

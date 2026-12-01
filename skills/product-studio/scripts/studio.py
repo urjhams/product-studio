@@ -607,6 +607,7 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 # --- decision log -----------------------------------------------------------------
 
 GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general public licen[cs]e", re.IGNORECASE)  # not LGPL
+LGPL = re.compile(r"(?<![a-z])lgpl(?:v\d)?(?![a-z])|\bgnu (?:lesser|library) general public licen[cs]e", re.IGNORECASE)  # D-014
 
 
 def copyleft_allowed(lock: str, asset: str) -> bool:
@@ -628,13 +629,34 @@ def copyleft_allowed(lock: str, asset: str) -> bool:
     return False
 
 
-def risky_licences(root: Path) -> list[str]:
-    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets."""
+def attribution_cells(root: Path) -> tuple[list[list[str]], str]:
+    """The rows of docs/ATTRIBUTION.md as cells, and the text of lock.md. No file, no rows; no lock, no text."""
     path, lock = root / ATTRIBUTION, root / ".product-studio/ideation/lock.md"
     lines = path.read_text().splitlines() if path.is_file() else []
     cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
+    return cells, lock.read_text() if lock.is_file() else ""
+
+
+def lgpl_flags(root: Path) -> list[str]:
+    """D-014. LGPL in a Licence or Embeds cell is flagged with its obligation, never blocked. Open source, not distributed,
+    a Licence exception, or a row the writer classed copyleft (it blocks by its class) raise no flag."""
+    cells, words = attribution_cells(root)
+    flags = []
+    for row in cells:
+        if len(row) < 2 or row[1].lower() == "copyleft" or copyleft_allowed(words, row[0]):
+            continue
+        named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
+                                                         ("Embeds", row[5] if len(row) > 5 else "")) if LGPL.search(cell)), None)
+        if named:
+            flags.append(f"licences: {row[0]}: its {named[0]} cell names {named[1]}, an LGPL licence: "
+                         "link it dynamically, or ship what lets a user relink the app")
+    return flags
+
+
+def risky_licences(root: Path) -> list[str]:
+    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets."""
+    cells, words = attribution_cells(root)
     risky = [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
-    words = lock.read_text() if lock.is_file() else ""
     why = ("its licence forces publishing the app's source; replace it, or the builder adds "
            "\"- Licence exception: <asset>: <reason>\" to lock.md")
     for row in cells:
@@ -2437,7 +2459,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if hits else 0
         if args.command == "licences":
             mode, risky = doc["profile"]["licences"], risky_licences(root)
-            if mode == "silent" or not risky:
+            if mode == "silent":
+                return 0
+            for flag in lgpl_flags(root):  # flagged in prototype and production, never a change of exit code (D-014)
+                print(flag)
+            if not risky:
                 return 0
             print(f"licences: {len(risky)} asset(s) cannot ship in a product: " + "; ".join(risky), file=sys.stderr if mode == "block" else sys.stdout)
             return 1 if mode == "block" else 0

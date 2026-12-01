@@ -80,6 +80,7 @@ Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The b
 | 3.1-08 | `v3.1/08-embedded-copyleft` | The licence check reads GPL and AGPL in the Licence and Embeds cells | D-008, orchestrator's decision |
 | 3.1-09 | `v3.1/09-licence-exception` | The copyleft exception has its own lock line, Licence exception; Overruled gate waives idea gates only | D-012 |
 | 3.1-10 | `v3.1/10-bh001-hero-rule` | BH-001 is hero by rule: `- Hero: no` on it is a doubt on a pull request and refuses a trunk UI commit; the BEHAVIORS template writes `- Hero: yes` | D-013 |
+| 3.1-11 | `v3.1/11-lgpl-flag` | LGPL in the Licence or Embeds cell is flagged with its obligation, never blocked | D-014 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

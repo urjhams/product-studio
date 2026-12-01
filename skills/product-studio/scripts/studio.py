@@ -611,20 +611,19 @@ GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general pu
 
 def copyleft_allowed(lock: str, asset: str) -> bool:
     """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
-    lock.md says the app is open source or not distributed (absent means closed and distributed), or when its Overruled gate
-    line names the asset (component or library) and gives a reason beyond the name."""
+    lock.md says the app is open source or not distributed (absent means closed and distributed), or when one of its
+    "- Licence exception: <asset>: <reason>" lines names the asset (component or library) and gives a reason. "Overruled
+    gate" waives idea gates only and is not read here (D-012)."""
     lock = re.sub(r"<!--.*?-->", "", lock, flags=re.DOTALL)
     found = re.search(r"^- Distribution:\s*(.+)$", lock, re.MULTILINE)
     if found and found.group(1).strip().lower().startswith(("open source", "not distributed")):
         return True
-    found = re.search(r"^- Overruled gate:\s*(.+)$", lock, re.MULTILINE)
-    line = found.group(1).strip() if found else ""
-    if not line or line.lower().startswith(("none", "<")):
-        return False
     names = [n.strip() for n in re.split(r"[()]", asset) if n.strip()]  # "Voice (Piper)": the component and the library
-    for name in names:
-        pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
-        if re.search(pattern, line, re.IGNORECASE) and re.search(r"\w", re.sub(pattern, "", line, flags=re.IGNORECASE)):
+    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licence exception:[ \t]*(.*)$", lock, re.MULTILINE)):
+        reason = reason.strip()
+        if not reason or re.fullmatch(r"<[^<>]*>", reason) or reason.lower() in ("none", "n/a", "na", "tbd", "-", "?"):
+            continue  # no answer, no exception
+        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE) for name in names):
             return True
     return False
 
@@ -636,8 +635,8 @@ def risky_licences(root: Path) -> list[str]:
     cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
     risky = [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
     words = lock.read_text() if lock.is_file() else ""
-    why = ("its licence forces publishing the app's source; replace it, or the builder names it under \"Overruled gate\" "
-           "in lock.md with the reason")
+    why = ("its licence forces publishing the app's source; replace it, or the builder adds "
+           "\"- Licence exception: <asset>: <reason>\" to lock.md")
     for row in cells:
         if len(row) < 2 or row[1].lower() in ("nc", "research-only") or copyleft_allowed(words, row[0]):
             continue

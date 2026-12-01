@@ -60,16 +60,21 @@ class LicenceTests(unittest.TestCase):
 
         done = licences("production")
         self.assertEqual(done.returncode, 1)
-        for words in ("Voice (Piper)", "publishing the app's source", "replace it", "Overruled gate"):
+        for words in ("Voice (Piper)", "publishing the app's source", "replace it", "Licence exception"):
             self.assertIn(words, done.stderr)
         self.assertEqual((licences("prototype").returncode, licences("event").stdout), (0, ""))
         self.assertIn("copyleft", licences("prototype").stdout)
         for lock, code in ((("- Distribution: closed source",), 1), (("- Distribution: open source",), 0),
                            (("- Distribution: Not distributed",), 0), (("- Distribution: <closed source | open source | not distributed>",), 1),
-                           (("- Overruled gate: piper, the builder ships the source on request",), 0),
-                           (("- Overruled gate: Voice: GPL accepted, the app goes open source at launch",), 0),
-                           (("- Overruled gate: Piper",), 1), (("- Overruled gate: none",), 1),
-                           (("- Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>",), 1),
+                           (("- Overruled gate: piper, the builder ships the source on request",), 1),
+                           (("- Overruled gate: Voice: GPL accepted, the app goes open source at launch",), 1),
+                           (("- Licence exception: piper: the builder ships the source on request",), 0),
+                           (("- Licence exception: Voice: GPL accepted, the app goes open source at launch",), 0),
+                           (("- Licence exception: Atlas: cleared with the owner", "- Licence exception: Piper: the source ships on request"), 0),
+                           (("- Licence exception: Piper",), 1), (("- Licence exception: Piper:",), 1),
+                           (("- Licence exception: Piper: none",), 1), (("- Licence exception: Piper: <reason>",), 1),
+                           (("- Licence exception: Atlas: cleared with the owner",), 1),
+                           (("<!-- - Licence exception: Piper: the source ships on request -->",), 1),
                            (("- Overruled gate: N2 track fit, the builder's own pain",), 1)):
             self.assertEqual(licences("production", *lock).returncode, code, lock)
 
@@ -87,14 +92,15 @@ class LicenceTests(unittest.TestCase):
             for licence, embeds, cell in (("MIT", f"espeak-ng ({name})", "Embeds"), (name, "none", "Licence"), (name, None, "Licence")):
                 done = licences("production", licence, embeds)
                 self.assertEqual(done.returncode, 1, (name, cell))
-                for words in (f"{cell} cell names", "should be copyleft", "publishing the app's source", "Overruled gate"):
+                for words in (f"{cell} cell names", "should be copyleft", "publishing the app's source", "Licence exception"):
                     self.assertIn(words, done.stderr, (name, cell))
         for name in ("LGPL-2.1", "GNU Lesser General Public License", "MIT", "none"):
             self.assertEqual(licences("production", name, f"lib ({name})").returncode, 0, name)
             self.assertEqual(licences("production", name, None).returncode, 0, name)
         embedded = ("MIT", "espeak-ng (GPL-3.0)")
         self.assertEqual(licences("production", *embedded, "- Distribution: open source").returncode, 0)
-        self.assertEqual(licences("production", *embedded, "- Overruled gate: Piper, the builder publishes the source").returncode, 0)
+        self.assertEqual(licences("production", *embedded, "- Licence exception: Piper: the builder publishes the source").returncode, 0)
+        self.assertEqual(licences("production", *embedded, "- Overruled gate: Piper, the builder publishes the source").returncode, 1)
         done = licences("prototype", *embedded)
         self.assertEqual(done.returncode, 0)
         self.assertIn("should be copyleft", done.stdout)

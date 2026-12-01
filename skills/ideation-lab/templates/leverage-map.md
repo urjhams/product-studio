@@ -13,7 +13,7 @@ This file labels every component build or borrow, so build time goes only to the
 - Build only what makes the idea different. Everything else is borrowed.
 - Every row needs a build or borrow label. A blank label blocks lock.
 - Every borrowed row needs a licence class: `permissive`, `attribution`, `NC` (non-commercial), `research-only` or `copyleft` (the licence forces publishing the source of the app that ships it: GPL, AGPL). `ideation.py attribution` writes `docs/ATTRIBUTION.md` from these rows and fails on a borrowed row with no class, source, "what was changed" or Embeds. Answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
-- Embeds: what the component embeds, each with its licence, or "none". Example: Piper embeds espeak-ng, both GPL-3.0. The class of a row is the strictest among the component and what it embeds. A `copyleft` row in a closed-source distributed app fails `studio.py licences` in production unless lock.md names it under "Overruled gate" with the builder's reason; the check also reads GPL and AGPL in the Licence and Embeds cells. Answers: shipping a component whose licence forces publishing the app's source.
+- Embeds: what the component embeds, each with its licence, or "none". Example: Piper embeds espeak-ng, both GPL-3.0. The class of a row is the strictest among the component and what it embeds. A `copyleft` row in a closed-source distributed app fails `studio.py licences` in production unless lock.md names it in a "Licence exception" line with the builder's reason; the check also reads GPL and AGPL in the Licence and Embeds cells. Answers: shipping a component whose licence forces publishing the app's source.
 
 ## AI tier
 

@@ -78,6 +78,7 @@ Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The b
 | 3.1-06 | `v3.1/06-genre` | The lock names an optional genre; the taste lens reads its statements | D-011 |
 | 3.1-07 | `v3.1/07-plan-results` | this plan and the results, brought to v3.1 | record |
 | 3.1-08 | `v3.1/08-embedded-copyleft` | The licence check reads GPL and AGPL in the Licence and Embeds cells | D-008, orchestrator's decision |
+| 3.1-09 | `v3.1/09-licence-exception` | The copyleft exception has its own lock line, Licence exception; Overruled gate waives idea gates only | D-012 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

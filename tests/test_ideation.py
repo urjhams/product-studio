@@ -419,6 +419,9 @@ class CheckTests(IdeationCase):
         self.assertIn("lock.md locks user-pain-2, which did not pass the gates", self.problems("--lock"))
         self.lock_with("- Idea in one sentence: queue slots\n- Idea ID: user-pain-2\n- Overruled gate: N2, the builder: the sponsor asked for it")
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+        self.lock_with("- Idea in one sentence: queue slots\n- Idea ID: user-pain-2\n- Overruled gate: none\n"
+                       "- Licence exception: Piper: the builder ships the source on request")
+        self.assertIn("lock.md locks user-pain-2, which did not pass the gates", self.problems("--lock"))  # D-012
         self.lock_with("- Idea in one sentence: something else\n- Idea ID: critic-9\n- Overruled gate: none")
         self.assertIn("lock.md locks critic-9, which is in no idea list", self.problems("--lock"))
         self.lock_with("- Idea in one sentence: something else")

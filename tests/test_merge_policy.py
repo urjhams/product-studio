@@ -485,6 +485,13 @@ class MergePolicyTests(unittest.TestCase):
     def test_hero_flows_are_read_from_behaviors(self):
         self.assertEqual(merge_policy.hero_ids(self.BEHAVIORS), ["BH-001"])
         self.assertEqual(merge_policy.hero_ids(""), [])
+        # BH-001, value on first launch, counts as hero in every project that has it (D-007)
+        self.assertEqual(merge_policy.hero_ids("## BH-001 start\n\n- Hero: no\n\n## BH-012 x\n\n- Hero: yes\n"), ["BH-001", "BH-012"])
+        self.assertEqual(merge_policy.hero_ids("## BH-002 empty\n\n- Hero: no\n"), [])
+        ui = ["App/Views/HomeView.swift"]
+        found = merge_policy.ui_flows(ui, "", "serves BH-001", "## BH-001 start\n\n- Status: active\n", "hero",
+                                      list(profile("production")["merge"]["ui_paths"]))
+        self.assertEqual(found, {"BH-001": False})
 
     def test_constraints_block_is_a_floor_reason_and_warn_is_a_note(self):
         # (state, constraints fact): (decision, floor mentions, notes mention)

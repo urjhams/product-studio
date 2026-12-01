@@ -296,8 +296,9 @@ def table(text: str, heading: str) -> list[list[str]]:
     return [row for row in cells if row and row[0] and not row[0].startswith("<")]
 
 
-def completion_problems(text: str) -> list[str]:
-    """BH-012 (Win) is a row or a reasoned Not applicable entry; every not-applicable state has a reason."""
+def completion_problems(text: str, first_value: float | None = None, launch: bool = False) -> list[str]:
+    """BH-012 (Win) is a row or a reasoned Not applicable entry; every not-applicable state has a reason. With `launch`
+    (prototype and production), BH-001's Then names lock.md's `first_value` seconds, no account, no key and sample data (D-007)."""
     rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
             for line in text.partition("\n## Not applicable")[0].splitlines() if line.lstrip().startswith("|")]
     rows = [row for row in rows if re.fullmatch(r"BH-\d{3}", row[0])]
@@ -311,6 +312,16 @@ def completion_problems(text: str) -> list[str]:
         if blank(reasons.get(bid, "")):
             problems.append(f"completion-bar.md: {bid} is marked not applicable with no reason in the Not applicable table"
                             if bid not in reasons else f"completion-bar.md: {bid} has no reason in the Not applicable table")
+    if launch and "BH-001" not in reasons:
+        then = next((row[4] for row in rows if row[0] == "BH-001" and len(row) > 4), "")
+        named = {float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b", then, re.IGNORECASE)}
+        if first_value is None or first_value not in named:
+            problems.append("completion-bar.md: BH-001's Then does not name the first-value time from lock.md: "
+                            "write \"within N seconds\" with the N of \"- First value within:\"")
+        for part, why in (("no account", "first value comes before any sign-up"), ("no key", "first value needs no API key"),
+                          ("sample", "first launch shows sample data, labelled as sample")):
+            if part not in then.lower():
+                problems.append(f"completion-bar.md: BH-001's Then does not say \"{part}\": {why}")
     return problems
 
 
@@ -429,6 +440,13 @@ def check(root: Path, lock: bool) -> int:
         elif chosen and chosen.group(1) not in finalists and not waived:
             problems.append(f"lock.md locks {chosen.group(1)}, which did not pass the gates: only the builder can overrule a gate, "
                             "and the lock then names it under Overruled gate")
+        launch = project(root).get("state") in PROTOTYPE + ("production",)  # BH-001 is value on first launch (D-007)
+        found = re.search(r"^- First value within:[ \t]*(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)?[ \t]*$",
+                          re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE | re.IGNORECASE)
+        first_value = float(found.group(1)) if found and float(found.group(1)) > 0 else None
+        if text and launch and first_value is None:
+            problems.append("lock.md has no first value within: prototype and production lock the seconds from first launch "
+                            "to visible value, as \"- First value within: 5 seconds\", which BH-001's Then repeats")
         if text and project(root).get("state") in PROTOTYPE:
             for label in ("Validation question", "Kill metric"):
                 found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
@@ -452,7 +470,7 @@ def check(root: Path, lock: bool) -> int:
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
             if name == "completion-bar.md":
-                problems.extend(completion_problems(text))
+                problems.extend(completion_problems(text, first_value, launch))
         board = bank(root, "taste-board.md")
         if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")

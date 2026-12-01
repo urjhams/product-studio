@@ -249,10 +249,10 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> t
 
 
 def hero_ids(behaviors: str) -> list[str]:
-    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`."""
+    """The BH- ids whose block in BEHAVIORS.md says `- Hero: yes`, and BH-001, value on first launch, always (D-007)."""
     found = []
     for block in re.split(r"(?m)^## (?=BH-\d)", behaviors)[1:]:
-        if re.search(r"(?mi)^- Hero:\s*yes\b", block):
+        if block.split()[0] == "BH-001" or re.search(r"(?mi)^- Hero:\s*yes\b", block):
             found.append(block.split()[0])
     return found
 

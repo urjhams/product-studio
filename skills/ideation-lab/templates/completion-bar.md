@@ -23,6 +23,8 @@ Status values: planned, built, verified. Evidence is a screenshot path or a test
 | BH-011 | Realistic data | <real-size, real-looking data> | <hero flow runs> | <layout holds with long names and many rows> | planned | |
 | BH-012 | Win | <the user finishes the hero flow> | <the result arrives> | <a visible success state with the next step> | planned | |
 
+In the prototype and production states, BH-001's Then is: value visible within N seconds of first launch (N from lock.md), no account, no key, sample data labelled. `check --lock` fails a Then without them.
+
 ## Not applicable
 
 | ID | Reason |

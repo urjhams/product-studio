@@ -429,11 +429,66 @@ class PrototypeLockTests(IdeationCase):
         self.assertIn("no kill metric", found)
 
     def test_a_lock_with_both_passes_and_an_event_lock_needs_neither(self):
-        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow")
+        self.first_value("\n- First value within: 5 seconds")
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
         (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "event", "pro")))
         self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
         self.assertEqual(self.run_script("check", "--lock").returncode, 0)
+
+    bar = CheckTests.bar
+    QUESTIONS = "- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow"
+    THEN = "the route card within 5 seconds, no account, no key, sample route labelled"
+
+    def first_value(self, lock_line: str, then: str = THEN, na: str = "") -> None:
+        self.lock_with(self.QUESTIONS + lock_line)
+        win = "| BH-012 | Win | a | b | c | planned | |\n"
+        self.write(".product-studio/ideation/completion-bar.md",
+                   self.bar(win, na).replace("| BH-001 | State 1 | a | b | c |", f"| BH-001 | State 1 | a | b | {then} |"))
+
+    def test_first_value_within_n_seconds_is_set_at_lock(self):
+        missing = "lock.md has no first value within"
+        cases = [("", missing), ("\n- First value within: <N> seconds", missing), ("\n- First value within: 0 seconds", missing),
+                 ("\n- First value within: soon", missing), ("\n- First value within: 5 seconds", None), ("\n- First value within: 5", None)]
+        for state in ("prototype", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+            for line, expected in cases:
+                with self.subTest(state=state, line=line):
+                    self.first_value(line)
+                    if expected:
+                        self.assertIn(expected, self.problems("--lock"))
+                    else:
+                        done = self.run_script("check", "--lock")
+                        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_bh001_then_names_n_and_no_account_no_key_and_sample_data(self):
+        lock = "\n- First value within: 5 seconds"
+        cases = [
+            (self.THEN, "", None),
+            ("the card in 5 s; No Account, no KEY, Sample data labelled", "", None),
+            ("the card within 3 seconds, no account, no key, sample route labelled", "", "BH-001's Then does not name the first-value time"),
+            ("the card, no account, no key, sample route labelled", "", "BH-001's Then does not name the first-value time"),
+            ("the card within 5 seconds, no key, sample route labelled", "", 'BH-001\'s Then does not say "no account"'),
+            ("the card within 5 seconds, no account, sample route labelled", "", 'BH-001\'s Then does not say "no key"'),
+            ("the card within 5 seconds, no account, no key", "", 'BH-001\'s Then does not say "sample"'),
+            ("c", "| BH-001 | a command-line tool has no first launch |\n", None),  # not applicable, with a reason
+        ]
+        for then, na, expected in cases:
+            with self.subTest(then=then, na=na):
+                self.first_value(lock, then, na)
+                if expected:
+                    self.assertIn(expected, self.problems("--lock"))
+                else:
+                    done = self.run_script("check", "--lock")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+        self.first_value(lock, "the card within 5 seconds")
+        self.assertEqual(sum("BH-001's Then" in line for line in self.problems("--lock").splitlines()), 3, "one message per missing part")
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", "event", "pro")))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.assertEqual(self.run_script("check", "--lock").returncode, 0, "an event lock is not checked")
+
+    def test_the_templates_carry_first_value(self):
+        self.assertIn("- First value within: <N> seconds", (TEMPLATES / "lock.md").read_text())
+        self.assertIn("no account, no key, sample data labelled", (TEMPLATES / "completion-bar.md").read_text())
 
     def test_the_old_name_is_held_to_the_same_rule(self):
         doc = studio.new_project("Demo", "prototype", "pro")

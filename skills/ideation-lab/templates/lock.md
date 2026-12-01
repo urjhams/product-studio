@@ -11,9 +11,11 @@ This file records the one decision that ends ideation and starts the build.
 - Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>
 - Project state: <event | prototype | production>
 - Track: <track, or "the validation question" in the prototype state>
-<!-- Prototype state: add two more lines here, both required by `ideation.py check --lock`:
+<!-- Prototype state: add three more lines here, all required by `ideation.py check --lock`:
 - Validation question: the one question real users will answer, and who the testers are
-- Kill metric: the number that ends the prototype, with its target -->
+- Kill metric: the number that ends the prototype, with its target
+- First value within: <N> seconds
+Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it. -->
 
 ## Why this one
 

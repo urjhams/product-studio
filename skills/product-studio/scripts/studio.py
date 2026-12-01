@@ -72,7 +72,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard", "strict")
 CONSTRAINT_MODES = ("none", "floor", "interview")
-LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC or research-only asset (spec P2-14)
+LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC, research-only or copyleft asset (spec P2-14)
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 
 # Held in every state. An override may add to these lists; nothing removes an entry.
@@ -606,12 +606,36 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
+def copyleft_allowed(lock: str, asset: str) -> bool:
+    """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
+    lock.md says the app is open source or not distributed (absent means closed and distributed), or when its Overruled gate
+    line names the asset (component or library) and gives a reason beyond the name."""
+    lock = re.sub(r"<!--.*?-->", "", lock, flags=re.DOTALL)
+    found = re.search(r"^- Distribution:\s*(.+)$", lock, re.MULTILINE)
+    if found and found.group(1).strip().lower().startswith(("open source", "not distributed")):
+        return True
+    found = re.search(r"^- Overruled gate:\s*(.+)$", lock, re.MULTILINE)
+    line = found.group(1).strip() if found else ""
+    if not line or line.lower().startswith(("none", "<")):
+        return False
+    names = [n.strip() for n in re.split(r"[()]", asset) if n.strip()]  # "Voice (Piper)": the component and the library
+    for name in names:
+        pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
+        if re.search(pattern, line, re.IGNORECASE) and re.search(r"\w", re.sub(pattern, "", line, flags=re.IGNORECASE)):
+            return True
+    return False
+
+
 def risky_licences(root: Path) -> list[str]:
-    """The assets in docs/ATTRIBUTION.md whose class is NC or research-only. No file, no assets."""
-    path = root / ATTRIBUTION
+    """The assets in docs/ATTRIBUTION.md whose class is NC, research-only, or copyleft unless lock.md allows it. No file, no assets."""
+    path, lock = root / ATTRIBUTION, root / ".product-studio/ideation/lock.md"
     lines = path.read_text().splitlines() if path.is_file() else []
     cells = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.lstrip().startswith("|")][2:]
-    return [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
+    risky = [f"{row[0]} ({row[1]})" for row in cells if len(row) > 1 and row[1].lower() in ("nc", "research-only")]
+    words = lock.read_text() if lock.is_file() else ""
+    return risky + [f"{row[0]} (copyleft: its licence forces publishing the app's source; replace it, or the builder names it "
+                    "under \"Overruled gate\" in lock.md with the reason)"
+                    for row in cells if len(row) > 1 and row[1].lower() == "copyleft" and not copyleft_allowed(words, row[0])]
 
 
 # --- dated memory and the retro ---------------------------------------------------
@@ -2181,7 +2205,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
-    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC and research-only assets; blocks in production")
+    sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
     p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")

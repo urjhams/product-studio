@@ -48,6 +48,31 @@ class LicenceTests(unittest.TestCase):
         self.assertEqual(run("licences", cwd=self.project("production", "| Tiles | attribution | x | y | none |\n", "| Lib | permissive | x | y | none |\n")).returncode, 0)
         self.assertEqual(run("licences", cwd=self.project("production")).returncode, 0)
 
+    def test_copyleft_blocks_a_closed_distributed_app_unless_the_builder_overrules_it(self):
+        piper = "| Voice (Piper) | copyleft | MIT | x | unchanged | espeak-ng (GPL-3.0) |\n"
+
+        def licences(state: str, *lock: str) -> subprocess.CompletedProcess[str]:
+            root = self.project(state, piper)
+            if lock:
+                (root / ".product-studio/ideation").mkdir(parents=True)
+                (root / ".product-studio/ideation/lock.md").write_text("# Lock\n\n## Decision\n\n" + "".join(f"{line}\n" for line in lock))
+            return run("licences", cwd=root)
+
+        done = licences("production")
+        self.assertEqual(done.returncode, 1)
+        for words in ("Voice (Piper)", "publishing the app's source", "replace it", "Overruled gate"):
+            self.assertIn(words, done.stderr)
+        self.assertEqual((licences("prototype").returncode, licences("event").stdout), (0, ""))
+        self.assertIn("copyleft", licences("prototype").stdout)
+        for lock, code in ((("- Distribution: closed source",), 1), (("- Distribution: open source",), 0),
+                           (("- Distribution: Not distributed",), 0), (("- Distribution: <closed source | open source | not distributed>",), 1),
+                           (("- Overruled gate: piper, the builder ships the source on request",), 0),
+                           (("- Overruled gate: Voice: GPL accepted, the app goes open source at launch",), 0),
+                           (("- Overruled gate: Piper",), 1), (("- Overruled gate: none",), 1),
+                           (("- Overruled gate: <none. Only the builder can overrule a gate: then name the gate and their reason here>",), 1),
+                           (("- Overruled gate: N2 track fit, the builder's own pain",), 1)):
+            self.assertEqual(licences("production", *lock).returncode, code, lock)
+
     def test_the_presets_set_the_licence_reaction(self):
         profile = studio.compile_profile("mvp")
         self.assertEqual(profile["licences"], "flag")

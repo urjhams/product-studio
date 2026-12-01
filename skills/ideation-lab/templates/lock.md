@@ -15,7 +15,9 @@ This file records the one decision that ends ideation and starts the build.
 - Validation question: the one question real users will answer, and who the testers are
 - Kill metric: the number that ends the prototype, with its target
 - First value within: <N> seconds
-Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it. -->
+Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it.
+Any state, optional: - Distribution: closed source | open source | not distributed
+Absent means closed source and distributed: a copyleft asset then blocks `studio.py licences` in production unless Overruled gate names it with the reason. -->
 
 ## Why this one
 

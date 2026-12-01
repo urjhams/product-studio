@@ -67,7 +67,7 @@ Research, ideation follow-ups and leaf lanes may run unattended overnight, as in
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
-- Licence check: `studio.py licences` prints a flag for an `NC` or `research-only` asset and exits 0. `graduate` to `production` needs it gone.
+- Licence check: `studio.py licences` flags an `NC`, `research-only` or `copyleft` asset and exits 0. `graduate` to `production` needs it gone.
 - CI: not required. The local gate is the gate.
 - Release process: none. No verifier agent and no revert-and-rerun check.
 

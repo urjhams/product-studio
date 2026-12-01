@@ -326,26 +326,29 @@ def completion_problems(text: str, first_value: float | None = None, launch: boo
 
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only")
+LICENCE_CLASSES = ("permissive", "attribution", "NC", "research-only", "copyleft")
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
-COMPONENT_COLUMNS = 10  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk
+COMPONENT_COLUMNS = 11  # Component, Build or borrow, Library or tool, Licence, Licence class, Source, What was changed, Setup time, Works offline, Risk, Embeds
 
 
 def attribution_rows(text: str) -> tuple[list[list[str]], list[str]]:
-    """The borrowed rows of a leverage map as [asset, class, licence, source, changed], and what is wrong with them."""
+    """The borrowed rows of a leverage map as [asset, class, licence, source, changed, embeds], and what is wrong with them."""
     rows, problems = [], []
     for row in table(text, "Components"):
         if row[1].lower() != "borrow":
             continue  # a built component has no outside licence
         row = row + [""] * (COMPONENT_COLUMNS - len(row))
-        asset, tool, licence, klass, source, changed = row[0], row[2], row[3], row[4], row[5], row[6]
+        asset, tool, licence, klass, source, changed, embeds = row[0], row[2], row[3], row[4], row[5], row[6], row[10]
         match = next((c for c in LICENCE_CLASSES if c.lower() == klass.lower()), "")
         if not match:
             problems.append(f"leverage map row {asset} has no licence class: write one of {', '.join(LICENCE_CLASSES)}")
         for label, value in (("source", source), ("what was changed", changed)):
             if not value or FIELD.fullmatch(value):
                 problems.append(f"leverage map row {asset} has no {label}: write it, or \"not verified\" / \"unchanged\"")
-        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed])
+        if not embeds or FIELD.fullmatch(embeds):  # "none" is an answer here, so not blank() (D-008)
+            problems.append(f"leverage map row {asset} has no embeds: write what it embeds, each with its licence, or \"none\" "
+                            "(a map written before D-008 needs the Embeds column added as its last column)")
+        rows.append([asset if blank(tool) else f"{asset} ({tool})", match, licence, source, changed, embeds])
     return rows, problems
 
 
@@ -362,7 +365,7 @@ def attribution(root: Path) -> int:
         return 1
     head = ("# Attribution\n\nEvery borrowed asset, with its licence class. Written by `ideation.py attribution` from the locked "
             "leverage map: change the map, then write this file again. `studio.py licences` reads it.\n\n## Assets\n\n"
-            "| Asset | Licence class | Licence | Source | What was changed |\n|---|---|---|---|---|\n")
+            "| Asset | Licence class | Licence | Source | What was changed | Embeds |\n|---|---|---|---|---|---|\n")
     body = "".join("| " + " | ".join(cell.replace("|", "/") for cell in row) + " |\n" for row in rows)
     target = root / ATTRIBUTION
     target.parent.mkdir(parents=True, exist_ok=True)

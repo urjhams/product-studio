@@ -91,27 +91,28 @@ MAP = """# Leverage map
 
 ## Components
 
-| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |
-|---|---|---|---|---|---|---|---|---|---|
-| Trail renderer | build | none | n/a | | | | 4 h | yes | low |
-| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med |
-| Map tiles | borrow | MapKit | Apple terms | {klass} | https://example.org/maps | unchanged | 10 min | no | low |
+| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk | Embeds |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Trail renderer | build | none | n/a | | | | 4 h | yes | low | |
+| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med | none |
+| Map tiles | borrow | MapKit | Apple terms | {klass} | https://example.org/maps | unchanged | 10 min | no | low | {embeds} |
 
 ## Notes
 """
 
 
 class AttributionTests(IdeationCase):
-    def lock(self, klass: str = "attribution") -> None:
+    def lock(self, klass: str = "attribution", embeds: str = "none") -> None:
         self.write(".product-studio/ideation/lock.md", "# Lock\n")
-        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass=klass))
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass=klass, embeds=embeds))
 
     def test_it_writes_the_borrowed_rows_with_their_class(self):
         self.lock()
         done = self.run_script("attribution")
         self.assertEqual(done.returncode, 0, done.stderr)
         text = (self.root / "docs/ATTRIBUTION.md").read_text()
-        self.assertIn("| Knee atlas (SPL Atlas) | NC | CC BY-NC | https://example.org/atlas | cropped |", text)
+        self.assertIn("| Knee atlas (SPL Atlas) | NC | CC BY-NC | https://example.org/atlas | cropped | none |", text)
+        self.assertIn("| Asset | Licence class | Licence | Source | What was changed | Embeds |", text)
         self.assertIn("| Map tiles (MapKit) | attribution |", text)
         self.assertNotIn("Trail renderer", text)
 
@@ -123,15 +124,48 @@ class AttributionTests(IdeationCase):
         self.assertEqual((self.root / "docs/ATTRIBUTION.md").read_text(), first)
 
     def test_a_borrowed_row_without_a_known_class_fails_and_writes_nothing(self):
-        for klass in ("", "free", "<permissive/attribution/NC/research-only>"):
+        for klass in ("", "free", "<permissive/attribution/NC/research-only/copyleft>"):
             self.lock(klass)
             done = self.run_script("attribution")
             self.assertEqual(done.returncode, 1, klass)
             self.assertIn("row Map tiles has no licence class", done.stderr)
             self.assertFalse((self.root / "docs/ATTRIBUTION.md").exists())
 
+    def test_copyleft_is_a_class_and_a_borrowed_row_names_what_it_embeds(self):
+        self.lock("copyleft", "espeak-ng (GPL-3.0)")
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| Map tiles (MapKit) | copyleft | Apple terms | https://example.org/maps | unchanged | espeak-ng (GPL-3.0) |",
+                      (self.root / "docs/ATTRIBUTION.md").read_text())
+        for embeds in ("", "<what it embeds, each with its licence, or none>"):
+            self.lock(embeds=embeds)
+            (self.root / "docs/ATTRIBUTION.md").unlink(missing_ok=True)
+            done = self.run_script("attribution")
+            self.assertEqual(done.returncode, 1, embeds)
+            self.assertIn("row Map tiles has no embeds", done.stderr)
+            self.assertNotIn("Knee atlas", done.stderr)
+            self.assertFalse((self.root / "docs/ATTRIBUTION.md").exists())
+
+    def test_a_map_without_the_embeds_column_says_what_to_add(self):
+        self.write(".product-studio/ideation/lock.md", "# Lock\n")
+        self.write(".product-studio/ideation/leverage-map.md", "## Components\n\n"
+                   "| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |\n"
+                   "|---|---|---|---|---|---|---|---|---|---|\n"
+                   "| Knee atlas | borrow | SPL Atlas | CC BY-NC | NC | https://example.org/atlas | cropped | 1 h | yes | med |\n")
+        done = self.run_script("attribution")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("row Knee atlas has no embeds", done.stderr)
+        self.assertIn("Embeds column", done.stderr)
+
+    def test_the_template_names_copyleft_and_embeds(self):
+        text = (ROOT / "skills/ideation-lab/templates/leverage-map.md").read_text()
+        for words in ("copyleft", "| Embeds |", "Piper embeds espeak-ng", "strictest"):
+            self.assertIn(words, text)
+        self.assertIn("- Distribution: closed source | open source | not distributed",
+                      (ROOT / "skills/ideation-lab/templates/lock.md").read_text())
+
     def test_it_needs_a_locked_map(self):
-        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass="permissive"))
+        self.write(".product-studio/ideation/leverage-map.md", MAP.format(klass="permissive", embeds="none"))
         self.assertEqual(self.run_script("attribution").returncode, 2)
 
 

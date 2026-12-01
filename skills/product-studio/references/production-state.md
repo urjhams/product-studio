@@ -22,7 +22,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Pull request for | every slice |
 | CI | required |
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
-| Licences | `studio.py licences` exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset |
+| Licences | `studio.py licences` fails on `NC`, `research-only` or unwaived `copyleft` rows of `docs/ATTRIBUTION.md` |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
 | Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |

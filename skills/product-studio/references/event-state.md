@@ -64,7 +64,7 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
-- Licence check: `studio.py licences` is silent. An `NC` or `research-only` asset is allowed and recorded in `docs/ATTRIBUTION.md`.
+- Licence check: `studio.py licences` is silent. Every licence class is allowed and recorded in `docs/ATTRIBUTION.md`.
 - CI and a release process: none.
 - Growth loop: `off` until `graduate`.
 

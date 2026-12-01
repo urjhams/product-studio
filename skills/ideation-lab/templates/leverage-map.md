@@ -6,13 +6,14 @@ This file labels every component build or borrow, so build time goes only to the
 
 ## Components
 
-| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk |
-|---|---|---|---|---|---|---|---|---|---|
-| <component> | <build/borrow> | <name, or "none"> | <licence or "not verified"> | <permissive/attribution/NC/research-only> | <url or path, or "not verified"> | <what we changed, or "unchanged"> | <minutes or hours> | <yes/no> | <low/med/high> |
+| Component | Build or borrow | Library or tool | Licence | Licence class | Source | What was changed | Setup time | Works offline | Risk | Embeds |
+|---|---|---|---|---|---|---|---|---|---|---|
+| <component> | <build/borrow> | <name, or "none"> | <licence or "not verified"> | <permissive/attribution/NC/research-only/copyleft> | <url or path, or "not verified"> | <what we changed, or "unchanged"> | <minutes or hours> | <yes/no> | <low/med/high> | <what it embeds, each with its licence, or "none"> |
 
 - Build only what makes the idea different. Everything else is borrowed.
 - Every row needs a build or borrow label. A blank label blocks lock.
-- Every borrowed row needs a licence class: `permissive`, `attribution`, `NC` (non-commercial) or `research-only`. `ideation.py attribution` writes `docs/ATTRIBUTION.md` from these rows and fails on a borrowed row with no class, source or "what was changed". Answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+- Every borrowed row needs a licence class: `permissive`, `attribution`, `NC` (non-commercial), `research-only` or `copyleft` (the licence forces publishing the source of the app that ships it: GPL, AGPL). `ideation.py attribution` writes `docs/ATTRIBUTION.md` from these rows and fails on a borrowed row with no class, source, "what was changed" or Embeds. Answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+- Embeds: what the component embeds, each with its licence, or "none". Example: Piper embeds espeak-ng, both GPL-3.0. The class of a row is the strictest among the component and what it embeds. A `copyleft` row in a closed-source distributed app fails `studio.py licences` in production unless lock.md names it under "Overruled gate" with the builder's reason. Answers: shipping a component whose licence forces publishing the app's source.
 
 ## Riskiest assumption
 

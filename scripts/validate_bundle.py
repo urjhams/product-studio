@@ -19,6 +19,8 @@ import importlib.util
 import json
 import math
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +31,8 @@ PORTABLE_KEYS = {"name", "description", "license", "compatibility", "metadata", 
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
+# The oldest Python every shipped script must run on. Python 3.9 is what Xcode ships (2026-12-01).
+MIN_PYTHON = (3, 9)
 MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
 ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
@@ -261,6 +265,41 @@ def check_leaks(problems: list[str]) -> None:
             problems.append(f"{relative}: holds a local path or a personal address")
 
 
+def minimum_python() -> str | None:
+    """An interpreter of exactly MIN_PYTHON, or None: python3.9 on PATH, else /usr/bin/python3 when it reports 3.9."""
+    wanted = "%d.%d" % MIN_PYTHON
+    for candidate in (shutil.which("python" + wanted), "/usr/bin/python3"):
+        if not candidate:
+            continue
+        try:
+            done = subprocess.run([candidate, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                                  capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.stdout.strip() == wanted:
+            return candidate
+    return None
+
+
+def check_minimum_python(problems: list[str]) -> None:
+    """Byte-compile every shipped .py file with the minimum interpreter: a syntax newer than it fails, naming the file."""
+    python = minimum_python()
+    if python is None:
+        print("minimum Python not checked: no %d.%d interpreter found" % MIN_PYTHON)
+        return
+    for folder in ("skills", "scripts", "evals", "hooks"):
+        for path in sorted((ROOT / folder).rglob("*.py")) if (ROOT / folder).is_dir() else []:
+            relative = path.relative_to(ROOT).as_posix()
+            if relative.startswith("evals/results/"):
+                continue
+            source = path.read_text()
+            done = subprocess.run([python, "-c", "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')", relative],
+                                  input=source, capture_output=True, text=True)
+            if done.returncode:
+                lines = done.stderr.strip().splitlines()
+                problems.append(f"{relative}: does not compile on Python %d.%d: {lines[-1] if lines else 'unknown error'}" % MIN_PYTHON)
+
+
 def load_studio():
     spec = importlib.util.spec_from_file_location("studio_budget", ROOT / "skills/product-studio/scripts/studio.py")
     module = importlib.util.module_from_spec(spec)
@@ -354,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     check_manifests(problems)
     check_commands(problems)
     check_leaks(problems)
+    check_minimum_python(problems)
     budget = check_budget(problems)
     if "--budget" in args:
         print("\n".join(budget))

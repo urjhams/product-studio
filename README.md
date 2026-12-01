@@ -36,7 +36,7 @@ claude plugin install product-studio@urjhams
 
 The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. They also load on their own when a request matches. Update with `claude plugin update product-studio@urjhams`.
 
-Verified against Claude Code 2.1.332. Needs `python3`, `git` and, for pull requests, the GitHub CLI.
+Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI.
 
 ### Codex, OpenCode and other hosts
 
@@ -283,6 +283,7 @@ docs/research/                  what was verified before version 2 was written, 
 
 ```sh
 python3 -m pytest -q                            # every script and hook, about 3 minutes
+python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
 python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session

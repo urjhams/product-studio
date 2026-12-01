@@ -1219,7 +1219,11 @@ def main() -> int:
     parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
     parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
-    args = parser.parse_args()
+    # Split at the first "--" ourselves: argparse before 3.12 rejects it after a nargs="*" positional.
+    argv = sys.argv[1:]
+    tail = argv[argv.index("--") + 1:] if "--" in argv else []
+    args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    args.prs = args.prs + tail
     project = load_project()
     if args.command == "summary":
         return summary(project)

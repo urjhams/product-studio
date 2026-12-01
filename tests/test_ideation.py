@@ -49,6 +49,10 @@ Distinct idea domains across all lists: 2
 """
 
 
+FILLED = "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n"
+AI_TIER_HEAD = "\n## AI tier\n\n| Component | Chosen tier | Why the tier below fails |\n|---|---|---|\n"
+AI_TIER = AI_TIER_HEAD + "| Fork decision | rules | no tier below: a lookup in the route file does it |\n"
+
 class IdeationCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -314,7 +318,7 @@ class CheckTests(IdeationCase):
 
     def lock_with(self, first_lines: str) -> None:
         for name in ("scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n")
+            self.write(f".product-studio/ideation/{name}", FILLED + AI_TIER)
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         self.write(".product-studio/ideation/lock.md", f"# Lock\n\n## Decision\n\n{first_lines}\n")
@@ -429,7 +433,7 @@ class CheckTests(IdeationCase):
         self.assertIn("lock.md has", found)
         self.assertIn("empty field(s), the first is <sentence>", found)
         for name in ("lock.md", "scorecard.md", "leverage-map.md", "completion-bar.md"):
-            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n")
+            self.write(f".product-studio/ideation/{name}", "# Filled\n\n- Idea ID: user-pain-1\n- Overruled gate: none\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\n| BH-012 | Win | a | b | c | planned | |\n" + AI_TIER)
         self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-01 open, DS-02 tap\n")
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         found = self.problems("--lock")
@@ -440,6 +444,62 @@ class CheckTests(IdeationCase):
         done = self.run_script("check", "--lock")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("lock complete", done.stdout)
+
+
+class AiTierTests(IdeationCase):
+    """check --lock reads the AI tier table of the leverage map (D-010): every row has all three cells and a tier of the five."""
+    lock_with = CheckTests.lock_with
+    problems = CheckTests.problems
+    two_lists_and_a_verdict = CheckTests.two_lists_and_a_verdict
+
+    def setUp(self):
+        super().setUp()
+        self.two_lists_and_a_verdict()
+
+    def tier(self, rows: str) -> str:
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", FILLED + AI_TIER_HEAD + rows)
+        return self.run_script("check", "--lock").stderr
+
+    def test_a_row_needs_three_cells_and_a_tier_of_the_five(self):
+        good = "| Fork decision | rules | no tier below: a lookup does it |\n"
+        cases = [
+            ("", None),
+            (good, None),
+            ("| Caption | OS API | the platform call is too coarse |\n| Voice | cloud model | on-device models miss the accent |\n", None),
+            ("| Caption | os MODEL | the API cannot summarise |\n", None),
+            ("| Caption | `small own model` | the OS model is not allowed offline |\n", None),
+            ("| Caption | | the API fails |\n", "AI tier row Caption has no chosen tier"),
+            ("| Caption | OS API | |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| Caption | OS API |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| Caption | magic | because |\n", "AI tier row Caption: magic is not a tier (rules, OS API, OS model, small own model, cloud model)"),
+            ("| Caption | OS API | <why it fails> |\n", "AI tier row Caption has no why the tier below fails"),
+            ("| | rules | no tier below |\n", "AI tier row 1 has no component"),
+            (good + "| | | |\n", "AI tier row 2 has no component"),
+            ("| <component> | <tier> | <why> |\n", "AI tier row 1 has no component"),
+        ]
+        for rows, expected in cases:
+            with self.subTest(rows=rows):
+                found = self.tier(rows)
+                if expected is None:
+                    self.assertNotIn("AI tier", found)
+                else:
+                    self.assertIn(expected, found)
+
+    def test_a_map_with_no_ai_tier_section_says_to_add_it(self):
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", FILLED)
+        self.assertIn("leverage-map.md has no AI tier section: add \"## AI tier\"", self.problems("--lock"))
+
+    def test_the_template_has_the_section_and_its_placeholder_row_fails_the_lock(self):
+        text = (TEMPLATES / "leverage-map.md").read_text()
+        for words in ("## AI tier", "| Component | Chosen tier | Why the tier below fails |", "rules, OS API, OS model, small own model, cloud model",
+                      "no tier below"):
+            self.assertIn(words, text)
+        self.assertLess(text.index("## Components"), text.index("## AI tier"))
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/leverage-map.md", text)
+        self.assertIn("AI tier row 1 has no component", self.problems("--lock"))
 
 
 class PrototypeLockTests(IdeationCase):

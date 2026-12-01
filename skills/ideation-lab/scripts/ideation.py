@@ -289,11 +289,11 @@ def read_lists(root: Path) -> tuple[dict[str, dict], list[str]]:
     return ideas, problems
 
 
-def table(text: str, heading: str) -> list[list[str]]:
+def table(text: str, heading: str, keep_empty: bool = False) -> list[list[str]]:
     section = re.search(rf"^## {re.escape(heading)}.*?\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     rows = [line for line in (section.group(1).splitlines() if section else []) if line.lstrip().startswith("|")][2:]
     cells = [[cell.strip().strip("`") for cell in row.strip().strip("|").split("|")] for row in rows]
-    return [row for row in cells if row and row[0] and not row[0].startswith("<")]
+    return cells if keep_empty else [row for row in cells if row and row[0] and not row[0].startswith("<")]
 
 
 def completion_problems(text: str, first_value: float | None = None, launch: bool = False) -> list[str]:
@@ -322,6 +322,26 @@ def completion_problems(text: str, first_value: float | None = None, launch: boo
                           ("sample", "first launch shows sample data, labelled as sample")):
             if part not in then.lower():
                 problems.append(f"completion-bar.md: BH-001's Then does not say \"{part}\": {why}")
+    return problems
+
+
+AI_TIERS = ("rules", "OS API", "OS model", "small own model", "cloud model")  # cheapest first (D-010)
+
+
+def ai_tier_problems(text: str) -> list[str]:
+    """Every AI component names its tier and why the tier below fails (D-010). A table with no row passes: no AI component."""
+    if not re.search(r"^## AI tier\b", text, re.MULTILINE):
+        return ['leverage-map.md has no AI tier section: add "## AI tier" with the table | Component | Chosen tier | Why the tier below fails |']
+    problems = []
+    for number, row in enumerate(table(text, "AI tier", keep_empty=True), 1):  # keep_empty: a row with no component must be reported
+        row = row + [""] * (3 - len(row))
+        who = f"row {row[0]}" if not blank(row[0]) else f"row {number}"
+        for label, cell in zip(("component", "chosen tier", "why the tier below fails"), row):
+            if blank(cell) or FIELD.search(cell):
+                problems.append(f"leverage-map.md AI tier {who} has no {label}")
+        tier = row[1]
+        if not blank(tier) and not FIELD.search(tier) and tier.lower() not in {t.lower() for t in AI_TIERS}:
+            problems.append(f"leverage-map.md AI tier {who}: {tier} is not a tier ({', '.join(AI_TIERS)})")
     return problems
 
 
@@ -476,6 +496,8 @@ def check(root: Path, lock: bool) -> int:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
             if name == "completion-bar.md":
                 problems.extend(completion_problems(text, first_value, launch))
+            if name == "leverage-map.md":
+                problems.extend(ai_tier_problems(text))
         board = bank(root, "taste-board.md")
         if not filled(board):
             problems.append("the taste board is empty: the builder fills it before any visual work is scored")

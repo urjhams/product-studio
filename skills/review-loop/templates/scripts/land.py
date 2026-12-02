@@ -191,6 +191,17 @@ def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
     return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
 
 
+def project_versions(base: str, head: str) -> dict[str, str | None]:
+    """D-029: the project file at the merge base of origin/<base> and the head, and at the head, as git shows them; None
+    where git cannot (a new or deleted file, a commit not fetched). merge_policy.project_change judges the two."""
+    fork = run("git", "merge-base", f"origin/{base}", head, check=False).stdout.strip()
+
+    def show(ref: str) -> str | None:
+        done = run("git", "show", f"{ref}:{PROJECT_FILE}", check=False) if ref else None
+        return done.stdout if done is not None and done.returncode == 0 else None
+    return {"base": show(fork), "head": show(head)}
+
+
 def diff_text(*args: str) -> str | None:
     """The diff the classifier reads, computed here with git and never taken from an agent. None when git cannot."""
     done = run("git", "diff", "--no-renames", "--no-color", "--no-ext-diff", WHOLE_FILE, *args, check=False)
@@ -319,6 +330,8 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
     facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
     facts["diff_missing"] = facts["diff"] is None
+    if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
+        facts["project_file"] = project_versions(base, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
     behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
     # D-013: the base's file, and this head's, so the pull request that writes `- Hero: no` on BH-001 is told too.
@@ -336,7 +349,24 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
+    if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
+        facts["gates_intact"] = state_drift_only(base)
     return info, facts, notes, project or local
+
+
+def state_drift_only(base: str) -> bool:
+    """D-029, the gate files row under auto_on_approve: True when the only gate file this checkout changes is the project
+    file and merge_policy.project_change, the classifier `decide` uses too, says the change lands: every key that
+    differs from origin/<base> is routine state, so a task branch that wrote its phase still lands."""
+    drift = run("git", "diff", "--name-only", "--no-renames", f"origin/{base}", "--", *GATE_PATHS, check=False)
+    if drift.returncode != 0 or drift.stdout.splitlines() != [PROJECT_FILE]:
+        return False
+    shown = run("git", "show", f"origin/{base}:{PROJECT_FILE}", check=False)
+    try:
+        here = (root() / PROJECT_FILE).read_text()
+    except OSError:
+        return False
+    return merge_policy.project_change(shown.stdout if shown.returncode == 0 else None, here)[0]
 
 
 def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], gates: dict[str, Any]) -> str:

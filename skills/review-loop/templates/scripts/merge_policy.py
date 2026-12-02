@@ -58,6 +58,31 @@ CLASSES = ("spine", "taste", "leaf")
 # A change to the project's own loop is always a sensitive path, under every policy, so it stacks for the builder.
 SELF_PATCH = (".claude/**", "scripts/studio/**")
 CI_AND_PROJECT = (".github/**", ".product-studio/project.json")  # also stacked under auto_on_approve, which skips the sensitive list
+PROJECT_FILE = ".product-studio/project.json"
+# D-029 (answer 2b, 2026-12-02): under auto_on_approve a change to the project file lands without the builder only when
+# every changed key is one of these leaves and its new value has the shape the writer gives it: the routine state
+# studio.py writes in the normal flow. A `*` is one key of any name. Any other change holds: a key added later, a key
+# added under one of these sections, a value of another shape, a key removed. `decide` (D- entries) writes
+# docs/agent/DECISIONS.md, never this file. The shapes: text, flag (true or false), texts (a list of text), stacking
+# (chained or gh-stack), and known texts (a list of text that names no host the base's list does not).
+STATE_KEYS = {
+    "phase.current": "text",                            # studio.py phase <current> <next>
+    "phase.next": "text",                               # studio.py phase <current> <next>
+    "audit.due": "flag",                                # studio.py audit --done (set state writes it too, and holds on `state`)
+    "audit.reason": "text",                             # studio.py audit --done
+    "pin.offered": "flag",                              # studio.py pin, pin --remove, pin --decline
+    "pin.accepted": "flag",                             # studio.py pin, pin --remove, pin --decline
+    "project.updated_at": "text",                       # every studio.py command that saves, and recompile
+    "capabilities.stacking": "stacking",                # studio.py discover --write (set stacking= writes the same key)
+    "capabilities.discovered_at": "text",               # studio.py discover --write
+    "capabilities.tools.clis.*": "flag",                # studio.py discover --write: one flag per CLI it looks for
+    "capabilities.tools.gh_extensions": "texts",        # studio.py discover --write
+    "capabilities.tools.project_mcp_servers": "texts",  # studio.py discover --write
+    "capabilities.tools.stacking": "stacking",          # studio.py discover --write
+    # studio.py discover --write. recompile adds these hosts to profile.isolation.allowed_domains, so a host the base's
+    # list does not name is an isolation change and holds; a list that keeps or drops hosts lands.
+    "capabilities.tools.registries": "known texts",
+}
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
@@ -307,6 +332,71 @@ def spine_messages(facts: dict[str, Any]) -> list[str]:
     return messages
 
 
+def changed_keys(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    """The key paths whose value differs between two parsed JSON values. A section added or removed is compared with {}
+    so each key in it is judged on its own; any other key added or removed, an empty section and a list or a value are
+    one path, a list or a value compared whole as JSON text, so 1 and true differ."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        found: list[tuple[str, ...]] = []
+        for key in sorted(set(old) | set(new)):
+            if key in old and key in new:
+                found += changed_keys(old[key], new[key], path + (key,))
+            elif isinstance(old.get(key, new.get(key)), dict) and old.get(key, new.get(key)):
+                found += changed_keys(old.get(key, {}), new.get(key, {}), path + (key,))
+            else:
+                found.append(path + (key,))
+        return found
+    return [] if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True) else [path]
+
+
+_MISSING = object()
+
+
+def value_at(doc: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        if not isinstance(doc, dict) or key not in doc:
+            return _MISSING
+        doc = doc[key]
+    return doc
+
+
+def routine(path: tuple[str, ...], base: Any, head: Any) -> bool:
+    """True when the changed key path is a STATE_KEYS leaf and its value at the head has that leaf's shape."""
+    kinds = [kind for name, kind in STATE_KEYS.items() if len(name.split(".")) == len(path)
+             and all(part in ("*", key) for part, key in zip(name.split("."), path))]
+    new = value_at(head, path)
+    texts = isinstance(new, list) and all(isinstance(item, str) for item in new)
+    if not kinds or new is _MISSING:
+        return False
+    if kinds[0] == "known texts":
+        old = value_at(base, path)
+        return texts and set(new) <= set(item for item in (old if isinstance(old, list) else []) if isinstance(item, str))
+    return {"text": isinstance(new, str), "flag": isinstance(new, bool), "texts": texts,
+            "stacking": isinstance(new, str) and new in ("chained", "gh-stack")}.get(kinds[0], False)
+
+
+def project_change(base: Any, head: Any) -> tuple[bool, str]:
+    """D-029, the one classifier of a change to the project file (answer 2a): land.py (the gate files row) and `decide`
+    both call it, so the two checks cannot drift. `base` and `head` are the file's text, None where git could not show
+    it. (True, "") when every changed key is routine state of its shape (STATE_KEYS), else (False, why). Fails closed: a file added,
+    deleted or not read, a side that does not parse, or a file nested too deep to compare holds."""
+    if not isinstance(base, str) or not isinstance(head, str):
+        where = "the base and the head" if base is None and head is None else "the base (a new file?)" if not isinstance(base, str) else "the head (deleted?)"
+        return False, f"{PROJECT_FILE} could not be read at {where}"
+    parsed = []
+    for side, text in (("base", base), ("head", head)):
+        try:
+            parsed.append(json.loads(text))
+        except (ValueError, RecursionError):
+            return False, f"{PROJECT_FILE} at the {side} is not valid JSON"
+    try:
+        changed = changed_keys(*parsed)
+    except RecursionError:
+        return False, f"{PROJECT_FILE} is nested too deep to compare"
+    other = [".".join(path) or "the whole file" for path in changed if not routine(path, *parsed)]
+    return (False, named(f"keys outside routine state changed in {PROJECT_FILE}", other)) if other else (True, "")
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
@@ -415,8 +505,17 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append("its base is the default branch, which moves only when a person approves")
     # auto_on_approve skips the sensitive list but stacks the workflow and the project file, which the CI defence of D-023 rests on (D-028).
     patched = matching(files, list(SELF_PATCH + CI_AND_PROJECT) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
+    # D-029, narrowing D-028: there the project file lands only when every changed key is routine state. The exact path only.
+    held = ""
+    if policy == "auto_on_approve" and PROJECT_FILE in patched:
+        versions = facts.get("project_file") if isinstance(facts.get("project_file"), dict) else {}
+        lands, held = project_change(versions.get("base"), versions.get("head"))
+        if lands:
+            patched.remove(PROJECT_FILE)
     if patched:
         doubt.append(f"sensitive paths touched: {', '.join(patched[:5])}" + (" and more" if len(patched) > 5 else ""))
+    if held:
+        doubt.append(held)
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))

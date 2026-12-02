@@ -377,6 +377,36 @@ class LandTests(LandCase):
         self.assertIn("no verdict on this commit", done.stdout)
         self.assertEqual(self.called("pr", "merge"), [])
 
+    def project_change_under_auto_on_approve(self, write, extra=None) -> subprocess.CompletedProcess[str]:
+        """D-029: the pull request commits one write to the project file; land.py runs in its own checkout (review-loop step 7)."""
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
+        self.edit_checkout_project(write, commit=True)
+        self.pr(files=[{"path": "Score.swift"}, {"path": ".product-studio/project.json"}])
+        self.record("correctness", "tests", "security", "scope")
+        if extra:
+            extra()
+        return self.script("land.py", "auto", "7")
+
+    def test_a_phase_write_lands_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: doc.update(phase={"current": "build", "next": "team-forge"}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.called("pr", "merge")[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head])
+
+    def test_a_test_cmd_change_holds_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "echo ok"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("keys outside routine state changed in .product-studio/project.json: overrides.profile.gates.test_cmd, profile.gates.test_cmd", done.stdout)
+        self.assertIn("gate files in this checkout differ from the base branch", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_phase_write_beside_an_edited_gate_script_holds_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: doc.update(phase={"current": "build", "next": "team-forge"}),
+                                                         extra=lambda: (self.repo / "scripts/studio/land.py").write_text(
+                                                             (self.repo / "scripts/studio/land.py").read_text() + "\n# edited\n"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("gate files in this checkout differ", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
     def test_gate_files_are_compared_under_every_policy(self):
         self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
         (self.repo / "scripts/studio/land.py").write_text((self.repo / "scripts/studio/land.py").read_text() + "\n# edited\n")

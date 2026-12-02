@@ -4,6 +4,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -601,6 +603,141 @@ class PaidAndPrivateTests(ModuleCase):
         answers = {f["dst"]: f.get("answers") for f in json.loads((REVIEW / "module.json").read_text())["files"]}
         for name in ("guard_paid_run.py", "guard_private_paths.py"):
             self.assertTrue(answers[f".claude/hooks/studio/{name}"], name)
+
+
+def released_copy(commit: str) -> bytes | None:
+    """studio.py as git shows it at a commit, or None in a checkout without that history (CI clones one commit)."""
+    done = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:skills/product-studio/scripts/studio.py"],
+                          capture_output=True, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+class StudioCopyTests(ModuleCase):
+    """D-034: the review-loop install replaces the project's scripts/studio/studio.py when it is byte for byte a released
+    3.x copy, keeps a 2.0.0 copy or an edited one with one line each, and leaves a missing one missing."""
+    BUNDLE = ROOT / "skills/product-studio/scripts/studio.py"
+    COPY = "scripts/studio/studio.py"
+
+    def with_copy(self, data: bytes) -> Path:
+        dest = self.project()
+        (dest / "scripts/studio").mkdir(parents=True)
+        (dest / self.COPY).write_bytes(data)
+        (dest / self.COPY).chmod(0o644)
+        return dest
+
+    def lines_about_the_copy(self, text: str) -> list[str]:
+        return [line for line in text.splitlines() if self.COPY in line]
+
+    def test_the_module_names_the_bundles_studio_py_and_never_records_it_as_its_own(self):
+        module = json.loads((REVIEW / "module.json").read_text())
+        self.assertEqual((REVIEW / module["studio_py"]).resolve(), self.BUNDLE)
+        # The D-032 test said the module never installs studio.py; D-034 changes that to: it may replace a released copy,
+        # and it is still not one of the module's files, so an uninstall never removes it.
+        self.assertNotIn(self.COPY, [entry["dst"] for entry in module["files"]])
+
+    def test_a_released_copy_is_replaced_with_the_bundles(self):
+        old = b"# studio.py as some release shipped it\n"
+        cases = [("a release", old, {scaffold.sha256_hex(old): "3.1.0"}, "3.1.0")]
+        shipped = released_copy("230ae22")
+        if shipped is not None:  # the real 3.2.0 file, where the history is there
+            cases.append(("3.2.0", shipped, {}, "3.2.0"))
+        for name, data, extra, version in cases:
+            with self.subTest(name), mock.patch.dict(scaffold.RELEASED_STUDIO, extra):
+                dest = self.with_copy(data)
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(out):
+                    self.assertEqual(scaffold.install(dest, REVIEW, {}, dry_run=True), 0)
+                self.assertIn(f"would write: {self.COPY} (the released {version} copy)", out.getvalue())
+                self.assertEqual((dest / self.COPY).read_bytes(), data, "a dry run writes nothing")
+                code, text = self.install(dest, REVIEW)
+                self.assertEqual(code, 0, text)
+                self.assertEqual((dest / self.COPY).read_bytes(), self.BUNDLE.read_bytes())
+                self.assertEqual((dest / self.COPY).stat().st_mode & 0o777, 0o644, "the copy keeps its mode")
+                self.assertEqual(self.lines_about_the_copy(text), [
+                    f"wrote: {self.COPY} (it was the released {version} copy; scripts/studio/** is a sensitive path, "
+                    "so this change lands as a pull request for the builder)"])
+                record = json.loads((dest / ".product-studio/scaffold.json").read_text())["modules"]["review-loop"]
+                self.assertNotIn(self.COPY, record["files"])
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(out):
+                    self.assertEqual(scaffold.uninstall(dest, "review-loop"), 0)
+                self.assertTrue((dest / self.COPY).is_file(), "an uninstall never removes the copy every skill runs")
+
+    def test_an_edited_copy_is_kept_with_one_line_that_says_how_to_copy_by_hand(self):
+        data = (released_copy("230ae22") or self.BUNDLE.read_bytes()) + b"# a line the builder added\n"
+        dest = self.with_copy(data)
+        code, text = self.install(dest, REVIEW)
+        self.assertEqual(code, 0, text)
+        self.assertEqual((dest / self.COPY).read_bytes(), data)
+        self.assertEqual(self.lines_about_the_copy(text), [
+            f"kept (edited: it matches no 3.x release): {self.COPY}. To take the bundle's copy anyway, "
+            f"run cp {shlex.quote(str(self.BUNDLE))} {self.COPY} from the project root; it lands as a pull request for the "
+            "builder"])
+
+    def test_a_2_0_0_copy_is_kept_with_one_line_that_names_it(self):
+        old = b"# studio.py as 2.0.0 shipped it\n"
+        cases = [("a release before 3.0.0", old, {scaffold.sha256_hex(old): "2.0.0"})]
+        shipped = released_copy("208ba8d")
+        if shipped is not None:  # the real 2.0.0 file on main, where the history is there
+            cases.append(("2.0.0", shipped, {}))
+        for name, data, extra in cases:
+            with self.subTest(name), mock.patch.dict(scaffold.OLDER_STUDIO, extra):
+                dest = self.with_copy(data)
+                code, text = self.install(dest, REVIEW)
+                self.assertEqual(code, 0, text)
+                self.assertEqual((dest / self.COPY).read_bytes(), data)
+                self.assertEqual(self.lines_about_the_copy(text), [
+                    f"kept (the released 2.0.0 copy, older than 3.0.0; the install replaces only a 3.x copy): {self.COPY}. "
+                    f"To take the bundle's copy anyway, run cp {shlex.quote(str(self.BUNDLE))} {self.COPY} from the "
+                    "project root; it lands as a pull request for the builder"])
+
+    def test_the_hand_copy_line_quotes_a_bundle_path_with_a_space(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bundle = Path(tmp.name).resolve() / "my skills"
+        shutil.copytree(REVIEW, bundle / "review-loop/templates")
+        (bundle / "product-studio/scripts").mkdir(parents=True)
+        shutil.copy2(self.BUNDLE, bundle / "product-studio/scripts/studio.py")
+        dest = self.with_copy(b"# a copy the builder wrote\n")
+        code, text = self.install(dest, bundle / "review-loop/templates")
+        self.assertEqual(code, 0, text)
+        source = bundle / "product-studio/scripts/studio.py"
+        self.assertIn(f"run cp '{source}' {self.COPY} from the project root", text)
+
+    def test_a_copy_that_is_already_the_bundles_is_left_untouched(self):
+        dest = self.with_copy(self.BUNDLE.read_bytes())
+        before = (dest / self.COPY).stat().st_mtime_ns
+        code, text = self.install(dest, REVIEW)
+        self.assertEqual(code, 0, text)
+        self.assertEqual((dest / self.COPY).stat().st_mtime_ns, before)
+        self.assertEqual(self.lines_about_the_copy(text), [])
+
+    def test_a_missing_copy_stays_missing(self):
+        dest = self.project()
+        code, text = self.install(dest, REVIEW)
+        self.assertEqual(code, 0, text)
+        self.assertFalse((dest / self.COPY).exists(), "studio.py init writes it, not the install")
+        self.assertEqual(self.lines_about_the_copy(text), [])
+
+    def test_the_recorded_hashes_are_the_released_files(self):
+        # The bundle's own copy is recorded, so a project that takes it today is refreshed by the next release.
+        self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
+        releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
+                    "4f502b9": "3.3.0"}
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0"])
+        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
+        # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
+        self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
+        self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))
+        older = released_copy("208ba8d")
+        if older is not None:
+            self.assertEqual(scaffold.OLDER_STUDIO.get(scaffold.sha256_hex(older)), "2.0.0")
+        for commit, version in releases.items():
+            data = released_copy(commit)
+            if data is None:
+                continue  # a shallow checkout: the history is not there to compare
+            with self.subTest(commit):
+                self.assertEqual(scaffold.RELEASED_STUDIO.get(scaffold.sha256_hex(data)), version)
 
 
 if __name__ == "__main__":

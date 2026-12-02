@@ -1,6 +1,7 @@
 {
   "name": "review-loop",
   "about": "Gates, review lenses and the one way to merge. Installed by the review-loop skill.",
+  "studio_py": "../../product-studio/scripts/studio.py",
   "files": [
     {
       "src": "hooks/_common.py",

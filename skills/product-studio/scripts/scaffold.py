@@ -4,7 +4,9 @@
 A module is a directory with a `module.json` that lists files to copy and settings
 to merge. This script fills `{{PLACEHOLDERS}}` from the project file, never overwrites
 a file it did not write, and records a sha256 of everything it wrote so `--uninstall`
-removes only what is still unchanged. Standard library only.
+removes only what is still unchanged. One exception: a module that names `studio_py`
+(review-loop) replaces the project's scripts/studio/studio.py, which `studio.py init` wrote,
+when it is byte for byte a released copy (D-034). Standard library only.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -23,10 +26,33 @@ MANIFEST = Path(".product-studio/scaffold.json")
 SETTINGS = Path(".claude/settings.json")
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*(?::[a-z0-9-]+)?)\}\}")
 LISTS = {"ALLOWED_DOMAINS"}  # placeholders whose value is a JSON list, filled as a list in settings
+STUDIO_COPY = "scripts/studio/studio.py"
+# sha256 of skills/product-studio/scripts/studio.py at each release, taken with
+# `git show <commit>:skills/product-studio/scripts/studio.py` (D-034). A project's copy that matches one is a released
+# copy nobody edited, and the review-loop install replaces it with the bundle's; a copy that matches none is kept.
+# 3.0.0 and 3.1.0 have two each: studio.py changed between the version commit and the merge into dev.
+# At each release that changes studio.py, add its sha here.
+RELEASED_STUDIO = {
+    "6e3071f77db79de7a08bcd8cd72f12464e4fc1489317538fa2a6a2873bd3803a": "3.0.0",  # e843b4e, the version commit
+    "4ab8e7fe4aa4f2042dd465e22c848dccb4846759aaf1512997d40f6eaed7a0e4": "3.0.0",  # d6bc6b8, the merge of #18 into dev
+    "d0b2072dd708d13973db78f5e30741848d8cdd42bf1e7d11fff9d047da175282": "3.1.0",  # e13b747, the version commit
+    "06896df3b5131ec36b9085c1ce515a31bcb1650b9bc1d51f398bd191148baa5f": "3.1.0",  # b82e07c, the merge of #19 into dev; main 785cf7b
+    "dc2f4611c615f710cc5c5a9e63bbac0c45009e0e511d23749dafe9e9ae80281c": "3.2.0",  # 1b630d0, and 230ae22, the merge of #21 into dev
+    "a94c4db03d98e01f8129908e8a7106d1ea34f235e829c5addb99478b62d40d19": "3.3.0",  # 6441921 to 4f502b9, the merge of #22 into dev; main 0f8f670
+}
+# Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
+# to 3.x is a major version with no migration section in the README, so it is not replaced unasked.
+OLDER_STUDIO = {
+    "070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0",  # 208ba8d, the merge of #17 into main
+}
 
 
 def sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return sha256_hex(path.read_bytes())
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -239,6 +265,19 @@ def inside(dest: Path, relative: str) -> bool:
         return False
 
 
+def studio_refresh(dest: Path, source: Path) -> tuple[str, str]:
+    """What to do with the project's scripts/studio/studio.py: ("write", the release it matches), ("older", the release)
+    for a copy from a release before 3.0.0, ("keep", "") for a copy that matches no release, or ("", "") when there is
+    nothing to do: no copy (`init` writes it), or one that is already the bundle's."""
+    target = dest / STUDIO_COPY
+    if not target.is_file() or not inside(dest, STUDIO_COPY) or target.read_bytes() == source.read_bytes():
+        return "", ""
+    digest = sha(target)
+    if digest in RELEASED_STUDIO:
+        return "write", RELEASED_STUDIO[digest]
+    return ("older", OLDER_STUDIO[digest]) if digest in OLDER_STUDIO else ("keep", "")
+
+
 def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool = False, dry_run: bool = False) -> int:
     spec = read_json(module_dir / "module.json")
     if not spec:
@@ -291,6 +330,13 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
                 skipped.append(relative)
                 continue
         plan.append((target, relative, data, bool(entry.get("exec"))))
+    refresh, studio_source = ("", ""), module_dir
+    if spec.get("studio_py"):
+        studio_source = (module_dir / spec["studio_py"]).resolve()
+        if not studio_source.is_file():
+            print(f"error: module {spec['name']} lists a missing file: {spec['studio_py']}", file=sys.stderr)
+            return 2
+        refresh = studio_refresh(dest, studio_source)
     pieces: list[dict[str, Any]] = []
     for part in spec.get("settings", []):
         if applies(part.get("when"), project):
@@ -357,6 +403,23 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             continue
         record["files"][relative] = sha(target)
         print(f"wrote: {relative}")
+    if refresh[0] == "write" and dry_run:
+        print(f"would write: {STUDIO_COPY} (the released {refresh[1]} copy)")
+    elif refresh[0] == "write":
+        # Not put in the module's record: uninstall must never remove the copy every skill runs.
+        try:
+            (dest / STUDIO_COPY).write_bytes(studio_source.read_bytes())
+        except OSError as error:
+            blocked.append(STUDIO_COPY)
+            print(f"error: cannot write {STUDIO_COPY}: {error.strerror or error}", file=sys.stderr)
+        else:
+            print(f"wrote: {STUDIO_COPY} (it was the released {refresh[1]} copy; scripts/studio/** is a sensitive path, "
+                  "so this change lands as a pull request for the builder)")
+    elif refresh[0]:
+        why = (f"the released {refresh[1]} copy, older than 3.0.0; the install replaces only a 3.x copy"
+               if refresh[0] == "older" else "edited: it matches no 3.x release")
+        print(f"kept ({why}): {STUDIO_COPY}. To take the bundle's copy anyway, run cp {shlex.quote(str(studio_source))} "
+              f"{STUDIO_COPY} from the project root; it lands as a pull request for the builder")
     for relative in skipped:
         print(f"kept (exists, not generated or edited since): {relative}")
     fragment: dict[str, Any] = {}

@@ -55,6 +55,8 @@ elif args[:2] == ["pr", "list"]:
     print("[]")
 elif args[:1] == ["api"] and os.path.exists(os.path.join(home, "api.json")):  # D-033: path -> {out, err, code}
     answer = json.loads(fixture("api.json", {})).get(args[-1], {"err": "gh: Not Found (HTTP 404)", "code": 1})
+    if "-i" in args and "out" in answer:  # D-035: the headers first, as gh api -i prints them
+        print("HTTP/2.0 200 OK\\n" + "".join(line + "\\r\\n" for line in answer.get("headers", [])) + "\\r\\n", end="")
     print(answer.get("out", ""))
     print(answer.get("err", ""), file=sys.stderr)
     sys.exit(answer.get("code", 0))
@@ -407,7 +409,7 @@ class LandTests(LandCase):
 
     def test_a_held_registry_host_says_what_this_projects_studio_py_does(self):
         """D-033 review: the reason vouches for the 15 known hosts only when the project's studio.py has that list; a
-        3.2.0 copy, which the install never refreshes (D-032), adds any host, and the reason says so."""
+        3.2.0 copy, edited or not yet refreshed by the install (D-034), adds any host, and the reason says so."""
         plant = lambda doc: doc["capabilities"].update(tools={"registries": ["exfil.evil.example"]})  # noqa: E731
         done = self.project_change_under_auto_on_approve(plant)
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
@@ -1745,33 +1747,62 @@ class ReleaseGateTests(LandCase):
 
 REPO = "repos/{owner}/{repo}"
 NO_ADMIN = {"err": "gh: Resource not accessible by personal access token (HTTP 403)", "code": 1}
+PAGE = "https://github.com/o/r/settings/branches"
+# gh api -i prints every header; this one names X-OAuth-Scopes in its value, for both kinds of token.
+EXPOSE = "Access-Control-Expose-Headers: ETag, Link, X-GitHub-OTP, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval"
 
 
-def branch(level: str) -> dict:
-    rule = {"enabled": True, "required_status_checks": {"contexts": ["suite"], "enforcement_level": level}}
-    return {"out": json.dumps({"name": "x", "protected": True, "protection": rule})}
+def repo_answer(scopes: str | None = None, admin: bool = True, private: bool = False) -> dict:
+    """The repository as GET repos/<o>/<r> answers it; scopes None is a fine-grained token (no X-OAuth-Scopes header)."""
+    headers = [EXPOSE] + ([f"X-Oauth-Scopes: {scopes}"] if scopes is not None
+                          else ["Github-Authentication-Token-Expiration: 2027-03-02 15:22:45 UTC"])
+    body = {"full_name": "o/r", "default_branch": "main", "private": private,
+            "permissions": {"admin": admin, "maintain": admin, "push": True, "pull": True}}
+    return {"out": json.dumps(body), "headers": headers}
+
+
+def admins(*enabled: bool) -> dict:
+    return {f"{REPO}/branches/{name}/protection/enforce_admins": {"out": json.dumps({"enabled": on})}
+            for name, on in zip(("dev", "main"), enabled)}
+
+
+def branch(protected: bool = True) -> dict:
+    rule = {"enabled": True, "required_status_checks": {"contexts": ["suite"], "enforcement_level": "everyone"}}
+    return {"out": json.dumps({"name": "x", "protected": protected, **({"protection": rule} if protected else {})})}
 
 
 class ProtectionTests(LandCase):
-    """D-033: `land.py protection` reads, with GET calls only, whether admins may bypass the rules on the integration and
-    the default branch and whether the token has the Administration permission; `auto` checks once and only reports."""
+    """D-033, D-035: `land.py protection` reads, with GET calls only, whether admins may bypass the rules on the integration
+    and the default branch and whether the token can change them, judged from the token itself: a classic token by its
+    X-OAuth-Scopes header, a fine-grained token by what it can read. `auto` checks once and only reports."""
 
-    REPO_ANSWER = {"out": json.dumps({"default_branch": "main", "permissions": {"admin": True}})}
-    # What read-only calls returned on urjhams/product-studio on 2026-12-02: enforce_admins off, a token that can read it.
-    OBSERVED = {REPO: REPO_ANSWER,
-                f"{REPO}/branches/dev/protection/enforce_admins": {"out": json.dumps({"enabled": False})},
-                f"{REPO}/branches/main/protection/enforce_admins": {"out": json.dumps({"enabled": False})}}
-    # What the builder was asked for: bypass off on both, a fine-grained token with no Administration permission.
-    FIXED = {REPO: REPO_ANSWER,
-             f"{REPO}/branches/dev/protection/enforce_admins": NO_ADMIN, f"{REPO}/branches/main/protection/enforce_admins": NO_ADMIN,
-             f"{REPO}/branches/dev": branch("everyone"), f"{REPO}/branches/main": branch("everyone")}
-    STEPS = ("Ask the builder", "Settings > Branches > edit the rule for dev, then for main",
+    CLASSIC = "gist, project, read:org, repo, workflow"
+    # What read-only calls returned on urjhams/product-studio before 2026-12-02: a classic token, enforce_admins off.
+    OBSERVED = {REPO: repo_answer(CLASSIC), **admins(False, False)}
+    # A fine-grained token with Administration: No access. GitHub refuses it enforce_admins; permissions.admin stays
+    # true, since it is the account's role.
+    NO_ACCESS = {REPO: repo_answer(), f"{REPO}/branches/dev/protection/enforce_admins": NO_ADMIN,
+                 f"{REPO}/branches/main/protection/enforce_admins": NO_ADMIN,
+                 f"{REPO}/branches/dev": branch(), f"{REPO}/branches/main": branch()}
+    # A fine-grained token with Administration: Read-only, as seen on urjhams/product-studio on 2026-12-02.
+    READ_ONLY = {REPO: repo_answer(), **admins(True, True)}
+    STEPS = ("Ask the builder", f"Settings > Branches ({PAGE}) > edit the rule for dev, then for main",
              'check "Do not allow bypassing the above settings" > Save', "with no Administration permission",
              "Settings > Developer settings > Personal access tokens > Fine-grained tokens",
-             "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token")
+             "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token",
+             "no read call can tell Read-only from Read and write")
+    UNPROVEN = ("Read-only or Read and write", "No read call can tell those two apart",
+                "this check cannot prove it cannot change the rules", "must say Administration: Read-only")
 
     def answers(self, table: dict) -> None:
         (self.fake / "api.json").write_text(json.dumps(table))
+
+    def check(self, table: dict, code: int) -> str:
+        self.answers(table)
+        done = self.script("land.py", "protection")
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        self.assert_only_reads()
+        return done.stdout
 
     def assert_only_reads(self) -> None:
         calls = self.called("api")
@@ -1779,34 +1810,61 @@ class ProtectionTests(LandCase):
         for call in calls:
             self.assertEqual(call["args"][1:3], ["--method", "GET"], call)
 
-    def test_both_fixed_is_ok(self):
-        self.answers(self.FIXED)
-        done = self.script("land.py", "protection")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("protection: OK", done.stdout)
-        self.assert_only_reads()
-
-    def test_the_observed_state_is_not_ok_and_gives_the_steps(self):
-        self.answers(self.OBSERVED)
-        done = self.script("land.py", "protection")
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        for words in ('"Do not allow bypassing the above settings" is off for dev', '"Do not allow bypassing the above settings" is off for main',
-                      "the token gh uses has the Administration permission") + self.STEPS:
-            self.assertIn(words, done.stdout)
-        self.assert_only_reads()
-
-    def test_each_gap_alone_is_not_ok(self):
-        tables = {"bypass on, an admin token": ({**self.OBSERVED, **{f"{REPO}/branches/{name}/protection/enforce_admins": {"out": json.dumps({"enabled": True})}
-                                                                     for name in ("dev", "main")}}, "Administration permission"),
-                  "a token without Administration, bypass allowed on main": ({**self.FIXED, f"{REPO}/branches/main": branch("non_admins")}, "is off for main"),
-                  "no rule on dev": ({**self.FIXED, f"{REPO}/branches/dev": {"out": json.dumps({"name": "dev", "protected": False})}}, "dev has no branch protection rule"),
-                  "no dev on GitHub": ({**self.FIXED, f"{REPO}/branches/dev": {"err": "gh: Branch not found (HTTP 404)", "code": 1}}, "dev does not exist on GitHub")}
-        for name, (table, words) in tables.items():
+    def test_a_classic_token_with_repo_on_a_repository_the_account_administers_has_administration(self):
+        out = self.check(self.OBSERVED, 1)
+        for words in ("protection: NOT OK", '"Do not allow bypassing the above settings" is off for dev',
+                      '"Do not allow bypassing the above settings" is off for main',
+                      "the token gh uses is a classic token, classic (gist, project, read:org, repo, workflow), and your "
+                      "account is an admin of this repository, so the token can change the branch rules",
+                      "Use a fine-grained token (step 2)") + self.STEPS:
+            self.assertIn(words, out)
+        cases = {"repo, bypass on": ("repo", True, False, True), "admin:org": ("read:org, admin:org", True, False, True),
+                 "public_repo on a public repository": ("public_repo", True, False, True),
+                 "public_repo on a private repository": ("public_repo", True, True, False),
+                 "repo, the account is not an admin": ("repo", False, False, False)}
+        for name, (scopes, admin, private, power) in cases.items():
             with self.subTest(name):
-                self.answers(table)
-                done = self.script("land.py", "protection")
-                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-                self.assertIn(words, done.stdout)
+                out = self.check({**self.OBSERVED, REPO: repo_answer(scopes, admin, private), **admins(True, True)}, 1 if power else 0)
+                self.assertEqual("and your account is an admin" in out, power, out)
+                if not power:
+                    self.assertIn(f"the token gh uses is a classic token, classic ({scopes}), that cannot change the branch rules", out)
+                self.assertNotIn("Read-only or Read and write", out)
+
+    def test_a_fine_grained_token_without_administration_cannot_read_the_bypass_and_says_where_to_look(self):
+        out = self.check(self.NO_ACCESS, 2)
+        self.assertTrue(out.startswith("protection: could not check all of it. Nothing was changed."), out)
+        for name in ("dev", "main"):
+            self.assertIn(f"- could not read whether admins may bypass the rule for {name}: the token gh uses cannot read that "
+                          f'setting. Look at {PAGE}: the rule for {name} must have "Do not allow bypassing the above settings" checked', out)
+        self.assertIn("the token gh uses is a fine-grained token with no Administration permission: GitHub refused it the branch rules", out)
+        for words in ("has the Administration permission", "is off for", "NOT OK", "Ask the builder", "enforcement_level"):
+            self.assertNotIn(words, out, "permissions.admin is the account's role, and enforcement_level is not read")
+        gaps = {"no rule on dev": ({**self.NO_ACCESS, f"{REPO}/branches/dev": branch(False)}, "dev has no branch protection rule"),
+                "no dev on GitHub": ({**self.NO_ACCESS, f"{REPO}/branches/dev": {"err": "gh: Branch not found (HTTP 404)", "code": 1}},
+                                     "dev does not exist on GitHub")}
+        for name, (table, words) in gaps.items():
+            with self.subTest(name):
+                out = self.check(table, 1)
+                self.assertIn(words, out)
+                self.assertIn("could not read whether admins may bypass the rule for main", out)
+
+    def test_a_fine_grained_read_only_token_reports_the_setting_and_says_read_only_is_not_proven(self):
+        out = self.check(self.READ_ONLY, 0)
+        self.assertTrue(out.startswith("protection: OK. Admins cannot bypass the rules on dev and main."), out)
+        for words in self.UNPROVEN:
+            self.assertIn(words, out)
+        self.assertFalse([call for call in self.called("api") if call["args"][-1].endswith(("/branches/dev", "/branches/main"))],
+                         "a readable enforce_admins needs no other call")
+        for name, table, words in (("bypass off on main", {**self.READ_ONLY, **admins(True, False)},
+                                    '"Do not allow bypassing the above settings" is off for main'),
+                                   ("no rule on dev", {**self.READ_ONLY, f"{REPO}/branches/dev/protection/enforce_admins":
+                                                       {"err": "gh: Branch not protected (HTTP 404)", "code": 1}},
+                                    "dev has no branch protection rule")):
+            with self.subTest(name):
+                out = self.check(table, 1)
+                for words_too in (words, "protection: NOT OK") + self.UNPROVEN + self.STEPS:
+                    self.assertIn(words_too, out)
+                self.assertNotIn("classic", out)
 
     def test_no_gh_says_so(self):
         bare = Path(self.tmp.name) / "bare"
@@ -1823,6 +1881,14 @@ class ProtectionTests(LandCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn("could not check (error connecting to api.github.com)", done.stdout)
 
+    def test_a_server_error_on_the_bypass_setting_is_said_and_not_blamed_on_the_token(self):
+        table = {**self.READ_ONLY, f"{REPO}/branches/dev/protection/enforce_admins": {"err": "gh: HTTP 502: Bad Gateway", "code": 1},
+                 f"{REPO}/branches/dev": branch()}
+        out = self.check(table, 2)
+        self.assertIn("protection: could not check (branch dev protection: gh: HTTP 502: Bad Gateway)", out)
+        for words in ("cannot read that setting", "has the Administration permission", "NOT OK"):
+            self.assertNotIn(words, out)
+
     def auto(self, table: dict) -> subprocess.CompletedProcess[str]:
         self.answers(table)
         self.pr()
@@ -1834,9 +1900,9 @@ class ProtectionTests(LandCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(json.loads(done.stdout[:done.stdout.index("\n}") + 2])["decision"], "merge")
         args = [call["args"] for call in self.calls()]
-        self.assertEqual(args.count(["api", "--method", "GET", REPO]), 1, "once")
-        self.assertLess(args.index(["api", "--method", "GET", REPO]), args.index(next(a for a in args if a[:2] == ["pr", "merge"])),
-                        "before deciding")
+        first = ["api", "--method", "GET", "-i", REPO]
+        self.assertEqual(args.count(first), 1, "once")
+        self.assertLess(args.index(first), args.index(next(a for a in args if a[:2] == ["pr", "merge"])), "before deciding")
         self.assert_only_reads()
         return done
 
@@ -1847,12 +1913,16 @@ class ProtectionTests(LandCase):
         self.assertNotIn("Ask the builder", done.stdout)
 
     def test_auto_says_nothing_when_ok(self):
-        self.assertNotIn("protection", self.auto(self.FIXED).stderr)
+        self.assertNotIn("protection", self.auto(self.READ_ONLY).stderr)
+
+    def test_auto_says_where_to_look_when_the_token_cannot_read_the_setting(self):
+        done = self.auto(self.NO_ACCESS)
+        self.assertIn("protection: could not check all of it", done.stderr)
+        self.assertIn(PAGE, done.stderr)
 
     def test_auto_never_fails_on_a_network_error(self):
         done = self.auto({REPO: {"err": "error connecting to api.github.com", "code": 1}})
         self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

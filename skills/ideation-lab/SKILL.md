@@ -111,7 +111,7 @@ If fewer than two ideas pass, no gate is lowered: rerun the lens the critic name
 
 In prep, one question at a time, with numbered choices and your guess. The builder answers with a number.
 
-The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-loop reference).
+The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-more reference).
 
 ## Handoff
 

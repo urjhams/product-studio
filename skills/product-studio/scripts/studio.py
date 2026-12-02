@@ -78,7 +78,7 @@ ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 # Held in every state. An override may add to these lists; nothing removes an entry.
 SAFETY_FLOOR = (
     "secrets-out-of-repo", "no-install-without-asking", "no-force-push-to-shared-branches",
-    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
+    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake", "no-admin-bypass",
 )
 PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
 # Dependency manifests and lock files: a sensitive path in every state, and spine in production, where a new package
@@ -96,6 +96,9 @@ DEPENDENCY_REGISTRIES = {
     "**/build.gradle*": ("repo.maven.apache.org", "dl.google.com", "plugins.gradle.org"),
 }
 DEPENDENCY_MANIFESTS = tuple(DEPENDENCY_REGISTRIES)
+# The hosts `recompile` will add from capabilities.tools.registries: only these, so a host written there by hand never
+# reaches the sandbox allowlist (D-029). A mirror is the builder's to add to profile.isolation.allowed_domains.
+KNOWN_REGISTRIES = tuple(dict.fromkeys(host for hosts in DEPENDENCY_REGISTRIES.values() for host in hosts))
 # A change under one of these never merges without a person: auth, payments, migrations,
 # CI, secrets, dependency manifests, infrastructure, and the gates themselves.
 SENSITIVE_PATHS = (
@@ -435,9 +438,13 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     over = doc.setdefault("overrides", {})
     doc["profile"] = compile_profile(doc["state"], over.get("profile"))
     caps = doc["capabilities"]
-    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first.
+    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first. Only
+    # known registry hosts: the list sits in capabilities, which a pull request may change without the builder (D-029).
     isolation = doc["profile"]["isolation"]
-    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), list((caps.get("tools") or {}).get("registries", [])))
+    tools = caps.get("tools")
+    found = tools.get("registries") if isinstance(tools, dict) else None
+    found = [host for host in found if host in KNOWN_REGISTRIES] if isinstance(found, list) else []
+    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), found)
     caps["budget"] = compile_budget(caps["plan_profile"], over.get("budget"))
     doc["project"]["updated_at"] = now()
     return doc
@@ -1104,7 +1111,7 @@ def add_term(root: Path, term: str, definition: str, *, supersede: bool = False)
 # Only these, said alone, are a yes or a no. "Looks fine", "I guess so" and "probably ok" are neither: hedged.
 APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
 REFUSALS = frozenset({"no", "n", "nope", "reject", "rejected", "stop"})
-INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # human-loop.md: the only reasons to stop the builder
+INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # loop-more.md: the only reasons to stop the builder
 QUESTIONS = Path(".product-studio/questions.jsonl")  # the queue: asked, waiting for the next report
 
 

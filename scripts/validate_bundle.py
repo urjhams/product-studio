@@ -13,8 +13,9 @@ Checked: skill frontmatter and size limits; every path a SKILL.md names exists; 
 draws its boundary against the other four; every agent definition names a model and an
 effort, has no temperature, and gives a judge no write tools; every module lists files that
 exist and wires hooks it installs; the manifests agree; no local path or address leaked in; the
-context budget holds its ceilings. Tokens are approximated as characters / 4, rounded up: the
-host's tokenizer is not available here. Standard library only.
+context budget holds its ceilings and counts every file a skill is told to read before work (D-031).
+Tokens are approximated as characters / 4, rounded up: the host's tokenizer is not available here.
+Standard library only.
 """
 from __future__ import annotations
 
@@ -47,11 +48,65 @@ STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for ki
                    for state in STATES}
 # What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
 # for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab reads
-# the state file only, product-studio reads both, team-forge reads both in event and prototype (production is not counted).
+# the state file only, product-studio reads both, team-forge reads both in event and prototype and the state file in production.
 FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
               "review-loop": [], "graduate": []}
 READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
-               "team-forge": {state: STATE_REFERENCE[state] for state in ("event", "prototype")}}
+               "team-forge": STATE_REFERENCE}
+# What the first run in a project reads besides what a later session reads (D-026, D-031), per state. With no project
+# file, product-studio, ideation-lab (item 1 before its first step) and graduate (step 1) send the run to setup.md, which
+# in a prototype says to follow growth-loop.md and to write docs/learning/MISSION.md from its template. product-studio's
+# SKILL.md also says to read house-rules.md once per project and human-loop.md before asking the builder anything, and
+# setup asks one message of questions. Setup asks for event or prototype only, so those are the rows.
+SETUP = {"event": ["product-studio/references/setup.md"],
+         "prototype": [f"product-studio/references/{name}.md" for name in ("setup", "growth-loop")] + ["product-studio/templates/learning/MISSION.md"]}
+FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/references/{name}.md" for name in ("house-rules", "human-loop")]
+                                for state in SETUP},
+             "ideation-lab": SETUP, "graduate": SETUP}
+# Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
+# first step". product-studio has no steps of its own: a session reads every section but the Reference map before it
+# hands over. team-forge reads its inputs and does step 1, graduate picks one of two entries and does step 1, and
+# review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
+# project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
+# rows of a skill that has no first-run rows.
+BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per project", "Project state", "Plan profile and agents",
+                                  "Rules that hold in every state", "What is enforced, and where"),
+               "ideation-lab": ("Before the first step",), "team-forge": ("Inputs", "1. Research before generating"),
+               "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
+# A first-run branch that sends the run to another skill names a skill, not a file, and the walk does not see it:
+# team-forge's Inputs ("No project file: run setup with `product-studio` first.") and review-loop's install ("run
+# `product-studio` first if it is missing"). No row counts those first runs; D-031 gives their size and leaves them to the builder.
+# Every file those sections name, and every file named in a file they send the run to or in a file the row counts, must be
+# counted in the row of that skill and state, unless it is listed here: (the file that names it, the file named) under
+# skills/, with the words on each line that names it that say when it is read, and the states in which a first run reads
+# it all the same.
+READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
+    ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
+    ("product-studio/SKILL.md", "product-studio/references/setup-more.md"): (("why a pin",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/plan-profile.md"): (("before spawning",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/merge-policy.md"): (("if a merge is still refused",), ()),
+    ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
+        ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+    ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
+    ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
+    ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),
+    # Setup asks its one message in the chat, not with studio.py ask, so a first run need not meet this.
+    ("product-studio/references/human-loop.md", "product-studio/references/loop-more.md"): (("before writing a report",), ()),
+    ("product-studio/references/event-state.md", "product-studio/references/setup.md"): (("the day before",), ()),
+    ("product-studio/references/prototype-state.md", "product-studio/references/growth-more.md"): (("the report may offer",), ()),
+    ("product-studio/references/event-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
+    ("product-studio/references/event-build.md", "product-studio/templates/submission/checklist.md"): (("submission checklist",), ()),
+    ("product-studio/references/prototype-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/setup-more.md"): (("set once at setup",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/growth-more.md"): (("per report",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
+    ("product-studio/references/production-state.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
+}
+FIRST_RUN_BRANCH = re.compile(r"once per project|no project file", re.I)
+READ_NAME = re.compile(r"[A-Za-z0-9_./<>~-]+\.md\b")
 # Protected lines: safety sentences a ceiling may never cut. A file that matches a pattern must hold each sentence
 # word for word (version 2, c575844, unless a comment says otherwise); the validator fails when one is missing or
 # altered, and a protected sentence does not count toward the brief ceiling. Layers 15, 23 and 30 met the 400-word
@@ -410,6 +465,94 @@ def named_files(path: Path) -> list[Path]:
     return found
 
 
+def sentences(line: str) -> list[str]:
+    """A line cut after each full stop, question mark or exclamation mark that is outside backticks and ends a word."""
+    parts, start, quoted = [], 0, False
+    for index, char in enumerate(line):
+        if char == "`":
+            quoted = not quoted
+        elif char in ".!?" and not quoted and line[index + 1:index + 2] in (" ", ""):
+            parts.append(line[start:index + 1])
+            start = index + 1
+    return [part for part in parts + [line[start:]] if part.strip()]
+
+
+def before_work(name: str, problems: list[str]) -> list[tuple[str, str, bool]]:
+    """The sentences of a skill's before-work sections (BEFORE_WORK): (the line, the sentence, whether it is the first-run branch)."""
+    text = (ROOT / "skills" / name / "SKILL.md").read_text()
+    found = []
+    for heading in BEFORE_WORK.get(name, ()):
+        section = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+        if not section:
+            problem = (f"budget: skills/{name}/SKILL.md has no section \"{heading}\", which BEFORE_WORK names. "
+                       f"Name the sections that tell the model what to read before work")
+            if problem not in problems:
+                problems.append(problem)
+            continue
+        branch = bool(FIRST_RUN_BRANCH.search(heading))
+        found += [(line, sentence, branch or bool(FIRST_RUN_BRANCH.search(sentence)))
+                  for line in section.group(1).splitlines() for sentence in sentences(line)]
+    return found
+
+
+def resolve_read(name: str, source: Path, line: str, state: str) -> list[Path]:
+    """The bundle files a name stands for. <state> is the row's state, or each state when the row has none. A path is read
+    from the naming file's folder, then from its skill; a bare name also from the skill's references and from each folder
+    the same line names. A name that is none of these (a project file such as AGENTS.md) is not the bundle's to count."""
+    skill = ROOT / "skills" / source.relative_to(ROOT / "skills").parts[0]
+    bases = [source.parent, skill]
+    if "/" not in name:
+        bases.append(skill / "references")
+        for other in READ_NAME.findall(line) + re.findall(r"`([^`\s]+/)`", line):
+            if "/" in other:
+                bases += [source.parent / other.rsplit("/", 1)[0], skill / other.rsplit("/", 1)[0]]
+    found = []
+    for item in [name.replace("<state>", each) for each in ((state,) if state else STATES)] if "<state>" in name else [name]:
+        path = next((base / item for base in bases if (base / item).is_file()), None)
+        if path is not None:
+            found.append(path.resolve())
+    return found
+
+
+def unread(name: str, state: str, files: list[Path], first_run: bool, problems: list[str], met: set) -> list[str]:
+    """What a row leaves out (D-031): each file the skill's before-work sections name, and each file named in a file they
+    send the run to or in a file the row counts, that the row does not count and READ_LATER does not list. Every file the
+    row counts is read in turn, SKILL.md in its before-work sections only, so a file counted by hand (human-loop.md, D-026)
+    is read too; a file READ_LATER lists is not, outside the states it names. Another state's reference is that state's."""
+    counted = {path.resolve() for path in files}
+    others = {(ROOT / "skills" / item).resolve() for other in STATES if state and other != state for item in STATE_REFERENCE[other]}
+    branch = first_run or name not in FIRST_RUN
+    skill = (ROOT / "skills" / name / "SKILL.md").resolve()
+    queue = [(skill, line, sentence) for line, sentence, first in before_work(name, problems) if branch or not first]
+    queue += [(path, item, item) for path in sorted(counted - {skill}) for item in path.read_text().splitlines()]
+    seen: set[Path] = set(counted)
+    missing: list[str] = []
+    while queue:
+        source, line, text = queue.pop(0)
+        for named in READ_NAME.findall(text):
+            for target in resolve_read(named, source, line, state):
+                if target in others:
+                    continue
+                pair = tuple(path.relative_to((ROOT / "skills").resolve()).as_posix() for path in (source.resolve(), target))
+                if pair in READ_LATER:
+                    words, states = READ_LATER[pair]
+                    met.add(pair)
+                    if not any(word in line.lower() for word in words):
+                        problem = (f"budget: {pair[0]} names {pair[1]} on a line that no longer says when it is read "
+                                   f"({', '.join(words)}). Count it, or list the words its line holds in READ_LATER")
+                        if problem not in problems:
+                            problems.append(problem)
+                    if state not in states:
+                        continue
+                if target not in counted:
+                    if f"{pair[0]} names {pair[1]}" not in missing:
+                        missing.append(f"{pair[0]} names {pair[1]}")
+                elif target not in seen:
+                    seen.add(target)
+                    queue += [(target, item, item) for item in target.read_text().splitlines()]
+    return missing
+
+
 def check_budget(problems: list[str], warnings: list[str] | None = None) -> list[str]:
     """Spec 8.3: what is always loaded, what one skill loads before work, and the production split."""
     table = ["| What | Tokens | Ceiling |", "|---|---|---|"]
@@ -428,20 +571,31 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     if always > ALWAYS_TOKENS:
         problems.append(f"budget: always-loaded context is {always} tokens (descriptions {descriptions}, pinned block {pin}, "
                         f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
+    met: set[tuple[str, str]] = set()
     for name in SKILLS:
         skill_text = ROOT / "skills" / name / "SKILL.md"
-        for state, reads in READS_STATE.get(name, {"": []}).items():
-            files = [skill_text] + [ROOT / "skills" / item for item in FIRST_STEP[name] + reads]
+        # A row: its label, the words of its failure, the step it measures, the state, and the files read besides SKILL.md.
+        rows = [("before work", "before work", "first step", state, FIRST_STEP[name] + reads) for state, reads in READS_STATE.get(name, {"": []}).items()]
+        rows += [("first run", "on a first run", "first run", state, FIRST_STEP[name] + READS_STATE.get(name, {}).get(state, []) + extra)
+                 for state, extra in FIRST_RUN.get(name, {}).items()]
+        for label, phrase, step, state, reads in rows:
+            files = [skill_text] + [ROOT / "skills" / item for item in reads]
             missing = [item for item in files if not item.is_file()]
             if missing:
-                problems.append(f"budget: {name} first step reads {missing[0].relative_to(ROOT)}, which does not exist")
+                problems.append(f"budget: {name} {step} reads {missing[0].relative_to(ROOT)}, which does not exist")
                 continue
             count = sum(tokens(item.read_text()) for item in files)
-            table.append(f"| {name} before work{f', {state}' if state else ''} | {count} | {SKILL_TOKENS} |")
-            warnings.append(ceiling_warning(f"{name} before work{f', {state}' if state else ''}", count, SKILL_TOKENS))
+            what = f"{name} {label}{f', {state}' if state else ''}"
+            table.append(f"| {what} | {count} | {SKILL_TOKENS} |")
+            warnings.append(ceiling_warning(what, count, SKILL_TOKENS))
             if count > SKILL_TOKENS:
-                problems.append(f"budget: {name} loads {count} tokens before work in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
-                                "Move detail into a reference the first step does not need")
+                problems.append(f"budget: {name} loads {count} tokens {phrase} in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
+                                f"Move detail into a reference the {step} does not need")
+            for left_out in unread(name, state, files, label == "first run", problems, met):
+                problems.append(f"budget: {what} does not count a file it reads: {left_out}. Count it in FIRST_STEP, READS_STATE or "
+                                f"FIRST_RUN, or, when it is read only on a condition, list it in READ_LATER with the words that say when")
+    for source, target in sorted(set(READ_LATER) - met):
+        problems.append(f"budget: READ_LATER lists {target} as named in {source}, and no before-work section reaches that line. Take it out")
     for state in ("event", "prototype"):
         for top in (ROOT / "skills" / item for item in STATE_REFERENCE[state]):
             for path in [top] + named_files(top):

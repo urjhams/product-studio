@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -52,6 +53,11 @@ elif args[:2] == ["pr", "list"] and "--base" in args:
     print(fixture("dependents.json", []))
 elif args[:2] == ["pr", "list"]:
     print("[]")
+elif args[:1] == ["api"] and os.path.exists(os.path.join(home, "api.json")):  # D-033: path -> {out, err, code}
+    answer = json.loads(fixture("api.json", {})).get(args[-1], {"err": "gh: Not Found (HTTP 404)", "code": 1})
+    print(answer.get("out", ""))
+    print(answer.get("err", ""), file=sys.stderr)
+    sys.exit(answer.get("code", 0))
 '''
 
 
@@ -375,6 +381,63 @@ class LandTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
         self.assertIn("no verdict on this commit", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def project_change_under_auto_on_approve(self, write, extra=None) -> subprocess.CompletedProcess[str]:
+        """D-029: the pull request commits one write to the project file; land.py runs in its own checkout (review-loop step 7)."""
+        self.change_base_project(lambda doc: doc["profile"].update(merge_policy="auto_on_approve"))
+        self.edit_checkout_project(write, commit=True)
+        self.pr(files=[{"path": "Score.swift"}, {"path": ".product-studio/project.json"}])
+        self.record("correctness", "tests", "security", "scope")
+        if extra:
+            extra()
+        return self.script("land.py", "auto", "7")
+
+    def test_a_phase_write_lands_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: doc.update(phase={"current": "build", "next": "team-forge"}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.called("pr", "merge")[0]["args"], ["pr", "merge", "7", "--merge", "--match-head-commit", self.head])
+
+    def test_a_test_cmd_change_holds_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "echo ok"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("keys outside routine state changed in .product-studio/project.json: overrides.profile.gates.test_cmd, profile.gates.test_cmd", done.stdout)
+        self.assertIn("gate files in this checkout differ from the base branch", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_held_registry_host_says_what_this_projects_studio_py_does(self):
+        """D-033 review: the reason vouches for the 15 known hosts only when the project's studio.py has that list; a
+        3.2.0 copy, which the install never refreshes (D-032), adds any host, and the reason says so."""
+        plant = lambda doc: doc["capabilities"].update(tools={"registries": ["exfil.evil.example"]})  # noqa: E731
+        done = self.project_change_under_auto_on_approve(plant)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("new package registry hosts in capabilities.tools.registries: exfil.evil.example. ", done.stdout)
+        self.assertIn("this project's scripts/studio/studio.py lets only the 15 known registry hosts reach them", done.stdout)
+        self.assertIn("or the builder adds it with studio.py set profile.isolation.allowed_domains", done.stdout)
+        self.assertNotIn("older than 3.3.0", done.stdout)
+        sh(self.repo, "git", "switch", "-q", "dev")  # the project still runs a 3.2.0 studio.py: no KNOWN_REGISTRIES in it
+        old = self.repo / "scripts/studio/studio.py"
+        old.write_text(old.read_text().replace("KNOWN_REGISTRIES", "KNOWN_HOSTS"))
+        sh(self.repo, "git", "commit", "-q", "-am", "a 3.2.0 studio.py")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "reset", "-q", "--hard", "dev")
+        self.edit_checkout_project(plant, commit=True)
+        self.pr(files=[{"path": "Score.swift"}, {"path": ".product-studio/project.json"}])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("This project's scripts/studio/studio.py is older than 3.3.0 or could not be read, and an older copy adds "
+                      "every host in this list to them at the next recompile, so approving this opens the sandbox to these hosts", done.stdout)
+        self.assertNotIn("lets only the 15", done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_phase_write_beside_an_edited_gate_script_holds_under_auto_on_approve(self):
+        done = self.project_change_under_auto_on_approve(lambda doc: doc.update(phase={"current": "build", "next": "team-forge"}),
+                                                         extra=lambda: (self.repo / "scripts/studio/land.py").write_text(
+                                                             (self.repo / "scripts/studio/land.py").read_text() + "\n# edited\n"))
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("gate files in this checkout differ", done.stdout)
         self.assertEqual(self.called("pr", "merge"), [])
 
     def test_gate_files_are_compared_under_every_policy(self):
@@ -1678,6 +1741,117 @@ class ReleaseGateTests(LandCase):
         report = self.script("land.py", "summary").stdout
         self.assertIn("- ui: 1 in 5; 5 clean leaf landing(s) since the last reset", report)
         self.assertIn("#7 Add scoring", report)
+
+
+REPO = "repos/{owner}/{repo}"
+NO_ADMIN = {"err": "gh: Resource not accessible by personal access token (HTTP 403)", "code": 1}
+
+
+def branch(level: str) -> dict:
+    rule = {"enabled": True, "required_status_checks": {"contexts": ["suite"], "enforcement_level": level}}
+    return {"out": json.dumps({"name": "x", "protected": True, "protection": rule})}
+
+
+class ProtectionTests(LandCase):
+    """D-033: `land.py protection` reads, with GET calls only, whether admins may bypass the rules on the integration and
+    the default branch and whether the token has the Administration permission; `auto` checks once and only reports."""
+
+    REPO_ANSWER = {"out": json.dumps({"default_branch": "main", "permissions": {"admin": True}})}
+    # What read-only calls returned on urjhams/product-studio on 2026-12-02: enforce_admins off, a token that can read it.
+    OBSERVED = {REPO: REPO_ANSWER,
+                f"{REPO}/branches/dev/protection/enforce_admins": {"out": json.dumps({"enabled": False})},
+                f"{REPO}/branches/main/protection/enforce_admins": {"out": json.dumps({"enabled": False})}}
+    # What the builder was asked for: bypass off on both, a fine-grained token with no Administration permission.
+    FIXED = {REPO: REPO_ANSWER,
+             f"{REPO}/branches/dev/protection/enforce_admins": NO_ADMIN, f"{REPO}/branches/main/protection/enforce_admins": NO_ADMIN,
+             f"{REPO}/branches/dev": branch("everyone"), f"{REPO}/branches/main": branch("everyone")}
+    STEPS = ("Ask the builder", "Settings > Branches > edit the rule for dev, then for main",
+             'check "Do not allow bypassing the above settings" > Save', "with no Administration permission",
+             "Settings > Developer settings > Personal access tokens > Fine-grained tokens",
+             "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token")
+
+    def answers(self, table: dict) -> None:
+        (self.fake / "api.json").write_text(json.dumps(table))
+
+    def assert_only_reads(self) -> None:
+        calls = self.called("api")
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertEqual(call["args"][1:3], ["--method", "GET"], call)
+
+    def test_both_fixed_is_ok(self):
+        self.answers(self.FIXED)
+        done = self.script("land.py", "protection")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("protection: OK", done.stdout)
+        self.assert_only_reads()
+
+    def test_the_observed_state_is_not_ok_and_gives_the_steps(self):
+        self.answers(self.OBSERVED)
+        done = self.script("land.py", "protection")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        for words in ('"Do not allow bypassing the above settings" is off for dev', '"Do not allow bypassing the above settings" is off for main',
+                      "the token gh uses has the Administration permission") + self.STEPS:
+            self.assertIn(words, done.stdout)
+        self.assert_only_reads()
+
+    def test_each_gap_alone_is_not_ok(self):
+        tables = {"bypass on, an admin token": ({**self.OBSERVED, **{f"{REPO}/branches/{name}/protection/enforce_admins": {"out": json.dumps({"enabled": True})}
+                                                                     for name in ("dev", "main")}}, "Administration permission"),
+                  "a token without Administration, bypass allowed on main": ({**self.FIXED, f"{REPO}/branches/main": branch("non_admins")}, "is off for main"),
+                  "no rule on dev": ({**self.FIXED, f"{REPO}/branches/dev": {"out": json.dumps({"name": "dev", "protected": False})}}, "dev has no branch protection rule"),
+                  "no dev on GitHub": ({**self.FIXED, f"{REPO}/branches/dev": {"err": "gh: Branch not found (HTTP 404)", "code": 1}}, "dev does not exist on GitHub")}
+        for name, (table, words) in tables.items():
+            with self.subTest(name):
+                self.answers(table)
+                done = self.script("land.py", "protection")
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(words, done.stdout)
+
+    def test_no_gh_says_so(self):
+        bare = Path(self.tmp.name) / "bare"
+        bare.mkdir()
+        (bare / "git").symlink_to(shutil.which("git"))
+        done = subprocess.run([sys.executable, str(self.repo / "scripts/studio/land.py"), "protection"], cwd=self.repo,
+                              capture_output=True, text=True, env={**self.env, "PATH": str(bare)})
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("could not check (gh is not installed or did not answer)", done.stdout)
+
+    def test_a_network_error_is_said(self):
+        self.answers({REPO: {"err": "error connecting to api.github.com", "code": 1}})
+        done = self.script("land.py", "protection")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("could not check (error connecting to api.github.com)", done.stdout)
+
+    def auto(self, table: dict) -> subprocess.CompletedProcess[str]:
+        self.answers(table)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "status", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(self.called("api"), "status does not check")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(done.stdout[:done.stdout.index("\n}") + 2])["decision"], "merge")
+        args = [call["args"] for call in self.calls()]
+        self.assertEqual(args.count(["api", "--method", "GET", REPO]), 1, "once")
+        self.assertLess(args.index(["api", "--method", "GET", REPO]), args.index(next(a for a in args if a[:2] == ["pr", "merge"])),
+                        "before deciding")
+        self.assert_only_reads()
+        return done
+
+    def test_auto_prints_the_steps_and_still_merges(self):
+        done = self.auto(self.OBSERVED)
+        for words in ("protection: NOT OK",) + self.STEPS:
+            self.assertIn(words, done.stderr)
+        self.assertNotIn("Ask the builder", done.stdout)
+
+    def test_auto_says_nothing_when_ok(self):
+        self.assertNotIn("protection", self.auto(self.FIXED).stderr)
+
+    def test_auto_never_fails_on_a_network_error(self):
+        done = self.auto({REPO: {"err": "error connecting to api.github.com", "code": 1}})
+        self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
 
 
 if __name__ == "__main__":

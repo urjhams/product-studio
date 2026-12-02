@@ -89,6 +89,7 @@ The budget after v3.1, from `validate_bundle.py --budget`: always loaded 1481 of
 | 3.1-12 | `0d99d4a` | wider gate; D-015 | test_ideation: test_an_empty_table_passes_only_with_the_line_no_ai_component_on_its_own, test_the_template_with_only_its_placeholder_row_deleted_still_fails |
 | 3.1-13 | `e13b747` | wider gate; D-016 | test_release: test_all_three_manifests_say_3_1_0, test_the_readme_lists_what_a_3_0_0_lock_must_add |
 | 3.1-14 | `b83f3f0` | wider gate; D-017 | test_studio: test_only_a_landed_exemption_lifts_a_block, test_only_a_landed_exemption_silences_the_lgpl_flag_in_block_mode; test_merge_policy: a lock row in SPINE_FIXTURES; test_land: the lock case in test_paths_are_read_from_the_repository_root_wherever_commit_runs |
+| 3.1-15 | `28d9683` | wider gate; D-018 | test_studio: test_a_dropped_or_retyped_row_blocks_until_the_change_has_landed, test_the_licence_table_is_a_spine_path_in_production_only; test_merge_policy: a row in the table |
 
 What v3.1 changes for a project that already has a lock: `ideation.py check --lock` now fails a lock written before it until the completion bar has BH-012, the leverage map has its "AI tier" section and its Embeds column, and a prototype lock has "Return reason", "Deletion test" and "First value within". Nothing migrates an old lock; the messages say what to add. The README section "Migrating from 3.0.0" lists the fields by file.
 
@@ -100,6 +101,84 @@ Not verified in v3.1:
 - The exemption is read from a local ref, `origin/<integration>`, in a scratch git repository whose ref was set with `git update-ref`, never from a real remote after a real pull request merge (D-017). Nothing fetches, so a stale `origin/<integration>` is read as it is.
 - What D-018 does not catch: an asset that was never listed in `docs/ATTRIBUTION.md` (a new package is already spine through the dependency manifests; a vendored file or a model weight is not); a row dropped or retyped while the project was a prototype, which has already landed when the state becomes production; a row classed permissive with cells that do not name GPL or AGPL, and the leverage map, which the agent still writes. The landed table is read from a local ref, so it can be stale or moved by hand, as in D-017.
 - The manifests say 3.1.0 from layer 3.1-13. The migration list in the README was checked against `check --lock` on a lock built from the 3.0.0 templates, in a scratch folder, and not on a real project.
+
+## v3.2
+
+Six layers on b82e07c, the merge of pull request #19 into `dev`, one per item of the order; merged into `dev` as pull request #21 (230ae22). The decisions are D-019 to D-024 in `docs/v3/DECISIONS.md`. Each layer passed the wider gate in its worktree, and from layer 3.2-01 on each push to the pull request ran the same gate in CI (see "CI runs" below). The budget after v3.2 is in D-024.
+
+| v3.2 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.2-01 | `e2c7bd6`, `0bc013b` | wider gate; CI run 46726925053 failed on one test (registries in file-system order), the fix `0bc013b` passed in run 46729687191; D-019 | test_release: test_the_gate_pins_its_actions_reads_only_and_times_out_every_job, test_the_gate_check_fails_each_broken_shape; test_studio: test_discover_adds_the_registries_of_the_manifests_it_finds |
+| 3.2-02 | `ce2238a` | wider gate; CI run 46731413418; D-020 | test_bundle: test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab, test_a_state_file_that_grows_counts_for_both_skills_and_the_build_file_names_no_production_reference, test_the_before_work_numbers_stay_at_or_under_the_v3_2_layer_2_targets; test_ideation: ReferenceNamingTests |
+| 3.2-02b | `f6f9ce9` | wider gate; CI run 46736022135; D-022 | test_bundle: test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype |
+| 3.2-03 | `e839a81` | wider gate; no CI run of its own, it was pushed with `f6f9ce9`; D-021 | test_studio: test_a_licence_exception_names_the_library_when_the_row_names_one, test_a_component_only_line_that_is_not_landed_still_gets_the_library_message, test_a_licence_text_counts_as_copyleft_by_name_unless_the_order_lifts_it |
+| 3.2-04 | `3f50bc4` | wider gate; CI run 46739536652: suite passed, floor cancelled when the next push started run 46741168935; D-023 | test_release: ProjectGateTest (8 tests) |
+| 3.2-05 | `1b630d0` | wider gate; CI run 46741168935; D-024 | test_release: test_all_three_manifests_say_3_2_0, test_the_gate_never_runs_on_pull_request_target, test_the_readme_lists_what_a_3_1_0_project_must_change, test_the_spike_result_is_written_in_the_leverage_map_and_never_in_the_lock; test_ideation: SealGraderTests |
+
+## v3.3
+
+Eight layers on 230ae22, the merge of pull request #21 into `dev`: notes 1 to 4 of the v3.2 review (3.3-01 to 3.3-04), then items 1 to 4 of the v3.3 order and the builder's answers of 2026-12-02. The decisions are D-025 to D-032. Pull request #22 holds 3.3-01 to 3.3-04 (head 427cbf5). The commits after it were not pushed, so CI has not run on them: their gate is the wider gate, run on the machine of the build. At layer 3.3-11 the suite has 19 test files and 739 tests (1,350 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+
+| v3.3 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.3-01 | `a2d196a` | wider gate; CI run 46745754706; D-025 | test_bundle: test_team_forge_counts_the_production_state_file_in_production_only |
+| 3.3-03 | `ade2809` | wider gate; no CI run of its own, it was pushed with `427cbf5`; D-027 | test_release: test_the_gate_runs_the_commands_of_the_fetched_branch_not_those_of_the_checkout |
+| 3.3-04 | `427cbf5` | wider gate; CI run 46747819523; D-028 | test_merge_policy: three rows of the policy table |
+| 3.3-05 | `d231bc4` | wider gate; not pushed; D-026 | test_bundle: test_the_first_run_rows_count_what_a_first_run_reads_and_the_before_work_rows_do_not, test_a_first_run_over_6000_tokens_fails_on_a_first_run_only_in_the_state_that_reads_the_file, test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules |
+| 3.3-06 | `9e5cb57` | wider gate; not pushed; D-029 | test_merge_policy: ProjectFileStateKeyTests (19 tests), OneClassifierTests (2 tests) |
+| 3.3-07 | `e69edfd` | wider gate; not pushed; D-030 | test_hooks_guards: AdminBypassTests, test_gh_by_another_name_is_still_gh, one row in GitGuardTests |
+| 3.3-09 | `0d7b1fc` | wider gate; not pushed; D-031 | test_bundle: the nine tests of D-031, among them test_a_skill_that_names_a_read_before_work_that_no_row_counts_fails_in_every_row_of_that_skill and test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails |
+| 3.3-11 | the commit of D-032 | wider gate; not pushed; D-032 | test_release: test_all_three_manifests_say_3_3_0, test_the_readme_lists_what_a_3_2_0_project_must_change, test_results_names_every_layer_of_v3_1_to_v3_3; test_hooks_guards: AdminBypassTests (ten rows blocked and five passed, for `$'...'`, a variable and xargs) |
+
+The budget at layer 3.3-11, from `validate_bundle.py --report --budget`, tokens as characters / 4 rounded up. No ceiling was raised in v3.2 or v3.3, and no skill description or when_to_use changed.
+
+| What | Tokens | Ceiling |
+|---|---|---|
+| skill descriptions | 992 | |
+| pinned block, the longest of the states | 437 | |
+| session card | 52 | |
+| **always loaded** | 1481 | 1500 |
+| product-studio before work, event | 4066 | 6000 |
+| product-studio before work, prototype | 4058 | 6000 |
+| product-studio before work, production | 4894 | 6000 |
+| product-studio first run, event | 5679 | 6000 |
+| product-studio first run, prototype | 5930 | 6000 |
+| ideation-lab before work, event | 4660 | 6000 |
+| ideation-lab before work, prototype | 4557 | 6000 |
+| ideation-lab first run, event | 5760 | 6000 |
+| ideation-lab first run, prototype | 5916 | 6000 |
+| team-forge before work, event | 5083 | 6000 |
+| team-forge before work, prototype | 5075 | 6000 |
+| team-forge before work, production | 5911 | 6000 |
+| review-loop before work | 4708 | 6000 |
+| graduate before work | 2528 | 6000 |
+| graduate first run, event | 3628 | 6000 |
+| graduate first run, prototype | 3887 | 6000 |
+| longest agent brief (lead), words | 386 | 400 |
+
+### CI runs
+
+Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --limit 30` on 2026-12-02, a read-only call: nine runs.
+
+| Run | Event | Branch | Commit | Layers | Result |
+|---|---|---|---|---|---|
+| 46726925053 | pull request #21 | `v3.2` | `e2c7bd6` | 3.2-01 | failure: suite failed one test, the registries order of D-019; floor passed |
+| 46729687191 | pull request #21 | `v3.2` | `0bc013b` | 3.2-01 | success |
+| 46731413418 | pull request #21 | `v3.2` | `ce2238a` | 3.2-02 | success |
+| 46736022135 | pull request #21 | `v3.2` | `f6f9ce9` | 3.2-03, 3.2-02b | success |
+| 46739536652 | pull request #21 | `v3.2` | `3f50bc4` | 3.2-04 | cancelled: suite passed, floor was cancelled at 20:45 when the next push started a run (cancel-in-progress) |
+| 46741168935 | pull request #21 | `v3.2` | `1b630d0` | 3.2-04, 3.2-05 | success |
+| 46744263776 | push | `dev` | `230ae22` | the merge of #21 | success |
+| 46745754706 | pull request #22 | `v3.3` | `a2d196a` | 3.3-01 | success |
+| 46747819523 | pull request #22 | `v3.3` | `427cbf5` | 3.3-03, 3.3-04 | success |
+
+Not verified in v3.2 and v3.3:
+
+- No model-backed eval ran in v3.3. The rows of the budget measure what the text tells the model to read, not what a model reads.
+- Layers 3.3-05 to 3.3-11 have no CI run: nothing was pushed. Their gate ran on one Mac, with Python 3.12 and `/usr/bin/python3` 3.9.6.
+- The branch protection of `dev` and `main` (D-019) and "Do not allow bypassing the above settings" with an agent token without the Administration permission (D-030, answer 4) are repository settings. Nothing in the bundle checks them, and answer 4 is not confirmed yet.
+- The "Migrating from 3.2.0" section was checked in a scratch folder on a project made by the 3.2.0 `studio.py`, not on a real project: `ci-gate` with the project's 3.2.0 copy and with the 3.3.0 one; a `phase` write and a `set stacking` with the bundle's 3.3.0 `studio.py`; and a registry host written by hand, with the project's 3.2.0 copy (the host reaches the allowlist, no `no-admin-bypass`) and after the `cp` of the 3.3.0 copy (the first `set` drops the host and adds the line). The review-loop install does not refresh `scripts/studio/studio.py`; the section gives the `cp` step.
+- The guards read the command text and cannot be complete (D-030). Since D-032 the floor reads `$'...'`, `$"..."`, `--admin` through a variable set on the same line and a bare gh fed by xargs; a variable set by an earlier command, or a script in a file, still passes. A first run that starts in team-forge or review-loop is not counted (D-031, A reading (8)).
 
 ## Layers the orchestrator sent back after reading the diff
 

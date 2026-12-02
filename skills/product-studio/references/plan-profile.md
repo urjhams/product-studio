@@ -44,3 +44,10 @@ When a workflow or an agent team is not available, is switched off, or would pas
 ## The guard
 
 No hook can read usage, so by default the guard is `advisory`: watch the usage window and stop fanning out at the percentage. It becomes `ci-enforced` in Claude Code when the status line module is installed: `usage_statusline.py` writes the five-hour percentage to `.product-studio/usage.json`, and the `budget_guard` hook blocks a new agent spawn at or above `guard_pct`. Installing a status line replaces the one the builder has, so ask first.
+
+## Plan profile and agents
+
+- **Choose the model tier and the effort before writing a brief.** Small for lookups and mechanical work, mid for building and review, strong only where judgment decides the result (the critic, the taste lens, the lead on `max`). The table is `python3 scripts/studio/studio.py show capabilities.budget.roles`.
+- Every agent definition and every spawn names both. Nothing inherits a strong model or a high effort by default.
+- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report.
+- When a workflow or an agent team is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).

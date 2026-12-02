@@ -16,7 +16,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 
 ## Real user data
 
-The secret deny rules hold from the first day. The Bash sandbox is on (`profile.isolation.sandbox` is `on`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on the sandbox is `required` (`failIfUnavailable`) and Bash reaches only the allowlist (`house-rules.md`, Isolation), and tests use fake data only.
+The secret deny rules hold from the first day. The Bash sandbox is on (`profile.isolation.sandbox` is `on`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on the sandbox is `required` (`failIfUnavailable`) and Bash reaches only the allowlist (`rules-more.md`, Isolation), and tests use fake data only.
 
 ## Overnight runs
 
@@ -42,3 +42,18 @@ The safety floor stays: no secrets in the repository, test data labelled as fake
 ## Exit
 
 When the testers have answered the question, or the timebox ends, run `graduate`. It reaches one verdict, citing the validation evidence: Continue (start production), Redirect, Cut or Stop. Continue may move the project to `production`; what production keeps is the validated intent, not the code.
+
+What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. `graduate` decides whether any of the code is kept or rewritten.
+
+## Differences from the event state
+
+| Setting | Event | Prototype |
+|---|---|---|
+| Goal | one demo moment for judges, fixed deadline | answer one validation question with real users, timeboxed |
+| Rubric | the event rubric, plus partner technology | the validation question and its kill metric |
+| Lenses | demo-impact, correctness, security, taste | validation-impact, correctness, security, taste |
+| Checkpoint | every 3 hours | daily |
+| Smoke test | the demo path | the hero flow |
+| Timebox | the event deadline | `timebox_days: 14` |
+| Done bar | the demo landed | the validation evidence is written down |
+| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |

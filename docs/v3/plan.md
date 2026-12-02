@@ -86,6 +86,34 @@ Built on d6bc6b8, the merge of pull request #18 (the v3 stack) into `dev`. The b
 | 3.1-14 | `v3.1/14-lock-is-the-builders` | lock.md is an intent file, so a change to it is spine; in production `studio.py licences` reads the exemptions from `origin/<integration>` and fails closed when it cannot | D-017 |
 | 3.1-15 | `v3.1/15-attribution-is-the-builders` | `docs/ATTRIBUTION.md` is a spine path in production; in production `studio.py licences` also counts a risky row of the table on `origin/<integration>` that the checkout drops or changes | D-018 |
 
+## v3.2 (2026-12-01)
+
+Built on b82e07c, the merge of pull request #19 (the v3.1 stack) into `dev`. The rules of the order, word for word: "Record each as a D- entry. No ceiling is raised in v3.2. Skill descriptions and when_to_use stay unchanged (triggering is checked only by paid evals)." One layer per item, each built from the item's words, which its D- entry holds. From layer 3.2-01 on, every push to a pull request runs `gate.yml` in CI. Merged into `dev` as pull request #21 (230ae22).
+
+| v3.2 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.2-01 | `v3.2/01-ci` | A CI gate for this repository: `gate.yml`, the jobs `suite` and `floor`, no model call; the two checks required on `dev` and `main` | D-019 |
+| 3.2-02 | `v3.2/02-ideation-budget` | ideation-lab reads 4,660 and 4,795 tokens before work: the build sections of a state file move to `<state>-build.md` | D-020 |
+| 3.2-02b | `v3.2/02b-team-forge-budget` | team-forge is counted with the state files it reads; its role table and its people section move to `roles.md` | D-022 |
+| 3.2-03 | `v3.2/03-licence` | The licence check reads what a licence text says; a Licence exception names the library | D-021 |
+| 3.2-04 | `v3.2/04-project-ci` | A production project with no CI gets `studio-gate.yml` from `studio.py ci-gate` | D-023 |
+| 3.2-05 | `v3.2/05-small-items` | The spike result in the leverage map, the BH-001 proof wait, version 3.2.0, `persist-credentials: false`, no `pull_request_target`, NC blocks in the map, the seal grader | D-024 |
+
+## v3.3 (2026-12-01 to 2026-12-02)
+
+Built on 230ae22, the merge of pull request #21 into `dev`. Layers 01 to 04 are notes 1 to 4 of the v3.2 review, put to the builder with their cost and answered "ok go as your recommended" and then "oh actually then go build notes 1 to 4 after that". The rest are items 1 to 4 of the v3.3 order and the builder's answers of 2026-12-02. The rules, word for word: "continue on the v3.3 branch, one commit per item, record each as a D- entry. No ceiling is raised. Skill descriptions and when_to_use stay unchanged." The commits are those of the stack `v3.3/10-stack` and this layer, one per row, in the order below; a branch named in the table may hold an earlier copy of its commit. Numbers 02 and 08 are not layers: 02 was a first attempt at D-026, held and rebuilt as 05, and 08 an earlier top of the stack.
+
+| v3.3 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.3-01 | `v3.3/01-team-forge-production` | team-forge is counted in production too; the plan file, the generated table and the hooks move to `plan-and-hooks.md` | D-025 |
+| 3.3-03 | `v3.3/03-gate-reads-base` | `studio-gate.yml` reads the project file from the fetched branch, not from the pull request | D-027 |
+| 3.3-04 | `v3.3/04-auto-on-approve` | Merge policy `auto_on_approve` holds a change to `.github/**` and to the project file | D-028 |
+| 3.3-05 | `v3.3/05-first-run-budget` | The first run of product-studio is counted with every file it reads; what it does not need moves to four files read later | D-026 |
+| 3.3-06 | `v3.3/06-policy-keys-2` | Under `auto_on_approve` a change to the project file lands only when every changed key is routine state; `land.py` and `merge_policy.py` call one classifier | D-029 (narrows D-028) |
+| 3.3-07 | `v3.3/07-admin-bypass-2` | The safety floor blocks `gh pr merge --admin` and a write to branch protection or a ruleset; gh by another name is gh | D-030 |
+| 3.3-09 | `v3.3/09-ideation-first-run-r` | The first run of ideation-lab and graduate is counted; the gate fails on a file read before work that no row counts | D-031 |
+| 3.3-11 | `v3.3/11-release-r` | Version 3.3.0 in the three manifests, the README section "Migrating from 3.2.0" (with the hand copy of `studio.py`), this plan and the results brought to v3.3, and the floor reads `$'...'` | D-032 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

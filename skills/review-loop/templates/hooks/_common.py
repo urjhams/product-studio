@@ -114,18 +114,174 @@ def strip_prefix(words: list[str]) -> list[str]:
     return words[index:]
 
 
+HEREDOC_DATA = {"cat", "git"}  # programs that read a here-document as data, never as commands
+WORD_END = set(" \t\n;&|()<>")
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def ansi_c(command: str, index: int) -> tuple[str, int] | None:
+    """The text of a `$'...'` word that opens at index (its quote), as the shell expands it, and where the word ends.
+    None when it does not close."""
+    out: list[str] = []
+    while index + 1 < len(command):
+        index += 1
+        char = command[index]
+        if char == "'":
+            return "".join(out), index + 1
+        if char != "\\" or index + 1 >= len(command):
+            out.append(char)
+            continue
+        index += 1
+        code = command[index]
+        number = None
+        if code in "xuU":
+            digits = re.match(r"[0-9A-Fa-f]{1,%d}" % {"x": 2, "u": 4, "U": 8}[code], command[index + 1:])
+            if digits:
+                number, index = int(digits.group(0), 16), index + digits.end()
+        elif code in "01234567":
+            digits = re.match(r"[0-7]{1,3}", command[index:])
+            number, index = int(digits.group(0), 8), index + digits.end() - 1
+        elif code == "c" and index + 1 < len(command):
+            number, index = ord(command[index + 1]) & 31, index + 1
+        if number is not None:
+            out.append(chr(min(number, 0x10FFFF)))
+        else:
+            out.append(ANSI_C.get(code, "\\" + code))
+    return None
+
+
+def shell_text(command: str) -> str:
+    """The line as the shell reads it, for scan: comments dropped, a line continuation joined, a backtick
+    substitution written as `$( )`, and the body of a quoted here-document fed to cat or git dropped, since nothing
+    in it runs (the Claude Code commit form `git commit -m "$(cat <<'EOF' ... EOF)"`). Anything it cannot read is
+    kept as text, which only blocks more."""
+    out: list[str] = []
+    modes = ["code"]  # code, sub (inside $( )), tick (inside backticks), single, double
+    depth = [0]
+    start = 0  # where the current simple command starts in out
+    pending: list[tuple[str, bool]] = []
+    index = 0
+    while index < len(command):
+        char, mode = command[index], modes[-1]
+        after = command[index + 1:index + 2]
+        index += 1
+        if mode == "single":
+            if char == "'":
+                modes.pop()
+            out.append(char)
+            continue
+        if char == "\\" and after == "\n":
+            index += 1  # a line continuation
+            continue
+        if mode == "double":
+            if char == "\\":
+                out.append(char + after)
+                index += 1
+            elif char == '"':
+                modes.pop()
+                out.append(char)
+            elif char == "$" and after == "(":
+                modes.append("sub")
+                depth.append(0)
+                out.append("$(")
+                index += 1
+                start = len(out)
+            elif char == "`":
+                modes.append("tick")
+                out.append("$(")
+                start = len(out)
+            else:
+                out.append(char)
+            continue
+        if char == "\\" and after == "`":
+            char, after = "`", command[index + 1:index + 2]  # an escaped backtick still opens or closes one: over-blocking is safe
+            index += 1
+        elif char == "\\":
+            out.append(char + after)
+            index += 1
+            continue
+        if char == "$" and after == "'":
+            expanded = ansi_c(command, index)
+            if expanded is not None:  # `$'--ad\x6din'` is `--admin` to the shell
+                out.append("'" + expanded[0].replace("'", "'\"'\"'") + "'")
+                index = expanded[1]
+                continue
+        elif char == "$" and after == '"':
+            continue  # `$"..."` is a double-quoted word the shell may translate: the same word here
+        if char == "#" and (not out or out[-1][-1:] in WORD_END):
+            while index < len(command) and command[index] != "\n":
+                index += 1  # a comment, to the end of its line
+            continue
+        if char in "'\"":
+            modes.append("single" if char == "'" else "double")
+            out.append(char)
+        elif char == "`":
+            if mode == "tick":
+                modes.pop()
+                out.append(" ) ")
+            else:
+                modes.append("tick")
+                out.append(" $( ")
+            start = len(out)
+        elif char == "$" and after == "(":
+            modes.append("sub")
+            depth.append(0)
+            out.append("$(")
+            index += 1
+            start = len(out)
+        elif char == "(" and mode == "sub":
+            depth[-1] += 1
+            out.append(char)
+        elif char == ")" and mode == "sub" and depth[-1] == 0:
+            modes.pop()
+            depth.pop()
+            out.append(char)
+            start = len(out)
+        elif char == "<" and after == "<" and command[index + 1:index + 2] != "<" and out[-1:] != ["<"]:
+            found = re.match(r"<(-?)[ \t]*([^\s;&|()<>]+)", command[index:])
+            if not found:
+                out.append(char)
+                continue
+            raw = found.group(2)
+            index += found.end()
+            out.append("<<" + found.group(1) + " " + raw)
+            reader = strip_prefix("".join(out[start:]).split())
+            if re.search(r"['\"\\]", raw) and reader and os.path.basename(reader[0]) in HEREDOC_DATA:
+                pending.append((raw.replace("'", "").replace('"', "").replace("\\", ""), found.group(1) == "-"))
+        elif char == "\n" and pending:
+            out.append(char)
+            start = len(out)
+            for delimiter, tabs in pending:
+                lines = command[index:].split("\n")
+                ends = [number for number, line in enumerate(lines) if (line.lstrip("\t") if tabs else line) == delimiter]
+                if ends:  # no end line: the body stays as text
+                    index += sum(len(line) + 1 for line in lines[:ends[0] + 1])
+            pending = []
+        else:
+            out.append(char)
+            if char in ";&|()\n":
+                start = len(out)
+    return "".join(out)
+
+
 def scan(command: str) -> tuple[list[tuple[list[str], bool]], bool] | None:
     """Split a line into simple commands, each with whether a pipe or a redirect from a file feeds it, and whether the
-    line has a here-string or a here-document. None when the quotes do not balance."""
-    lexer = shlex.shlex(command.replace("`", " ; ").replace("\n", " ; "), posix=True, punctuation_chars="();&|<>")
+    line has a here-string or a here-document. None when the quotes do not balance.
+
+    A command substitution in the place of the command word, as in `$(which gh) pr merge`, leaves a `$` as the first
+    word of what follows it, so the guards read that command as one named by a variable."""
+    lexer = shlex.shlex(shell_text(command).replace("\n", " ; "), posix=True, punctuation_chars="();&|<>")
     lexer.whitespace_split = True
+    lexer.commenters = ""  # shell_text dropped the comments; a `#` inside a word is not one
     try:
         words = list(lexer)
     except ValueError:
         return None
     found: list[tuple[list[str], bool]] = []
     current: list[str] = []
-    piped = fed = False
+    piped = fed = leads = False
+    opened: list[bool] = []  # for each open parenthesis: is it a substitution in the place of the command word
     for word in words + [";"]:
         if word and set(word) <= OPERATORS:
             if current:
@@ -137,10 +293,24 @@ def scan(command: str) -> tuple[list[tuple[list[str], bool]], bool] | None:
             flat = word.replace("(", "").replace(")", "")
             piped = flat in ("|", "|&") or (piped and not flat)
             fed = fed or "<<" in word or "<(" in word
-        elif word != "$":
+            named_by = False
+            for char in word:
+                if char == "(":
+                    opened.append(leads)
+                    leads = False
+                elif char == ")":
+                    named_by = opened.pop() if opened else False
+                else:
+                    named_by = False
+            if named_by:
+                current = ["$"]
+        elif word == "$":
+            leads = all(os.path.basename(word) == "timeout" or re.fullmatch(r"[\d.]+[smhd]?", word) for word in strip_prefix(current))
+        else:
+            leads = False
             current.append(word)
     simple = [(strip_prefix(words), piped) for words, piped in found]
-    return [(words, piped) for words, piped in simple if words], fed
+    return [(words, piped) for words, piped in simple if words and words != ["$"]], fed
 
 
 def inner_texts(simple: list[str]) -> list[str]:
@@ -166,7 +336,7 @@ def segments(command: str) -> list[list[str]] | None:
     for simple, _ in scanned[0]:
         cleaned.append(simple)
         for text in inner_texts(simple):
-            cleaned.extend(segments(text) or [text.split()])
+            cleaned.extend(words for words in segments(text) or [text.split()] if words)  # `bash -c "  "` holds no command
     return cleaned
 
 
@@ -197,6 +367,81 @@ def reads_stdin_shell(command: str) -> bool:
     found, fed = scanned
     return any((runs_stdin_shell(simple) and (piped or fed)) or any(reads_stdin_shell(text) for text in inner_texts(simple))
                for simple, piped in found)
+
+
+GH_VALUE_FLAGS = {"-R", "--repo", "--hostname"}
+GH_FLAGS_ALONE = {"-h", "--help", "--version"}
+API_VALUE_FLAGS = {"--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--cache", "--preview", "--hostname"}
+
+
+def gh_args(words: list[str]) -> list[str] | None:
+    """The words after gh in a simple command, or None when it is not a gh command."""
+    for index, word in enumerate(words):
+        if named(word, "gh"):
+            return words[index + 1:]
+    if words[0].startswith("$"):
+        return words[1:]  # `$GH pr merge`, and `$(which gh) pr merge`, which scan leaves as `$ pr merge`
+    return None
+
+
+def subcommand(args: list[str], eager: bool = False) -> list[str]:
+    """gh's subcommand path: the words that are neither a flag nor the value of one that takes a value.
+
+    Plain, only -R, --repo and --hostname take a value. Eager reads it as gh does while it looks for the subcommand:
+    any `-x` or `--name` with no `=`, other than --help and --version, takes the next word, so `gh -X DELETE api` is
+    an api call."""
+    path: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in GH_VALUE_FLAGS or (eager and arg.startswith("-") and "=" not in arg and arg not in GH_FLAGS_ALONE
+                                       and (len(arg) == 2 or arg.startswith("--"))):
+            skip = True
+        elif not arg.startswith("-"):
+            path.append(arg)
+    return path
+
+
+def gh_paths(args: list[str]) -> list[list[str]]:
+    """Both readings of the subcommand path. A rule that matches either one holds: over-blocking is the safe side."""
+    plain, eager = subcommand(args), subcommand(args, eager=True)
+    return [plain] if plain == eager else [plain, eager]
+
+
+def api_call(args: list[str]) -> tuple[str, bool, bool, str]:
+    """A gh api call as (method, fields, upload, endpoint): -X and --method in any spelling, -f, -F and --field, read
+    from every flag of the call, those before `api` too (`gh -X DELETE api ...`). The endpoint is the first plain word
+    after `api`."""
+    first = args.index("api")
+    method, fields, upload, endpoint = "", False, False, ""
+    index = 0
+    while index < len(args):
+        word = args[index]
+        index += 1
+        name, equals, value = word.partition("=")
+        if index - 1 == first:
+            continue
+        if word.startswith("--"):
+            if name == "--method":
+                method = value if equals else (args[index] if index < len(args) else "")
+            fields = fields or name in ("--field", "--raw-field")
+            upload = upload or name == "--input"
+            if not equals and name in API_VALUE_FLAGS:
+                index += 1
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], 1):
+                if letter in "fFXqtHp":  # these take a value: the rest of the word, or the next word
+                    value = word[position + 1:].lstrip("=") if letter == "X" else word[position + 1:]
+                    if not value:
+                        value = args[index] if index < len(args) else ""
+                        index += 1
+                    fields = fields or letter in "fF"
+                    method = value if letter == "X" else method
+                    break
+        elif not endpoint and index - 1 > first:
+            endpoint = word
+    return method, fields, upload, endpoint
 
 
 def has_run(words: list[str], run: tuple[str, ...]) -> bool:

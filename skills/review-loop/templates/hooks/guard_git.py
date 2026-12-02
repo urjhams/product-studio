@@ -9,6 +9,12 @@ a push on a line that first moves a branch or the checkout (`gh pr checkout` too
 shared branch, moving a shared branch by force, and force-deleting a local branch. The one way back is allowed: `reset
 --hard` or `branch -f` onto the shared branch's own remote copy. Everything else passes untouched.
 
+The admin bypass is the safety floor (D-030): `gh pr merge --admin`, and a `gh api` write to branch protection or a
+ruleset, are blocked before any gate is read, so neither `git_guard` nor `merge_guard` set to false lets them through.
+It reads a word as the shell joins it (`--ad''min`, `$'\\x2d-admin'`), and `--admin` handed on through xargs or through a
+variable set on the same line. It reads command text only, so it cannot be complete: a variable set by an earlier
+command, or a script in a file, still passes. The control is the repository setting and the token (D-030, D-032).
+
 In trunk mode a leaf slice lands on the integration branch through `scripts/studio/land.py commit`, which runs the
 free gate first. That script is not a git command, so this guard lets it through; a direct `git commit` on a shared
 branch is still blocked, and the reason names the script.
@@ -19,11 +25,20 @@ import re
 
 from pathlib import Path
 
-from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
+from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, gh_paths, git, hook_cwd, named, profile, project_root, read_input,
+                     reads_stdin_shell, segments, shell_text)
 
 DEFAULT_PROTECTED = ["main", "master", "dev", "develop"]
 VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+# Branch protection and its parts (required_status_checks, enforce_admins, ...), and repository or organisation rulesets.
+PROTECTION = re.compile(r"(?:^|/)(?:(?:repos/[^/?]+/[^/?]+|repositories/\d+)/(?:branches/[^?]+/protection|rulesets)"
+                        r"|(?:orgs|enterprises)/[^/?]+/rulesets)(?:[/?]|$)", re.I)
+GRAPHQL = re.compile(r"(?:^|/)graphql/?$", re.I)
+RULE_MUTATION = re.compile(r"(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)\b", re.I)
+FLOOR_WORDS = re.compile(r"--admin|protection|ruleset", re.I)
+UNQUOTED = str.maketrans("", "", "'\"\\")  # `--ad''min` and `--ad\min` are `--admin` to the shell
+FLOOR_RAW = re.compile(r"\bgh\b.*--admin|branches/\S*/protection|rulesets\b|BranchProtectionRule|RepositoryRuleset", re.I)
 MOVERS = {"checkout", "switch", "merge", "pull", "rebase", "reset", "cherry-pick", "commit", "revert", "am", "branch",
           "update-ref", "symbolic-ref", "fetch", "stash", "worktree"}
 
@@ -195,9 +210,71 @@ def gh_checkout(words: list[str]) -> bool:
     return path[:2] == ["pr", "checkout"]
 
 
+def bypass(words: list[str]) -> str:
+    """The safety floor: a merge or a protection change that goes past the branch protection of the repository."""
+    args = gh_args(words)
+    if args is None:
+        return ""
+    paths = gh_paths(args)
+    if any(path[:2] == ["pr", "merge"] for path in paths) and any(arg.split("=", 1)[0].strip() == "--admin" for arg in args):
+        return "`gh pr merge --admin` merges past the branch protection and its required checks"
+    if any(path[:1] == ["api"] for path in paths):
+        method, fields, upload, endpoint = api_call(args)
+        writes = method.upper() not in ("", "GET") or fields or upload
+        if writes and (PROTECTION.search(endpoint) or (GRAPHQL.search(endpoint) and any(RULE_MUTATION.search(arg) for arg in args))):
+            return "an agent never writes or deletes branch protection or a ruleset: that setting is the builder's"
+    return ""
+
+
+def floor(command: str, parsed: list[list[str]] | None) -> str:
+    """D-030: read before any gate, so no profile value switches it off."""
+    plain = command.translate(UNQUOTED) + "\n" + shell_text(command).translate(UNQUOTED)  # `$'\x2d-admin'` read as well
+    if parsed is None:
+        return "this command has unbalanced quotes and names an admin merge or a protection rule" if FLOOR_RAW.search(plain) else ""
+    if FLOOR_WORDS.search(plain) and reads_stdin_shell(command):
+        return STDIN_SHELL_REASON
+    reason = next((reason for reason in map(bypass, parsed) if reason), "")
+    if not reason and "--admin" in plain and re.search(r"\bxargs\b", plain):
+        # `echo --admin | xargs gh pr merge 7`, and a bare gh fed the whole call: `printf "pr merge 7 --admin" | xargs gh`
+        fed = ["pr", "merge"] if re.search(r"\bpr\W+merge\b", plain) else []
+        bare = [words for words in parsed if gh_args(words) is not None and not any(gh_paths(gh_args(words)))]
+        if any(bypass(words + ["--admin"]) for words in parsed) or any(bypass(words + fed + ["--admin"]) for words in bare):
+            reason = "`--admin` reaches `gh pr merge` through xargs"
+    if not reason and "--admin" in plain:
+        # `x=--admin; gh pr merge 7 $x`: a word the shell expands may hold the flag the line spells elsewhere.
+        if any(bypass(words + ["--admin"]) for words in parsed if any("$" in word for word in gh_args(words) or [])):
+            reason = "`--admin` can reach `gh pr merge` through a variable on this line"
+    return reason
+
+
+def ask_builder(root: Path) -> str:
+    """D-033: what the agent asks the builder to do, step by step, so the floor is not the only thing in the way."""
+    try:  # never let a strange project file turn the block into a crash, which would let the command run
+        integration = str(profile(root)["merge"]["integration_branch"])
+    except Exception:
+        integration = "dev"
+    default = (git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main").split("/", 1)[-1]
+    return ("Ask the builder to close this path on GitHub: (1) the repository's Settings > Branches > edit the rule for "
+            f"{', then for '.join(dict.fromkeys((integration, default)))} > check \"Do not allow bypassing the above settings\" > "
+            "Save; (2) give the agent a fine-grained personal access token for this repository only, with no Administration "
+            "permission (Settings > Developer settings > Personal access tokens > Fine-grained tokens: Contents and Pull "
+            "requests read and write, Metadata read), then run gh auth login --with-token. "
+            "python3 scripts/studio/land.py protection checks both.")
+
+
 def main() -> None:
     data = read_input()
     command = str(data.get("tool_input", {}).get("command", ""))
+    # The floor reads every command: a pre-filter on the raw text would miss `--ad''min`, which the shell joins back.
+    try:
+        parsed = segments(command)
+        reason = floor(command, parsed)
+    except Exception:  # the floor fails closed: exit 1 would let the command run
+        parsed, reason = None, "the floor could not read this command"
+    if reason:
+        root = project_root(data)
+        block(f"Blocked by the safety floor: {reason}. The builder merges a red pull request, or changes protection, by hand. "
+              + ask_builder(root), root=root, tool="Bash", key=command_key(command))
     if "git" not in command and "sh" not in command:
         return
     root = project_root(data)
@@ -211,7 +288,6 @@ def main() -> None:
     if "git" not in command:
         return
     shared = protected_branches(root)
-    parsed = segments(command)
     if parsed is None:
         if re.search(r"git\b.*\b(push\b.*(--force|-f\b|--delete|--mirror|--prune|\s:)|reset\s+--hard|branch\s+-D)", command):
             block("Blocked: this command has unbalanced quotes and looks like destructive git. Run it as one plain command.",

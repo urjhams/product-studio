@@ -101,6 +101,37 @@ class MergeGuardTests(GuardCase):
             ("ls", 0),
         ])
 
+    def test_gh_by_another_name_is_still_gh(self):
+        # D-030, answer 3b: a merge through gh found by which, env, command or a path is blocked; "pr merge" quoted is prose.
+        self.assert_table("guard_merge.py", [
+            ("$(which gh) pr merge 7", 2),
+            ("$(which gh) -R o/r pr merge 7", 2),
+            ("$(which gh) --repo o/r pr merge 7", 2),
+            ("$(which gh) pr -R o/r merge 7", 2),
+            ("env gh pr merge 7", 2),
+            ("command gh pr merge 7", 2),
+            ("/opt/homebrew/bin/gh -R o/r pr merge 7", 2),
+            ("echo gh pr merge", 2),
+            ("$(which gh) api -X PUT repos/o/r/pulls/7/merge", 2),
+            ("$(which gh) -R o/r api -X PUT repos/o/r/pulls/7/merge", 2),
+            ("$(which gh) pr review 7 --approve", 2),
+            ("$(which gh) auth token", 2),
+            ("env $(which gh) pr merge 7", 2),
+            ("`which gh` pr merge 7", 2),
+            ("gh -X PUT api repos/o/r/pulls/7/merge", 2),
+            ("echo hi # then\ngh pr merge 7", 2),
+            ('git commit -m "pr merge later"', 0),
+            ('gh pr create --body "run gh pr merge after review"', 0),
+            ('echo "gh pr merge"', 0),
+            ("$(which gh) -R o/r pr view 7", 0),
+            ("echo pr merge 7", 0),
+            ("make pr merge", 0),
+            ("rg -n pr merge docs", 0),
+            ("ls # gh pr merge 7", 0),
+            ("git commit -m \"$(cat <<'EOF'\nFix pr merge flow\nEOF\n)\"", 0),
+            ("git commit -m \"$(cat <<'EOF'\nfeat: the safety floor blocks gh pr merge --admin and a gh api write to branch protection or a ruleset [D-030]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nEOF\n)\"", 0),
+        ])
+
     def test_approvals_and_the_two_human_labels_belong_to_a_person(self):
         self.assert_table("guard_merge.py", [
             ("gh pr review 7 --approve", 2),
@@ -620,6 +651,143 @@ class GitGuardTests(GuardCase):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": {"protected_branches": ["main", "release"]}}}))
         self.assert_table("guard_git.py", [("git push -f origin release", 2), ("git push -f origin dev", 0)])
+
+    def test_an_empty_shell_string_does_not_open_the_guard(self):
+        # `bash -c "  "` once made an empty command, the hook crashed with exit 1, and exit 1 does not block.
+        self.assert_table("guard_git.py", [('bash -c "  " ; git push -f origin main', 2)])
+
+
+class AdminBypassTests(GuardCase):
+    """D-030: the safety floor in guard_git. No gate in the project file switches it off."""
+
+    BLOCKED = [
+        "gh pr merge 7 --admin",
+        "gh pr merge --admin 7 --squash",
+        "gh pr merge 7 --squash --admin=true",
+        "gh -R o/r pr merge 7 --admin",
+        "gh pr merge --repo o/r 7 --admin",
+        "/opt/homebrew/bin/gh pr merge 7 --admin",
+        "env GH_TOKEN=x gh pr merge 7 --admin",
+        "sudo gh pr merge 7 --admin",
+        "timeout 30 gh pr merge 7 --admin",
+        "echo 7 | xargs gh pr merge --admin",
+        'bash -c "gh pr merge 7 --admin"',
+        'echo "$(gh pr merge 7 --admin)"',
+        "x=\\`gh pr merge 7 --admin\\`",
+        "$(which gh) pr merge 7 --admin",
+        "$GH pr merge 7 --admin",
+        "echo 'gh pr merge 7 --admin' | sh",
+        'gh pr merge 7 --admin "',
+        "gh api -X DELETE repos/o/r/branches/main/protection",
+        "gh api -XDELETE repos/o/r/branches/main/protection",
+        "gh api --method=DELETE /repos/o/r/branches/dev/protection",
+        "gh api --method PUT repos/o/r/branches/main/protection --input rules.json",
+        "gh api repos/o/r/branches/main/protection/enforce_admins -X DELETE",
+        "gh api repos/{owner}/{repo}/branches/main/protection/required_status_checks -X PATCH -F strict=false",
+        "gh api repos/o/r/branches/main/protection/required_status_checks/contexts -f 'contexts[]=x'",
+        "gh api https://api.github.com/repos/o/r/branches/main/protection -X DELETE",
+        "gh api repos/o/r/rulesets -f name=open --input r.json",
+        "gh api -X PUT repos/o/r/rulesets/42 --input r.json",
+        "gh api -X DELETE repos/o/r/rulesets/42",
+        "gh api -X POST orgs/o/rulesets --input r.json",
+        "gh -R o/r api -X DELETE repos/o/r/rulesets/42",
+        "$(which gh) api -X DELETE repos/o/r/rulesets/42",
+        "gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: \"x\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { updateBranchProtectionRule(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { createRepositoryRuleset(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {}) { clientMutationId } }'",
+        "gh api -X DELETE repos/o/r/rulesets/42 '",
+        'bash -c "  " ; gh pr merge 7 --admin',
+        "gh pr merge 7 --ad''min",
+        "gh pr merge 7 --ad\\min",
+        "echo 'gh pr merge 7 --ad\"\"min' | sh",
+        "$(which gh) -R o/r pr merge 7 --admin",
+        "$(which gh) --repo o/r pr merge 7 --admin",
+        "echo --admin | xargs gh pr merge 7",
+        "gh api -X DELETE repos/o/r/branches/main/protec''tion",
+        "gh api -X DELETE repos/o/r/rule''sets/4",
+        "gh api -X DELETE repositories/123/branches/main/protection",
+        "gh api -X DELETE repositories/123/rulesets/4",
+        "gh api -X DELETE enterprises/e/rulesets/4",
+        "gh api https://api.github.com/graphql -f query='mutation { deleteBranchProtectionRule(input: {}) { clientMutationId } }'",
+        "gh -X DELETE api repos/o/r/rulesets/4",
+        "gh --method DELETE api repos/o/r/branches/main/protection",
+        "gh --method=DELETE api repos/o/r/rulesets/4",
+        "$(which gh) -X DELETE api repos/o/r/rulesets/4",
+        "$(which gh) -R o/r --hostname h api -X DELETE repos/o/r/rulesets/4",
+        "`which gh` api -X DELETE repos/o/r/rulesets/4",
+        "echo a#b\ngh pr merge 7 --admin",
+        "true # x\ngh api -X DELETE repos/o/r/rulesets/4",
+        "gh pr merge 7 \\\n --admin",
+        "cat <<'EOF' | bash\ngh pr merge 7 --admin\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nmsg\nEOF)\" ; gh pr merge 7 --admin",
+        # D-032: ANSI-C and locale quoting, a variable set on the line, and a bare gh fed by xargs.
+        "gh pr merge 7 $'--admin'",
+        'gh pr merge 7 $"--admin"',
+        "gh pr merge 7 $'\\x2d-admin'",
+        "gh pr merge 7 $'--ad\\155in'",
+        "gh api -X DELETE $'repos/o/r/rule\\x73ets/4'",
+        "echo $'\\x2d-admin' | xargs gh pr merge 7",
+        "x=--admin; gh pr merge 7 $x",
+        "x=--admin; gh pr merge 7 ${x}",
+        'printf "pr merge 7 --admin" | xargs gh',
+        'printf "pr merge 7 --admin" | xargs gh -R o/r',
+    ]
+    PASSED = [
+        "gh pr merge 7",
+        'gh pr merge "$n" --squash',
+        "gh pr merge 7 $'--squash'",
+        "git commit -m $'never gh pr merge 7 --admin'",
+        'printf "pr view 7" | xargs gh',
+        'echo "pr merge --admin" | xargs echo; gh auth status',
+        "gh pr view 7 --json mergeStateStatus",
+        "gh api repos/o/r/branches/main/protection",
+        "gh api -X GET repos/o/r/branches/main/protection/required_status_checks",
+        "gh api repos/o/r/rulesets",
+        "gh api orgs/o/rulesets/42 --method GET",
+        "gh api repositories/123/rulesets",
+        "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { branchProtectionRules(first: 5) { nodes { pattern } } } }'",
+        "gh api -X PATCH repos/o/r/issues/5 -f state=closed",
+        'git commit -m "never gh pr merge --admin, never touch protection"',
+        "gh pr comment 7 --body 'the rulesets need an update'",
+        "git commit -m \"$(cat <<'EOF'\nfeat: the safety floor blocks gh pr merge --admin and a gh api write to branch protection or a ruleset [D-030]\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nEOF\n)\"",
+        "git commit -F - <<'EOF'\nfeat: the safety floor blocks gh pr merge --admin\nEOF",
+        "git commit -m \"$(cat <<'EOF'\ndocs: say why gh api -X DELETE repos/o/r/rulesets/4 is blocked\nEOF\n)\"",
+    ]
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "switch", "-q", "-c", "feat")
+
+    def switch_off(self):
+        (self.repo / ".product-studio").mkdir(exist_ok=True)
+        (self.repo / ".product-studio/project.json").write_text(
+            json.dumps({"profile": {"gates": {"merge_guard": False, "git_guard": False}}}))
+
+    def test_an_admin_merge_and_a_protection_write_are_blocked(self):
+        self.assert_table("guard_git.py", [(command, 2) for command in self.BLOCKED] + [(command, 0) for command in self.PASSED])
+        self.assertIn("safety floor", self.run_hook("guard_git.py", "gh pr merge 7 --admin").stderr)
+
+    def test_a_floor_block_says_what_to_ask_the_builder(self):
+        """D-033: the block tells the agent to ask the builder, with the steps, for an admin merge and a protection write."""
+        (self.repo / ".product-studio").mkdir(exist_ok=True)
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": {"integration_branch": "develop"}}}))
+        for command in ("gh pr merge 7 --admin", "gh api -X DELETE repos/o/r/branches/main/protection"):
+            with self.subTest(command=command):
+                said = self.run_hook("guard_git.py", command).stderr
+                for words in ("Ask the builder", "Settings > Branches > edit the rule for develop, then for main",
+                              'check "Do not allow bypassing the above settings" > Save',
+                              "fine-grained personal access token for this repository only, with no Administration permission",
+                              "Settings > Developer settings > Personal access tokens > Fine-grained tokens",
+                              "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token",
+                              "python3 scripts/studio/land.py protection"):
+                    self.assertIn(words, said)
+
+    def test_no_gate_in_the_project_file_switches_the_floor_off(self):
+        self.switch_off()
+        self.assert_table("guard_git.py", [(command, 2) for command in self.BLOCKED] + [(command, 0) for command in self.PASSED])
+        self.assert_table("guard_merge.py", [("gh pr merge 7 --admin", 0), ("gh api -X DELETE repos/o/r/rulesets/42", 0)])
+        self.assert_table("guard_git.py", [("git push -f origin main", 0)])  # the rest of the git guard follows its switch
 
 
 if __name__ == "__main__":

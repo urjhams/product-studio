@@ -25,6 +25,9 @@
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
                                It never moves the default branch: the report asks the person to promote
+  land.py protection           read only (gh api GET): admins may not bypass the rules on the integration and the
+                               default branch, and the token has no Administration permission. Exit 0 OK, 1 not,
+                               with the steps for the builder, 2 could not check. `auto` checks once and only reports
 
 In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
 checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
@@ -40,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -191,6 +195,20 @@ def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
     return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
 
 
+def project_versions(base: str, head: str) -> dict[str, str | bool | None]:
+    """D-029: the project file at the merge base of origin/<base> and the head, and at the head, as git shows them; None
+    where git cannot (a new or deleted file, a commit not fetched). merge_policy.project_change judges the two.
+    D-033: "filters_registries" is True only when the project's scripts/studio/studio.py defines KNOWN_REGISTRIES at
+    both: a 3.2.0 copy, which the install never refreshes (D-032), adds any registry host to the allowlist."""
+    fork = run("git", "merge-base", f"origin/{base}", head, check=False).stdout.strip()
+
+    def show(ref: str, path: str = PROJECT_FILE) -> str | None:
+        done = run("git", "show", f"{ref}:{path}", check=False) if ref else None
+        return done.stdout if done is not None and done.returncode == 0 else None
+    filters = all("KNOWN_REGISTRIES" in (show(ref, "scripts/studio/studio.py") or "") for ref in (fork, head))
+    return {"base": show(fork), "head": show(head), "filters_registries": filters}
+
+
 def diff_text(*args: str) -> str | None:
     """The diff the classifier reads, computed here with git and never taken from an agent. None when git cannot."""
     done = run("git", "diff", "--no-renames", "--no-color", "--no-ext-diff", WHOLE_FILE, *args, check=False)
@@ -319,6 +337,8 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
     facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
     facts["diff_missing"] = facts["diff"] is None
+    if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
+        facts["project_file"] = project_versions(base, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
     behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
     # D-013: the base's file, and this head's, so the pull request that writes `- Hero: no` on BH-001 is told too.
@@ -336,7 +356,24 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
+    if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
+        facts["gates_intact"] = state_drift_only(base)
     return info, facts, notes, project or local
+
+
+def state_drift_only(base: str) -> bool:
+    """D-029, the gate files row under auto_on_approve: True when the only gate file this checkout changes is the project
+    file and merge_policy.project_change, the classifier `decide` uses too, says the change lands: every key that
+    differs from origin/<base> is routine state, so a task branch that wrote its phase still lands."""
+    drift = run("git", "diff", "--name-only", "--no-renames", f"origin/{base}", "--", *GATE_PATHS, check=False)
+    if drift.returncode != 0 or drift.stdout.splitlines() != [PROJECT_FILE]:
+        return False
+    shown = run("git", "show", f"origin/{base}:{PROJECT_FILE}", check=False)
+    try:
+        here = (root() / PROJECT_FILE).read_text()
+    except OSError:
+        return False
+    return merge_policy.project_change(shown.stdout if shown.returncode == 0 else None, here)[0]
 
 
 def stack_block(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], gates: dict[str, Any]) -> str:
@@ -1288,9 +1325,108 @@ def from_base(argv: list[str], pr: str) -> int | None:
         return subprocess.run([sys.executable, str(copy / "land.py"), *argv], env={**os.environ, BASE_COPY: str(copy)}).returncode
 
 
+PROTECTION_STEPS = (
+    "Ask the builder to do this; an agent cannot and must not:\n"
+    "  1. GitHub > the repository > Settings > Branches > edit the rule for {branches} > check \"Do not allow bypassing "
+    "the above settings\" > Save.\n"
+    "  2. Give the agent a fine-grained personal access token for this repository only, with no Administration permission: "
+    "Settings > Developer settings > Personal access tokens > Fine-grained tokens; Contents and Pull requests read and "
+    "write, Metadata read. Then run: gh auth login --with-token\n"
+    "Check again with: python3 scripts/studio/land.py protection")
+
+
+def gh_get(path: str) -> subprocess.CompletedProcess[str] | None:
+    """A read-only call to the GitHub API; None when gh is not installed or does not answer in 15 seconds."""
+    try:
+        return subprocess.run(["gh", "api", "--method", "GET", path], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def gh_read(path: str) -> tuple[Any, str]:
+    """(the parsed answer or None, what gh said)."""
+    done = gh_get(path)
+    if done is None:
+        return None, "gh is not installed or did not answer"
+    said = " ".join((done.stdout + " " + done.stderr).split())
+    try:
+        return (json.loads(done.stdout) if done.returncode == 0 else None), said
+    except ValueError:
+        return None, said
+
+
+def protection_gaps(project: dict[str, Any]) -> tuple[list[str], list[str]] | str:
+    """D-033: (what is missing, the branches read), or why it could not check. GET calls only. Reading
+    branches/<b>/protection/enforce_admins needs the Administration permission, so its answer says the token has it; a
+    token without it reads the same setting from the branch's required checks (enforcement_level everyone)."""
+    repo, said = gh_read("repos/{owner}/{repo}")
+    if not isinstance(repo, dict):
+        return one_line(said or "gh gave no answer", 160)
+    integration = str((project.get("profile", {}).get("merge") or {}).get("integration_branch") or "dev")
+    names = list(dict.fromkeys((integration, str(repo.get("default_branch") or "main"))))
+    gaps, administration = [], False
+    for name in names:
+        admins, said = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}/protection/enforce_admins")
+        if isinstance(admins, dict):
+            administration, enforced = True, admins.get("enabled") is True
+        elif "Branch not protected" in said:
+            administration = True
+            gaps.append(f"{name} has no branch protection rule")
+            continue
+        else:
+            branch, said = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}")
+            if not isinstance(branch, dict):
+                if "Branch not found" in said:
+                    gaps.append(f"{name} does not exist on GitHub")
+                    continue
+                return one_line(f"the branch {name}: {said or 'no answer'}", 160)
+            rule = branch.get("protection") if isinstance(branch.get("protection"), dict) else {}
+            if not branch.get("protected") or not rule.get("enabled"):
+                gaps.append(f"{name} has no branch protection rule")
+                continue
+            level = (rule.get("required_status_checks") or {}).get("enforcement_level")
+            if level not in ("everyone", "non_admins"):
+                gaps.append(f"could not read whether admins may bypass the rule for {name} (it has no required check): look in Settings > Branches")
+                continue
+            enforced = level == "everyone"
+        if not enforced:
+            gaps.append(f"\"Do not allow bypassing the above settings\" is off for {name}: an admin, or an agent with the admin's token, can merge past it")
+    if administration:
+        gaps.append("the token gh uses has the Administration permission (it could read the branch protection), so an agent using it can change the rules")
+    return gaps, names
+
+
+def protection(project: dict[str, Any], out: Any = sys.stdout) -> int:
+    """`land.py protection`: OK, or what is missing with the steps for the builder. Changes nothing."""
+    found = protection_gaps(project)
+    if isinstance(found, str):
+        print(f"protection: could not check ({found}). Nothing was changed. Run python3 scripts/studio/land.py protection when gh works.", file=out)
+        return 2
+    gaps, names = found
+    if not gaps:
+        print(f"protection: OK. Admins cannot bypass the rules on {' and '.join(names)}, and the token gh uses has no Administration permission.", file=out)
+        return 0
+    print("protection: NOT OK", file=out)
+    for gap in gaps:
+        print(f"- {gap}", file=out)
+    print(PROTECTION_STEPS.format(branches=", then for ".join(names)), file=out)
+    return 1
+
+
+def protection_note(project: dict[str, Any]) -> None:
+    """D-033: `auto` checks once before it decides and tells the builder on stderr. It never changes the decision and
+    never fails the run: a check it could not make is said and skipped."""
+    try:
+        quiet = io.StringIO()
+        if protection(project, quiet):
+            print(quiet.getvalue().rstrip(), file=sys.stderr)
+    except Exception as error:  # noqa: BLE001 - a report never stops a merge decision
+        print(f"protection: could not check ({type(error).__name__}). Nothing was changed.", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint", "protection"))
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
@@ -1325,8 +1461,12 @@ def main() -> int:
         return commit(project, args.message, args.prs)
     if args.command == "checkpoint":
         return checkpoint(project)
+    if args.command == "protection":
+        return protection(project)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
+    if args.command == "auto":
+        protection_note(project)  # D-033: once, before deciding; it only reports
     code = 0
     for pr in args.prs:
         code = act(pr, project, approved=args.command == "approved", dry_run=args.command == "status")

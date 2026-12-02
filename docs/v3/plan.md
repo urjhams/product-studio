@@ -113,6 +113,17 @@ Built on 230ae22, the merge of pull request #21 into `dev`. Layers 01 to 04 are 
 | 3.3-07 | `v3.3/07-admin-bypass-2` | The safety floor blocks `gh pr merge --admin` and a write to branch protection or a ruleset; gh by another name is gh | D-030 |
 | 3.3-09 | `v3.3/09-ideation-first-run-r` | The first run of ideation-lab and graduate is counted; the gate fails on a file read before work that no row counts | D-031 |
 | 3.3-11 | `v3.3/11-release-r` | Version 3.3.0 in the three manifests, the README section "Migrating from 3.2.0" (with the hand copy of `studio.py`), this plan and the results brought to v3.3, and the floor reads `$'...'` | D-032 |
+| 3.3-12 | `v3.3/12-ask-the-builder-r` | A held project file change says why plainly, a floor block gives the builder the steps, and `land.py protection` checks the repository setting and the token | D-033 |
+
+## v3.3.1 (2026-12-02)
+
+Built on 4f502b9, the merge of pull request #22 into `dev`, which holds 3.3.0. Layers 01 and 02 are items 1 and 2 of the offer put to the builder on 2026-12-02, layer 03 the release. The ruling, word for word: "go 3.3.1". The rules of v3.3 still hold: one commit per item, each recorded as a D- entry, no ceiling raised, skill descriptions and when_to_use unchanged. The three commits are on one branch, `v3.3.1`, in the order below.
+
+| v3.3.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.3.1-01 | `v3.3.1` | The review-loop install replaces a project's `scripts/studio/studio.py` when it is byte for byte a released 3.x copy, and keeps an edited one or a 2.0.0 one with one line | D-034 |
+| 3.3.1-02 | `v3.3.1` | `land.py protection` judges the token by what it is, not by the account's admin role, and says "could not check" when the token cannot read the bypass setting | D-035 |
+| 3.3.1-03 | `v3.3.1` | Version 3.3.1 in the three manifests, the README section "Migrating from 3.3.0", this plan and the results brought to 3.3.1 | D-036 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

@@ -117,20 +117,21 @@ Six layers on b82e07c, the merge of pull request #19 into `dev`, one per item of
 
 ## v3.3
 
-Eight layers on 230ae22, the merge of pull request #21 into `dev`: notes 1 to 4 of the v3.2 review (3.3-01 to 3.3-04), then items 1 to 4 of the v3.3 order and the builder's answers of 2026-12-02. The decisions are D-025 to D-032. Pull request #22 holds 3.3-01 to 3.3-04 (head 427cbf5). The commits after it were not pushed, so CI has not run on them: their gate is the wider gate, run on the machine of the build. At layer 3.3-11 the suite has 19 test files and 739 tests (1,350 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+Nine layers on 230ae22, the merge of pull request #21 into `dev`: notes 1 to 4 of the v3.2 review (3.3-01 to 3.3-04), then items 1 to 4 of the v3.3 order and the builder's answers of 2026-12-02. The decisions are D-025 to D-033. Pull request #22 held all nine and was merged into `dev` on 2026-12-02 (4f502b9), and pull request #23, "Release 3.3.0", took `dev` to `main` the same day (0f8f670). Layers 3.3-05 to 3.3-09 were pushed with `6441921` and have no CI run of their own: their gate is the wider gate, run on the machine of the build, and the run at `6441921`. At layer 3.3-11 the suite has 19 test files and 739 tests (1,350 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
 
 | v3.3 layer | Commit | Gate that passed | Tests that prove it |
 |---|---|---|---|
 | 3.3-01 | `a2d196a` | wider gate; CI run 46745754706; D-025 | test_bundle: test_team_forge_counts_the_production_state_file_in_production_only |
 | 3.3-03 | `ade2809` | wider gate; no CI run of its own, it was pushed with `427cbf5`; D-027 | test_release: test_the_gate_runs_the_commands_of_the_fetched_branch_not_those_of_the_checkout |
 | 3.3-04 | `427cbf5` | wider gate; CI run 46747819523; D-028 | test_merge_policy: three rows of the policy table |
-| 3.3-05 | `d231bc4` | wider gate; not pushed; D-026 | test_bundle: test_the_first_run_rows_count_what_a_first_run_reads_and_the_before_work_rows_do_not, test_a_first_run_over_6000_tokens_fails_on_a_first_run_only_in_the_state_that_reads_the_file, test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules |
-| 3.3-06 | `9e5cb57` | wider gate; not pushed; D-029 | test_merge_policy: ProjectFileStateKeyTests (19 tests), OneClassifierTests (2 tests) |
-| 3.3-07 | `e69edfd` | wider gate; not pushed; D-030 | test_hooks_guards: AdminBypassTests, test_gh_by_another_name_is_still_gh, one row in GitGuardTests |
-| 3.3-09 | `0d7b1fc` | wider gate; not pushed; D-031 | test_bundle: the nine tests of D-031, among them test_a_skill_that_names_a_read_before_work_that_no_row_counts_fails_in_every_row_of_that_skill and test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails |
-| 3.3-11 | the commit of D-032 | wider gate; not pushed; D-032 | test_release: test_all_three_manifests_say_3_3_0, test_the_readme_lists_what_a_3_2_0_project_must_change, test_results_names_every_layer_of_v3_1_to_v3_3; test_hooks_guards: AdminBypassTests (ten rows blocked and five passed, for `$'...'`, a variable and xargs) |
+| 3.3-05 | `d231bc4` | wider gate; no CI run of its own, it was pushed with `6441921`; D-026 | test_bundle: test_the_first_run_rows_count_what_a_first_run_reads_and_the_before_work_rows_do_not, test_a_first_run_over_6000_tokens_fails_on_a_first_run_only_in_the_state_that_reads_the_file, test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules |
+| 3.3-06 | `9e5cb57` | wider gate; no CI run of its own, it was pushed with `6441921`; D-029 | test_merge_policy: ProjectFileStateKeyTests (19 tests), OneClassifierTests (2 tests) |
+| 3.3-07 | `e69edfd` | wider gate; no CI run of its own, it was pushed with `6441921`; D-030 | test_hooks_guards: AdminBypassTests, test_gh_by_another_name_is_still_gh, one row in GitGuardTests |
+| 3.3-09 | `0d7b1fc` | wider gate; no CI run of its own, it was pushed with `6441921`; D-031 | test_bundle: the nine tests of D-031, among them test_a_skill_that_names_a_read_before_work_that_no_row_counts_fails_in_every_row_of_that_skill and test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails |
+| 3.3-11 | `6441921` | wider gate; CI run 46879928810; D-032 | test_release: test_all_three_manifests_say_3_3_0, test_the_readme_lists_what_a_3_2_0_project_must_change, test_results_names_every_layer_of_v3_1_to_v3_3; test_hooks_guards: AdminBypassTests (ten rows blocked and five passed, for `$'...'`, a variable and xargs) |
+| 3.3-12 | `4428244` | wider gate; CI run 46897834944; D-033 | test_merge_policy: test_a_held_registry_host_is_said_plainly, test_other_held_keys_are_named_and_said_to_wait; test_hooks_guards: test_a_floor_block_says_what_to_ask_the_builder; test_land: test_a_held_registry_host_says_what_this_projects_studio_py_does, ProtectionTests (8 tests, rewritten by D-035) |
 
-The budget at layer 3.3-11, from `validate_bundle.py --report --budget`, tokens as characters / 4 rounded up. No ceiling was raised in v3.2 or v3.3, and no skill description or when_to_use changed.
+The budget at layers 3.3-11 and 3.3-12 (D-033 changed no counted file), from `validate_bundle.py --report --budget`, tokens as characters / 4 rounded up. No ceiling was raised in v3.2 or v3.3, and no skill description or when_to_use changed.
 
 | What | Tokens | Ceiling |
 |---|---|---|
@@ -158,7 +159,7 @@ The budget at layer 3.3-11, from `validate_bundle.py --report --budget`, tokens 
 
 ### CI runs
 
-Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --limit 30` on 2026-12-02, a read-only call: nine runs.
+Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --limit 30` on 2026-12-02, a read-only call: nine runs when layer 3.3-11 was written, fifteen when layer 3.3.1-03 was.
 
 | Run | Event | Branch | Commit | Layers | Result |
 |---|---|---|---|---|---|
@@ -171,14 +172,63 @@ Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --
 | 46744263776 | push | `dev` | `230ae22` | the merge of #21 | success |
 | 46745754706 | pull request #22 | `v3.3` | `a2d196a` | 3.3-01 | success |
 | 46747819523 | pull request #22 | `v3.3` | `427cbf5` | 3.3-03, 3.3-04 | success |
+| 46879928810 | pull request #22 | `v3.3` | `6441921` | 3.3-05 to 3.3-11 | success |
+| 46897834944 | pull request #22 | `v3.3` | `4428244` | 3.3-12 | success |
+| 46898936843 | push | `dev` | `4f502b9` | the merge of #22 | success |
+| 46898980375 | pull request #23 | `dev` | `4f502b9` | the release of 3.3.0 to `main` | success |
+| 46915288899 | pull request #23 | `dev` | `4f502b9` | the same commit, a second run | success |
+| 46918957275 | push | `main` | `0f8f670` | the merge of #23 | failure: suite passed; floor (macos-latest) ran 15 minutes, its `timeout-minutes`, with no step reported, and was cancelled. Not looked into further |
 
 Not verified in v3.2 and v3.3:
 
 - No model-backed eval ran in v3.3. The rows of the budget measure what the text tells the model to read, not what a model reads.
-- Layers 3.3-05 to 3.3-11 have no CI run: nothing was pushed. Their gate ran on one Mac, with Python 3.12 and `/usr/bin/python3` 3.9.6.
-- The branch protection of `dev` and `main` (D-019) and "Do not allow bypassing the above settings" with an agent token without the Administration permission (D-030, answer 4) are repository settings. Nothing in the bundle checks them, and answer 4 is not confirmed yet.
-- The "Migrating from 3.2.0" section was checked in a scratch folder on a project made by the 3.2.0 `studio.py`, not on a real project: `ci-gate` with the project's 3.2.0 copy and with the 3.3.0 one; a `phase` write and a `set stacking` with the bundle's 3.3.0 `studio.py`; and a registry host written by hand, with the project's 3.2.0 copy (the host reaches the allowlist, no `no-admin-bypass`) and after the `cp` of the 3.3.0 copy (the first `set` drops the host and adds the line). The review-loop install does not refresh `scripts/studio/studio.py`; the section gives the `cp` step.
+- Layers 3.3-05 to 3.3-09 have no CI run of their own: they ran in CI only with `6441921`. Their gate ran on one Mac, with Python 3.12 and `/usr/bin/python3` 3.9.6.
+- The branch protection of `dev` and `main` (D-019) and "Do not allow bypassing the above settings" with an agent token without the Administration permission (D-030, answer 4) are repository settings. At layer 3.3-11 nothing in the bundle checked them; since D-033 `land.py protection` reads them, and on 2026-12-02 GET calls showed the bypass setting on for both branches (D-035).
+- The "Migrating from 3.2.0" section was checked in a scratch folder on a project made by the 3.2.0 `studio.py`, not on a real project: `ci-gate` with the project's 3.2.0 copy and with the 3.3.0 one; a `phase` write and a `set stacking` with the bundle's 3.3.0 `studio.py`; and a registry host written by hand, with the project's 3.2.0 copy (the host reaches the allowlist, no `no-admin-bypass`) and after the `cp` of the 3.3.0 copy (the first `set` drops the host and adds the line). At 3.3.0 the review-loop install did not refresh `scripts/studio/studio.py`, so the section gave the `cp` step; since 3.3.1 it replaces a released copy (D-034).
 - The guards read the command text and cannot be complete (D-030). Since D-032 the floor reads `$'...'`, `$"..."`, `--admin` through a variable set on the same line and a bare gh fed by xargs; a variable set by an earlier command, or a script in a file, still passes. A first run that starts in team-forge or review-loop is not counted (D-031, A reading (8)).
+
+## v3.3.1
+
+Three layers on 4f502b9, the merge of pull request #22 into `dev`, which holds 3.3.0: items 1 and 2 of the offer put to the builder on 2026-12-02, then the release. The ruling, word for word: "go 3.3.1". The decisions are D-034 to D-036. Nothing was pushed, so CI has not run on any of them. Layers 3.3.1-01 and 3.3.1-02 ran their touched test files with `python3` and `/usr/bin/python3`, and the validator, both replays and the policy eval with both. Layer 3.3.1-03 ran the whole suite: 19 test files and 762 tests (1,371 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+
+| v3.3.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.3.1-01 | `cb95115` | five touched test files on both Pythons, the validator, the replays and the policy eval; not pushed; D-034 | test_modules: StudioCopyTests (8 tests); test_release: test_the_readme_lists_what_a_3_2_0_project_must_change |
+| 3.3.1-02 | `f90e572` | four touched test files on both Pythons, the validator, the replays and the policy eval; not pushed; D-035 | test_land: ProtectionTests (10 tests) |
+| 3.3.1-03 | the commit of D-036 | wider gate; not pushed; D-036 | test_release: test_all_three_manifests_say_3_3_1, test_the_readme_lists_what_a_3_3_0_project_must_change, test_results_names_every_layer_of_v3_1_to_v3_3_1 |
+
+The budget at layer 3.3.1-03, from `validate_bundle.py --report --budget`: every row is the one in the v3.3 table above, because no counted file changed in 3.3.1 (`scaffold.py`, `module.json`, `land.py`, `references/merge-policy.md`, README, `docs/v3/` and the tests are not counted). No ceiling was raised, and no `SKILL.md` changed.
+
+| What | Tokens | Ceiling |
+|---|---|---|
+| skill descriptions | 992 | |
+| pinned block, the longest of the states | 437 | |
+| session card | 52 | |
+| **always loaded** | 1481 | 1500 |
+| product-studio before work, event | 4066 | 6000 |
+| product-studio before work, prototype | 4058 | 6000 |
+| product-studio before work, production | 4894 | 6000 |
+| product-studio first run, event | 5679 | 6000 |
+| product-studio first run, prototype | 5930 | 6000 |
+| ideation-lab before work, event | 4660 | 6000 |
+| ideation-lab before work, prototype | 4557 | 6000 |
+| ideation-lab first run, event | 5760 | 6000 |
+| ideation-lab first run, prototype | 5916 | 6000 |
+| team-forge before work, event | 5083 | 6000 |
+| team-forge before work, prototype | 5075 | 6000 |
+| team-forge before work, production | 5911 | 6000 |
+| review-loop before work | 4708 | 6000 |
+| graduate before work | 2528 | 6000 |
+| graduate first run, event | 3628 | 6000 |
+| graduate first run, prototype | 3887 | 6000 |
+| longest agent brief (lead), words | 386 | 400 |
+
+Not verified in 3.3.1:
+
+- No model-backed eval ran, and nothing was pushed, so no CI run covers 3.3.1.
+- The "Migrating from 3.3.0" section was checked once, in a scratch folder, not on a real project: a production project made with the 3.3.0 bundle (4f502b9) and its review-loop install, then the 3.3.1 install. Only `scripts/studio/land.py` and `.product-studio/scaffold.json` changed; `studio.py` kept its bytes, and the install printed nothing about it.
+- `land.py protection` ran against the real repository with GET calls only and one token, a fine-grained one that can read the bypass setting (D-035). The classic token and the token with Administration set to No access were run against a fake `gh` only.
+- A 2.0.0 project on the 3.3.1 `studio.py` was not checked; the install keeps a 2.0.0 copy (D-034).
 
 ## Layers the orchestrator sent back after reading the diff
 

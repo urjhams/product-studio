@@ -26,8 +26,11 @@
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
                                It never moves the default branch: the report asks the person to promote
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration and the
-                               default branch, and the token has no Administration permission. Exit 0 OK, 1 not,
-                               with the steps for the builder, 2 could not check. `auto` checks once and only reports
+                               default branch, and the token is not a classic token that can change them. Exit 0 OK,
+                               1 not, with the steps for the builder, 2 could not check (gh failed, or the token
+                               cannot read a setting). An OK does not prove a fine-grained token is Read-only and
+                               not Read and write: only the token's page shows it (D-035). `auto` checks once and
+                               only reports
 
 In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
 checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
@@ -1327,90 +1330,142 @@ def from_base(argv: list[str], pr: str) -> int | None:
 
 PROTECTION_STEPS = (
     "Ask the builder to do this; an agent cannot and must not:\n"
-    "  1. GitHub > the repository > Settings > Branches > edit the rule for {branches} > check \"Do not allow bypassing "
-    "the above settings\" > Save.\n"
+    "  1. GitHub > the repository > Settings > Branches ({page}) > edit the rule for {branches} > check \"Do not allow "
+    "bypassing the above settings\" > Save.\n"
     "  2. Give the agent a fine-grained personal access token for this repository only, with no Administration permission: "
     "Settings > Developer settings > Personal access tokens > Fine-grained tokens; Contents and Pull requests read and "
-    "write, Metadata read. Then run: gh auth login --with-token\n"
+    "write, Metadata read. Then run: gh auth login --with-token. Administration set to Read-only also keeps the agent "
+    "from changing the rules, and lets this check read step 1; no read call can tell Read-only from Read and write, so "
+    "only the token's page shows which it is.\n"
     "Check again with: python3 scripts/studio/land.py protection")
+NO_TOKEN_ACCESS = "Resource not accessible by personal access token"
 
 
-def gh_get(path: str) -> subprocess.CompletedProcess[str] | None:
-    """A read-only call to the GitHub API; None when gh is not installed or does not answer in 15 seconds."""
+def gh_get(path: str, head: bool = False) -> subprocess.CompletedProcess[str] | None:
+    """A read-only call to the GitHub API, with the response headers first when head; None when gh is not installed or
+    does not answer in 15 seconds."""
     try:
-        return subprocess.run(["gh", "api", "--method", "GET", path], capture_output=True, text=True, timeout=15)
+        return subprocess.run(["gh", "api", "--method", "GET", *(["-i"] if head else []), path], capture_output=True,
+                              text=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def gh_read(path: str) -> tuple[Any, str]:
-    """(the parsed answer or None, what gh said)."""
-    done = gh_get(path)
+def gh_read(path: str, head: bool = False) -> tuple[Any, str, dict[str, str]]:
+    """(the parsed answer or None, what gh said, the response headers by lower-case name; empty unless head)."""
+    done = gh_get(path, head)
     if done is None:
-        return None, "gh is not installed or did not answer"
-    said = " ".join((done.stdout + " " + done.stderr).split())
+        return None, "gh is not installed or did not answer", {}
+    body, headers = done.stdout, {}
+    if head and done.stdout.startswith("HTTP/"):
+        top, body = (re.split(r"\r?\n\r?\n", done.stdout, maxsplit=1) + [""])[:2]
+        for line in top.splitlines()[1:]:
+            name, colon, value = line.partition(":")
+            if colon:
+                headers[name.strip().lower()] = value.strip()
+    said = " ".join((body + " " + done.stderr).split())
     try:
-        return (json.loads(done.stdout) if done.returncode == 0 else None), said
+        return (json.loads(body) if done.returncode == 0 else None), said, headers
     except ValueError:
-        return None, said
+        return None, said, headers
 
 
-def protection_gaps(project: dict[str, Any]) -> tuple[list[str], list[str]] | str:
-    """D-033: (what is missing, the branches read), or why it could not check. GET calls only. Reading
-    branches/<b>/protection/enforce_admins needs the Administration permission, so its answer says the token has it; a
-    token without it reads the same setting from the branch's required checks (enforcement_level everyone)."""
-    repo, said = gh_read("repos/{owner}/{repo}")
+def token_power(repo: dict[str, Any], headers: dict[str, str]) -> tuple[str, bool]:
+    """D-035: (what the token is, whether it can change the branch rules), from the token, not from permissions.admin,
+    which is the account's role. A classic token sends X-OAuth-Scopes; with repo (public_repo on a public repository)
+    or an admin: scope, on a repository the account administers, it has full Administration. A fine-grained token sends
+    no X-OAuth-Scopes; what it may do is learned from what it can read (protection_gaps)."""
+    if "x-oauth-scopes" not in headers:
+        return "fine-grained", False
+    scopes = [scope.strip() for scope in headers["x-oauth-scopes"].split(",") if scope.strip()]
+    admin = (repo.get("permissions") or {}).get("admin") is True
+    wide = "repo" in scopes or ("public_repo" in scopes and repo.get("private") is False) or any(
+        scope.startswith("admin:") for scope in scopes)
+    return f"classic ({', '.join(scopes) or 'no scopes'})", admin and wide
+
+
+def protection_gaps(project: dict[str, Any]) -> dict[str, Any] | str:
+    """D-033, D-035: what is missing (gaps), what could not be read (unread), the settings found on (on), what the token
+    is (token, empty when it is a gap), the branches read (names) and the settings page (page); or why it could not
+    check. GET calls only. branches/<b>/protection/enforce_admins needs the Administration permission: a token that
+    reads it has Administration, read-only or read and write, and no read call tells those two apart; a token refused
+    it cannot read the bypass setting at all, and the builder looks at the page. The branch's
+    required_status_checks.enforcement_level is not read for it (D-035)."""
+    repo, said, headers = gh_read("repos/{owner}/{repo}", head=True)
     if not isinstance(repo, dict):
         return one_line(said or "gh gave no answer", 160)
+    full = str(repo.get("full_name") or "")
+    page = f"https://github.com/{full}/settings/branches" if full else "the repository's Settings > Branches"
+    kind, power = token_power(repo, headers)
     integration = str((project.get("profile", {}).get("merge") or {}).get("integration_branch") or "dev")
     names = list(dict.fromkeys((integration, str(repo.get("default_branch") or "main"))))
-    gaps, administration = [], False
+    gaps: list[str] = []
+    unread: list[str] = []
+    on: list[str] = []
+    token, readable, refused = "", False, False
     for name in names:
-        admins, said = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}/protection/enforce_admins")
+        admins, said, _ = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}/protection/enforce_admins")
         if isinstance(admins, dict):
-            administration, enforced = True, admins.get("enabled") is True
-        elif "Branch not protected" in said:
-            administration = True
+            readable = True
+            if admins.get("enabled") is True:
+                on.append(f"\"Do not allow bypassing the above settings\" is on for {name}")
+            else:
+                gaps.append(f"\"Do not allow bypassing the above settings\" is off for {name}: an admin, or an agent with the admin's token, can merge past it")
+            continue
+        if "Branch not protected" in said:
+            readable = True
             gaps.append(f"{name} has no branch protection rule")
             continue
-        else:
-            branch, said = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}")
-            if not isinstance(branch, dict):
-                if "Branch not found" in said:
-                    gaps.append(f"{name} does not exist on GitHub")
-                    continue
-                return one_line(f"the branch {name}: {said or 'no answer'}", 160)
-            rule = branch.get("protection") if isinstance(branch.get("protection"), dict) else {}
-            if not branch.get("protected") or not rule.get("enabled"):
-                gaps.append(f"{name} has no branch protection rule")
+        if not ("Branch not found" in said or any(words in said for words in (NO_TOKEN_ACCESS, "Resource not accessible", "HTTP 403"))):
+            return one_line(f"branch {name} protection: {said or 'no answer'}", 160)
+        refused = refused or NO_TOKEN_ACCESS in said
+        branch, said, _ = gh_read(f"repos/{{owner}}/{{repo}}/branches/{name}")
+        if not isinstance(branch, dict):
+            if "Branch not found" in said:
+                gaps.append(f"{name} does not exist on GitHub")
                 continue
-            level = (rule.get("required_status_checks") or {}).get("enforcement_level")
-            if level not in ("everyone", "non_admins"):
-                gaps.append(f"could not read whether admins may bypass the rule for {name} (it has no required check): look in Settings > Branches")
-                continue
-            enforced = level == "everyone"
-        if not enforced:
-            gaps.append(f"\"Do not allow bypassing the above settings\" is off for {name}: an admin, or an agent with the admin's token, can merge past it")
-    if administration:
-        gaps.append("the token gh uses has the Administration permission (it could read the branch protection), so an agent using it can change the rules")
-    return gaps, names
+            return one_line(f"the branch {name}: {said or 'no answer'}", 160)
+        if not branch.get("protected"):
+            gaps.append(f"{name} has no branch protection rule")
+            continue
+        unread.append(f"whether admins may bypass the rule for {name}: the token gh uses cannot read that setting. Look at "
+                      f"{page}: the rule for {name} must have \"Do not allow bypassing the above settings\" checked")
+    if power:
+        gaps.append(f"the token gh uses is a classic token, {kind}, and your account is an admin of this repository, so the "
+                    "token can change the branch rules: an agent using it can turn them off. Use a fine-grained token (step 2)")
+    elif kind == "fine-grained" and readable:
+        token = ("the token gh uses is a fine-grained token that can read the branch rules, so it has the Administration "
+                 "permission, Read-only or Read and write. No read call can tell those two apart, so this check cannot "
+                 "prove it cannot change the rules: the token's page (Settings > Developer settings > Personal access "
+                 "tokens > Fine-grained tokens) must say Administration: Read-only")
+    elif kind == "fine-grained" and refused:
+        token = "the token gh uses is a fine-grained token with no Administration permission: GitHub refused it the branch rules"
+    elif kind == "fine-grained":
+        token = "the token gh uses is a fine-grained token that could not read the branch rules"
+    else:
+        token = f"the token gh uses is a classic token, {kind}, that cannot change the branch rules"
+    return {"gaps": gaps, "unread": unread, "on": on, "token": token, "names": names, "page": page}
 
 
 def protection(project: dict[str, Any], out: Any = sys.stdout) -> int:
-    """`land.py protection`: OK, or what is missing with the steps for the builder. Changes nothing."""
+    """`land.py protection`: OK, or what is missing with the steps for the builder, or what it could not read. Changes
+    nothing. Exit 0 OK, 1 something is missing, 2 gh failed or a setting could not be read (D-033, D-035)."""
     found = protection_gaps(project)
     if isinstance(found, str):
         print(f"protection: could not check ({found}). Nothing was changed. Run python3 scripts/studio/land.py protection when gh works.", file=out)
         return 2
-    gaps, names = found
-    if not gaps:
-        print(f"protection: OK. Admins cannot bypass the rules on {' and '.join(names)}, and the token gh uses has no Administration permission.", file=out)
+    gaps, unread, names = found["gaps"], found["unread"], found["names"]
+    tail = found["on"] + [found["token"]] if found["token"] else found["on"]
+    if not gaps and not unread:
+        print(f"protection: OK. Admins cannot bypass the rules on {' and '.join(names)}.", file=out)
+        print(f"- {found['token']}", file=out)
         return 0
-    print("protection: NOT OK", file=out)
-    for gap in gaps:
-        print(f"- {gap}", file=out)
-    print(PROTECTION_STEPS.format(branches=", then for ".join(names)), file=out)
-    return 1
+    print("protection: NOT OK" if gaps else "protection: could not check all of it. Nothing was changed.", file=out)
+    for line in gaps + [f"could not read {line}" for line in unread] + tail:
+        print(f"- {line}", file=out)
+    if gaps:
+        print(PROTECTION_STEPS.format(branches=", then for ".join(names), page=found["page"]), file=out)
+    return 1 if gaps else 2
 
 
 def protection_note(project: dict[str, Any]) -> None:

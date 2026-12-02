@@ -78,7 +78,7 @@ ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 # Held in every state. An override may add to these lists; nothing removes an entry.
 SAFETY_FLOOR = (
     "secrets-out-of-repo", "no-install-without-asking", "no-force-push-to-shared-branches",
-    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
+    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake", "no-admin-bypass",
 )
 PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
 # Dependency manifests and lock files: a sensitive path in every state, and spine in production, where a new package

@@ -9,6 +9,9 @@ a push on a line that first moves a branch or the checkout (`gh pr checkout` too
 shared branch, moving a shared branch by force, and force-deleting a local branch. The one way back is allowed: `reset
 --hard` or `branch -f` onto the shared branch's own remote copy. Everything else passes untouched.
 
+The admin bypass is the safety floor (D-030): `gh pr merge --admin`, and a `gh api` write to branch protection or a
+ruleset, are blocked before any gate is read, so neither `git_guard` nor `merge_guard` set to false lets them through.
+
 In trunk mode a leaf slice lands on the integration branch through `scripts/studio/land.py commit`, which runs the
 free gate first. That script is not a git command, so this guard lets it through; a direct `git commit` on a shared
 branch is still blocked, and the reason names the script.
@@ -19,11 +22,20 @@ import re
 
 from pathlib import Path
 
-from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
+from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, gh_paths, git, hook_cwd, named, profile, project_root, read_input,
+                     reads_stdin_shell, segments)
 
 DEFAULT_PROTECTED = ["main", "master", "dev", "develop"]
 VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+# Branch protection and its parts (required_status_checks, enforce_admins, ...), and repository or organisation rulesets.
+PROTECTION = re.compile(r"(?:^|/)(?:(?:repos/[^/?]+/[^/?]+|repositories/\d+)/(?:branches/[^?]+/protection|rulesets)"
+                        r"|(?:orgs|enterprises)/[^/?]+/rulesets)(?:[/?]|$)", re.I)
+GRAPHQL = re.compile(r"(?:^|/)graphql/?$", re.I)
+RULE_MUTATION = re.compile(r"(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)\b", re.I)
+FLOOR_WORDS = re.compile(r"--admin|protection|ruleset", re.I)
+UNQUOTED = str.maketrans("", "", "'\"\\")  # `--ad''min` and `--ad\min` are `--admin` to the shell
+FLOOR_RAW = re.compile(r"\bgh\b.*--admin|branches/\S*/protection|rulesets\b|BranchProtectionRule|RepositoryRuleset", re.I)
 MOVERS = {"checkout", "switch", "merge", "pull", "rebase", "reset", "cherry-pick", "commit", "revert", "am", "branch",
           "update-ref", "symbolic-ref", "fetch", "stash", "worktree"}
 
@@ -195,9 +207,47 @@ def gh_checkout(words: list[str]) -> bool:
     return path[:2] == ["pr", "checkout"]
 
 
+def bypass(words: list[str]) -> str:
+    """The safety floor: a merge or a protection change that goes past the branch protection of the repository."""
+    args = gh_args(words)
+    if args is None:
+        return ""
+    paths = gh_paths(args)
+    if any(path[:2] == ["pr", "merge"] for path in paths) and any(arg.split("=", 1)[0].strip() == "--admin" for arg in args):
+        return "`gh pr merge --admin` merges past the branch protection and its required checks"
+    if any(path[:1] == ["api"] for path in paths):
+        method, fields, upload, endpoint = api_call(args)
+        writes = method.upper() not in ("", "GET") or fields or upload
+        if writes and (PROTECTION.search(endpoint) or (GRAPHQL.search(endpoint) and any(RULE_MUTATION.search(arg) for arg in args))):
+            return "an agent never writes or deletes branch protection or a ruleset: that setting is the builder's"
+    return ""
+
+
+def floor(command: str, parsed: list[list[str]] | None) -> str:
+    """D-030: read before any gate, so no profile value switches it off."""
+    plain = command.translate(UNQUOTED)
+    if parsed is None:
+        return "this command has unbalanced quotes and names an admin merge or a protection rule" if FLOOR_RAW.search(plain) else ""
+    if FLOOR_WORDS.search(plain) and reads_stdin_shell(command):
+        return STDIN_SHELL_REASON
+    reason = next((reason for reason in map(bypass, parsed) if reason), "")
+    if not reason and "--admin" in plain and re.search(r"\bxargs\b", plain) and any(bypass(words + ["--admin"]) for words in parsed):
+        reason = "`--admin` reaches `gh pr merge` through xargs"
+    return reason
+
+
 def main() -> None:
     data = read_input()
     command = str(data.get("tool_input", {}).get("command", ""))
+    # The floor reads every command: a pre-filter on the raw text would miss `--ad''min`, which the shell joins back.
+    try:
+        parsed = segments(command)
+        reason = floor(command, parsed)
+    except Exception:  # the floor fails closed: exit 1 would let the command run
+        parsed, reason = None, "the floor could not read this command"
+    if reason:
+        block(f"Blocked by the safety floor: {reason}. The builder merges a red pull request, or changes protection, by hand.",
+              root=project_root(data), tool="Bash", key=command_key(command))
     if "git" not in command and "sh" not in command:
         return
     root = project_root(data)
@@ -211,7 +261,6 @@ def main() -> None:
     if "git" not in command:
         return
     shared = protected_branches(root)
-    parsed = segments(command)
     if parsed is None:
         if re.search(r"git\b.*\b(push\b.*(--force|-f\b|--delete|--mirror|--prune|\s:)|reset\s+--hard|branch\s+-D)", command):
             block("Blocked: this command has unbalanced quotes and looks like destructive git. Run it as one plain command.",

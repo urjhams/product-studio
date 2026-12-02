@@ -19,15 +19,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from _common import STDIN_SHELL_REASON, block, command_key, git, hook_cwd, named, profile, project_root, read_input, reads_stdin_shell, segments
+from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, gh_paths, git, hook_cwd, named, profile, project_root, read_input,
+                     reads_stdin_shell, segments)
 
 HUMAN_LABELS = ("needs-human", "human-approved")
 STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked|verifications)\b")
 GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
 STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked|verifications)(?![\w.-])")
 WRITING_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
-VALUE_FLAGS = {"-R", "--repo", "--hostname"}
-API_VALUE_FLAGS = {"--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--cache", "--preview", "--hostname"}
 READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET with no fields) and changes "
              "pull requests only through gh pr commands and scripts/studio/land.py")
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
@@ -51,63 +50,13 @@ def drifted(root: Path, words: list[str]) -> str:
             f"matches origin/{integration}: a pull request that changes them is stacked for a person from there.") if changed else ""
 
 
-def gh_args(words: list[str]) -> list[str] | None:
-    """The words after gh in a simple command, or None when it is not a gh command."""
-    for index, word in enumerate(words):
-        if named(word, "gh"):
-            return words[index + 1:]
-    if words[0].startswith("$"):
-        return words[1:]  # `$GH pr merge`: the command word is a variable, so treat it as gh
-    # `$(which gh) pr merge 5` leaves `pr merge 5` once the substitution is split off.
-    return words if words[:2] == ["pr", "merge"] else None
-
-
-def subcommand(args: list[str]) -> list[str]:
-    """gh's subcommand path: the words that are neither a flag nor the value of one that takes a value."""
-    path: list[str] = []
-    skip = False
-    for arg in args:
-        if skip:
-            skip = False
-        elif arg in VALUE_FLAGS:
-            skip = True
-        elif not arg.startswith("-"):
-            path.append(arg)
-    return path
-
-
 def api_reason(args: list[str]) -> str:
     """gh api is an allowlist: a GET with no fields passes. A graphql query with fields passes while it is no mutation."""
-    rest = args[args.index("api") + 1:]
-    method, fields, upload, endpoint = "", False, False, ""
-    index = 0
-    while index < len(rest):
-        word = rest[index]
-        index += 1
-        name, equals, value = word.partition("=")
-        if word.startswith("--"):
-            if name == "--method":
-                method = value if equals else (rest[index] if index < len(rest) else "")
-            fields = fields or name in ("--field", "--raw-field")
-            upload = upload or name == "--input"
-            if not equals and name in API_VALUE_FLAGS:
-                index += 1
-        elif word.startswith("-") and len(word) > 1:
-            for position, letter in enumerate(word[1:], 1):
-                if letter in "fFXqtHp":  # these take a value: the rest of the word, or the next word
-                    value = word[position + 1:].lstrip("=") if letter == "X" else word[position + 1:]
-                    if not value:
-                        value = rest[index] if index < len(rest) else ""
-                        index += 1
-                    fields = fields or letter in "fF"
-                    method = value if letter == "X" else method
-                    break
-        elif not endpoint:
-            endpoint = word
+    method, fields, upload, endpoint = api_call(args)
     if method.upper() not in ("", "GET") or upload:
         return READ_ONLY
     if fields and (endpoint.strip("/") != "graphql" or any(
-            "mutation" in arg.lower() or re.search(r"query=[$@]", arg) for arg in rest)):
+            "mutation" in arg.lower() or re.search(r"query=[$@]", arg) for arg in args[args.index("api") + 1:])):
         return READ_ONLY  # a query read from a file or a variable could hide a mutation
     return ""
 
@@ -127,7 +76,10 @@ def check(words: list[str]) -> str:
     args = gh_args(words)
     if args is None:
         return ""
-    path = subcommand(args)
+    return next((reason for reason in (rule(path, args) for path in gh_paths(args)) if reason), "")
+
+
+def rule(path: list[str], args: list[str]) -> str:
     if path[:2] == ["pr", "merge"]:
         return "a direct `gh pr merge` skips the merge policy"
     if path[:2] == ["pr", "review"] and any(word in ("--approve", "-a") for word in args):

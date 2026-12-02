@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.3.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.3.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -281,6 +281,15 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.3.0
+
+Version 3.3.1 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.0 loads as it is. `studio.py` is byte for byte the 3.3.0 file. One step takes both changes below: run the review-loop install again (`python3 ../product-studio/scripts/scaffold.py --dest . --module templates`). In a 3.3.0 project nobody edited, it changes `scripts/studio/land.py` and `.product-studio/scaffold.json`, and nothing else. It keeps a `land.py` someone edited. The new `land.py` is a change to `scripts/studio/**`, so it lands as a pull request for the builder, and until it has landed `land.py` runs from the integration branch's copy (D-005). Checked once in a scratch folder: a production project made with the 3.3.0 bundle (4f502b9) and its review-loop install, then the 3.3.1 install.
+
+- **The install replaces `scripts/studio/studio.py` when it is a released copy** (D-034). A copy that matches, byte for byte, the 3.0.0, 3.1.0, 3.2.0 or 3.3.0 file gets the bundle's, and the install prints `wrote: scripts/studio/studio.py` with the release it was. A 3.3.0 copy is already the bundle's, so the install leaves it and prints nothing about it. An edited copy, and a 2.0.0 copy, are kept, with one line that gives the `cp` command. The install does not record the copy, so `--uninstall` never removes it.
+- **`land.py protection` judges the token by what it is, not by the account's admin role** (D-035). A classic token with `repo`, an `admin:` scope, or `public_repo` on a public repository, on a repository the account administers, can change the branch rules: exit 1, with the steps. A fine-grained token with the Administration permission set to No access cannot read the bypass setting: exit 2, "could not check all of it", and the Settings > Branches page to look at. Under 3.3.0 that token got exit 0 when `enforcement_level` read `everyone`, which is not the setting; now `land.py auto` prints those lines on every run, and still merges. A fine-grained token with Administration Read-only, with the setting on for the integration and default branches, gets exit 0 and a line that says no read call can tell Read-only from Read and write; only the token's page shows which it is.
+
+A project on 3.2.0 reads this section, then the next one.
+
 ## Migrating from 3.2.0
 
 Version 3.3.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.2.0 loads as it is. The changes below are what a 3.2.0 project meets in use. A project runs its own copies of the scripts and hooks, not the bundle's, and one install refreshes them:
@@ -367,7 +376,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0 and 3.3.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0 and 3.3.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

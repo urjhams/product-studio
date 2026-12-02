@@ -8,8 +8,6 @@ A prototype is not the first version of the product. It starts from the event mo
 
 An answer. The deliverable is one hero flow that testers can use, and the evidence for or against the validation question. Not maintainability, not the edges, not extensibility.
 
-What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. `graduate` decides whether any of the code is kept or rewritten.
-
 ## Rules
 
 | Rule | What it says |
@@ -26,19 +24,6 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 | Checkpoint | Daily, plus a tester session at the end of each week. At each: integrate, one batch review, a report with the validation metric so far that asks to promote to testers. |
 | Spike | The riskiest real integration goes in the first spike. If it cannot work, the question changes while there is time. |
 | Options | Ship opinionated defaults. Add a user-facing option only when testers differ in a way the spec can name, and record it as `D-###`. Otherwise it goes to the backlog. |
-
-## Differences from the event state
-
-| Setting | Event | Prototype |
-|---|---|---|
-| Goal | one demo moment for judges, fixed deadline | answer one validation question with real users, timeboxed |
-| Rubric | the event rubric, plus partner technology | the validation question and its kill metric |
-| Lenses | demo-impact, correctness, security, taste | validation-impact, correctness, security, taste |
-| Checkpoint | every 3 hours | daily |
-| Smoke test | the demo path | the hero flow |
-| Timebox | the event deadline | `timebox_days: 14` |
-| Done bar | the demo landed | the validation evidence is written down |
-| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
 
 Growth loop (`profile.learning`): `on`. The report may offer one lesson and one explain-back; `studio.py learning off` stops it (`growth-more.md`).
 

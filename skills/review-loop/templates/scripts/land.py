@@ -199,7 +199,7 @@ def project_versions(base: str, head: str) -> dict[str, str | bool | None]:
     """D-029: the project file at the merge base of origin/<base> and the head, and at the head, as git shows them; None
     where git cannot (a new or deleted file, a commit not fetched). merge_policy.project_change judges the two.
     D-033: "filters_registries" is True only when the project's scripts/studio/studio.py defines KNOWN_REGISTRIES at
-    both: a 3.2.0 copy, which the install never refreshes (D-032), adds any registry host to the allowlist."""
+    both: a 3.2.0 copy, edited or not yet refreshed by the install (D-034), adds any registry host to the allowlist."""
     fork = run("git", "merge-base", f"origin/{base}", head, check=False).stdout.strip()
 
     def show(ref: str, path: str = PROJECT_FILE) -> str | None:

@@ -146,12 +146,17 @@ class ReleaseTest(unittest.TestCase):
                       "a key added later", "does not parse", "project_change", "no-admin-bypass", "gh pr merge --admin",
                       "Do not allow bypassing the above settings", "Administration permission", "changes only the bundle",
                       "cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py",
-                      "the install does not write it", "the 3.2.0 copy still adds a host", "$'--admin'",
+                      "matches, byte for byte, a released copy", "the 3.2.0 copy still adds a host", "$'--admin'",
                       "scripts/studio/land.py protection"):
             self.assertIn(words, section)
-        # The install never writes the project's studio.py, so the section's `cp` step is the only refresh (D-032).
+        # D-032 asserted here that the module never installs studio.py, so the `cp` step was the only refresh. D-034: the
+        # install replaces a released copy and keeps an edited one, and `cp` stays the step for an edited copy. The copy is
+        # still not one of the module's files, so an uninstall never removes it (test_modules.StudioCopyTests).
         module = json.loads(read("skills/review-loop/templates/module.json"))
+        self.assertEqual(module["studio_py"], "../../product-studio/scripts/studio.py")
         self.assertNotIn("scripts/studio/studio.py", [entry["dst"] for entry in module["files"]])
+        self.assertIn("A copy that matches no release was edited: the install keeps it", section)
+        self.assertIn("It keeps a 2.0.0 copy and prints one line that names it", section)
         older = readme[readme.index("## Migrating from 3.1.0"):readme.index("## Migrating from 3.0.0")]
         self.assertNotIn("auto_on_approve", older)
         self.assertNotIn("git show", older)

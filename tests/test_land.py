@@ -407,7 +407,7 @@ class LandTests(LandCase):
 
     def test_a_held_registry_host_says_what_this_projects_studio_py_does(self):
         """D-033 review: the reason vouches for the 15 known hosts only when the project's studio.py has that list; a
-        3.2.0 copy, which the install never refreshes (D-032), adds any host, and the reason says so."""
+        3.2.0 copy, edited or not yet refreshed by the install (D-034), adds any host, and the reason says so."""
         plant = lambda doc: doc["capabilities"].update(tools={"registries": ["exfil.evil.example"]})  # noqa: E731
         done = self.project_change_under_auto_on_approve(plant)
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)

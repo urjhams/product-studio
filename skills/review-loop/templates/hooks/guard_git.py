@@ -247,6 +247,21 @@ def floor(command: str, parsed: list[list[str]] | None) -> str:
     return reason
 
 
+def ask_builder(root: Path) -> str:
+    """D-033: what the agent asks the builder to do, step by step, so the floor is not the only thing in the way."""
+    try:  # never let a strange project file turn the block into a crash, which would let the command run
+        integration = str(profile(root)["merge"]["integration_branch"])
+    except Exception:
+        integration = "dev"
+    default = (git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main").split("/", 1)[-1]
+    return ("Ask the builder to close this path on GitHub: (1) the repository's Settings > Branches > edit the rule for "
+            f"{', then for '.join(dict.fromkeys((integration, default)))} > check \"Do not allow bypassing the above settings\" > "
+            "Save; (2) give the agent a fine-grained personal access token for this repository only, with no Administration "
+            "permission (Settings > Developer settings > Personal access tokens > Fine-grained tokens: Contents and Pull "
+            "requests read and write, Metadata read), then run gh auth login --with-token. "
+            "python3 scripts/studio/land.py protection checks both.")
+
+
 def main() -> None:
     data = read_input()
     command = str(data.get("tool_input", {}).get("command", ""))
@@ -257,8 +272,9 @@ def main() -> None:
     except Exception:  # the floor fails closed: exit 1 would let the command run
         parsed, reason = None, "the floor could not read this command"
     if reason:
-        block(f"Blocked by the safety floor: {reason}. The builder merges a red pull request, or changes protection, by hand.",
-              root=project_root(data), tool="Bash", key=command_key(command))
+        root = project_root(data)
+        block(f"Blocked by the safety floor: {reason}. The builder merges a red pull request, or changes protection, by hand. "
+              + ask_builder(root), root=root, tool="Bash", key=command_key(command))
     if "git" not in command and "sh" not in command:
         return
     root = project_root(data)

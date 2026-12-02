@@ -768,6 +768,21 @@ class AdminBypassTests(GuardCase):
         self.assert_table("guard_git.py", [(command, 2) for command in self.BLOCKED] + [(command, 0) for command in self.PASSED])
         self.assertIn("safety floor", self.run_hook("guard_git.py", "gh pr merge 7 --admin").stderr)
 
+    def test_a_floor_block_says_what_to_ask_the_builder(self):
+        """D-033: the block tells the agent to ask the builder, with the steps, for an admin merge and a protection write."""
+        (self.repo / ".product-studio").mkdir(exist_ok=True)
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": {"integration_branch": "develop"}}}))
+        for command in ("gh pr merge 7 --admin", "gh api -X DELETE repos/o/r/branches/main/protection"):
+            with self.subTest(command=command):
+                said = self.run_hook("guard_git.py", command).stderr
+                for words in ("Ask the builder", "Settings > Branches > edit the rule for develop, then for main",
+                              'check "Do not allow bypassing the above settings" > Save',
+                              "fine-grained personal access token for this repository only, with no Administration permission",
+                              "Settings > Developer settings > Personal access tokens > Fine-grained tokens",
+                              "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token",
+                              "python3 scripts/studio/land.py protection"):
+                    self.assertIn(words, said)
+
     def test_no_gate_in_the_project_file_switches_the_floor_off(self):
         self.switch_off()
         self.assert_table("guard_git.py", [(command, 2) for command in self.BLOCKED] + [(command, 0) for command in self.PASSED])

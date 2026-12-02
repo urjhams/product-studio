@@ -146,7 +146,8 @@ class ReleaseTest(unittest.TestCase):
                       "a key added later", "does not parse", "project_change", "no-admin-bypass", "gh pr merge --admin",
                       "Do not allow bypassing the above settings", "Administration permission", "changes only the bundle",
                       "cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py",
-                      "the install does not write it", "the 3.2.0 copy still adds a host", "$'--admin'"):
+                      "the install does not write it", "the 3.2.0 copy still adds a host", "$'--admin'",
+                      "scripts/studio/land.py protection"):
             self.assertIn(words, section)
         # The install never writes the project's studio.py, so the section's `cp` step is the only refresh (D-032).
         module = json.loads(read("skills/review-loop/templates/module.json"))

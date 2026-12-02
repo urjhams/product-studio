@@ -83,6 +83,8 @@ STATE_KEYS = {
     # list does not name is an isolation change and holds; a list that keeps or drops hosts lands.
     "capabilities.tools.registries": "known texts",
 }
+REGISTRIES = ("capabilities", "tools", "registries")
+KNOWN_REGISTRY_HOSTS = 15  # len(KNOWN_REGISTRIES) in studio.py, the only hosts recompile lets reach the allowlist; a test keeps them equal
 # The intent layer (spec §2.1): what the product must achieve. A change to one is spine, whatever else the diff holds.
 PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
@@ -375,11 +377,13 @@ def routine(path: tuple[str, ...], base: Any, head: Any) -> bool:
             "stacking": isinstance(new, str) and new in ("chained", "gh-stack")}.get(kinds[0], False)
 
 
-def project_change(base: Any, head: Any) -> tuple[bool, str]:
+def project_change(base: Any, head: Any, filters_registries: bool = False) -> tuple[bool, str]:
     """D-029, the one classifier of a change to the project file (answer 2a): land.py (the gate files row) and `decide`
     both call it, so the two checks cannot drift. `base` and `head` are the file's text, None where git could not show
     it. (True, "") when every changed key is routine state of its shape (STATE_KEYS), else (False, why). Fails closed: a file added,
-    deleted or not read, a side that does not parse, or a file nested too deep to compare holds."""
+    deleted or not read, a side that does not parse, or a file nested too deep to compare holds. `filters_registries` (D-033)
+    changes only the words: True when land.py saw KNOWN_REGISTRIES in the project's studio.py, else the reason warns
+    that the project's copy is older and lets any host through."""
     if not isinstance(base, str) or not isinstance(head, str):
         where = "the base and the head" if base is None and head is None else "the base (a new file?)" if not isinstance(base, str) else "the head (deleted?)"
         return False, f"{PROJECT_FILE} could not be read at {where}"
@@ -393,8 +397,27 @@ def project_change(base: Any, head: Any) -> tuple[bool, str]:
         changed = changed_keys(*parsed)
     except RecursionError:
         return False, f"{PROJECT_FILE} is nested too deep to compare"
-    other = [".".join(path) or "the whole file" for path in changed if not routine(path, *parsed)]
-    return (False, named(f"keys outside routine state changed in {PROJECT_FILE}", other)) if other else (True, "")
+    other = [path for path in changed if not routine(path, *parsed)]
+    reasons = []
+    hosts, known = value_at(parsed[1], REGISTRIES), value_at(parsed[0], REGISTRIES)
+    if REGISTRIES in other and isinstance(hosts, list) and all(isinstance(host, str) for host in hosts):
+        # D-033: the builder asked to be told plainly why a discovery waits for them.
+        other.remove(REGISTRIES)
+        new = list(dict.fromkeys(host for host in hosts if host not in (known if isinstance(known, list) else [])))
+        found = named("new package registry hosts in capabilities.tools.registries", new) + ". Registry hosts feed the sandbox's allowed web domains"
+        if filters_registries:
+            found += (f", and this project's scripts/studio/studio.py lets only the {KNOWN_REGISTRY_HOSTS} known registry hosts reach "
+                      "them, so this waits for the builder to approve it; a host outside those "
+                      f"{KNOWN_REGISTRY_HOSTS} needs a code change, or the builder adds it with studio.py set profile.isolation.allowed_domains")
+        else:
+            found += (". This project's scripts/studio/studio.py is older than 3.3.0 or could not be read, and an older copy adds "
+                      "every host in this list to them at the next recompile, so approving this opens the sandbox to these hosts; "
+                      "it waits for the builder to approve it. Copy the 3.3.0 studio.py first (README, Migrating from 3.2.0)")
+        reasons.append(found)
+    if other:
+        reasons.append(named(f"keys outside routine state changed in {PROJECT_FILE}", [".".join(path) or "the whole file" for path in other])
+                       + "; these keys are not routine state, so the change waits for the builder to approve it")
+    return (False, "; ".join(reasons)) if reasons else (True, "")
 
 
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
@@ -509,7 +532,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     held = ""
     if policy == "auto_on_approve" and PROJECT_FILE in patched:
         versions = facts.get("project_file") if isinstance(facts.get("project_file"), dict) else {}
-        lands, held = project_change(versions.get("base"), versions.get("head"))
+        lands, held = project_change(versions.get("base"), versions.get("head"), versions.get("filters_registries") is True)
         if lands:
             patched.remove(PROJECT_FILE)
     if patched:

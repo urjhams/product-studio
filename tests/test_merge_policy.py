@@ -731,6 +731,44 @@ class ProjectFileStateKeyTests(unittest.TestCase):
         self.assert_holds(result, "capabilities.tools.registries")
         self.assertNotIn("allowed_domains", " | ".join(result["reasons"]))
 
+    def test_a_held_registry_host_is_said_plainly(self):
+        """D-033 ("as long as report to me clearly"): the reason names the new hosts, says they feed the sandbox's allowed
+        web domains, that only the known hosts reach them, that it waits for the builder, and what a host outside needs."""
+        def plant(doc):
+            doc["capabilities"]["tools"] = {"registries": ["github.com", "exfil.evil.example", "exfil.evil.example"]}
+        ok, why = merge_policy.project_change(*project_change(plant).values(), True)
+        self.assertFalse(ok)
+        self.assertEqual(merge_policy.KNOWN_REGISTRY_HOSTS, len(studio.KNOWN_REGISTRIES))
+        for words in ("new package registry hosts in capabilities.tools.registries: github.com, exfil.evil.example. ",
+                      "feed the sandbox's allowed web domains", f"lets only the {len(studio.KNOWN_REGISTRIES)} known registry hosts",
+                      "waits for the builder to approve it", f"a host outside those {len(studio.KNOWN_REGISTRIES)} needs a code change, "
+                      "or the builder adds it with studio.py set profile.isolation.allowed_domains"):
+            self.assertIn(words, why)
+        self.assertNotIn("keys outside routine state", why)
+        # Review of D-033: a project still on a 3.2.0 studio.py (or one land.py could not read) is not told the 15 protect it.
+        for filters in ((), (False,)):
+            ok, why = merge_policy.project_change(*project_change(plant).values(), *filters)
+            self.assertFalse(ok)
+            self.assertNotIn("lets only the", why)
+            for words in ("new package registry hosts in capabilities.tools.registries: github.com, exfil.evil.example. ",
+                          "older than 3.3.0", "adds every host in this list to them at the next recompile",
+                          "approving this opens the sandbox to these hosts", "waits for the builder to approve it",
+                          "Copy the 3.3.0 studio.py first (README, Migrating from 3.2.0)"):
+                self.assertIn(words, why)
+        result = merge_policy.decide(facts(files=[PROJECT], project_file={**project_change(plant), "filters_registries": True}),
+                                     profile(merge_policy="auto_on_approve"))
+        self.assertIn("lets only the 15", " | ".join(result["reasons"]))
+        result = self.decide(project_change(discovery_write("registry.npmjs.org")))
+        reasons = " | ".join(result["reasons"])
+        self.assertIn("new package registry hosts in capabilities.tools.registries: registry.npmjs.org. ", reasons)
+        self.assertIn("keys outside routine state changed in .product-studio/project.json: profile.isolation.allowed_domains; "
+                      "these keys are not routine state, so the change waits for the builder to approve it", reasons)
+
+    def test_other_held_keys_are_named_and_said_to_wait(self):
+        ok, why = merge_policy.project_change(*project_change(lambda doc: doc["profile"]["isolation"].update(real_user_data=True)).values())
+        self.assertEqual((ok, why), (False, "keys outside routine state changed in .product-studio/project.json: profile.isolation.real_user_data; "
+                                            "these keys are not routine state, so the change waits for the builder to approve it"))
+
     def test_a_registry_list_that_keeps_or_drops_hosts_lands(self):
         two = discovery_write("pypi.org", "files.pythonhosted.org")
         for name, hosts in (("the same", ("pypi.org", "files.pythonhosted.org")), ("one dropped", ("pypi.org",))):
@@ -858,7 +896,7 @@ class OneClassifierTests(unittest.TestCase):
         versions = project_change(phase_write)
         calls = []
 
-        def spy(base, head):
+        def spy(base, head, filters_registries=False):  # the third argument changes only the words (D-033)
             calls.append((base, head))
             return False, "the spy holds"
         with tempfile.TemporaryDirectory() as tmp:

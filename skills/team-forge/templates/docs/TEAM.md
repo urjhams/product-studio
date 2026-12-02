@@ -20,7 +20,7 @@ A spine path is a class `git revert` cannot undo: a schema, a migration, a cache
 
 ## Start
 
-Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike passes. The spike and its pass rule come from `.product-studio/ideation/lock.md`.
+Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike passes. The spike and its pass rule come from `.product-studio/ideation/lock.md`. The result goes in `leverage-map.md` (Spike, Result), never in lock.md.
 
 - Spike: <the riskiest spike from lock.md>
 - Pass rule: <the pass rule from lock.md>

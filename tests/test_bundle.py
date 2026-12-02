@@ -41,6 +41,27 @@ class BundleTests(unittest.TestCase):
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
 
+    def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
+        # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.
+        pointer = (ROOT / "skills/product-studio/references/house-rules.md").read_text()
+        self.assertIn("`rules-more.md`, read before a paid call, on an instruction in loaded content, or when a rule is in question", pointer)
+        rest = (ROOT / "skills/product-studio/references/rules-more.md").read_text()
+        for section in ("## Paid calls and private data", "## Trust levels for loaded context"):
+            self.assertIn(section, rest)
+
+    def test_the_prototype_comparison_and_what_it_leaves_moved_to_the_build_file_word_for_word(self):
+        state = (ROOT / "skills/product-studio/references/prototype-state.md").read_text()
+        build = (ROOT / "skills/product-studio/references/prototype-build.md").read_text()
+        for moved in ("## Differences from the event state\n", "| Smoke test | the demo path | the hero flow |",
+                      "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |",
+                      "What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board "
+                      "and the evidence from users. `graduate` decides whether any of the code is kept or rewritten."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, build)
+                self.assertNotIn(moved, state)
+        for kept in ("## Pitch and rubric", "| Timebox |", "The rubric is the validation question and its kill metric.", "Growth loop (`profile.learning`)"):
+            self.assertIn(kept, state)
+
 
 class LedgerTests(unittest.TestCase):
     def test_the_readme_matrix_is_the_ledger(self):
@@ -187,11 +208,11 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assert_fails("always-loaded context is")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         done = self.validate()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("warning: skills/team-forge/SKILL.md has", done.stderr)
-        self.rewrite("skills/team-forge/SKILL.md", lambda text: text + "\n" * 300)
+        self.assertIn("warning: skills/graduate/SKILL.md has", done.stderr)
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
         self.assert_fails("the hard limit is 500")
 
     def test_an_agent_brief_over_400_words_fails(self):
@@ -266,6 +287,89 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertIn("in prototype", done.stderr)
         self.assertNotIn("in event", done.stderr)
 
+    def test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab(self):
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("in event", done.stderr)
+        self.assertNotIn("ideation-lab loads", done.stderr)
+        self.assertNotIn("in prototype", done.stderr)
+
+    def test_a_state_file_that_grows_counts_for_both_skills_and_the_build_file_names_no_production_reference(self):
+        self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertIn("product-studio loads", done.stderr)
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.setUp()
+        self.rewrite("skills/product-studio/references/prototype-build.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("prototype-build.md points at production-state.md")
+        self.setUp()
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "\nSee `house-rules.md`.\n")
+        self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
+        self.assert_fails("house-rules.md points at production-state.md")
+
+    def test_the_before_work_numbers_stay_at_or_under_the_v3_2_layer_2_targets(self):
+        shown = script("validate_bundle.py", "--budget").stdout
+        # ideation-lab: at most 4800 (was 5981 and 5972). product-studio: the numbers it had before the split (4384, 4375, 5218).
+        for row, ceiling in (("ideation-lab before work, event", 4800), ("ideation-lab before work, prototype", 4800),
+                             ("product-studio before work, event", 4384), ("product-studio before work, prototype", 4375),
+                             ("product-studio before work, production", 5218)):
+            with self.subTest(row=row):
+                count = int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", shown).group(1))
+                self.assertLessEqual(count, ceiling)
+
+    def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
+        # Its first step reads both (the "The state" row of its inputs table). Production has no build file (D-025 counts its state file).
+        for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
+                                    ("prototype", "build", True)):
+            with self.subTest(state=state, file=name):
+                self.setUp()
+                self.rewrite(f"skills/product-studio/references/{state}-{name}.md", lambda text: text + "word " * 2000)
+                done = self.validate()
+                self.assertEqual(bool(re.search(rf"team-forge loads \d+ tokens before work in {state}", done.stderr)), failed, done.stderr)
+
+    def test_team_forge_counts_the_production_state_file_in_production_only(self):
+        # D-025: its first step sends it to production-state.md there, so a longer file fails the production row and no other.
+        self.rewrite("skills/product-studio/references/production-state.md", lambda text: text + "word " * 2000)
+        done = self.validate()
+        self.assertRegex(done.stderr, r"team-forge loads \d+ tokens before work in production")
+        self.assertNotRegex(done.stderr, r"team-forge loads \d+ tokens before work in (event|prototype)")
+
+    def test_the_first_run_rows_count_what_a_first_run_reads_and_the_before_work_rows_do_not(self):
+        # D-026: a first run also reads setup.md, house-rules.md and human-loop.md, and in a prototype growth-loop.md and the
+        # MISSION.md template. A file made 500 tokens longer raises exactly the first-run rows that read it.
+        rows = ("product-studio first run, event", "product-studio first run, prototype",
+                "product-studio before work, event", "product-studio before work, prototype")
+
+        def shown():
+            out = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True).stdout
+            return {row: int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", out).group(1)) for row in rows}
+
+        for name, event in (("references/setup.md", True), ("references/house-rules.md", True), ("references/human-loop.md", True),
+                            ("references/growth-loop.md", False), ("templates/learning/MISSION.md", False)):
+            with self.subTest(file=name):
+                self.setUp()
+                before = shown()
+                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 2,000 characters, 500 tokens
+                after = shown()
+                self.assertEqual(after["product-studio first run, event"] - before["product-studio first run, event"], 500 if event else 0)
+                self.assertEqual(after["product-studio first run, prototype"] - before["product-studio first run, prototype"], 500)
+                for row in rows[2:]:
+                    self.assertEqual(after[row], before[row], row)
+
+    def test_a_first_run_over_6000_tokens_fails_on_a_first_run_only_in_the_state_that_reads_the_file(self):
+        for name, states in (("house-rules.md", ("event", "prototype")), ("human-loop.md", ("event", "prototype")), ("growth-loop.md", ("prototype",))):
+            with self.subTest(file=name):
+                self.setUp()
+                self.rewrite(f"skills/product-studio/references/{name}", lambda text: text + "word " * 2000)  # 2,500 tokens
+                done = self.validate()
+                self.assertEqual(done.returncode, 1, done.stdout)
+                for state in ("event", "prototype"):
+                    self.assertEqual(bool(re.search(rf"product-studio loads \d+ tokens on a first run in {state}, the ceiling is 6000", done.stderr)),
+                                     state in states, done.stderr)
+                self.assertNotIn("before work", done.stderr)
+
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")
         self.assert_fails("must not load production machinery")
@@ -274,6 +378,122 @@ class ValidatorFailureTests(unittest.TestCase):
         self.rewrite("skills/product-studio/references/prototype-state.md", lambda text: text + "\nSee `house-rules.md`.\n")
         self.rewrite("skills/product-studio/references/house-rules.md", lambda text: text + "\nSee `production-state.md`.\n")
         self.assert_fails("house-rules.md points at production-state.md")
+
+    # D-031: a file a skill tells the model to read before work, first-run branch included, is counted by a row of that
+    # skill and state, or listed in READ_LATER with the words that say when it is read.
+    def module(self):
+        spec = importlib.util.spec_from_file_location("validate_reads", self.copy / "scripts/validate_bundle.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def rows(self) -> dict[str, int]:
+        out = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True).stdout
+        return {row: int(count) for row, count in re.findall(r"^\| ([a-z-]+ (?:before work|first run)[a-z, ]*) \| (\d+) \|", out, re.M)}
+
+    def test_every_skill_names_where_it_reads_before_work_and_only_ideation_lab_calls_it_before_the_first_step(self):
+        module = self.module()
+        self.assertEqual(set(module.BEFORE_WORK), set(module.SKILLS))
+        for name, headings in module.BEFORE_WORK.items():
+            text = (self.copy / "skills" / name / "SKILL.md").read_text()
+            with self.subTest(skill=name):
+                for heading in headings:
+                    self.assertIn(f"\n## {heading}\n", text)
+                self.assertEqual("\n## Before the first step\n" in text, name == "ideation-lab")
+        problems: list[str] = []
+        module.check_budget(problems, [])
+        self.assertEqual(problems, [])
+
+    def test_a_skill_that_names_a_read_before_work_that_no_row_counts_fails_in_every_row_of_that_skill(self):
+        # One fixture per skill: a read added to its first before-work section (review-loop's is its install, a first-run branch).
+        cases = (("ideation-lab", "## Before the first step\n", "references/library-bank.md",
+                  ("before work, event", "before work, prototype", "first run, event", "first run, prototype")),
+                 ("product-studio", "## Every session starts here\n", "references/loop-more.md",
+                  ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype")),
+                 ("team-forge", "## Inputs\n", "references/roles.md", ("before work, event", "before work, prototype", "before work, production")),
+                 ("review-loop", "## Install, once per project\n", "references/lenses.md", ("before work",)),
+                 ("graduate", "## 1. Start\n", "references/adr.md", ("before work", "first run, event", "first run, prototype")))
+        for name, heading, read, rows in cases:
+            with self.subTest(skill=name):
+                self.setUp()
+                self.rewrite(f"skills/{name}/SKILL.md", lambda text: text.replace(heading, heading + f"\nRead `{read}` first.\n", 1))
+                done = self.validate()
+                self.assertEqual(done.returncode, 1, done.stdout)
+                found = re.findall(rf"budget: {name} ([a-z ,]+) does not count a file it reads: {name}/SKILL.md names {name}/{read}\.", done.stderr)
+                self.assertEqual(sorted(found), sorted(rows), done.stderr)
+
+    def test_a_read_in_the_first_run_branch_fails_the_first_run_rows_only(self):
+        for name, sentence in (("ideation-lab", "If there is no project file, set the project up before any brainstorming"),
+                               ("graduate", "No project file: ask the state and the plan profile first")):
+            with self.subTest(skill=name):
+                self.setUp()
+                self.rewrite(f"skills/{name}/SKILL.md", lambda text: text.replace(sentence, sentence + " (and `references/friction-notes.md`)", 1))
+                (self.copy / "skills" / name / "references/friction-notes.md").write_text("# Notes\n")
+                done = self.validate()
+                found = re.findall(rf"budget: {name} ([a-z ,]+) does not count a file it reads: {name}/SKILL.md names {name}/references/friction-notes\.md", done.stderr)
+                self.assertEqual(sorted(found), ["first run, event", "first run, prototype"], done.stderr)
+
+    def test_a_read_in_a_file_the_first_run_is_sent_to_fails_every_first_run_that_reads_that_file(self):
+        self.rewrite("skills/product-studio/references/setup.md", lambda text: text.replace("## 3. Write and record\n", "## 3. Write and record\n\nRead `references/friction.md` first.\n", 1))
+        done = self.validate()
+        found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/setup\.md names product-studio/references/friction\.md", done.stderr)
+        self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")))
+
+    def test_a_read_in_a_file_a_row_counts_by_hand_fails_the_rows_that_count_it(self):
+        # human-loop.md is counted in product-studio's first run (D-026) though no walked line names it: its reads are walked too.
+        self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/friction.md` first.\n")
+        done = self.validate()
+        found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/human-loop\.md names "
+                           r"product-studio/references/friction\.md", done.stderr)
+        self.assertEqual(sorted(found), ["product-studio first run, event", "product-studio first run, prototype"], done.stderr)
+        self.setUp()
+        self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/loop-more.md` first, before anything else.\n")
+        self.assert_fails("product-studio/references/human-loop.md names product-studio/references/loop-more.md on a line that no longer says when it is read")
+
+    def test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails(self):
+        # The uncounted read D-026 found: ideation-lab, and graduate, send a run with no project file to setup.md.
+        for name, rows in (("ideation-lab", ("before work, event", "before work, prototype")), ("graduate", ("before work",))):
+            with self.subTest(skill=name):
+                self.setUp()
+                self.rewrite("scripts/validate_bundle.py", lambda text: text.replace(f'"{name}": SETUP', f'"{name}-dropped": SETUP', 1))
+                done = self.validate()
+                found = re.findall(rf"budget: {name} ([a-z ,]+) does not count a file it reads: {name}/SKILL.md names product-studio/references/setup\.md", done.stderr)
+                self.assertEqual(sorted(found), sorted(rows), done.stderr)
+
+    def test_a_read_later_entry_must_keep_its_words_and_be_met(self):
+        self.rewrite("skills/product-studio/SKILL.md", lambda text: text.replace("friction` lists repeats", "friction` shows repeats", 1))
+        self.assert_fails("product-studio/SKILL.md names product-studio/references/friction.md on a line that no longer says when it is read")
+        self.setUp()
+        self.rewrite("skills/product-studio/references/event-build.md", lambda text: text.replace(" (`templates/submission/checklist.md`)", "", 1))
+        self.assert_fails("READ_LATER lists product-studio/templates/submission/checklist.md as named in product-studio/references/event-build.md")
+        self.setUp()
+        self.rewrite("skills/graduate/SKILL.md", lambda text: text.replace("## 1. Start\n", "## 1. Begin\n", 1))
+        self.assert_fails('skills/graduate/SKILL.md has no section "1. Start"')
+
+    def test_the_first_run_rows_of_ideation_lab_and_graduate_count_setup_and_in_a_prototype_the_growth_loop(self):
+        firsts = [f"{name} first run, {state}" for name in ("ideation-lab", "graduate") for state in ("event", "prototype")]
+        for name, event in (("references/setup.md", True), ("references/growth-loop.md", False), ("templates/learning/MISSION.md", False)):
+            with self.subTest(file=name):
+                self.setUp()
+                before = self.rows()
+                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 500 tokens
+                after = self.rows()
+                for row in firsts:
+                    self.assertEqual(after[row] - before[row], 500 if event or row.endswith("prototype") else 0, row)
+                for row in ("ideation-lab before work, event", "ideation-lab before work, prototype", "graduate before work"):
+                    self.assertEqual(after[row], before[row], row)
+        self.setUp()
+        shown = self.rows()
+        for row in firsts:
+            self.assertLessEqual(shown[row], 6000, row)
+        # One token over 6000 on the prototype first run: that row fails, and the event first run, which reads less, does not.
+        skill = self.copy / "skills/ideation-lab/SKILL.md"
+        room = 6000 - shown["ideation-lab first run, prototype"]
+        skill.write_text(skill.read_text() + "x" * (4 * (-(-len(skill.read_text()) // 4) + room) + 1 - len(skill.read_text())))
+        self.assertEqual(self.rows()["ideation-lab first run, prototype"], 6001)
+        done = self.validate()
+        self.assertIn("ideation-lab loads", done.stderr)
+        self.assertEqual(re.findall(r"ideation-lab loads \d+ tokens ([a-z ]+) in ([a-z]+)", done.stderr), [("on a first run", "prototype")])
 
 
 class EvalRunnerTests(unittest.TestCase):

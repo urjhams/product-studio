@@ -31,13 +31,7 @@ Ask once, numbered, each with your guess. Skip a question the user already answe
 
 **Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list). The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
 
-If the user names a search server that is not connected:
-
-- Show the command that adds it at project scope, for example `claude mcp add --scope project --transport http tavily https://mcp.tavily.com/mcp/`, and say that the command comes from the vendor's page and should be checked there.
-- Do not run it. Adding an MCP server is the user's action.
-- Record the built-in tool for now. Switch later with `python3 scripts/studio/studio.py set research=<server>`.
-
-How the choice is enforced: the `guard_search` hook blocks the built-in search when the project's server is configured on the machine, and lets it through when it is not. Research agents get the project's tools in their `tools` line. Label: `ci-enforced` in Claude Code, `advisory` elsewhere.
+If the user names a search server that is not connected, or asks how the choice is enforced, read `references/setup-more.md`, Search tool.
 
 **Design tool.** Offer only tools that work in this session. A tool that needs an install or an account is named as an option to set up later, never installed. With no tool, design work is written as prompts and judged from screenshots.
 
@@ -45,7 +39,7 @@ How the choice is enforced: the `guard_search` hook blocks the built-in search w
 
 ## Event: the day before
 
-In an empty repository, `python3 scripts/studio.py --dir <project> prepare --event --partners a,b,c` writes the project file, `env.example` with one key name per partner, `scripts/studio/check_keys.py` and prints a dry run of the gate. It refuses when product code exists, and it makes no network call. Every check in `check_keys.py` is a stub that prints `not wired` and exits non-zero: fill in one free call per partner, then run it with the keys exported. It never prints a key. Rule: `references/event-state.md`.
+In an empty repository, read `references/setup-more.md`, Event: the day before.
 
 ## 3. Write and record
 
@@ -65,15 +59,12 @@ Commit the project file. Once review-loop is installed, it lands on the integrat
 
 ## Constraints (P1-13)
 
-Detect first: `constraints init` reads the stack, test runner, linters and CI and fills the check commands it can. The file is `CONSTRAINTS.md`, a table of `id | constraint | number | check command | on_fail (block|warn)`.
-
 | State | What you run |
 |---|---|
 | event | nothing: no constraints file |
 | prototype | `python3 scripts/studio/studio.py constraints init --floor`: the defaults, no question, no `Q-` |
-| production | ask the four questions in one message, each with its default (coverage on new code, performance budget, accessibility, security scanning), then `constraints init --set C-1=<number> --on-fail C-1=<block\|warn> --check C-1=<command>` for what was answered. Architecture boundaries (C-5) is a row with default `warn` and no question. With no live builder: `constraints init --floor` applies the defaults and parks one `Q-` per unanswered question |
 
-`constraints init` writes a number only with a check command. A default it cannot check for the stack is written as `not set` (and `--floor` parks a `Q-`); `--set` needs a `--check` with it, or the number `none`: the builder's ruling that the row has no bar. `--force` keeps every row the call does not name. In production, `promote` and `release` stop while a `block` row is `not set`. `constraints check` runs each command and prints pass, warn or block. A row with no number and no command is unchecked, a note. A row with a number and no command fails the check: `no check for <id>: add its check command or remove the number`. `land.py` puts the result in the merge facts: a block or a number with no check is a floor reason, a warn is a note. Commit the file; a later change to it is a spine change.
+In production, and for `--set` and a number with no check command, read `references/setup-more.md`, Constraints (P1-13), the rest.
 
 ## Growth loop
 
@@ -85,4 +76,4 @@ Offer it once, right after the project file exists. `python3 scripts/studio/stud
 
 ## Changing an answer later
 
-`python3 scripts/studio/studio.py set state=<state>`, `plan=<plan>`, `research=<tool>`, `design=<tool>`. Each change is a decision: record it with `decide --supersedes <id>`. A state change makes one audit round due.
+Read `references/setup-more.md`, Changing an answer later.

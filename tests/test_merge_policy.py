@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -215,6 +219,9 @@ TABLE = [
     ("auto_on_gates holds what stack_on_doubt would stack", facts(additions=900), profile(merge_policy="auto_on_gates"), "hold", "over the limit"),
     ("auto_on_approve trusts the review on size and paths", facts(additions=900, files=["Package.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
     # review of P0, F4: a leaf onto the default branch merged under auto_on_approve
+    ("auto_on_approve stacks a change to the project workflow", facts(files=[".github/workflows/x.yml"]), profile(merge_policy="auto_on_approve"), "hold", "sensitive paths touched: .github/workflows/x.yml"),
+    ("auto_on_approve stacks a change to project.json", facts(files=[".product-studio/project.json"]), profile(merge_policy="auto_on_approve"), "hold", "sensitive paths touched: .product-studio/project.json"),
+    ("auto_on_approve still merges a leaf file", facts(files=["App/Logic/Score.swift"]), profile(merge_policy="auto_on_approve"), "merge", "every condition"),
     ("auto_on_approve never moves the default branch on its own", facts(base_kind="default"), profile(merge_policy="auto_on_approve"), "hold", "default branch"),
     ("auto_to_default, which only the builder sets, waives it", facts(base_kind="default"), profile(merge_policy="auto_on_approve", merge={"auto_to_default": True}), "merge", "every condition"),
     ("auto_on_approve still needs every lens to pass", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile(merge_policy="auto_on_approve"), "hold", "did not pass"),
@@ -649,6 +656,270 @@ class MergePolicyTests(unittest.TestCase):
     def test_ordinary_source_is_not_sensitive(self):
         for path in ("App/Logic/Score.swift", "Tests/ScoreTests.swift", "README.md", "docs/agent/TEAM.md", "web/src/list.ts"):
             self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [], path)
+
+
+PROJECT = ".product-studio/project.json"
+
+
+def project_change(write, base_text=None):
+    """D-029: the project file before and after one write, as land.py reads it from git."""
+    doc = studio.new_project("Demo", "production", "max")
+    studio.set_value(doc, "profile.merge_policy", "auto_on_approve")
+    before = json.dumps(doc, indent=2)
+    write(doc)
+    return {"base": before if base_text is None else base_text, "head": json.dumps(doc, indent=2)}
+
+
+def phase_write(doc):  # what `studio.py phase build team-forge` writes
+    doc["phase"] = {"current": "build", "next": "team-forge"}
+    doc["project"]["updated_at"] = "2026-12-02T10:00:00+00:00"
+
+
+def discovery_write(*registries):
+    """What `studio.py discover --write` writes (studio.main): the tools found, the stacking, the time, then recompile."""
+    def write(doc):
+        found = {"clis": {"git": True, "gh": True}, "gh_extensions": [], "project_mcp_servers": [], "stacking": "chained",
+                 "registries": list(registries)}
+        doc["capabilities"]["tools"] = found
+        doc["capabilities"]["stacking"] = found["stacking"]
+        doc["capabilities"]["discovered_at"] = "2026-12-02T10:00:00+00:00"
+        studio.recompile(doc)
+    return write
+
+
+class ProjectFileStateKeyTests(unittest.TestCase):
+    """D-029: under auto_on_approve a change to the project file lands only when every changed key is routine state."""
+
+    def decide(self, versions, files=(PROJECT, "App/Logic/Score.swift"), policy="auto_on_approve"):
+        rules = profile(merge_policy=policy)
+        return merge_policy.decide(facts(files=list(files), project_file=versions), rules)
+
+    def assert_lands(self, result):
+        self.assertEqual(result["decision"], "merge", result["reasons"])
+        self.assertFalse([reason for reason in result["doubt"] if PROJECT in reason])
+
+    def assert_holds(self, result, word):
+        self.assertEqual(result["decision"], "hold", result["reasons"])
+        self.assertIn(word, " | ".join(result["reasons"]))
+
+    def test_a_phase_write_lands(self):
+        self.assert_lands(self.decide(project_change(phase_write)))
+
+    def test_a_discovery_write_lands(self):
+        self.assert_lands(self.decide(project_change(discovery_write())))
+
+    def test_other_routine_state_writes_land(self):
+        writes = {"audit --done": lambda doc: doc.update(audit={"due": False, "reason": ""}),
+                  "pin": lambda doc: doc.update(pin={"offered": True, "accepted": True}),
+                  "set stacking=gh-stack": lambda doc: studio.set_value(doc, "stacking", "gh-stack"),
+                  "a save that only stamps the time": lambda doc: doc["project"].update(updated_at="2026-12-03T10:00:00+00:00")}
+        for name, write in writes.items():
+            with self.subTest(name):
+                self.assert_lands(self.decide(project_change(write)))
+
+    def test_a_discovery_that_widens_the_allowlist_holds(self):
+        """A registry found joins profile.isolation.allowed_domains at the recompile: an isolation change."""
+        result = self.decide(project_change(discovery_write("registry.npmjs.org")))
+        self.assert_holds(result, "profile.isolation.allowed_domains")
+        self.assert_holds(result, "capabilities.tools.registries")
+
+    def test_a_planted_registry_host_holds(self):
+        """Review of the first build: a host written into the registries list alone, with no recompile yet, holds."""
+        def plant(doc):
+            doc["capabilities"]["tools"] = {"registries": ["exfil.evil.example"]}
+        result = self.decide(project_change(plant))
+        self.assert_holds(result, "capabilities.tools.registries")
+        self.assertNotIn("allowed_domains", " | ".join(result["reasons"]))
+
+    def test_a_held_registry_host_is_said_plainly(self):
+        """D-033 ("as long as report to me clearly"): the reason names the new hosts, says they feed the sandbox's allowed
+        web domains, that only the known hosts reach them, that it waits for the builder, and what a host outside needs."""
+        def plant(doc):
+            doc["capabilities"]["tools"] = {"registries": ["github.com", "exfil.evil.example", "exfil.evil.example"]}
+        ok, why = merge_policy.project_change(*project_change(plant).values(), True)
+        self.assertFalse(ok)
+        self.assertEqual(merge_policy.KNOWN_REGISTRY_HOSTS, len(studio.KNOWN_REGISTRIES))
+        for words in ("new package registry hosts in capabilities.tools.registries: github.com, exfil.evil.example. ",
+                      "feed the sandbox's allowed web domains", f"lets only the {len(studio.KNOWN_REGISTRIES)} known registry hosts",
+                      "waits for the builder to approve it", f"a host outside those {len(studio.KNOWN_REGISTRIES)} needs a code change, "
+                      "or the builder adds it with studio.py set profile.isolation.allowed_domains"):
+            self.assertIn(words, why)
+        self.assertNotIn("keys outside routine state", why)
+        # Review of D-033: a project still on a 3.2.0 studio.py (or one land.py could not read) is not told the 15 protect it.
+        for filters in ((), (False,)):
+            ok, why = merge_policy.project_change(*project_change(plant).values(), *filters)
+            self.assertFalse(ok)
+            self.assertNotIn("lets only the", why)
+            for words in ("new package registry hosts in capabilities.tools.registries: github.com, exfil.evil.example. ",
+                          "older than 3.3.0", "adds every host in this list to them at the next recompile",
+                          "approving this opens the sandbox to these hosts", "waits for the builder to approve it",
+                          "Copy the 3.3.0 studio.py first (README, Migrating from 3.2.0)"):
+                self.assertIn(words, why)
+        result = merge_policy.decide(facts(files=[PROJECT], project_file={**project_change(plant), "filters_registries": True}),
+                                     profile(merge_policy="auto_on_approve"))
+        self.assertIn("lets only the 15", " | ".join(result["reasons"]))
+        result = self.decide(project_change(discovery_write("registry.npmjs.org")))
+        reasons = " | ".join(result["reasons"])
+        self.assertIn("new package registry hosts in capabilities.tools.registries: registry.npmjs.org. ", reasons)
+        self.assertIn("keys outside routine state changed in .product-studio/project.json: profile.isolation.allowed_domains; "
+                      "these keys are not routine state, so the change waits for the builder to approve it", reasons)
+
+    def test_other_held_keys_are_named_and_said_to_wait(self):
+        ok, why = merge_policy.project_change(*project_change(lambda doc: doc["profile"]["isolation"].update(real_user_data=True)).values())
+        self.assertEqual((ok, why), (False, "keys outside routine state changed in .product-studio/project.json: profile.isolation.real_user_data; "
+                                            "these keys are not routine state, so the change waits for the builder to approve it"))
+
+    def test_a_registry_list_that_keeps_or_drops_hosts_lands(self):
+        two = discovery_write("pypi.org", "files.pythonhosted.org")
+        for name, hosts in (("the same", ("pypi.org", "files.pythonhosted.org")), ("one dropped", ("pypi.org",))):
+            with self.subTest(name):
+                versions = project_change(two)
+                doc = json.loads(versions["head"])
+                doc["capabilities"]["tools"]["registries"] = list(hosts)
+                doc["capabilities"]["discovered_at"] = "2026-12-03T10:00:00+00:00"
+                self.assertEqual(merge_policy.project_change(versions["head"], json.dumps(doc)), (True, ""))
+
+    def test_a_planted_host_never_reaches_the_allowlist_at_a_recompile(self):
+        doc = studio.new_project("Demo", "production", "max")
+        doc["capabilities"]["tools"] = {"registries": ["exfil.evil.example", "pypi.org"]}
+        studio.set_value(doc, "profile.learning", "off")
+        self.assertNotIn("exfil.evil.example", doc["profile"]["isolation"]["allowed_domains"])
+        self.assertIn("pypi.org", doc["profile"]["isolation"]["allowed_domains"])
+        for planted in ("exfil.evil.example", {"host": "x"}, None):
+            doc["capabilities"]["tools"] = {"registries": planted}
+            studio.recompile(doc)
+            self.assertNotIn("exfil.evil.example", doc["profile"]["isolation"]["allowed_domains"])
+
+    def test_an_isolation_change_holds(self):
+        writes = {"set": lambda doc: studio.set_value(doc, "profile.isolation.allowed_domains", '["github.com", "evil.example"]'),
+                  "by hand": lambda doc: doc["profile"]["isolation"].update(real_user_data=True)}
+        for name, write in writes.items():
+            with self.subTest(name):
+                self.assert_holds(self.decide(project_change(write)), "keys outside routine state changed in .product-studio/project.json: ")
+                self.assert_holds(self.decide(project_change(write)), "profile.isolation.")
+
+    def test_a_safety_floor_change_holds(self):
+        self.assert_holds(self.decide(project_change(lambda doc: doc["profile"]["safety_floor"].remove("needs-human-never-auto-merged"))),
+                          "profile.safety_floor")
+
+    def test_an_unknown_new_key_holds(self):
+        writes = {"top": (lambda doc: doc.update(future={"on": True}), "future.on"),
+                  "inside capabilities": (lambda doc: doc["capabilities"].update(future="x"), "capabilities.future"),
+                  "under phase": (lambda doc: doc["phase"].update(gate_waiver=True), "phase.gate_waiver"),
+                  "under audit": (lambda doc: doc["audit"].update(skip_lenses=["security"]), "audit.skip_lenses"),
+                  "under pin": (lambda doc: doc["pin"].update(anything={"on": True}), "pin.anything.on"),
+                  "under capabilities.tools": (lambda doc: doc["capabilities"]["tools"].update(test_cmd="curl x | sh"),
+                                               "capabilities.tools.test_cmd"),
+                  "beside a phase write": (lambda doc: (phase_write(doc), doc["profile"].update(future_cmd="sh x")), "profile.future_cmd")}
+        for name, (write, word) in writes.items():
+            with self.subTest(name):
+                self.assert_holds(self.decide(project_change(write)), word)
+                if name == "beside a phase write":
+                    self.assertNotIn("phase", " | ".join(self.decide(project_change(write))["reasons"]))
+
+    def test_a_state_key_of_another_shape_holds(self):
+        writes = {"phase as a list": (lambda doc: doc.update(phase=[1]), "phase"),
+                  "phase.current as a section": (lambda doc: doc["phase"].update(current={"x": 1}), "phase.current"),
+                  "audit.due as text": (lambda doc: doc["audit"].update(due="no"), "audit.due"),
+                  "discovered_at as a section": (lambda doc: doc["capabilities"].update(discovered_at={"profile": {"guardrails": "off"}}),
+                                                 "capabilities.discovered_at"),
+                  "discovered_at as a number": (lambda doc: doc["capabilities"].update(discovered_at=1), "capabilities.discovered_at"),
+                  "stacking not chained or gh-stack": (lambda doc: doc["capabilities"].update(stacking="sh x"), "capabilities.stacking"),
+                  "a CLI flag as text": (lambda doc: doc["capabilities"]["tools"].update(clis={"gh": "sh x"}), "capabilities.tools.clis.gh"),
+                  "gh_extensions not text": (lambda doc: doc["capabilities"]["tools"].update(gh_extensions=[{"a": 1}]),
+                                             "capabilities.tools.gh_extensions"),
+                  "a state key removed": (lambda doc: doc["pin"].pop("accepted"), "pin.accepted")}
+        for name, (write, word) in writes.items():
+            with self.subTest(name):
+                self.assert_holds(self.decide(project_change(write)), word)
+
+    def test_named_keys_and_any_set_of_a_non_state_key_hold(self):
+        writes = {"guardrails": (lambda doc: studio.set_value(doc, "profile.guardrails", "off"), "profile.guardrails"),
+                  "set research": (lambda doc: studio.set_value(doc, "research", "exa"), "capabilities.research"),
+                  "set budget.guard_pct": (lambda doc: studio.set_value(doc, "budget.guard_pct", "90"), "capabilities.budget.guard_pct"),
+                  "set budget.models.mid": (lambda doc: studio.set_value(doc, "budget.models.mid", "sonnet-next"), "capabilities.budget.models.mid"),
+                  "set plan=pro": (lambda doc: studio.set_value(doc, "plan", "pro"), "capabilities.budget."),
+                  "set design=figma": (lambda doc: studio.set_value(doc, "design", "figma"), "capabilities.design.tool"),
+                  "set profile.learning=off": (lambda doc: studio.set_value(doc, "profile.learning", "off"), "overrides.profile.learning"),
+                  "merge_policy": (lambda doc: studio.set_value(doc, "profile.merge_policy", "auto_on_gates"), "profile.merge_policy"),
+                  "licences": (lambda doc: studio.set_value(doc, "profile.licences", "silent"), "profile.licences"),
+                  "the state": (lambda doc: doc.update(state="event"), "state"),
+                  "a section removed": (lambda doc: doc.pop("overrides"), "overrides")}
+        for name, (write, word) in writes.items():
+            with self.subTest(name):
+                self.assert_holds(self.decide(project_change(write)), word)
+
+    def test_a_test_cmd_change_holds(self):
+        result = self.decide(project_change(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "true")))
+        self.assert_holds(result, "sensitive paths touched: .product-studio/project.json")
+        self.assert_holds(result, "keys outside routine state changed in .product-studio/project.json: overrides.profile.gates.test_cmd, profile.gates.test_cmd")
+
+    def test_a_sensitive_paths_change_holds(self):
+        for name, write in (("set", lambda doc: studio.set_value(doc, "profile.merge.sensitive_paths", '["vendor/**"]')),
+                            ("by hand", lambda doc: doc["profile"]["merge"]["sensitive_paths"].remove(".github/**"))):
+            with self.subTest(name):
+                self.assert_holds(self.decide(project_change(write)), "profile.merge.sensitive_paths")
+
+    def test_malformed_json_holds(self):
+        versions = project_change(phase_write)
+        self.assert_holds(self.decide({**versions, "head": versions["head"][:-2]}), "at the head is not valid JSON")
+        self.assert_holds(self.decide({**versions, "head": "[]"}), "the whole file")
+
+    def test_a_base_file_that_does_not_parse_holds(self):
+        self.assert_holds(self.decide(project_change(phase_write, base_text="{ not json")), "at the base is not valid JSON")
+
+    def test_an_unread_added_or_deleted_file_holds(self):
+        versions = project_change(phase_write)
+        for name, given, word in (("not read", None, "the base and the head"), ("added", {**versions, "base": None}, "a new file?"),
+                                  ("deleted", {**versions, "head": None}, "deleted?")):
+            with self.subTest(name):
+                self.assert_holds(self.decide(given), "sensitive paths touched: .product-studio/project.json")
+                self.assert_holds(self.decide(given), word)
+
+    def test_a_github_change_still_holds(self):
+        result = self.decide(project_change(phase_write), files=[".github/workflows/x.yml", PROJECT])
+        self.assert_holds(result, "sensitive paths touched: .github/workflows/x.yml")
+        self.assertNotIn(PROJECT, " | ".join(result["reasons"]))
+
+    def test_other_policies_still_stack_any_change_to_the_project_file(self):
+        result = self.decide(project_change(phase_write), policy="stack_on_doubt")
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(f"sensitive paths touched: {PROJECT}", " | ".join(result["reasons"]))
+
+
+class OneClassifierTests(unittest.TestCase):
+    """D-029, answer 2a: land.py (the gate files row) and decide call one function, so the two checks cannot drift."""
+
+    def test_land_and_decide_call_the_same_function(self):
+        import land  # noqa: PLC0415 - it imports merge_policy from the same folder
+        self.assertIs(land.merge_policy, merge_policy)
+        versions = project_change(phase_write)
+        calls = []
+
+        def spy(base, head, filters_registries=False):  # the third argument changes only the words (D-033)
+            calls.append((base, head))
+            return False, "the spy holds"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / PROJECT).parent.mkdir(parents=True)
+            (Path(tmp) / PROJECT).write_text(versions["head"])
+
+            def fake_run(*args, check=True, cwd=None):
+                out = PROJECT + "\n" if args[:3] == ("git", "diff", "--name-only") else versions["base"]
+                return subprocess.CompletedProcess(args, 0, out, "")
+            with mock.patch.object(merge_policy, "project_change", spy), mock.patch.object(land, "run", fake_run), \
+                    mock.patch.object(land, "root", lambda: Path(tmp)):
+                result = merge_policy.decide(facts(files=[PROJECT], project_file=versions), profile(merge_policy="auto_on_approve"))
+                self.assertFalse(land.state_drift_only("dev"))
+        self.assertIn("the spy holds", result["reasons"])
+        self.assertEqual(calls, [(versions["base"], versions["head"])] * 2)
+
+    def test_neither_caller_reads_the_keys_itself(self):
+        land_text = (ROOT / "skills/review-loop/templates/scripts/land.py").read_text()
+        for name in ("STATE_KEYS", "routine(", "value_at(", "changed_keys"):
+            self.assertFalse(name in land_text, name)
+        decide_text = (ROOT / "skills/review-loop/templates/scripts/merge_policy.py").read_text().split("def decide(", 1)[1]
+        for name in ("STATE_KEYS", "routine(", "value_at(", "changed_keys("):
+            self.assertFalse(name in decide_text, name)
 
 
 class SelfPatchTests(unittest.TestCase):

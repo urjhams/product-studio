@@ -24,7 +24,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Guardrails | `standard`: lint, hazard bans, a debt ratchet |
 | Licences | `studio.py licences` fails on `NC`, `research-only` or unwaived `copyleft` rows of `docs/ATTRIBUTION.md`; a row that `origin/<integration>` lists still counts until the change that drops it has landed |
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
-| Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`references/setup.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
+| Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`setup-more.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
 | Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |
 | Paid calls and private data | `guard_paid_run` denies a script labelled `# studio:paid <usd>` unless `.product-studio/paid-ok` names it; `guard_private_paths` guards `profile.merge.private_paths`; `studio.py private-check` fails the gate on a test that reads them |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
@@ -33,7 +33,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Release gate | `land.py promote` refuses without a filled `docs/agent/release.md` and a bar (or `none`) on each `block` constraint; `land.py release --stage <n> --crash-free <x>` prints advance, hold or rollback as one brief |
 | Instruction audit | on a model change (the `PostModelSwitch` hook, or the lead when `studio.py runs` shows a new model id), `studio.py audit-instructions` queues one brief: each installed mechanism, its `answers` and the last day its failure occurred (`never recorded` when absent), and under "propose removal" those whose failure has not recurred since the previous model. A second call for the same pair prints nothing. It removes nothing: removals go through the retro, one per checkpoint |
 | Self-patch (`studio.py retro --patch`) and `studio.py consolidate` | a patch to `.claude/` or the bundle is a pull request, always sensitive, so it stacks; it needs a failure seen twice. `consolidate` is the weekly pass that flags stale ids, orphan notes, duplicate open decisions and date words (`friction.md`) |
-| Growth loop (`profile.learning`) | `on`: at most one lesson offer and one explain-back per report (`references/growth-loop.md`); `studio.py learning off` stops it |
+| Growth loop (`profile.learning`) | `on`: at most one lesson offer and one explain-back per report (`references/growth-more.md`); `studio.py learning off` stops it |
 
 ## Factory
 
@@ -55,7 +55,7 @@ Unchanged in every state: work happens on a task branch, never on the default br
 
 ## Isolation
 
-The scaffold of `review-loop` first checks that the Bash sandbox can start: `/usr/bin/sandbox-exec` on macOS, `bwrap` and `socat` on Linux (the bubblewrap and socat packages). In production the sandbox is `required`. When it cannot start, the scaffold exits 2 and writes nothing: the builder installs the packages and runs it again. When it can, `.claude/settings.json` gets `sandbox.enabled`, `sandbox.failIfUnavailable` and `sandbox.network.allowedDomains`, so a command never runs unconfined and reaches only GitHub, the Apple developer endpoints and the project's package registries. Credentials are injected as environment variables, never read from a file (`house-rules.md`, Isolation).
+The scaffold of `review-loop` first checks that the Bash sandbox can start: `/usr/bin/sandbox-exec` on macOS, `bwrap` and `socat` on Linux (the bubblewrap and socat packages). In production the sandbox is `required`. When it cannot start, the scaffold exits 2 and writes nothing: the builder installs the packages and runs it again. When it can, `.claude/settings.json` gets `sandbox.enabled`, `sandbox.failIfUnavailable` and `sandbox.network.allowedDomains`, so a command never runs unconfined and reaches only GitHub, the Apple developer endpoints and the project's package registries. Credentials are injected as environment variables, never read from a file (`rules-more.md`, Isolation).
 
 The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `package.json`, `Podfile`, ...) are spine paths here, on top of being sensitive: a new package is code from outside, and the version that ran in production cannot be taken back. `docs/ATTRIBUTION.md` is a spine path here too: the licence check reads it, so dropping a row is a pull request for the builder. Answers: spec P0-6.
 

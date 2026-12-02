@@ -47,17 +47,17 @@ Read `references/setup.md` and follow it. In short:
 5. **Offer the pin, once.** "Pin Product Studio in this project's AGENTS.md? It adds about 25 lines that every session reads: the state, the budget, the search tool, and which skill to use when. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
 6. **Route.** No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`. Record it: `python3 scripts/studio/studio.py phase setup --next <skill>`.
 
-Why a pin and not an always-loaded skill: `AGENTS.md` is read by Claude Code, Codex and OpenCode at the start of every session, and it costs context on every request, so it holds only the few facts every session needs. The procedures stay in skills, which load when used. The rules that must hold are hooks and permission rules, because a line of prose is context, not enforcement. There is no on and off switch: to turn the pin off, run `studio.py pin --remove`.
+Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin.
 
 ## Project state
 
 | State | For | Reference |
 |---|---|---|
-| `event` | a hackathon or any deadline with judges | `references/event-state.md` |
-| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md` |
+| `event` | a hackathon or any deadline with judges | `references/event-state.md`, `event-build.md` |
+| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`, `prototype-build.md` |
 | `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md` |
 
-Read the state's reference before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
+Read the state's references before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
 
 An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
 
@@ -65,18 +65,13 @@ An event does not carry production machinery. Lint ratchets, CI ladders and rele
 
 The plan profile is a budget. Read `references/plan-profile.md` before spawning anything.
 
-- **Choose the model tier and the effort before writing a brief.** Small for lookups and mechanical work, mid for building and review, strong only where judgment decides the result (the critic, the taste lens, the lead on `max`). The table is `python3 scripts/studio/studio.py show capabilities.budget.roles`.
-- Every agent definition and every spawn names both. Nothing inherits a strong model or a high effort by default.
-- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report.
-- When a workflow or an agent team is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).
-
 ## Rules that hold in every state
 
 Read `references/house-rules.md` once per project. The short form:
 
 - Never install a package, download software, add an extension or add an MCP server without asking. This binds every subagent and teammate too.
 - Never print or commit a secret.
-- Ask the builder with `studio.py ask` (recommendation and reason required) and store the answer with `studio.py rule`; a question already ruled is never asked again. Details in `references/house-rules.md`.
+- Ask the builder with `studio.py ask` (recommendation and reason required) and store the answer with `studio.py rule`; a question already ruled is never asked again. Details in `references/rules-more.md`, Decisions.
 - A decision is written once: `python3 scripts/studio/studio.py decide "<what>" --why "<why>"`. It changes only with new data, as a new entry that supersedes the old one.
 - Research has sources with access dates. What could not be checked is labelled as not verified.
 - Work happens on a task branch, never on the default branch. A pull request lands only through `scripts/studio/land.py`.
@@ -85,19 +80,18 @@ Read `references/house-rules.md` once per project. The short form:
 
 ## What is enforced, and where
 
-Every rule in this bundle is labelled `enforced` (a script exits non-zero), `ci-enforced` (a Claude Code hook or a workflow fails) or `advisory` (prose). Hooks, agent teams, dynamic workflows and plugin packaging exist only in Claude Code. On Codex, OpenCode and other hosts the scripts still run and the rest is advisory. Read `references/host-capabilities.md` before telling the user that something is enforced.
+Read `references/host-capabilities.md` before telling the user that something is enforced.
 
 ## Reference map
 
 | Read | When |
 |---|---|
-| `references/setup.md` | setting a project up, or changing the search or design tool |
-| `references/event-state.md`, `prototype-state.md`, `production-state.md` | before any phase in that state |
+| `references/setup.md` | setting a project up; `setup-more.md` changing the search or design tool |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
-| `references/human-loop.md` | before asking the builder anything, and before writing a report |
+| `references/human-loop.md` | before asking the builder anything; `loop-more.md` before writing a report, asking with `studio.py ask` or parking a question |
 | `references/friction.md` | something was blocked twice, or a workaround is being repeated |
 | `references/host-capabilities.md` | before calling a rule enforced, and on any host that is not Claude Code |
 | `commands/wait-what.md` at the bundle root (the plugin loads it as `/wait-what`) | the builder did not follow your last message: re-pitch it in plain words with the `GLOSSARY.md` terms. Terms are added with `studio.py term` |
 | `templates/submission/` | an event submission: README skeleton, partner technology table, checklist |
-| `references/growth-loop.md` | `profile.learning` is `on`: concept tags, explain-back, lesson offers, `studio.py signal` and `learning`. Templates in `templates/learning/` |
+| `references/growth-loop.md` | the learning mission, at setup and at `graduate`; `growth-more.md` while `profile.learning` is `on`: tagging a concept, an explain-back, a lesson offer, `studio.py signal` or `learning`. Templates in `templates/learning/` |

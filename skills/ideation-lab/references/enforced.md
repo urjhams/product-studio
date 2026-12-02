@@ -10,3 +10,7 @@
 | A lock has every document and no empty field | `ideation.py check --lock` | enforced |
 | Generators run in fresh contexts | separate subagents | advisory, weaker on a host without them |
 | The agents invent no problem; the timebox ends in a decision; score and lock decisions are asked in rounds of at most 4 questions, recommendation first | this file | advisory |
+
+## In short
+
+`ideation.py log` and `check` exit non-zero on a generator logged before the seal, a wrong input or lens, an idea with an empty or placeholder field, a critic that added an idea, a finalist with no case against it, and a lock with a missing document or an empty field. Generators running in fresh contexts is advisory, weaker on a host without subagents.

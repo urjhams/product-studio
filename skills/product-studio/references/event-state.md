@@ -1,7 +1,6 @@
 # Event state
 
 This file explains the `event` project state: a hackathon or other deadline with judges. Read it before any phase when `python3 scripts/studio/studio.py show state` returns `event`.
-
 ## What it optimises
 
 A product that demos itself to judges at a fixed deadline. The deliverable is one hero flow that lands in a room, once. Not maintainability or extensibility.
@@ -41,50 +40,6 @@ A product that demos itself to judges at a fixed deadline. The deliverable is on
 | 15% | eval |
 | 25% | demo polish and rehearsal |
 
-## Gates and review: on, in trunk mode
-
-Light automated gates and review lenses are ON. Agents run them, so they cost tokens, not the builder's time. They catch a broken demo path before a judge does. Review happens at the checkpoint, not per change: a review round per small commit costs minutes and rounds an event does not have, and a trunk with a free local gate is how a winning team landed 880 commits in about 25 hours.
-
-- Integration: `trunk` (`profile.integration.mode`). A leaf slice lands on the integration branch (`dev` by default) with `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test) and commits exactly those paths. No pull request.
-- A sensitive path (auth, payments, dependency manifests, CI, the loop's own files) or a spine change is refused by `land.py commit`. A spine change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`, `.product-studio/ideation/lock.md`), a test tagged with a `BH-` id, or an irreversible class (a schema, a migration, a cache format, auth, payments, a permission prompt). It goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder. A stacked spine change is named in the checkpoint report for the builder's ruling. A UI change with no spine lands, and the taste lens judges it at the checkpoint.
-- `review.verifier` is `off`: no verifier agent; the lead triages the batch.
-- `review.mutation` is `off`: no revert-and-rerun.
-- `gates.citations` is `off`.
-- A leaf finding (`profile.review.leaf_doubt` is `next_slice`) becomes a fix slice for the next slice: no fixer loop, nothing stacks.
-- Review: `checkpoint` (`profile.review.timing`). `scripts/studio/land.py checkpoint` prints the range since the last `checkpoint-N` tag for one batch review. The lenses run once on that range and record their verdicts. Run the checkpoint again: findings become fix slices in `.product-studio/fix-slices.jsonl`, the smoke test runs, the commit is tagged `checkpoint-N+1`, and the report asks at most 3 questions. The first is whether to promote the tag, recommended when the smoke test passed and no finding is high or critical.
-- Lenses: demo-impact, correctness, security; taste when the range touches UI.
-- Smoke test: the demo path, `profile.gates.smoke_cmd`. It is the one gate that matters. While it is empty, the report says so.
-- Light hooks: format, verify on stop, secrets guard, git guard, merge guard. The git guard blocks a plain `git commit` on the integration branch and names `land.py commit`.
-- Work never happens on the default branch. It moves only when the builder runs `land.py promote`, and only forward to the last checkpoint tag. The checkpoint never moves it, so an overnight run cannot.
-
-## Overnight runs
-
-Research, ideation follow-ups and leaf lanes may run unattended while the builder sleeps. Nothing waits in a session: a slice lands through `land.py commit` or is refused with its reason, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it.
-
-## What is off
-
-- Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
-- Licence check: `studio.py licences` is silent. Every licence class is allowed and recorded in `docs/ATTRIBUTION.md`.
-- CI and a release process: none.
-- Growth loop: `off` until `graduate`.
-
-The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`house-rules.md`, Isolation). The Bash sandbox is on (`profile.isolation.sandbox` is `on`): it warns and continues if it cannot start.
-
 ## Pitch and rubric
 
 Live demo, no slides, video only if the event requires it. The rubric is the event rubric plus partner technology.
-
-## Done bar
-
-- The hero flow passes the completion bar in every state.
-- The live demo was rehearsed end to end by the evening of day 1 and passes the stranger test.
-- The taste gate passed on the hero flow.
-- Fixtures are seeded, the demo runs with no network, and reset to demo state is one step.
-- The fallback for the live part exists and was rehearsed.
-- Tracks were re-read on the morning and the evening of day 1.
-- The default branch has the final work: the integration branch was promoted before submitting.
-- The submission checklist (`templates/submission/checklist.md`) is complete.
-
-## Exit
-
-When the event is over, run `graduate`. The event state is not one a product stays in.

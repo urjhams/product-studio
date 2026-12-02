@@ -78,7 +78,7 @@ ATTRIBUTION = Path("docs/ATTRIBUTION.md")
 # Held in every state. An override may add to these lists; nothing removes an entry.
 SAFETY_FLOOR = (
     "secrets-out-of-repo", "no-install-without-asking", "no-force-push-to-shared-branches",
-    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake",
+    "no-merge-with-failing-checks", "needs-human-never-auto-merged", "demo-data-labelled-as-fake", "no-admin-bypass",
 )
 PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
 # Dependency manifests and lock files: a sensitive path in every state, and spine in production, where a new package
@@ -96,6 +96,9 @@ DEPENDENCY_REGISTRIES = {
     "**/build.gradle*": ("repo.maven.apache.org", "dl.google.com", "plugins.gradle.org"),
 }
 DEPENDENCY_MANIFESTS = tuple(DEPENDENCY_REGISTRIES)
+# The hosts `recompile` will add from capabilities.tools.registries: only these, so a host written there by hand never
+# reaches the sandbox allowlist (D-029). A mirror is the builder's to add to profile.isolation.allowed_domains.
+KNOWN_REGISTRIES = tuple(dict.fromkeys(host for hosts in DEPENDENCY_REGISTRIES.values() for host in hosts))
 # A change under one of these never merges without a person: auth, payments, migrations,
 # CI, secrets, dependency manifests, infrastructure, and the gates themselves.
 SENSITIVE_PATHS = (
@@ -435,9 +438,13 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     over = doc.setdefault("overrides", {})
     doc["profile"] = compile_profile(doc["state"], over.get("profile"))
     caps = doc["capabilities"]
-    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first.
+    # The registries of the manifests `discover` found join the allowlist; the builder's own list stays first. Only
+    # known registry hosts: the list sits in capabilities, which a pull request may change without the builder (D-029).
     isolation = doc["profile"]["isolation"]
-    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), list((caps.get("tools") or {}).get("registries", [])))
+    tools = caps.get("tools")
+    found = tools.get("registries") if isinstance(tools, dict) else None
+    found = [host for host in found if host in KNOWN_REGISTRIES] if isinstance(found, list) else []
+    isolation["allowed_domains"] = _union(tuple(isolation["allowed_domains"]), found)
     caps["budget"] = compile_budget(caps["plan_profile"], over.get("budget"))
     doc["project"]["updated_at"] = now()
     return doc
@@ -608,25 +615,56 @@ def lookup(doc: dict[str, Any], dotted: str) -> Any:
 
 # --- decision log -----------------------------------------------------------------
 
-GPL = re.compile(r"(?<![a-z])a?gpl(?:v\d)?(?![a-z])|\bgnu (?:affero )?general public licen[cs]e", re.IGNORECASE)  # not LGPL
+COPYLEFT = re.compile(r"(?<![a-z])(?:a?gpl|eupl|osl|sspl)(?:v\d)?(?![a-z])|\b(?:gnu (?:affero )?general|european union|server[\s-]side) public licen[cs]e"
+                     r"|\bopen software licen[cs]e", re.IGNORECASE)  # GPL, AGPL, EUPL, OSL, SSPL by name (D-021); not LGPL
+EXCEPTION = re.compile(r"with[\s-]+(?:the\s+)?(?:(?:gpl-[\d.]+-)?linking|classpath|gcc[\s-]+runtime[\s-]+library|gcc)[\s-]+exception[\w.-]*",
+                       re.IGNORECASE)  # the three exceptions of the order, in prose and as SPDX ids (D-021)
+LIFTED = re.compile(rf"[\s\d.+v(-]*(?:only|or[- ]later)?[\s-]*(?:compatible|{EXCEPTION.pattern})",
+                    re.IGNORECASE)  # what may follow the name and lift it: "-compatible", "with linking exception" (D-021)
+LICENCE_ID = re.compile(r"(?<![a-z])(?:mit|bsd|isc|apache|zlib|unlicense|mpl)(?![a-z])|[a-z]{2,}[\w.+-]*\d", re.IGNORECASE)  # an option that names a licence
 LGPL = re.compile(r"(?<![a-z])lgpl(?:v\d)?(?![a-z])|\bgnu (?:lesser|library) general public licen[cs]e", re.IGNORECASE)  # D-014
+
+
+def names_copyleft(cell: str) -> bool:
+    """D-021. Answers: a Licence or Embeds cell that names a licence which forces publishing the app's source. A name does not
+    count after "not" or "non", before "compatible", or before "with" and the linking, Classpath or GCC Runtime Library
+    exception. A part (split at commas, semicolons, "/", "&", " + " and a line break) blocks when one of its options names
+    copyleft and no option is clean: an option of its "OR" is clean when it names a licence (MIT, BSD, an id with a digit)
+    and no copyleft. "AND" does not split, so it never lifts. No SPDX parser: a part with an AND is one option."""
+    def named(option: str) -> bool:
+        bare = EXCEPTION.sub(lambda e: " " * len(e.group()), option)  # a GPL id inside the exception's own name is not a name
+        return any(not (LIFTED.match(option, m.end()) or re.search(r"\b(?:not|non)[\s-]*$", option[:m.start()], re.IGNORECASE))
+                   for m in COPYLEFT.finditer(bare))
+
+    def blocks(part: str) -> bool:
+        options = [part] if re.search(r"\sand\s", part, re.IGNORECASE) else re.split(r"\s+or\s+(?!(?:any\s+)?(?:later|newer)\b)", part, flags=re.IGNORECASE)
+        return any(named(option) for option in options) and not any(LICENCE_ID.search(option) and not named(option) for option in options)
+
+    return any(blocks(part) for part in re.split(r"<br\s*/?>|[,;&/]|\s\+\s", cell, flags=re.IGNORECASE))
+
+
+def split_asset(asset: str) -> tuple[str, str]:
+    """A table asset "component (library)" as its component and library; the library is empty for a row with none."""
+    component, _, library = asset.rpartition("(")  # the last bracket is the library: "Map tiles (offline) (Tilemaker)"
+    return component.strip(), library.rstrip().rstrip(")").strip()
 
 
 def copyleft_allowed(lock: str, asset: str) -> bool:
     """D-008. Answers: shipping a component whose licence forces publishing the app's source. A copyleft asset may ship when
     lock.md says the app is open source or not distributed (absent means closed and distributed), or when one of its
-    "- Licence exception: <asset>: <reason>" lines names the asset (component or library) and gives a reason. "Overruled
+    "- Licence exception: <asset>: <reason>" lines names the asset and gives a reason: the library when the row names one,
+    the component when it names none (D-021). "Licence" and "License", "open source" and "open-source" read alike. "Overruled
     gate" waives idea gates only and is not read here (D-012)."""
     lock = re.sub(r"<!--.*?-->", "", lock, flags=re.DOTALL)
     found = re.search(r"^- Distribution:\s*(.+)$", lock, re.MULTILINE)
-    if found and found.group(1).strip().lower().startswith(("open source", "not distributed")):
+    if found and re.match(r"open[ -]source|not distributed", found.group(1).strip(), re.IGNORECASE):
         return True
-    names = [n.strip() for n in re.split(r"[()]", asset) if n.strip()]  # "Voice (Piper)": the component and the library
-    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licence exception:[ \t]*(.*)$", lock, re.MULTILINE)):
+    name = split_asset(asset)[1] or split_asset(asset)[0]  # "Voice (Piper)": the library; "Atlas": the component
+    for named, _, reason in (line.partition(":") for line in re.findall(r"^- Licen[cs]e exception:[ \t]*(.*)$", lock, re.MULTILINE)):
         reason = reason.strip()
         if not reason or re.fullmatch(r"<[^<>]*>", reason) or reason.lower() in ("none", "n/a", "na", "tbd", "-", "?"):
             continue  # no answer, no exception
-        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE) for name in names):
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", named, re.IGNORECASE):
             return True
     return False
 
@@ -665,14 +703,17 @@ def lgpl_flags(root: Path, lock: str | None = None) -> list[str]:
         named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
                                                          ("Embeds", row[5] if len(row) > 5 else "")) if LGPL.search(cell)), None)
         if named:
+            component, library = split_asset(row[0])
+            hint = (f"; a Licence exception names only the component {component}: write \"- Licence exception: {library}: <reason>\""
+                    if library and copyleft_allowed(words, component) else "")
             flags.append(f"licences: {row[0]}: its {named[0]} cell names {named[1]}, an LGPL licence: "
-                         "link it dynamically, or ship what lets a user relink the app")
+                         f"link it dynamically, or ship what lets a user relink the app{hint}")
     return flags
 
 
 def row_risk(row: list[str], words: str, why: str, note: str = "") -> str:
     """The entry for one row of the table when its class is NC, research-only, or copyleft with no exemption in words (the text
-    of lock.md), or its Licence or Embeds cell names GPL or AGPL (D-008). Empty when the row raises nothing. The argument why
+    of lock.md), or its Licence or Embeds cell names a copyleft licence (D-008, D-021). Empty when the row raises nothing. The argument why
     ends a copyleft entry and note ends an NC one."""
     if len(row) < 2:
         return ""
@@ -684,7 +725,7 @@ def row_risk(row: list[str], words: str, why: str, note: str = "") -> str:
         return f"{row[0]} (copyleft: {why})"
     # A class that hides embedded GPL fails open (D-008, orchestrator); before D-008 the file has no Embeds cell.
     named = next(((label, cell) for label, cell in (("Licence", row[2] if len(row) > 2 else ""),
-                                                     ("Embeds", row[5] if len(row) > 5 else "")) if GPL.search(cell)), None)
+                                                     ("Embeds", row[5] if len(row) > 5 else "")) if names_copyleft(cell)), None)
     return f"{row[0]} ({row[1]}, but its {named[0]} cell names {named[1]}: the class of the row should be copyleft; {why})" if named else ""
 
 
@@ -702,6 +743,10 @@ def risky_licences(root: Path, lock: str | None = None, ref: str = "", table: st
             return (f"lock.md in this checkout exempts it, but that line is not on {ref} (run git fetch if the builder has "
                     "landed it): an exemption counts once the builder "
                     "has landed it (a change to lock.md is a pull request for the builder)")
+        component, library = split_asset(row[0])
+        if library and (copyleft_allowed(words, component) or copyleft_allowed(checkout, component)):
+            return (f"a Licence exception names only the component {component}, and the row names the library {library}: "
+                    f"write \"- Licence exception: {library}: <reason>\" in lock.md (it counts once it is on {ref or 'the integration branch'})")
         return standing
 
     found = [(row[0], row_risk(row, words, why(row))) for row in cells if len(row) > 1]
@@ -1066,7 +1111,7 @@ def add_term(root: Path, term: str, definition: str, *, supersede: bool = False)
 # Only these, said alone, are a yes or a no. "Looks fine", "I guess so" and "probably ok" are neither: hedged.
 APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
 REFUSALS = frozenset({"no", "n", "nope", "reject", "rejected", "stop"})
-INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # human-loop.md: the only reasons to stop the builder
+INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # loop-more.md: the only reasons to stop the builder
 QUESTIONS = Path(".product-studio/questions.jsonl")  # the queue: asked, waiting for the next report
 
 
@@ -1691,7 +1736,7 @@ def discover(root: Path) -> dict[str, Any]:
 def registries(root: Path) -> list[str]:
     """The package registries of the dependency manifests in the project root and one folder down."""
     found: list[str] = []
-    for path in [*root.glob("*"), *root.glob("*/*")]:
+    for path in sorted([*root.glob("*"), *root.glob("*/*")]):  # sorted: a file system gives no order (D-019)
         relative = path.relative_to(root).as_posix()
         if not path.is_file() or relative.startswith((".", "node_modules/")):
             continue
@@ -2112,6 +2157,39 @@ def gate_dry_run(root: Path, profile: dict[str, Any]) -> list[str]:
     return lines
 
 
+def ci_gate(root: Path, doc: dict[str, Any], template: Path) -> str:
+    """D-023: in production with no CI, write the project gate workflow from the template. It never edits a workflow, never
+    replaces one, and so never replaces its own output: once it exists, CI is no longer "none"."""
+    if doc["state"] != "production":
+        return f"ci-gate: the state is {doc['state']}: only production gets a project gate. Nothing written"
+    branch = doc["profile"]["merge"]["integration_branch"]
+    if not re.fullmatch(r"[A-Za-z0-9][\w./-]*", branch):
+        raise ValueError(f"profile.merge.integration_branch {branch!r} is not a plain branch name")
+    found = detect_stack(root)
+    try:
+        text = template.read_text()
+    except OSError as error:
+        raise ValueError(f"ci-gate: cannot read the template {template}: {error}")
+    text = text.replace("{{INTEGRATION_BRANCH}}", branch).replace("{{RUNS_ON}}", "macos-latest" if found["stack"] == "swift" else "ubuntu-latest")
+    folder = root / ".github/workflows"
+    names = sorted(path.name for path in folder.iterdir() if path.suffix in (".yml", ".yaml")) if folder.is_dir() else []
+    if names or found["ci"] != "none":
+        seen = f"a workflow exists ({', '.join(names)})" if names else f"CI is {found['ci']}"
+        carry = ("These are GitHub Actions steps: carry their three commands into your CI.\n" if found["ci"] == "other" else "")
+        return (f"ci-gate: {seen}. Nothing written and nothing edited: .github is a sensitive path.\n"
+                f"Add these steps as the first steps of a job, indented under its `steps:`, in a workflow that runs on pull_request and on a push to {branch}. "
+                f"The first step is the checkout: skip it if the job already checks out the pull request, with credentials kept so that git fetch works. "
+                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n" + text.split("    steps:\n", 1)[1])
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "studio-gate.yml").write_text(text)
+    except OSError as error:
+        raise ValueError(f"ci-gate: cannot write .github/workflows/studio-gate.yml: {error}")
+    return (f"wrote .github/workflows/studio-gate.yml (integration branch {branch}). It only reports: until the builder makes the check "
+            f"studio-gate required for {branch} in the repository settings, a pull request can merge while it is red. .github is a "
+            "sensitive path: this file is a pull request for the builder")
+
+
 def brief_domains(brief: Path) -> list[str]:
     """The host of every URL in the partner technology rows of the track brief. No wildcard, no host the brief lacks."""
     if not brief.is_file():
@@ -2284,6 +2362,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    p = sub.add_parser("ci-gate", help="production with no CI: write .github/workflows/studio-gate.yml from the template; with a workflow, print the steps to add")
+    p.add_argument("--template", type=Path, required=True, help="graduate's templates/studio-gate.yml")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
     p = sub.add_parser("audit", help="show whether an audit round is due after a state change")
     p.add_argument("--done", action="store_true", help="record that the audit round was run")
@@ -2501,6 +2581,9 @@ def main(argv: list[str] | None = None) -> int:
             if hits:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
+        if args.command == "ci-gate":
+            print(ci_gate(root, doc, args.template))
+            return 0
         if args.command == "licences":
             mode = doc["profile"]["licences"]
             if mode == "silent":

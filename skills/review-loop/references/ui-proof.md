@@ -27,6 +27,21 @@ func testBH012EmptyState() throws {
 
 Run it with `xcodebuild test -resultBundlePath Proof.xcresult`, export the attachment (`xcrun xcresulttool export attachments --path Proof.xcresult --output-path docs/agent/proof/BH-012`), and commit the file. A short recording works the same way with `xcrun simctl io booted recordVideo`.
 
+## BH-001, the first value
+
+The BH-001 proof test measures N, the number in lock.md, `- First value within`. Install the app fresh (delete it from the simulator first, so there is no saved state), launch it, and wait for the element that shows the first value with `waitForExistence(timeout: N)`. The test fails when the call returns false, then attaches the screenshot as above.
+
+```swift
+// BH-001
+func testBH001FirstValue() throws {
+    let app = XCUIApplication()
+    app.launch()  // after a fresh install
+    let firstValue = app.otherElements["first-value"]
+    XCTAssertTrue(firstValue.waitForExistence(timeout: 5))  // 5 is N from lock.md
+    // ... attach the screenshot as in the pattern above ...
+}
+```
+
 ## Fallback
 
 When XCUITest cannot reach the flow (a system sheet, another app), a computer-use run drives the simulator and saves the screenshot to the same folder. Name the run in the "UI proof" section where a test would go.

@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.1.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.3.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -274,11 +274,42 @@ commands/                       the wait-what command (a plugin command; scripts
 hooks/hooks.json                the session hook
 scripts/install.py              install on other hosts
 scripts/validate_bundle.py      the bundle's own checks
+.github/workflows/gate.yml      the CI gate: the suite, the bundle checks and the no-model evals
 tests/                          unit tests for every script and hook
 evals/                          trigger cases, flows, the loop eval and the no-model replays
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.2.0
+
+Version 3.3.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.2.0 loads as it is. The changes below are what a 3.2.0 project meets in use. A project runs its own copies of the scripts and hooks, not the bundle's, and two steps refresh them:
+
+1. The hooks, `land.py`, `merge_policy.py`, `verdict.py` and the agents: run the review-loop install again (`python3 ../product-studio/scripts/scaffold.py --dest . --module templates`). It replaces each file it wrote that nobody has edited since, and keeps an edited one.
+2. `scripts/studio/studio.py`: the install does not write it. Only `studio.py init` does, and `init` refuses once a project file exists. Copy it by hand from the project root: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`. Every skill runs this copy.
+
+Both are changes to sensitive paths (`scripts/studio/**`, `.claude/**`), so each lands as a pull request for the builder. `land.py` decides with the integration branch's copy of `scripts/studio/` (D-005), so the merge rules below apply once the 3.3.0 copies have landed there. Until the 3.3.0 `studio.py` has landed, the 3.2.0 copy still adds a host written by hand into `capabilities.tools.registries` to the sandbox allowlist, and a recompile does not add `no-admin-bypass`. Checked in a scratch folder on a project made by the 3.2.0 `studio.py`: with `evil.example.com` written by hand into the registries, `set stacking=gh-stack` with the 3.2.0 copy put that host in `profile.isolation.allowed_domains` and left `no-admin-bypass` out of `profile.safety_floor`; after the `cp`, the first `set` dropped the host and added the line.
+
+- **A `studio-gate.yml` written by 3.2.0 lacks the step that reads the project file from the fetched branch** (D-027). Its fetch step is one `git fetch` line, so the licences step and the project gate read the checkout's `.product-studio/project.json`, and a pull request can change what the gate runs, for example set the test command to `true`. Replace that step with the one in `skills/graduate/templates/studio-gate.yml`: after the fetch it writes `git show origin/<integration>:.product-studio/project.json` over the checkout's file, and fails with one line when the branch has no project file yet. `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml` prints the steps to add, this one among them, and edits nothing while a workflow exists: put the printed fetch step in place of the old one and keep the rest. The file is yours, so `studio.py` does not do it for you. Checked in a scratch folder on a 3.2.0 project with the file 3.2.0 wrote: `ci-gate` with the 3.3.0 template, run by the 3.2.0 and by the 3.3.0 `studio.py`, prints the step with `git show`, exits 0, and leaves the file with the same checksum and time. `ci-gate` writes only in a production project with no CI at all, where it creates `studio-gate.yml`; it never edits a file that exists.
+- **Merge policy `auto_on_approve` holds a change to `.github/**`, and a change to `.product-studio/project.json` unless every changed key is routine state** (D-028, narrowed by D-029). A pull request that changes the workflow always waits for the builder, as `.claude/**` does. A change to the project file lands without the builder only when every changed key is one of the 14 that the normal flow writes, with the shape its command writes: `phase.current` and `phase.next` (`phase`), `audit.due` and `audit.reason` (`audit --done`), `pin.offered` and `pin.accepted` (`pin`), `project.updated_at` (every save), and `capabilities.stacking`, `capabilities.discovered_at` and five keys under `capabilities.tools` (`discover --write`, and `set stacking`). Any other change holds: `profile.isolation` (the sandbox and its allowed domains), `profile.safety_floor`, `profile.guardrails`, `capabilities.research`, `capabilities.budget`, a `studio.py set` of any key but `stacking`, a key added later, a new host in `capabilities.tools.registries`, a file added or deleted, and a file that does not parse. `land.py` and `merge_policy.py` judge it with one function, `project_change`. `decide` writes `docs/agent/DECISIONS.md`, not the project file. Under the other policies nothing changes: the project file is a sensitive path, and any change to it waits for the builder.
+- **Once the 3.3.0 `studio.py` runs, the first save that recompiles the profile adds `no-admin-bypass` to `profile.safety_floor`.** `phase` does not recompile. Checked on a 3.2.0 project file with the 3.3.0 `studio.py`: `phase` changes only routine keys and lands; `set stacking=gh-stack` also adds that line and holds under `auto_on_approve` ("keys outside routine state changed in .product-studio/project.json: profile.safety_floor"). A `set`, `learning` or `discover --write` does the same once. Land that change through the builder.
+- **Once the 3.3.0 `studio.py` runs, a host written by hand into `capabilities.tools.registries` no longer reaches the sandbox allowlist.** A recompile adds only the 15 known package registry hosts, and drops a host the 3.2.0 copy had added. A mirror or a private registry joins the allowlist only through `profile.isolation.allowed_domains`, which is a change for the builder.
+- **The safety floor blocks an admin merge and a write to branch protection or a ruleset** (D-030). `guard_git` blocks `gh pr merge --admin` and a `gh api` call that writes or deletes branch protection or a ruleset, before it reads the project file, so `profile.gates.merge_guard=false` and `git_guard=false` do not turn it off. The block is in the hook, which the install refreshes; it does not read `profile.safety_floor`, where `no-admin-bypass` appears after the first recompile by the 3.3.0 `studio.py`. It reads a word as the shell joins it (`--ad''min`, `$'--admin'`, `$'\x2d-admin'`), and `--admin` handed to `gh pr merge` through xargs or through a variable set on the same line. With `merge_guard` off, a merge through the API (`gh api -X PUT repos/<o>/<r>/pulls/<n>/merge`) still passes, by design. The guard reads the command text and cannot be complete (a variable set by an earlier command, or a script in a file, still passes): the control is the repository setting "Do not allow bypassing the above settings" on the integration and default branches, and an agent token without the Administration permission.
+- **`python3 scripts/studio/land.py protection` checks that control** (D-033), with read-only `gh api` calls: exit 0 when admins may not bypass the rules on the integration and default branches and the token has no Administration permission, 1 with the steps for the builder when not, 2 when gh is missing or does not answer. `land.py auto` runs it once and only reports; a safety floor block gives the same steps. A held project file change now says why in plain words, a new registry host among them (D-033).
+
+The budget work of 3.3.0 (D-025, D-026, D-031) changes only the bundle: team-forge's `plan-and-hooks.md`, product-studio's `rules-more.md`, `loop-more.md`, `growth-more.md` and `setup-more.md`, two parts of `prototype-state.md` moved to `prototype-build.md`, and the rows of `validate_bundle.py`. A project does nothing for them.
+
+## Migrating from 3.1.0
+
+Version 3.2.0 adds no field that `ideation.py check --lock` asks for: a lock written under 3.1.0 still passes it, with "Result: not run yet" in the spike. The changes below are what a 3.1.0 project meets in use. Checked by running the 3.2.0 checks on a lock and a leverage map built from the 3.1.0 templates: `check --lock` and `attribution` pass, and `studio.py licences` gives the two messages in the first two items.
+
+- **A Licence exception names the library when the row names one.** `- Licence exception: Voice: <reason>` no longer exempts the row `Voice (Piper)`. The message says to write `- Licence exception: Piper: <reason>`. In production the line counts once lock.md with it is on `origin/<integration>`. A row with no library keeps the component name.
+- **EUPL, OSL and SSPL block like GPL.** A row of one of those licences classed `permissive` now blocks in production. Class it `copyleft`, replace it, or have the builder land a Licence exception. The reverse also holds: a GPL name after "not", before "compatible", in an OR with a non-copyleft option or with the linking, Classpath or GCC Runtime Library exception no longer blocks.
+- **The Licence cell holds the one licence the project uses**, as an SPDX id. The check does not read SPDX: write the option you use, not the expression.
+- **The spike result moves to the leverage map.** Write it in `leverage-map.md`, Spike, Result. Leave `lock.md` at "Result: not run yet": lock.md is an intent file, so a change to it is a pull request for the builder, and a result is not a change to the lock. Nothing reads the result from lock.md, so an old lock needs no edit. `team.json` keeps `spike.status` for the fan-out gate.
+- **A production project with no CI:** run step 5 of graduate's section 8, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
+
+Layers 2 and 2b (the references the skills read, and the budget count for team-forge) change only the bundle: a project does nothing for them.
 
 ## Migrating from 3.0.0
 
@@ -295,30 +326,40 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 - Prototype: `- Return reason: <why a tester comes back a second time>` and `- Deletion test: <what stops working if it is removed>`, each with an answer.
 - Prototype and production: `- First value within: 5 seconds` (any positive number).
 - Optional, any state: `- Distribution: closed source | open source | not distributed`. Without it the app counts as closed source and distributed.
-- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
+- Optional: `- Licence exception: <asset>: <reason>`, one line per copyleft asset, naming its library when the row names one and its component when it names none, and only that line exempts one. "Overruled gate" waives idea gates only. In production an exemption counts once lock.md with it is on `origin/<integration>`: lock.md is an intent file, so a change to it is a pull request for the builder.
 - Optional: `- Genre: <name>` with two or three indented yes/no statements under it, which the taste lens reads. `none` or no line adds nothing.
 
 **`.product-studio/ideation/leverage-map.md`**
 
 - Add the section `## AI tier` with the table `| Component | Chosen tier | Why the tier below fails |`: one row per AI component, the tier one of rules, OS API, OS model, small own model, cloud model, no empty cell. With no AI component, delete the rows and write `No AI component.` on its own line.
 - Add `Embeds` as the last column of the Components table (what the component embeds with its licence, or "none"). `ideation.py attribution` fails a borrowed row without it. `check --lock` does not read this column.
-- The licence class `copyleft` is new (GPL, AGPL). LGPL is not one.
+- The licence class `copyleft` is new (GPL, AGPL, EUPL, OSL, SSPL). LGPL is not one.
 
 **`docs/agent/BEHAVIORS.md`**
 
 - BH-001 says `- Hero: yes` in prototype and production. `check --lock` does not read the file, but a BH-001 that says `- Hero: no` stacks every pull request there.
 
-**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL or AGPL asset in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
+**What changes with no new field.** `studio.py licences` blocks a copyleft, GPL, AGPL, EUPL, OSL or SSPL asset (unless its text says "not", "compatible", an OR with a non-copyleft licence, or the linking, Classpath or GCC Runtime Library exception) in production when the app is closed source and distributed and no Licence exception names the asset on the integration branch. It flags LGPL with its obligation and never blocks it. In production `docs/ATTRIBUTION.md` is also a spine path, so dropping or retyping a row is a pull request for the builder. A production project file written under 3.0.0 lacks that path on disk: run `studio.py set state=production` once and land `.product-studio/project.json`, since `land.py` reads the spine paths from the integration branch. A prototype only flags.
 
 ## Development
 
 ```sh
-python3 -m pytest -q                            # every script and hook, about 3 minutes
+python3 -m venv /tmp/gate-venv && /tmp/gate-venv/bin/python -m pip install -r requirements-dev.txt   # pytest 9.0.3, as CI pins it; it needs Python 3.10 or later
+/tmp/gate-venv/bin/python -m pytest -q          # every script and hook, about 12 minutes
 python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
 python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
+python3 evals/run.py replay event               # the no-model replays and the policy table
+python3 evals/run.py replay production
+python3 evals/run.py policy
+/usr/bin/python3 scripts/validate_bundle.py --report --budget   # the floor job: the same four on Python 3.9
+/usr/bin/python3 evals/run.py replay event
+/usr/bin/python3 evals/run.py replay production
+/usr/bin/python3 evals/run.py policy
 claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
 ```
+
+The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request and on a push to `dev` or `main`. The job `suite` runs pytest, `validate_bundle.py --report --budget` and the three evals on Ubuntu with Python 3.12. The job `floor` runs the bundle check and the three evals on macOS with `/usr/bin/python3`, and fails first unless that is 3.9, the declared minimum. To run the gate locally, run the lines from `venv` to the last `/usr/bin/python3` line above. The virtual environment sits outside the checkout, so the bundle check does not read it, and it avoids a Python that refuses a global pip install. Make it with Python 3.10 or later, since pytest 9.0.3 needs that. The four `/usr/bin/python3` lines are the floor job, and need that interpreter to be 3.9, as on a Mac. No model-backed eval runs in CI: `evals/run.py units`, `triggers`, `flow` and `loop` call `claude`, and run only by hand.
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 
@@ -326,7 +367,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0 and 3.1.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0 and 3.3.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

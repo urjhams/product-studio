@@ -116,6 +116,39 @@ def strip_prefix(words: list[str]) -> list[str]:
 
 HEREDOC_DATA = {"cat", "git"}  # programs that read a here-document as data, never as commands
 WORD_END = set(" \t\n;&|()<>")
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def ansi_c(command: str, index: int) -> tuple[str, int] | None:
+    """The text of a `$'...'` word that opens at index (its quote), as the shell expands it, and where the word ends.
+    None when it does not close."""
+    out: list[str] = []
+    while index + 1 < len(command):
+        index += 1
+        char = command[index]
+        if char == "'":
+            return "".join(out), index + 1
+        if char != "\\" or index + 1 >= len(command):
+            out.append(char)
+            continue
+        index += 1
+        code = command[index]
+        number = None
+        if code in "xuU":
+            digits = re.match(r"[0-9A-Fa-f]{1,%d}" % {"x": 2, "u": 4, "U": 8}[code], command[index + 1:])
+            if digits:
+                number, index = int(digits.group(0), 16), index + digits.end()
+        elif code in "01234567":
+            digits = re.match(r"[0-7]{1,3}", command[index:])
+            number, index = int(digits.group(0), 8), index + digits.end() - 1
+        elif code == "c" and index + 1 < len(command):
+            number, index = ord(command[index + 1]) & 31, index + 1
+        if number is not None:
+            out.append(chr(min(number, 0x10FFFF)))
+        else:
+            out.append(ANSI_C.get(code, "\\" + code))
+    return None
 
 
 def shell_text(command: str) -> str:
@@ -168,6 +201,14 @@ def shell_text(command: str) -> str:
             out.append(char + after)
             index += 1
             continue
+        if char == "$" and after == "'":
+            expanded = ansi_c(command, index)
+            if expanded is not None:  # `$'--ad\x6din'` is `--admin` to the shell
+                out.append("'" + expanded[0].replace("'", "'\"'\"'") + "'")
+                index = expanded[1]
+                continue
+        elif char == "$" and after == '"':
+            continue  # `$"..."` is a double-quoted word the shell may translate: the same word here
         if char == "#" and (not out or out[-1][-1:] in WORD_END):
             while index < len(command) and command[index] != "\n":
                 index += 1  # a comment, to the end of its line

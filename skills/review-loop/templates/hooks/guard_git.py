@@ -11,6 +11,9 @@ shared branch, moving a shared branch by force, and force-deleting a local branc
 
 The admin bypass is the safety floor (D-030): `gh pr merge --admin`, and a `gh api` write to branch protection or a
 ruleset, are blocked before any gate is read, so neither `git_guard` nor `merge_guard` set to false lets them through.
+It reads a word as the shell joins it (`--ad''min`, `$'\\x2d-admin'`), and `--admin` handed on through xargs or through a
+variable set on the same line. It reads command text only, so it cannot be complete: a variable set by an earlier
+command, or a script in a file, still passes. The control is the repository setting and the token (D-030, D-032).
 
 In trunk mode a leaf slice lands on the integration branch through `scripts/studio/land.py commit`, which runs the
 free gate first. That script is not a git command, so this guard lets it through; a direct `git commit` on a shared
@@ -23,7 +26,7 @@ import re
 from pathlib import Path
 
 from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, gh_paths, git, hook_cwd, named, profile, project_root, read_input,
-                     reads_stdin_shell, segments)
+                     reads_stdin_shell, segments, shell_text)
 
 DEFAULT_PROTECTED = ["main", "master", "dev", "develop"]
 VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
@@ -225,14 +228,22 @@ def bypass(words: list[str]) -> str:
 
 def floor(command: str, parsed: list[list[str]] | None) -> str:
     """D-030: read before any gate, so no profile value switches it off."""
-    plain = command.translate(UNQUOTED)
+    plain = command.translate(UNQUOTED) + "\n" + shell_text(command).translate(UNQUOTED)  # `$'\x2d-admin'` read as well
     if parsed is None:
         return "this command has unbalanced quotes and names an admin merge or a protection rule" if FLOOR_RAW.search(plain) else ""
     if FLOOR_WORDS.search(plain) and reads_stdin_shell(command):
         return STDIN_SHELL_REASON
     reason = next((reason for reason in map(bypass, parsed) if reason), "")
-    if not reason and "--admin" in plain and re.search(r"\bxargs\b", plain) and any(bypass(words + ["--admin"]) for words in parsed):
-        reason = "`--admin` reaches `gh pr merge` through xargs"
+    if not reason and "--admin" in plain and re.search(r"\bxargs\b", plain):
+        # `echo --admin | xargs gh pr merge 7`, and a bare gh fed the whole call: `printf "pr merge 7 --admin" | xargs gh`
+        fed = ["pr", "merge"] if re.search(r"\bpr\W+merge\b", plain) else []
+        bare = [words for words in parsed if gh_args(words) is not None and not any(gh_paths(gh_args(words)))]
+        if any(bypass(words + ["--admin"]) for words in parsed) or any(bypass(words + fed + ["--admin"]) for words in bare):
+            reason = "`--admin` reaches `gh pr merge` through xargs"
+    if not reason and "--admin" in plain:
+        # `x=--admin; gh pr merge 7 $x`: a word the shell expands may hold the flag the line spells elsewhere.
+        if any(bypass(words + ["--admin"]) for words in parsed if any("$" in word for word in gh_args(words) or [])):
+            reason = "`--admin` can reach `gh pr merge` through a variable on this line"
     return reason
 
 

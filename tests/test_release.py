@@ -1,4 +1,4 @@
-"""Version 3.2.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.3.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_2_0(self):
+    def test_all_three_manifests_say_3_3_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.2.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.3.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -63,6 +63,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertGreaterEqual(len(layers), 38)
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {layer} \| ", re.M), f"layer {layer} has no row in results.md")
+
+    def test_results_names_every_layer_of_v3_1_to_v3_3(self):
+        # D-032: the plan's rows for the later orders, each with a row in results.md.
+        layers = re.findall(r"^\| (3\.\d-\d\d[a-z]?) \| `v3\.\d/", read("docs/v3/plan.md"), re.M)
+        results = read("docs/v3/results.md")
+        for layer in ("3.1-15", "3.2-01", "3.2-02b", "3.3-01", "3.3-09", "3.3-11"):
+            self.assertIn(layer, layers)
+        for layer in layers:
+            self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
 
     def test_results_lists_every_open_question_with_its_settling_act(self):
         questions = re.findall(r"^## (Q-\d+)", read("docs/v3/OPEN_QUESTIONS.md"), re.M)
@@ -125,6 +134,26 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_2_0_project_must_change(self):
+        # D-032: the 3.3.0 changes a project meets, before the 3.1.0 section.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.2.0"), readme.index("## Migrating from 3.1.0"))
+        section = readme[readme.index("## Migrating from 3.2.0"):readme.index("## Migrating from 3.1.0")]
+        for words in ("studio-gate.yml", "git show origin/<integration>:.product-studio/project.json", "ci-gate",
+                      "edits nothing while a workflow exists", "auto_on_approve", ".github/**", "routine state",
+                      "profile.isolation", "profile.safety_floor", "profile.guardrails", "capabilities.research",
+                      "a key added later", "does not parse", "project_change", "no-admin-bypass", "gh pr merge --admin",
+                      "Do not allow bypassing the above settings", "Administration permission", "changes only the bundle",
+                      "cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py",
+                      "the install does not write it", "the 3.2.0 copy still adds a host", "$'--admin'"):
+            self.assertIn(words, section)
+        # The install never writes the project's studio.py, so the section's `cp` step is the only refresh (D-032).
+        module = json.loads(read("skills/review-loop/templates/module.json"))
+        self.assertNotIn("scripts/studio/studio.py", [entry["dst"] for entry in module["files"]])
+        older = readme[readme.index("## Migrating from 3.1.0"):readme.index("## Migrating from 3.0.0")]
+        self.assertNotIn("auto_on_approve", older)
+        self.assertNotIn("git show", older)
 
     def test_the_readme_lists_what_a_3_1_0_project_must_change(self):
         readme = read("README.md")

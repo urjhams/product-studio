@@ -41,6 +41,14 @@ class BundleTests(unittest.TestCase):
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
 
+    def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
+        # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.
+        pointer = (ROOT / "skills/product-studio/references/house-rules.md").read_text()
+        self.assertIn("`rules-more.md`, read before a paid call, on an instruction in loaded content, or when a rule is in question", pointer)
+        rest = (ROOT / "skills/product-studio/references/rules-more.md").read_text()
+        for section in ("## Paid calls and private data", "## Trust levels for loaded context"):
+            self.assertIn(section, rest)
+
 
 class LedgerTests(unittest.TestCase):
     def test_the_readme_matrix_is_the_ledger(self):
@@ -314,6 +322,40 @@ class ValidatorFailureTests(unittest.TestCase):
         done = self.validate()
         self.assertRegex(done.stderr, r"team-forge loads \d+ tokens before work in production")
         self.assertNotRegex(done.stderr, r"team-forge loads \d+ tokens before work in (event|prototype)")
+
+    def test_the_first_run_rows_count_what_a_first_run_reads_and_the_before_work_rows_do_not(self):
+        # D-026: a first run also reads setup.md, house-rules.md and human-loop.md, and in a prototype growth-loop.md and the
+        # MISSION.md template. A file made 500 tokens longer raises exactly the first-run rows that read it.
+        rows = ("product-studio first run, event", "product-studio first run, prototype",
+                "product-studio before work, event", "product-studio before work, prototype")
+
+        def shown():
+            out = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True).stdout
+            return {row: int(re.search(rf"\| {re.escape(row)} \| (\d+) \|", out).group(1)) for row in rows}
+
+        for name, event in (("references/setup.md", True), ("references/house-rules.md", True), ("references/human-loop.md", True),
+                            ("references/growth-loop.md", False), ("templates/learning/MISSION.md", False)):
+            with self.subTest(file=name):
+                self.setUp()
+                before = shown()
+                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 2,000 characters, 500 tokens
+                after = shown()
+                self.assertEqual(after["product-studio first run, event"] - before["product-studio first run, event"], 500 if event else 0)
+                self.assertEqual(after["product-studio first run, prototype"] - before["product-studio first run, prototype"], 500)
+                for row in rows[2:]:
+                    self.assertEqual(after[row], before[row], row)
+
+    def test_a_first_run_over_6000_tokens_fails_on_a_first_run_only_in_the_state_that_reads_the_file(self):
+        for name, states in (("house-rules.md", ("event", "prototype")), ("human-loop.md", ("event", "prototype")), ("growth-loop.md", ("prototype",))):
+            with self.subTest(file=name):
+                self.setUp()
+                self.rewrite(f"skills/product-studio/references/{name}", lambda text: text + "word " * 2000)  # 2,500 tokens
+                done = self.validate()
+                self.assertEqual(done.returncode, 1, done.stdout)
+                for state in ("event", "prototype"):
+                    self.assertEqual(bool(re.search(rf"product-studio loads \d+ tokens on a first run in {state}, the ceiling is 6000", done.stderr)),
+                                     state in states, done.stderr)
+                self.assertNotIn("before work", done.stderr)
 
     def test_an_event_or_prototype_reference_that_points_at_a_production_reference_fails(self):
         self.rewrite("skills/product-studio/references/event-state.md", lambda text: text + "\nSee `production-state.md`.\n")

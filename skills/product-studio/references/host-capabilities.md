@@ -48,3 +48,7 @@ The scripts still decide and still refuse, from the base branch's copy. A sessio
 ## What changes without fresh-context subagents
 
 Ideation's blind generators and the review lenses depend on a context that has not seen the other work. Without one, run them one after the other, say in the artifact that independence was not guaranteed, and treat a review as a self-review: it does not count as a lens verdict.
+
+## What is enforced, and where
+
+Every rule in this bundle is labelled `enforced` (a script exits non-zero), `ci-enforced` (a Claude Code hook or a workflow fails) or `advisory` (prose). Hooks, agent teams, dynamic workflows and plugin packaging exist only in Claude Code. On Codex, OpenCode and other hosts the scripts still run and the rest is advisory.

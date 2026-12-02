@@ -40,7 +40,7 @@ What a prototype leaves for production is validated intent, not code: the `BH-` 
 | Done bar | the demo landed | the validation evidence is written down |
 | Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
 
-Growth loop (`profile.learning`): `on`. The report may offer one lesson and one explain-back; `studio.py learning off` stops it (`growth-loop.md`).
+Growth loop (`profile.learning`): `on`. The report may offer one lesson and one explain-back; `studio.py learning off` stops it (`growth-more.md`).
 
 ## Pitch and rubric
 

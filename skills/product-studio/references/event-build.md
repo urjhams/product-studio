@@ -27,7 +27,7 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 - CI and a release process: none.
 - Growth loop: `off` until `graduate`.
 
-The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`house-rules.md`, Isolation). The Bash sandbox is on (`profile.isolation.sandbox` is `on`): it warns and continues if it cannot start.
+The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`rules-more.md`, Isolation). The Bash sandbox is on (`profile.isolation.sandbox` is `on`): it warns and continues if it cannot start.
 
 ## Done bar
 

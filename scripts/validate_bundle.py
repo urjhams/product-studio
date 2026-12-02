@@ -52,6 +52,14 @@ FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-for
               "review-loop": [], "graduate": []}
 READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
                "team-forge": STATE_REFERENCE}
+# What the first run in a project reads besides what a later session reads (D-026), per state. With no project file,
+# SKILL.md sends the run to setup.md, says to read house-rules.md once per project and human-loop.md before asking the
+# builder anything, and setup asks one message of questions. In a prototype setup.md says to follow growth-loop.md and
+# to write docs/learning/MISSION.md from its template. Setup asks for event or prototype only, so those are the rows.
+FIRST_RUN = {"product-studio": {
+    "event": [f"product-studio/references/{name}.md" for name in ("setup", "house-rules", "human-loop")],
+    "prototype": [f"product-studio/references/{name}.md" for name in ("setup", "house-rules", "human-loop", "growth-loop")]
+                 + ["product-studio/templates/learning/MISSION.md"]}}
 # Protected lines: safety sentences a ceiling may never cut. A file that matches a pattern must hold each sentence
 # word for word (version 2, c575844, unless a comment says otherwise); the validator fails when one is missing or
 # altered, and a protected sentence does not count toward the brief ceiling. Layers 15, 23 and 30 met the 400-word
@@ -430,18 +438,23 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
                         f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
     for name in SKILLS:
         skill_text = ROOT / "skills" / name / "SKILL.md"
-        for state, reads in READS_STATE.get(name, {"": []}).items():
-            files = [skill_text] + [ROOT / "skills" / item for item in FIRST_STEP[name] + reads]
+        # A row: its label, the words of its failure, the step it measures, the state, and the files read besides SKILL.md.
+        rows = [("before work", "before work", "first step", state, FIRST_STEP[name] + reads) for state, reads in READS_STATE.get(name, {"": []}).items()]
+        rows += [("first run", "on a first run", "first run", state, FIRST_STEP[name] + READS_STATE[name][state] + extra)
+                 for state, extra in FIRST_RUN.get(name, {}).items()]
+        for label, phrase, step, state, reads in rows:
+            files = [skill_text] + [ROOT / "skills" / item for item in reads]
             missing = [item for item in files if not item.is_file()]
             if missing:
-                problems.append(f"budget: {name} first step reads {missing[0].relative_to(ROOT)}, which does not exist")
+                problems.append(f"budget: {name} {step} reads {missing[0].relative_to(ROOT)}, which does not exist")
                 continue
             count = sum(tokens(item.read_text()) for item in files)
-            table.append(f"| {name} before work{f', {state}' if state else ''} | {count} | {SKILL_TOKENS} |")
-            warnings.append(ceiling_warning(f"{name} before work{f', {state}' if state else ''}", count, SKILL_TOKENS))
+            what = f"{name} {label}{f', {state}' if state else ''}"
+            table.append(f"| {what} | {count} | {SKILL_TOKENS} |")
+            warnings.append(ceiling_warning(what, count, SKILL_TOKENS))
             if count > SKILL_TOKENS:
-                problems.append(f"budget: {name} loads {count} tokens before work in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
-                                "Move detail into a reference the first step does not need")
+                problems.append(f"budget: {name} loads {count} tokens {phrase} in {state or 'any state'}, the ceiling is {SKILL_TOKENS}. "
+                                f"Move detail into a reference the {step} does not need")
     for state in ("event", "prototype"):
         for top in (ROOT / "skills" / item for item in STATE_REFERENCE[state]):
             for path in [top] + named_files(top):

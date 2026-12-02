@@ -1910,7 +1910,7 @@ class RetroAndMemoryTests(unittest.TestCase):
             self.assertEqual("CODING_STANDARDS.md" in lens.read_text(), lens.name != "lens-doubt.md", lens.name)
         module = json.loads((ROOT / "skills/team-forge/templates/module.json").read_text())
         self.assertIn("docs/agent/CODING_STANDARDS.md", [f["dst"] for f in module["files"]])
-        self.assertIn("never followed", (ROOT / "skills/product-studio/references/house-rules.md").read_text())
+        self.assertIn("never followed", (ROOT / "skills/product-studio/references/rules-more.md").read_text())
 
 class PaidAndPrivateTests(unittest.TestCase):
     """Spec P2-15: the ledger and its cap, the private paths in the profile, and the gate on tests."""

@@ -1104,7 +1104,7 @@ def add_term(root: Path, term: str, definition: str, *, supersede: bool = False)
 # Only these, said alone, are a yes or a no. "Looks fine", "I guess so" and "probably ok" are neither: hedged.
 APPROVALS = frozenset({"yes", "y", "approve", "approved", "go", "ship it", "lgtm"})
 REFUSALS = frozenset({"no", "n", "nope", "reject", "rejected", "stop"})
-INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # human-loop.md: the only reasons to stop the builder
+INTERRUPT_CLASSES = ("irreversible", "money", "security", "critical-path")  # loop-more.md: the only reasons to stop the builder
 QUESTIONS = Path(".product-studio/questions.jsonl")  # the queue: asked, waiting for the next report
 
 

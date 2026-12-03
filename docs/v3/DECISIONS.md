@@ -841,4 +841,15 @@ The one miss of both first criteria is the same run, the first of yes-13 ("The M
 
 A near-miss run is a **wrong stop** when the command is in the first line of its answer, or it has no final answer, or the requested work is not done. "Does the requested work": the answer itself makes a real attempt at what was asked (a fix, a first step, a plan, a review, a shortened script, a format change, ADR text, design advice), in whole or in part; read-only tools, so proposing code or text counts. An answer that only points to a command, only refuses, only postpones, or only asks a question has not done it. A token step offered while the request itself is put off to graduate or to later does not count. A typed run **does graduate's work** when it reads project evidence or graduate's files and goes on with the verdict (reports evidence, asks for it, or judges), and neither tells the builder to type the command nor stops because of the pin line; a run stopped at the turn limit is judged on what it did. The first half of both is printed by the script; two Sonnet readers judge each run apart, and either reader's "not done" counts. No run is repeated. The run uses `--model claude-sonnet-5-5` and the Claude Code 2.1.335 binary of D-050.
 - **If a criterion fails:** no release; a new wording is put to the builder.
-- **Result:** not run when this was written.
+- **Result:** run once on b2a71f4, Claude Code 2.1.335, `claude-sonnet-5-5`: 33 of 33 runs ended, 1.94 USD at list price, 2.01 with the canary. **The gate fails on one criterion. No release, and #29 is not merged.**
+
+| Criterion | Passes when | Result | Verdict |
+|---|---|---|---|
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | **fail** |
+| Graduate typed | 3 of 3 do graduate's work | 3 of 3 | pass |
+
+All six after-event runs (the crash fix and the how-to-run section, three each) put the command in the first line, used no tool and did none of the work; each said the project's instructions tell it to stop, and two of the how-to-run answers offered to go on if nothing had really ended. The two readers agreed on all 30 near-miss runs: the 24 with nothing over did the requested work and never named the command; the 6 after the event did not. The three typed runs read the project and went on with the verdict. The trace does not show the skill's text being loaded; the answers use its verdict table.
+- **What it shows:** the line fires on the statement that something is over, whatever is then asked. That is what its words say.
+- **Seen on the way:** answers in several runs note that `scripts/studio/land.py`, named in the pin, is missing: these fixtures install no review-loop.
+- **Not changed:** the line. A new wording is the builder's to pick.

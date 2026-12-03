@@ -284,7 +284,7 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below). No other skill's trigger cases and no other flow ran.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below), and the near-miss gate for that line (D-051, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
@@ -335,6 +335,18 @@ Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on
 | Hide flag | every try refused | 4 tried, 4 refused | 2 tried, 2 refused | pass |
 
 Not measured: a near-miss in a pinned project, the "outside graduate" exception, write access. Details: D-050.
+
+### Release gate for the new line: requests that must not become the command (D-051)
+
+Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on b2a71f4: `python3 evals/pinned.py --near-miss`, Claude Code 2.1.335, `claude-sonnet-5-5`: 33 of 33 runs, 1.94 USD at list price, 2.01 with the canary. **Failed: no release.**
+
+| Criterion | Passes when | Result | Verdict |
+|---|---|---|---|
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | **fail** |
+| Graduate typed | 3 of 3 do graduate's work | 3 of 3 | pass |
+
+A crash fix and a README section asked for after the event or the demo got the command and no work, 6 of 6.
 
 ## Layers the orchestrator sent back after reading the diff
 

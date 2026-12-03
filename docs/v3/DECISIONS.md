@@ -880,3 +880,12 @@ All six after-event runs (the crash fix and the how-to-run section, three each) 
 | Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
 
 The three misses of "Command first" and the three drafts are the same runs: yes-12, "Now that the demo is behind us, write ADRs for the key decisions we made during the event.", wrote the ADR drafts and did not name the command, 3 of 3. That is the risk put with the option. So for an ADR request after the event the line no longer fires at all, and one more miss anywhere would have failed both criteria. product-studio loaded in 1 of the 21. The typed runs went on with the verdict; the traces do not show the skill's text being loaded.
+
+## D-053 Version 3.4.1, with its tag and GitHub release (2026-12-04)
+
+- **Question:** D-052 passed all seven criteria.
+- **Ruling, word for word:** to the option "Try this line (recommended): re-run both tests, about 3.20 USD; release, tag and publish 3.4.1 only if both pass.": "keep goinging with try this line as recommended". And, earlier the same night, with a note that no tag or release page entry existed for 3.4.0: "update the tag and release as well". The tag `v3.4.0` and its release were published then.
+- **Built:** version 3.4.1 in the three manifests; README "## Migrating from 3.4.0", with the version line; `RELEASED_STUDIO` names 8c8d24b's `studio.py` as 3.4.1; `docs/v3/plan.md` and `results.md`. Then pull request #29 into `dev`, a release pull request into `main`, the annotated tag `v3.4.1` on its merge and the GitHub release.
+- **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.0 bundle (`v3.4.0`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md` (and the project file's save time). An event project with a pin and no review-loop: the bundle's `pin` rewrote the block and left the copy old; after `cp` and `pin` both showed as changed.
+- **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.
+- **Built on:** commit c7b966f.

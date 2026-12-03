@@ -364,6 +364,23 @@ Criteria fixed before the run. Run once on 2026-12-04 with the builder's yes, on
 
 An ADR request after the demo is not caught: 3 of 3 wrote the drafts without naming the command.
 
+## v3.4.1
+
+Six layers on 56b9790, `main` at 3.4.0. 3.4.1-01 and 3.4.1-02 came in through pull request #28 into `dev`; the rest through #29. The decisions are D-048 to D-053.
+
+| v3.4.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.4.1-01 | `5b4f98a` | CI on #28; D-048 | test_bundle: test_every_trigger_case_has_a_grader_and_every_skill_has_its_cases |
+| 3.4.1-02 | `c7f136f` | CI on #28; D-049 | test_bundle: test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders |
+| 3.4.1-03 | `56c72f6` | the full suite at b58fe5d; `pinned.py`, all four criteria; D-050 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.4.1-04 | `57ac4d5` | `pinned.py --near-miss`: failed, 6 of 6 after-event runs; D-051 | test_bundle: test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders |
+| 3.4.1-05 | `8c8d24b` | both modes of `pinned.py`, all seven criteria; D-052 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.4.1-06 | the commit of D-053 | the full gate; D-053 | test_release: test_all_three_manifests_say_3_4_1, test_the_readme_lists_what_a_3_4_0_project_must_change |
+
+The budget at 3.4.1, from `validate_bundle.py --budget`: the pinned block is 390 tokens in its longest state (391 at 3.4.0) and always loaded is 1,274 of 1,500. Every other row is as at 3.4.0. These are characters / 4.
+
+Not verified in 3.4.1: no fresh after-event prompt tested the final line beyond the two it was written against; an ADR request after the demo is not caught; no session with write access; no built-out project; the trigger cases `product-studio-yes-9` to `yes-16` still ask for a load in an empty workspace, which the builder ruled expects no route (D-049).
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

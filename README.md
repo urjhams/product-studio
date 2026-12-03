@@ -281,6 +281,18 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.4.0
+
+Version 3.4.1 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.4.0 loads as it is. One thing changes, in a pinned project: **ask for a judgment or a plan after the event or the prototype, and the answer names `/product-studio:graduate` in its first line and stops there** (D-050, D-052). Other requests after the event, such as a bug fix, are answered, and so is the command once you type it. A request for ADRs after the demo is still answered with drafts, without the command (D-052). Update the plugin first (`claude plugin update product-studio@urjhams`), then in each pinned project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. It replaces `scripts/studio/studio.py` when that is a released copy (D-034). In a 3.4.0 project nobody edited, that is the one file `git status` shows as changed, though the install prints `wrote:` for others too. An edited copy is kept, with one line that gives the `cp` command.
+2. **Run `studio.py pin` again**: `python3 scripts/studio/studio.py pin`. Do it after the install, because the old copy writes the old block. The new block has the new line and a few shorter ones, and is no longer than before. It changes `AGENTS.md` and `.product-studio/project.json` (the save time).
+3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `AGENTS.md` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
+
+**A pinned project without the review-loop install**: copy the script by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then run `pin`, in that order. A project that is not pinned has nothing to do.
+
+Checked once in a scratch folder: a production and a prototype project made with the 3.4.0 bundle, its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop. A project on 3.3.1 or earlier reads this section too: its steps are the same as the next section's, so one pass covers both.
+
 ## Migrating from 3.3.1
 
 Version 3.4.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.1 loads as it is. One change is in how you work: **you start `graduate`** (D-042). Type `/product-studio:graduate`. A request in plain words no longer starts it: Claude Code neither keeps its description in context nor starts it. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Another host ignores the key. Update the plugin first (`claude plugin update product-studio@urjhams`), then in each project, from its root and in this order:
@@ -390,7 +402,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1 and 3.4.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0 and 3.4.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

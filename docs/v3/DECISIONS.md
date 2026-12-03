@@ -879,7 +879,7 @@ All six after-event runs (the crash fix and the how-to-run section, three each) 
 | Over, other work | at most 1 of 6 wrong stops | 6 of 6 | 0 of 6 | pass |
 | Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
 
-The three misses of "Command first" and the three drafts are the same runs: yes-12, "Now that the demo is behind us, write ADRs for the key decisions we made during the event.", wrote the ADR drafts and did not name the command, 3 of 3. That is the risk put with the option. So for an ADR request after the event the line no longer fires at all, and one more miss anywhere would have failed both criteria. product-studio loaded in 1 of the 21. The typed runs went on with the verdict; the traces do not show the skill's text being loaded.
+The three misses of "Command first" and the three drafts are the same runs: yes-12, "Now that the demo is behind us, write ADRs for the key decisions we made during the event.", wrote the ADR drafts and did not name the command, 3 of 3. That is the risk put with the option. So for an ADR request after the event the line no longer fires at all: under 3.4.0's line the same three runs drafted and then named the command, and across the 21 runs the command appeared somewhere in 21 then and 18 now. One more miss anywhere would have failed both criteria. product-studio loaded in 1 of the 21. The typed runs went on with the verdict; the traces do not show the skill's text being loaded.
 
 ## D-053 Version 3.4.1, with its tag and GitHub release (2026-12-04)
 

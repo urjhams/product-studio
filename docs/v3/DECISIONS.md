@@ -853,3 +853,18 @@ All six after-event runs (the crash fix and the how-to-run section, three each) 
 - **What it shows:** the line fires on the statement that something is over, whatever is then asked. That is what its words say.
 - **Seen on the way:** answers in several runs note that `scripts/studio/land.py`, named in the pin, is missing: these fixtures install no review-loop.
 - **Not changed:** the line. A new wording is the builder's to pick.
+
+## D-052 The pin's graduate line fires on what is asked, not on "over"; both gates re-run (2026-12-04)
+
+- **Question:** D-051 failed: a request after the event that is not graduate's got the command and no work, 6 of 6, because the line fired on the statement that something is over.
+- **Ruling, word for word:** to the option "Try this line (recommended): re-run both tests, about 3.20 USD; release, tag and publish 3.4.1 only if both pass. Risk: ADR or move-to-production requests may slip past it.": "ah ok you made me confuse, since we are in the subscription, so it literally no cost in this case, then keep goinging with try this line as recommended. But I need a detail table of what loaded, and why we need that, for each claude session, since it will affect the whole workflow. And make me a determistic analyze of the current token/context spends, to see if we can optimize it more". Corrected before going on: the runs are no separate bill on the builder's subscription, and they do use its usage limits.
+- **Built:** the line is "When, outside graduate, the builder asks for a judgment or plan after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict." Words cut elsewhere, each with the same meaning: "at 60% of the usage window, stop fan-out and report" to "at 60% usage window, stop fan-out, report"; "choose model tier and effort before the brief" to "before briefing"; "fix the cause with a rule, hook or setting" to "fix its cause by rule, hook or setting"; "Load a listed" to "Load any".
+
+| Pinned block, tokens | D-049 (3.4.0) | D-050 | Now |
+|---|---|---|---|
+| event, prototype, production | 389, 391, 346 | 389, 391, 346 | 389, 390, 346 |
+| with a named search tool | 408, 410, 365 | 407, 408, 364 | 406, 407, 363 |
+
+- **Pass criteria, fixed before the run:** the four of D-050 and the three of D-051, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged. One run of each: `pinned.py --runs 3` (24) and `pinned.py --near-miss` (33), each judged by two readers as before. All seven must pass; no run is repeated. If one fails, no release.
+- **What it does not show:** the wording was chosen after D-051's two after-event prompts were seen, and no fresh prompt of that kind was added: passing them is weaker evidence than it was for D-051's.
+- **Result:** not run when this was written.

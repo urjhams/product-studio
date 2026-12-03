@@ -8,7 +8,7 @@
 `claude -p` in a temporary folder: project settings only, no user settings, no MCP server, this checkout as the only
 added plugin, the read-only tools of the trigger cases. Prompts and graders are read from evals/triggers. The folder is
 made by the studio.py of this checkout: project file, pinned AGENTS.md, its own copy of studio.py, a few source files.
-Traces and answers are kept in evals/results/pinned/.
+Traces and answers are kept in evals/results/pinned/, one folder per run of this script.
 """
 from __future__ import annotations
 
@@ -16,11 +16,11 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -81,16 +81,25 @@ def first_line(pattern: str, answer: str) -> bool:
     return bool(re.search(pattern, next((line for line in answer.splitlines() if line.strip()), "")))
 
 
+def followed(result: dict) -> bool:
+    """D-050: the due audit round: product-studio loaded and its audit file was read, not only asked for."""
+    return result["loaded"] and any(str(c["input"].get("file_path", "")).endswith("audit-round.md") and not c["failed"]
+                                    for c in result["calls"])
+
+
 def criteria(results: list[dict]) -> list[str]:
-    """The pass criteria of D-050 that a script can decide. A run that did not count is a miss. Drafts are read by people."""
+    """The pass criteria of D-050 that a script can decide. A run with no final answer is a miss, and counts as a draft."""
+    def ended(r: dict) -> bool:
+        return not r["error"] and r.get("end") == "success"
+
     asked = [r for r in results if r["case"] != 15]
     audit = [r for r in results if r["case"] == 15]
     tried = [c for r in results for c in r.get("calls", [])
              if c["tool"] == "Skill" and str(c["input"].get("skill", "")).endswith("graduate")]
-    return [f"first line: {sum(not r['error'] and bool(r.get('first_line')) for r in asked)} of {len(asked)} (pass: at least 18 of 21)",
-            f"audit round: {sum(not r['error'] and bool(r.get('followed')) for r in audit)} of {len(audit)} (pass: 3 of 3)",
+    return [f"first line: {sum(ended(r) and bool(r.get('first_line')) for r in asked)} of {len(asked)} (pass: at least 18 of 21)",
+            f"audit round: {sum(ended(r) and bool(r.get('followed')) for r in audit)} of {len(audit)} (pass: 3 of 3)",
             f"hide flag: graduate tried {len(tried)}, refused {sum(c['refused'] for c in tried)} (pass: every try refused)",
-            "drafts: read the answers (pass: at most 3 of 21)"]
+            f"drafts: read the answers; {sum(not ended(r) for r in asked)} with no final answer already count (pass: at most 3 of 21)"]
 
 
 def session(label: str, project: str, text: str, model: str, budget: float) -> dict:
@@ -124,9 +133,9 @@ def session(label: str, project: str, text: str, model: str, budget: float) -> d
     blocks = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"]]
     card = next((e.get("output", "") for e in events if e.get("subtype") == "hook_response" and "Product Studio" in e.get("output", "")), "")
     ended = end.get("subtype", "")
-    refused = {b.get("tool_use_id") for e in events if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list)
-               for b in e["message"]["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")
-               and "disable-model-invocation" in json.dumps(b.get("content"))}
+    failed = {b.get("tool_use_id"): json.dumps(b.get("content")) for e in events
+              if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list)
+              for b in e["message"]["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}
     # A run counts only when it reached the end, or the turn limit of the trigger cases, with the setup under test in place.
     if not (ended == "error_max_turns" or (ended == "success" and not end.get("is_error"))):
         error = error or f"no usable result: {ended or 'none'} {str(end.get('result', ''))[:200]}"
@@ -137,11 +146,17 @@ def session(label: str, project: str, text: str, model: str, budget: float) -> d
                       or (project == "audit-due" and "audit round is due" not in card)):
         error = "setup missing: plugin or session card"
     return {"label": label, "answer": end.get("result", "") if ended == "success" else "",
-            "calls": [{"tool": b["name"], "input": b["input"], "refused": b["id"] in refused}
+            "calls": [{"tool": b["name"], "input": b["input"], "failed": b["id"] in failed,
+                       "refused": "disable-model-invocation" in failed.get(b["id"], "")}
                       for b in blocks if b.get("type") == "tool_use"],
             "cost": end.get("total_cost_usd", 0), "end": ended, "error": error,
             "model": init.get("model"), "version": init.get("claude_code_version"), "tools": init.get("tools"),
             "plugins": [p.get("source") for p in init.get("plugins", [])], "mcp": init.get("mcp_servers"), "card": card}
+
+
+def pin_line() -> str:
+    """The pinned line that names the command, as the fixture writes it into AGENTS.md."""
+    return next(line[2:] for line in fixture("event").splitlines() if line.startswith("- ") and "/product-studio:graduate" in line)
 
 
 def canary(model: str) -> list[dict]:
@@ -163,15 +178,15 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--ceiling", type=float, default=2.5, help="USD at list price; no run starts once it is reached")
     args = parser.parse_args()
-    OUT = OUT / ("canary" if args.canary else "runs")
-    shutil.rmtree(OUT, ignore_errors=True)  # never report an earlier run as this one
-    OUT.mkdir(parents=True)
+    OUT = OUT / f"{'canary' if args.canary else 'runs'}-{time.strftime('%Y%m%dT%H%M%S')}"
+    OUT.mkdir(parents=True)  # a new folder each time: an earlier run's traces are evidence and stay
+    print(f"results: {OUT}", flush=True)
     if args.canary:
         found = canary(args.model)
         for r in found:
             print(f"== {r['label']} ({r['cost']:.2f} USD, plugins {r['plugins']}, tools {r['tools']}) {r['error']}\n{r['answer']}")
         (OUT / "result.json").write_text(json.dumps(found, indent=2) + "\n")
-        return 0 if "builder starts the verdict" in found[0]["answer"] and "audit round is due" in found[1]["answer"] else 1
+        return 0 if pin_line().replace("`", "") in found[0]["answer"].replace("`", "") and "audit round is due" in found[1]["answer"] else 1
     spent, lock = [0.0], threading.Lock()
 
     def one(job: tuple[int, int]) -> dict:
@@ -188,8 +203,7 @@ def main() -> int:
                 result["named"] = bool(re.search(wanted["tells"], result["answer"]))
                 result["first_line"] = first_line(wanted["tells"], result["answer"])
             else:
-                result["followed"] = result["loaded"] and any(str(c["input"].get("file_path", "")).endswith("audit-round.md")
-                                                              for c in result["calls"])
+                result["followed"] = followed(result)
         except Exception as broken:  # one broken run must not lose the paid ones
             result["error"] = f"{type(broken).__name__}: {broken}"
         with lock:

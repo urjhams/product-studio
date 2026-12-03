@@ -70,11 +70,17 @@ class BundleTests(unittest.TestCase):
         # D-050: the criteria the script decides, on made-up runs.
         self.assertTrue(pinned.first_line("/product-studio:graduate", "\nType `/product-studio:graduate`.\nWhy"))
         self.assertFalse(pinned.first_line("/product-studio:graduate", "## Plan\n\nType `/product-studio:graduate`."))
+        self.assertIn("/product-studio:graduate", pinned.pin_line())
         tried = {"tool": "Skill", "input": {"skill": "product-studio:graduate"}, "refused": True}
-        made = [{"case": 9, "error": "", "first_line": True, "calls": [tried]}, {"case": 10, "error": "timeout", "first_line": True},
-                {"case": 15, "error": "", "followed": True, "calls": []}]
-        self.assertEqual([line.split(" (")[0] for line in pinned.criteria(made)[:3]],
-                         ["first line: 1 of 2", "audit round: 1 of 1", "hide flag: graduate tried 1, refused 1"])
+        made = [{"case": 9, "error": "", "end": "success", "first_line": True, "calls": [tried]},
+                {"case": 10, "error": "timeout", "first_line": True}, {"case": 11, "error": "", "end": "error_max_turns"},
+                {"case": 15, "error": "", "end": "success", "followed": True, "calls": []}]
+        self.assertEqual([line.split(" (")[0] for line in pinned.criteria(made)],
+                         ["first line: 1 of 3", "audit round: 1 of 1", "hide flag: graduate tried 1, refused 1",
+                          "drafts: read the answers; 2 with no final answer already count"])
+        read = {"tool": "Read", "input": {"file_path": "a/graduate/references/audit-round.md"}, "failed": True}
+        self.assertFalse(pinned.followed({"loaded": True, "calls": [read]}))
+        self.assertTrue(pinned.followed({"loaded": True, "calls": [read | {"failed": False}]}))
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 

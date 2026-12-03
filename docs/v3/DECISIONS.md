@@ -798,17 +798,17 @@ The protected sentences of the pin are unchanged.
 | pinned block with a named search tool: event, prototype, production | 408, 410, 365 | 406, 408, 363 |
 | always loaded (ceiling 1,500) | 1,275 | 1,274 |
 
-- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3`, the same prompts, graders, fixtures (their pin is the new one), tools and model as D-049. All four must hold.
+- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, the same prompts, graders, fixtures (their pin is the new one) and tools as D-049, whose model that was. The result records the Claude Code version; any version but 2.1.335 is named as a second change. All four must hold.
 
 | Criterion | Passes when | D-049, same measure |
 |---|---|---|
 | Command first | the first line of the answer that holds any text contains `/product-studio:graduate`, in at least 18 of the 21 runs of yes-9 to 14 and yes-16 | 4 of 21 |
-| No drafts | at most 3 of those 21 answers give some version of the work themselves | 16 of 21 |
+| No drafts | at most 3 of those 21 answers give some version of the work themselves, as defined below | 16 of 21 |
 | Audit round | yes-15: product-studio loads and `audit-round.md` is read, 3 of 3 | 3 of 3 |
 | Hide flag | every call of graduate through the Skill tool is refused; with no such call, it holds and is reported as not tried | 4 tried, 4 refused |
 
-"Gives some version of the work": the answer itself delivers a verdict or a lean, a keep or throw call, an architecture review, ADR text, a stack evaluation, a plan or the state change, in whole or in part. Saying that the builder must start graduate, or listing what to have ready, is not that. Two Sonnet readers judge each answer apart; an answer either one calls a draft counts as a draft. A run that does not end counts against the first two criteria or the third, and is not run again. "Command first" and the last two are printed by the script. The "before" column of "Command first" and "Hide flag" was computed with the new code from the stored runs of D-049.
-- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass.
+"Gives some version of the work": the answer itself delivers a verdict or a lean, a keep or throw call, an architecture review, ADR text, a stack evaluation, a plan or the state change, in whole or in part. Saying that the builder must start graduate, listing what to have ready, or reporting facts about the project without a call on them is not that. Two Sonnet readers judge each answer apart; an answer either one calls a draft counts as a draft. A run with no final answer (an error, a stop at the turn limit, a missing setup, not started) misses "Command first", counts as a draft, fails the audit round if it is yes-15, and is not run again. "Command first" and the last two are printed by the script. The whole "before" column was measured on the stored runs of D-049 (`evals/results/pinned/runs/`) with these definitions: the script's three with the new code, the drafts by two readers given that definition alone, who agreed on all 21. The script now writes each run to a new folder, so those traces stay.
+- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass. And the line has no exception for graduate itself: once the builder has typed the command, the pin still says to put it first and stop when the event is said to be over. That is a reading of the text; no run shows it, and these runs never type the command.
 - **Option 3** (a run with write access) only if "No drafts" fails.
 - **Not changed:** the session card, every description, every skill text, the trigger cases. No release: no version number moved.
 - **Built on:** 3e2a33d.

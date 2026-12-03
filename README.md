@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.3.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.4.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -281,6 +281,20 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.3.1
+
+Version 3.4.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.1 loads as it is. One change is in how you work: **you start `graduate`** (D-042). Type `/product-studio:graduate`. A request in plain words no longer starts it: Claude Code neither keeps its description in context nor starts it. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Another host ignores the key. Update the plugin first (`claude plugin update product-studio@urjhams`), then in each project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. It replaces `scripts/studio/studio.py` when that is a released copy (D-034). In a 3.3.1 project nobody edited, that is the one file `git status` shows as changed, though the install prints `wrote:` for others too. An edited copy is kept, with one line that gives the `cp` command.
+2. **Run `studio.py pin` again** if the project is pinned: `python3 scripts/studio/studio.py pin`. Do it after the install, because the old copy writes the old block. The new block has no skill routing table (D-043) and names `/product-studio:graduate`. It changes `AGENTS.md` and `.product-studio/project.json` (the save time). Until then the old table sends the model to `graduate`, which it cannot start.
+3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `AGENTS.md` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
+
+**A project without the review-loop install** has nothing that refreshes its copy. Copy it by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then, only if the project is pinned, run `pin`, in that order. In a project that is not pinned, `pin` would write the block and record the pin as accepted.
+
+The rest of 3.4.0 changes only the bundle, and there is nothing to do: ideation-lab reads each step's detail from its own file before that step (D-037); setup writes the project file from `setup-write.md`, after the answers (D-038, D-041); `product-studio` reads a state's build file only once the project is in build or later (D-039); and the build phase of the production state is in `production-build.md` (D-040). Checked once in a scratch folder: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop.
+
+A project on 3.3.0 reads this section, then the next one. With the 3.4.0 bundle its install replaces `studio.py` too, so where the next section says a 3.3.0 copy is left as it is, this section holds.
+
 ## Migrating from 3.3.0
 
 Version 3.3.1 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.0 loads as it is. `studio.py` is byte for byte the 3.3.0 file. One step takes both changes below: run the review-loop install again (`python3 ../product-studio/scripts/scaffold.py --dest . --module templates`). In a 3.3.0 project nobody edited, it changes `scripts/studio/land.py` and `.product-studio/scaffold.json`, and nothing else. It keeps a `land.py` someone edited. The new `land.py` is a change to `scripts/studio/**`, so it lands as a pull request for the builder, and until it has landed `land.py` runs from the integration branch's copy (D-005). Checked once in a scratch folder: a production project made with the 3.3.0 bundle (4f502b9) and its review-loop install, then the 3.3.1 install.
@@ -376,7 +390,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0 and 3.3.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1 and 3.4.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

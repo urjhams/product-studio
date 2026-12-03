@@ -723,7 +723,7 @@ class StudioCopyTests(ModuleCase):
         # The bundle's own copy is recorded, so a project that takes it today is refreshed by the next release.
         self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
-                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "7b49642": "3.4.1"}
+                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1"}
         self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1"])
         self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.

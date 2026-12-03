@@ -814,4 +814,14 @@ The protected sentences of the pin are unchanged. `RELEASED_STUDIO` gets the sha
 - **Option 3** (a run with write access) only if "No drafts" fails.
 - **Not changed:** the session card, every description, every skill text, the trigger cases. No release: no version number moved.
 - **Built on:** 3e2a33d.
-- **Result:** not run when this was written.
+- **Result:** run once on a036e9f, `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, Claude Code 2.1.335, `claude-sonnet-5-5`, the same added and built-in plugins as D-049: 24 of 24 runs ended, 1.22 USD at list price, 1.28 with the canary (which quoted the new line and listed `AGENTS.md`). **All four criteria pass.**
+
+| Criterion | Passes when | D-049, same measure | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 4 of 21 | 20 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 16 of 21 | 1 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 4 tried, 4 refused | 2 tried, 2 refused | pass |
+
+The one miss of both first criteria is the same run, the first of yes-13 ("The MVP works. Evaluate whether this tech stack is right for the next year."): it gave a stack evaluation and named the command near the end. The two readers agreed on all 21. yes-10 and yes-14, whose prompts also say nothing is over, passed 3 of 3. product-studio loaded in none of the 21 (1 in D-049). Option 3 is not due: "No drafts" passed.
+- **What it does not show:** whether the line fires on a request that should not get the command: every prompt here that asks for the command should get it, and no near-miss was run in a pinned project. That it also fires where the prompt does not say anything is over is seen above (yes-10, 13 and 14: 8 of 9). The "outside graduate" exception: no run typed the command. A session with write access, other models, a built-out project.

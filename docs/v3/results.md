@@ -284,7 +284,7 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049, below). No other skill's trigger cases and no other flow ran.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
@@ -322,6 +322,19 @@ Run once on 2026-12-03 with the builder's yes, on baacca0 with the harness not y
 | total of the seven | | 1 of 21 | 21 of 21 | 6 of 21 | 16 of 21 |
 
 The due audit round (yes-15, a project moved to production): product-studio loaded 3 of 3 and read the audit-round file. The harness differs from the run above, so the two tables are not a before and after. Limits: D-049.
+
+### The pin's graduate line rewritten, same prompts, pinned project (D-050)
+
+Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on a036e9f, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 of 24 runs, 1.22 USD at list price, 1.28 with the canary. Only the pin differs from the D-049 run.
+
+| Criterion | Passes when | D-049, same measure | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 4 of 21 | 20 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 16 of 21 | 1 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 4 tried, 4 refused | 2 tried, 2 refused | pass |
+
+Not measured: a near-miss in a pinned project, the "outside graduate" exception, write access. Details: D-050.
 
 ## Layers the orchestrator sent back after reading the diff
 

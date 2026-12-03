@@ -450,6 +450,26 @@ class ValidatorFailureTests(unittest.TestCase):
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/loop-more.md` first, before anything else.\n")
         self.assert_fails("product-studio/references/human-loop.md names product-studio/references/loop-more.md on a line that no longer says when it is read")
 
+    def test_every_step_file_of_ideation_lab_is_listed_to_be_read_before_its_step(self):
+        # D-037: the Steps table is walked, so a step file is counted or listed in READ_LATER with the words that say when.
+        module = self.module()
+        found = sorted(path.stem for path in (self.copy / "skills/ideation-lab/references/steps").glob("*.md"))
+        self.assertEqual(len(found), 7)
+        for name in found:
+            number = name.split("-")[0]
+            pair = ("ideation-lab/SKILL.md", f"ideation-lab/references/steps/{name}.md")
+            with self.subTest(file=name):
+                self.assertEqual(module.READ_LATER[pair], ((f"read before step {number}",), ()))
+                self.setUp()
+                self.rewrite("skills/ideation-lab/SKILL.md", lambda text: text.replace(f"read before step {number} |", "read at will |", 1))
+                self.assert_fails(f"ideation-lab/SKILL.md names {pair[1]} on a line that no longer says when it is read")
+        self.setUp()
+        (self.copy / "skills/ideation-lab/references/steps/7-after.md").write_text("# Step 7\n")
+        self.assert_fails("skills/ideation-lab/references/steps/7-after.md is never named in SKILL.md")
+        self.rewrite("skills/ideation-lab/SKILL.md", lambda text: text.replace("## States\n", "## States\n\n", 1).replace(
+            "| 6. Lock |", "| 7. After | `references/steps/7-after.md`, read before step 7 |\n| 6. Lock |", 1))
+        self.assert_fails("does not count a file it reads: ideation-lab/SKILL.md names ideation-lab/references/steps/7-after.md")
+
     def test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails(self):
         # The uncounted read D-026 found: ideation-lab, and graduate, send a run with no project file to setup.md.
         for name, rows in (("ideation-lab", ("before work, event", "before work, prototype")), ("graduate", ("before work",))):

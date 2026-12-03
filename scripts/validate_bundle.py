@@ -64,14 +64,14 @@ FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/referenc
                                 for state in SETUP},
              "ideation-lab": SETUP, "graduate": SETUP}
 # Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
-# first step". product-studio has no steps of its own: a session reads every section but the Reference map before it
+# first step"; its "Steps" table is walked too, so that each step's file is counted or listed in READ_LATER (D-037). product-studio has no steps of its own: a session reads every section but the Reference map before it
 # hands over. team-forge reads its inputs and does step 1, graduate picks one of two entries and does step 1, and
 # review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
 # project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
 # rows of a skill that has no first-run rows.
 BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per project", "Project state", "Plan profile and agents",
                                   "Rules that hold in every state", "What is enforced, and where"),
-               "ideation-lab": ("Before the first step",), "team-forge": ("Inputs", "1. Research before generating"),
+               "ideation-lab": ("Before the first step", "Steps"), "team-forge": ("Inputs", "1. Research before generating"),
                "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
 # A first-run branch that sends the run to another skill names a skill, not a file, and the walk does not see it:
 # team-forge's Inputs ("No project file: run setup with `product-studio` first.") and review-loop's install ("run
@@ -87,6 +87,14 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
     ("review-loop/SKILL.md", "review-loop/references/merge-policy.md"): (("if a merge is still refused",), ()),
+    # Each step's detail, read before that step and not before work (D-037).
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"): (("read before step 0",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/1-diverge.md"): (("read before step 1",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/2-filter.md"): (("read before step 2",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/3-ceiling.md"): (("read before step 3",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/4-leverage-map.md"): (("read before step 4",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
         ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
@@ -197,9 +205,11 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
             continue  # this skill ships no scripts: the path is the project's own
         if not (path.parent / target).exists():
             problems.append(f"skills/{name}/SKILL.md names {target}, which does not exist")
-    for reference in sorted((path.parent / "references").glob("*.md")) if (path.parent / "references").is_dir() else []:
-        if f"references/{reference.name}" not in text and reference.stem not in text:
-            problems.append(f"skills/{name}/references/{reference.name} is never named in SKILL.md, so nothing loads it")
+    for reference in sorted((path.parent / "references").rglob("*.md")):
+        relative = reference.relative_to(path.parent).as_posix()
+        # A file in a folder of references is named by its path: a stem such as 2-filter could be met by chance.
+        if relative not in text and (reference.parent.name != "references" or reference.stem not in text):
+            problems.append(f"skills/{name}/{relative} is never named in SKILL.md, so nothing loads it")
 
 
 def tokens(text: str) -> int:

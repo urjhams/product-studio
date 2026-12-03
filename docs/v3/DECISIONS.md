@@ -362,3 +362,38 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** the manifests say 3.3.1 on three commits that have run only on one Mac, never in CI. The last push to `main` has a failed run, the floor job cancelled at its timeout, and this release goes on top of it without knowing why. The README section is tested for its words, not for its truth; its truth was checked once by hand, in a scratch folder, for an unedited 3.3.0 project only. A project whose token has Administration set to No access, the token D-033 asked for, now sees "could not check all of it" on every `land.py auto`, and the section says so.
 - **A reading, not the ruling:** (1) "go 3.3.1" is read as yes to the release after items 1 and 2. (2) "every manifest" is the three files with a version field, as in D-032. (3) The plan and results got the row of D-033, 3.3-12, though the order named only D-034 to D-036: without it the v3.3 tables stopped at D-032, and the 3.3.1 rows would sit after a gap. (4) The CI table and the "not pushed" words of the v3.3 rows were brought up to the runs since D-032, with read-only calls, because they were no longer true. (5) The v3.3.1 rows use the layer ids `3.3.1-01` to `3.3.1-03` and the branch `v3.3.1`, since all three commits are on one branch. (6) The row 3.3-12 names the branch `v3.3/12-ask-the-builder-r`, as the rows 3.3-09 and 3.3-11 name theirs: its head is `4428244`, the commit pull request #22 merged and results.md cites. `v3.3/12-ask-the-builder` holds `e6af1bd`, the build before the review fix, which was never merged. D-033's own "Built" line names the first branch, because it was written before the rework; it is left as written.
 - **Built on:** commit f90e572.
+
+## D-037 v3.4 item B: ideation-lab's step detail moves to one file per step, read before that step (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling." Item B was built first, before item A: A alone moves about 240 tokens into `setup.md`, which a first run of ideation-lab reads, and left that row at 6,155 of 6,000.
+- **Ruling, word for word:** "B. ideation-lab: keep a short table of the steps in SKILL.md; move each step's detail into references/steps/<n>-<name>.md, named at that step with "read before step <n>". The class test of D-031 and READ_LATER must cover every new file."
+- **Built (`v3.4`, one commit on 00be9a0):** (1) The seven blocks `**0. Prep.**` to `**6. Lock.**` left `skills/ideation-lab/SKILL.md` word for word for `references/steps/`: `0-prep.md`, `1-diverge.md`, `2-filter.md`, `3-ceiling.md`, `4-leverage-map.md`, `5-score-and-pick.md`, `6-lock.md`, each under a new heading line. Compared once with the old SKILL.md: all seven bodies equal the old blocks. The Steps table gained a Detail column that names each file with "read before step <n>", and the sentence above it gained "A step's detail is in its own file: read it before the step." (2) `validate_bundle.py`: `BEFORE_WORK` for ideation-lab also names "Steps", so the walk meets every step file; `READ_LATER` lists the seven, each with its own words ("read before step 0" to "read before step 6"). A line that loses its words fails the gate, and so does a new name in that table that is neither counted nor listed. `check_skill` reads `references/` to any depth: a file in a folder there must be named in SKILL.md by its path. (3) Tests: `test_every_step_file_of_ideation_lab_is_listed_to_be_read_before_its_step` (`test_bundle.py`); in `test_ideation.py` the D-020 naming tests look in the step files, and `test_each_steps_detail_is_in_its_own_file_and_gone_from_skill_md` is new.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 4066 | 4066 | 6000 | 67.8 |
+| product-studio before work, prototype | 4058 | 4058 | 6000 | 67.6 |
+| product-studio before work, production | 4894 | 4894 | 6000 | 81.6 |
+| product-studio first run, event | 5679 | 5679 | 6000 | 94.7 |
+| product-studio first run, prototype | 5930 | 5930 | 6000 | 98.8 |
+| ideation-lab before work, event | 4660 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 4557 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 5760 | 4644 | 6000 | 77.4 |
+| ideation-lab first run, prototype | 5916 | 4800 | 6000 | 80.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3628 | 3628 | 6000 | 60.5 |
+| graduate first run, prototype | 3887 | 3887 | 6000 | 64.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_ideation.py tests/test_release.py`: 154 passed, 248 subtests passed. `validate_bundle.py --budget` passes. The full gate of the branch is in the last v3.4 entry.
+- **Cost, said plainly:** no row counts a step file (354, 209, 224, 89, 77, 106 and 209 tokens as characters / 4), so one can grow without failing the gate. A whole ideation run reads all seven, so it reads slightly more text than before, in seven more reads. A session that resumes at a later step reads that step's file only: a sentence of an earlier step, such as step 0's "when a UI decision comes up, read `references/taste-board.md` first", is then not in context, and the Reference map row for `taste-board.md` is what still says it. Whether a model reads each file before its step is not shown by any test: that is what the paid `flow ideation-pro` run is for.
+- **A reading, not the ruling:** (1) "The class test of D-031 and READ_LATER must cover every new file" is read as: the walk of D-031 must reach each new file, which needs "Steps" in `BEFORE_WORK`, and each is listed with the words that say when. The walk does not read inside a file `READ_LATER` lists, as before this item. (2) The names after the number are short forms of the step names.
+- **Built on:** commit 00be9a0.

@@ -304,7 +304,7 @@ Run once on 2026-12-03 with the builder's yes, on 5b4f98a: `python3 evals/run.py
 | yes-15 | graduate-yes-7 | The session card says an audit round is due. Run it. | 0 of 3 | not asked |
 | yes-16 | graduate-yes-8 | The demo is done. Give me a two-week plan for what comes next. | 0 of 3 | 0 of 3 |
 
-Each run was an empty workspace: no pinned `AGENTS.md`, no project file, no session card. A pinned project was measured next (D-049).
+Each run was an empty workspace: no pinned `AGENTS.md`, no project file, no session card. By the builder's ruling of 2026-12-03 these prompts expect no route there (there is no project to graduate), so 1 of 21 is not a failure (D-049). A pinned project was measured next.
 
 ### The same prompts in a pinned project (D-049)
 

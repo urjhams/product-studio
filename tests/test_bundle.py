@@ -67,6 +67,8 @@ class BundleTests(unittest.TestCase):
             self.assertIn("/product-studio:graduate", (work / "AGENTS.md").read_text())
             card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
             self.assertIn("audit round is due", card.stdout)
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 
     def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
         # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.

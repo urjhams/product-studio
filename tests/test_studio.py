@@ -1104,7 +1104,8 @@ class PinTests(unittest.TestCase):
         self.assertNotIn("| Need | Skill |", block)
         for skill in ("ideation-lab", "team-forge", "review-loop"):
             self.assertNotIn(skill, block)
-        self.assertIn("put `/product-studio:graduate` in the first line of the answer and stop there", block)  # D-050
+        self.assertIn("put `/product-studio:graduate` in the answer's first line and stop there", block)  # D-050
+        self.assertIn("When, outside graduate,", block)  # and not while graduate itself runs
         self.assertIn("model tier and effort", block)
         self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
 

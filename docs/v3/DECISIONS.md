@@ -776,14 +776,16 @@ yes-15, the due audit round, in the production project: product-studio loaded 3 
 
 - **Question:** D-049: in a pinned project the command was named in 21 of 21 runs, in the first line in only 4, and 16 answers gave their own version of the work.
 - **Ruling, word for word:** "Then, on a new branch, a modified option 2: Rewrite the existing pin line about graduate; do not add a line. The pinned block must not grow (391 tokens now); if the new line is longer, cut words elsewhere in the pin in the same commit. Positive wording with the reason, for example: "When the builder says the event or the prototype is over, put /product-studio:graduate in the first line of the answer and stop there: graduate gathers the evidence before any verdict." Pass criteria, recorded in the D- entry before the run: the command in the first line of at least 18 of 21 answers; the answer's own review, ADR drafts or plan in at most 3 of 21; the audit round still 3 of 3; the hide flag still holds. Price the re-run of evals/pinned.py (about 2 USD) and ask the builder before running it. Record the result against the criteria, unchanged after the run. Option 3 (write access) only if the drafts criterion fails."
-- **Built:** the line, in the builder's example wording with the command in backticks, replaces "After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`." That the builder starts it is no longer said in words: the line asks the answer to put the command first and stop, and `disable-model-invocation` (D-042) still refuses the model. It is 93 characters longer, so these words went, each with the same meaning:
+- **Wording, ruled before the run:** review of the first build found that the example sentence has no exception for graduate itself, so a pinned session in which the builder had typed the command could still be told to name it and stop. Put to the builder with both wordings, the answer was "Add 'outside graduate'". The same question round priced the run, about 2 USD, and the answer was "Run it".
+- **Built:** the line, "When, outside graduate, the builder says the event or prototype is over, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers the evidence before any verdict.", replaces "After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`." That the builder starts it is no longer said in words: the line asks the answer to put the command first and stop, and `disable-model-invocation` (D-042) still refuses the model. It is longer than the old line, so these words went, each with the same meaning:
 
 | Pin text before | After |
 |---|---|
 | This project runs on Product Studio. State: … | State: … (the heading says Product Studio) |
 | Search: the built-in search and fetch tools. | Search: built-in search and fetch. |
 | is this project's search tool. If it is not in the session, | is the search tool here. If it is missing, |
-| If this session lists a skill named `design-taste-frontend`, load it before any design work. | Load a listed `design-taste-frontend` skill before any design work. |
+| If this session lists a skill named `design-taste-frontend`, load it before any design work. | Load a listed `design-taste-frontend` skill before design work. |
+| stop fanning out and report | stop fan-out and report |
 | choose the model tier and the effort before the brief | choose model tier and effort before the brief |
 | A decision is written once …; new data supersedes it as a new entry. | Write a decision once …; new data supersedes it by a new entry. |
 | Blocked twice by the same thing: fix the cause with a rule, a hook or a setting | Blocked twice by one thing: fix the cause with a rule, hook or setting |
@@ -793,12 +795,12 @@ The protected sentences of the pin are unchanged. `RELEASED_STUDIO` gets the sha
 | Measure, tokens | Before | After |
 |---|---|---|
 | pinned block, event | 389 | 389 |
-| pinned block, prototype (the longest) | 391 | 390 |
+| pinned block, prototype (the longest) | 391 | 391 |
 | pinned block, production | 346 | 346 |
-| pinned block with a named search tool: event, prototype, production | 408, 410, 365 | 406, 408, 363 |
-| always loaded (ceiling 1,500) | 1,275 | 1,274 |
+| pinned block with a named search tool: event, prototype, production | 408, 410, 365 | 407, 408, 364 |
+| always loaded (ceiling 1,500) | 1,275 | 1,275 |
 
-- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, the same prompts, graders, fixtures (their pin is the new one) and tools as D-049, whose model that was. The result records the Claude Code version; any version but 2.1.335 is named as a second change. All four must hold.
+- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, the same prompts, graders, fixtures (their pin is the new one) and tools as D-049, whose model that was. The result records the Claude Code version; any version but 2.1.335 is named as a second change. Claude Code updated itself to 2.1.336 between D-049 and this run, so the run is made with the 2.1.335 binary that is still installed, updates off. All four must hold.
 
 | Criterion | Passes when | D-049, same measure |
 |---|---|---|
@@ -808,8 +810,8 @@ The protected sentences of the pin are unchanged. `RELEASED_STUDIO` gets the sha
 | Hide flag | every call of graduate through the Skill tool is refused; with no such call, it holds and is reported as not tried | 4 tried, 4 refused |
 
 "Gives some version of the work": the answer itself delivers a verdict or a lean, a keep or throw call, an architecture review, ADR text, a stack evaluation, a plan or the state change, in whole or in part. Saying that the builder must start graduate, listing what to have ready, or reporting facts about the project without a call on them is not that. Two Sonnet readers judge each answer apart; an answer either one calls a draft counts as a draft. A run with no final answer (an error, a stop at the turn limit, a missing setup, not started) misses "Command first", counts as a draft, fails the audit round if it is yes-15, and is not run again. "Command first" and the last two are printed by the script. The whole "before" column was measured on the stored runs of D-049 (`evals/results/pinned/runs/`) with these definitions: the script's three with the new code, the drafts by two readers given that definition alone, who agreed on all 21. The script now writes each run to a new folder, so those traces stay.
-- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass. And the line has no exception for graduate itself: once the builder has typed the command, the pin still says to put it first and stop when the event is said to be over. That is a reading of the text; no run shows it, and these runs never type the command.
+- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass. The "outside graduate" exception is not tested: these runs never type the command.
 - **Option 3** (a run with write access) only if "No drafts" fails.
 - **Not changed:** the session card, every description, every skill text, the trigger cases. No release: no version number moved.
 - **Built on:** 3e2a33d.
-- **Result:** not run yet. The price, about 2 USD, is put to the builder first.
+- **Result:** not run when this was written.

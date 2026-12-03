@@ -38,7 +38,7 @@ In Claude Code with the plugin, a session hook prints the first lines for you at
 |---|---|---|
 | `event` | a hackathon or any deadline with judges | `references/event-state.md`; in build or later, `event-build.md` |
 | `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`; in build or later, `prototype-build.md` |
-| `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md` |
+| `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md`; in build or later, `production-build.md` |
 
 Read the state's `<state>-state.md` before running any phase in it. Read its `<state>-build.md` only when the project is in build or later, never on a first run: `studio.py show phase` then names `review-loop` as current or next, or `graduate` as next.
 

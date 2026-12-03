@@ -42,10 +42,10 @@ MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
 ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
 STATES = ("event", "prototype", "production")
-# A state's reference. Event and prototype are two files: <state>-state.md says what the state is, <state>-build.md holds
-# the build phase (gates and review, what is off, the done bar, overnight runs, exit). Production is one file.
-STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in (("state", "build") if state != "production" else ("state",))]
-                   for state in STATES}
+# A state's reference is two files: <state>-state.md says what the state is and what changes for planning,
+# <state>-build.md holds the build phase (event and prototype: gates and review, what is off, the done bar, overnight runs,
+# exit; production, D-040: spine, taste and leaf, the dependency paths, the done bar, the audit round).
+STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in ("state", "build")] for state in STATES}
 # What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
 # for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab and
 # product-studio read the state file only, team-forge reads both in event and prototype and the state file in production.
@@ -53,10 +53,10 @@ FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-for
               "review-loop": [], "graduate": []}
 STATE_ONLY = {state: files[:1] for state, files in STATE_REFERENCE.items()}
 READS_STATE = {"product-studio": STATE_ONLY, "ideation-lab": {state: STATE_ONLY[state] for state in ("event", "prototype")},
-               "team-forge": STATE_REFERENCE}
+               "team-forge": {**STATE_REFERENCE, "production": STATE_ONLY["production"]}}
 # product-studio reads the build file only once the project is in build or later (D-039). That session has rows of its own,
 # so the build files keep a ceiling.
-IN_BUILD = {"product-studio": {state: files for state, files in STATE_REFERENCE.items() if len(files) > 1}}
+IN_BUILD = {"product-studio": STATE_REFERENCE}
 # What the first run in a project reads besides what a later session reads (D-026, D-031), per state. With no project
 # file, product-studio, ideation-lab (item 1 before its first step) and graduate (step 1) send the run to setup.md, which
 # in a prototype says to follow growth-loop.md and to write docs/learning/MISSION.md from its template. product-studio's
@@ -88,6 +88,9 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
     ("product-studio/SKILL.md", "product-studio/references/event-build.md"): (("build or later",), ()),
     ("product-studio/SKILL.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/production-build.md"): (("build or later",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/production-build.md"): (("build or later",), ()),
+    ("team-forge/SKILL.md", "product-studio/references/production-build.md"): (("for `event` and `prototype`",), ()),
     ("product-studio/SKILL.md", "product-studio/references/plan-profile.md"): (("before spawning",), ()),
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
@@ -116,7 +119,7 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
     ("product-studio/references/production-state.md", "product-studio/references/growth-more.md"): (("per report",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
-    ("product-studio/references/production-state.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
+    ("product-studio/references/production-build.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
 }
 FIRST_RUN_BRANCH = re.compile(r"once per project|no project file", re.I)
 READ_NAME = re.compile(r"[A-Za-z0-9_./<>~-]+\.md\b")

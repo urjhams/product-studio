@@ -83,6 +83,22 @@ class SetupMoveTests(unittest.TestCase):
                 self.assertNotIn(moved, skill)
 
 
+class ProductionSplitTests(unittest.TestCase):
+    def test_the_production_build_sections_moved_word_for_word_and_team_forge_keeps_the_sandbox_paragraph(self):
+        state = (ROOT / "skills/product-studio/references/production-state.md").read_text()
+        build = (ROOT / "skills/product-studio/references/production-build.md").read_text()
+        for moved in ("## Spine, taste and leaf\n", "`merge_policy.py` computes the class from the diff",
+                      "The dependency manifests and lock files (`Package.swift`", "## Done bar\n", "- `scripts/check.sh` passes.",
+                      "## The audit round\n", "## What this bundle does not cover\n", "The state tightens how code lands. It does not run your service."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, build)
+                self.assertNotIn(moved, state)
+        # team-forge step 4 runs the review-loop scaffold, which checks the sandbox: that paragraph stays.
+        for kept in ("## How a project gets here\n", "## What changes\n", "## Factory\n",
+                     "The scaffold of `review-loop` first checks that the Bash sandbox can start"):
+            self.assertIn(kept, state)
+
+
 class LedgerTests(unittest.TestCase):
     def test_the_readme_matrix_is_the_ledger(self):
         shown = script("validate_bundle.py", "--ledger").stdout.strip()
@@ -342,7 +358,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertLessEqual(count, ceiling)
 
     def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
-        # Its first step reads both (the "The state" row of its inputs table). Production has no build file (D-025 counts its state file).
+        # Its first step reads both (the "The state" row of its inputs table). In production it reads the state file only (D-040).
         for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
                                     ("prototype", "build", True)):
             with self.subTest(state=state, file=name):
@@ -432,7 +448,7 @@ class ValidatorFailureTests(unittest.TestCase):
                   ("before work, event", "before work, prototype", "first run, event", "first run, prototype")),
                  ("product-studio", "## Every session starts here\n", "references/loop-more.md",
                   ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype",
-                   "in build, event", "in build, prototype")),
+                   "in build, event", "in build, prototype", "in build, production")),
                  ("team-forge", "## Inputs\n", "references/roles.md", ("before work, event", "before work, prototype", "before work, production")),
                  ("review-loop", "## Install, once per project\n", "references/lenses.md", ("before work",)),
                  ("graduate", "## 1. Start\n", "references/adr.md", ("before work", "first run, event", "first run, prototype")))

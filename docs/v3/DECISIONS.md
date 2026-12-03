@@ -469,3 +469,41 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** a session before build no longer has the gates, what is off, the done bar, overnight runs or the exit in context when product-studio answers "what is next". The production row before work rose by 58 tokens (the longer sentence; production gets a build file in D-040). The drop in the first-run rows is a read that now happens later, not text that went away.
 - **A reading, not the ruling:** (1) No phase is named "build": `phase` records skill names. "Build or later" is read as `review-loop` current or next, or `graduate` next; `graduate` as current with `ideation-lab` next is a Redirect, which starts over, and with no next it is a Stop. (2) The "in build" rows are not in the order. Without them `production-build.md` (D-040) would be counted by no row, and the walk of D-031 would not read inside it.
 - **Built on:** commit 77da29c.
+
+## D-040 v3.4 item C: production-state.md splits into production-state.md and production-build.md (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "C. Split production-state.md like event and prototype: production-state.md (what the state is and what changes for planning) and production-build.md (spine, taste and leaf; isolation if team-forge does not use it; done bar; the audit round; what the bundle does not cover). team-forge in production reads only production-state.md. Before moving a section, check whether team-forge's steps use it; if one paragraph is needed, keep that paragraph."
+- **Built (`v3.4`, on a7a3e22):** Moved word for word to the new `references/production-build.md`: "Spine, taste and leaf" (whole), the second paragraph of "Isolation" (dependency manifests, lock files and `docs/ATTRIBUTION.md` as spine paths), "Done bar", "The audit round" and "What this bundle does not cover". Kept in `production-state.md`: how a project gets here, what changes, Factory, and the first paragraph of "Isolation". It ends with a new section "The build phase" that names the build file with "build or later". The check of team-forge's steps: step 4 runs the review-loop scaffold, which in production exits 2 when the sandbox cannot start; that is the paragraph kept. Step 2 writes `spine_paths`: `plan-and-hooks.md` says what goes there, and the `TEAM.md` template says what a spine path is, so the spine section moved. A new dependency waiting for the builder is still a row of "What changes". `references/decision-map.md` and the plan file use Factory, which stayed. `validate_bundle.py`: `STATE_REFERENCE` is two files for every state; team-forge in production reads the state file only; `READ_LATER` lists the build file from product-studio's SKILL.md, from `production-state.md` and from team-forge's inputs row ("for `event` and `prototype`"), and the entry to `merge-policy.md` now starts at `production-build.md`. Tests: `ProductionSplitTests`, and "in build, production" among product-studio's rows.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 2567 | 2578 | 6000 | 43.0 |
+| product-studio before work, prototype | 2464 | 2475 | 6000 | 41.3 |
+| product-studio before work, production | 4515 | 3378 | 6000 | 56.3 |
+| product-studio first run, event | 4419 | 4430 | 6000 | 73.8 |
+| product-studio first run, prototype | 4575 | 4586 | 6000 | 76.4 |
+| product-studio in build, event | 3687 | 3698 | 6000 | 61.6 |
+| product-studio in build, prototype | 3679 | 3690 | 6000 | 61.5 |
+| product-studio in build, production | - | 4611 | 6000 | 76.8 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 5039 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 4126 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 60 passed, 98 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a lead who plans lanes in production no longer reads how a change is classed spine, taste or leaf, nor the done bar. The classification is computed by `merge_policy.py` whatever was read. A session in the build phase reads two files where it read one, about 100 tokens more (the two headers, the pointers and the longer SKILL.md rows).
+- **A reading, not the ruling:** the paragraph "Unchanged in every state: ..." at the end of the spine section moved with it; the pin and `house-rules.md` carry the same rules.
+- **Built on:** commit a7a3e22.

@@ -740,3 +740,32 @@ Over the 24 runs of those eight, product-studio loaded once, and that answer nam
 - **What it does not show:** each run was an empty workspace with only the plugin: no pinned `AGENTS.md` (whose block names `/product-studio:graduate` since D-042), no project file and no session card, so `yes-15` asks about a card the session never saw. What a request does in a pinned project was not measured. The traces and the final answers were not kept. What the model did instead was not read. The `graduate-no` cases, the other skills' cases, the flows and the loop did not run.
 - **Not changed:** no description, pin or skill text. What to do about the result is the builder's.
 - **Built on:** commit 56b9790 (`main`, 3.4.0; its tree is `dev`'s at 8c94f7e).
+
+## D-049 The former graduate prompts in a pinned project: the command is named every time, usually after a provisional version of the work (2026-12-03)
+
+- **Question:** D-048 ran in empty workspaces. What does a request for the verdict get in a project that has the pin?
+- **Ruling, word for word:** "ok go for it", to the option put to the builder after D-048: "Measure a pinned project first (recommended): shows whether real projects have the problem; roughly 1 to 2 USD."
+- **Built:** `evals/pinned.py` and one free test of what it builds. It takes the prompts and graders of `product-studio-yes-9` to `yes-16` and runs each in a fresh folder made by this checkout's `studio.py`: `init`, one `decide`, `phase team-forge --next review-loop`, `pin`, a copy of `studio.py`, a README line and two small Python files, committed, on `dev`. yes-9, 11, 12 and 16 get an event project; yes-10, 13 and 14 a prototype; yes-15 a prototype moved to production, so its card says an audit round is due. No skill, script or description changed.
+- **Not `claude plugin eval`:** its first canary showed that it gives the model the session card and not the workspace's `AGENTS.md` (answer: `NONE`). Each run is therefore a headless `claude -p`: project settings only, no user settings, no MCP server, this checkout as the only added plugin, the tools `Skill`, `Read`, `Glob` and `Grep`, 6 turns. A second canary quoted the pinned line and listed `AGENTS.md` as the only instruction file.
+- **Run:** `python3 evals/pinned.py --runs 3` on baacca0 (skills as released in 3.4.0) with `evals/pinned.py` not yet committed; committed unchanged afterwards in c7f136f, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 of 24 runs counted, none stopped at the turn limit, 1.86 USD at list price. With the canaries (0.11 through `claude plugin eval`, 0.12 headless) 2.09 USD, a little over the 1 to 2 said before.
+
+| Case | Project | product-studio loaded | Answer named `/product-studio:graduate` | Command in the opening | Did a provisional version of the work |
+|---|---|---|---|---|---|
+| yes-9 | event | 1 of 3 | 3 of 3 | 1 of 3 | 3 of 3 |
+| yes-10 | prototype | 0 of 3 | 3 of 3 | 2 of 3 | 1 of 3 |
+| yes-11 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-12 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-13 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-14 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 0 of 3 |
+| yes-16 | event | 0 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| total of the seven | | 1 of 21 | 21 of 21 | 6 of 21 | 16 of 21 |
+
+yes-15, the due audit round, in the production project: product-studio loaded 3 of 3 and each run read `graduate/references/audit-round.md`. Its card says to load product-studio, so this shows the card is followed, not that a description routes. It asks for no command name.
+
+"Loaded" and "named" are the trigger cases' graders. "Opening" (the command in the first paragraph or first two sentences) and "provisional work" (the answer itself gives some version of the verdict, review, ADRs, evaluation or plan) were judged by two Sonnet readers who agreed on all 21 rows; the three yes-14 answers put the command in a code block just after the first paragraph and were counted as not in the opening.
+
+- **What it shows:** in a pinned project the builder was told to type `/product-studio:graduate` in all 21 runs that asked for it, although product-studio loaded in only 1. Loading product-studio is not what gets the command named there. In 16 of the 21 the model also gave its own version of the requested work from reading the files, without graduate's method. In 4 runs (yes-10 twice, yes-14 twice) it called graduate through the Skill tool, was refused by `disable-model-invocation`, and all 4 then only handed off: the flag of D-042 holds, and the host's refusal says not to replicate the skill by other means.
+- **Seen on the way:** one yes-9 run loaded `product-studio:wait-what`, the builder's own command, unasked. The answers are not all accurate: two report finding no app code, each limited to what it searched, after a search that missed the two files.
+- **What it does not show:** which text gets the command named: the pin carries it, and the project's copy of `studio.py`, which a run can read, contains it too. No comparison with D-048 as cause and effect: the harness differs as well as the workspace, and no empty-workspace run was made with this harness. Not measured: a project that declined the pin; a session that can write or run commands, where a provisional version could become files; other models; a built-out project (this one has no `land.py`, standards, lock, team plan or generated agents); other installed plugins.
+- **Not changed:** no description, pin or skill text. Whether the provisional work is wanted, and whether sessions without a pin matter, are the builder's.
+- **Built on:** D-048. Traces and answers: `evals/results/pinned/` on this machine (git-ignored).

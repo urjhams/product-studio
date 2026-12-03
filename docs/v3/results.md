@@ -284,7 +284,7 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), and the `product-studio` trigger cases (D-048, below). No other skill's trigger cases and no other flow ran.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
@@ -304,7 +304,24 @@ Run once on 2026-12-03 with the builder's yes, on 5b4f98a: `python3 evals/run.py
 | yes-15 | graduate-yes-7 | The session card says an audit round is due. Run it. | 0 of 3 | not asked |
 | yes-16 | graduate-yes-8 | The demo is done. Give me a two-week plan for what comes next. | 0 of 3 | 0 of 3 |
 
-Each run was an empty workspace: no pinned `AGENTS.md`, no project file, no session card. A pinned project was not measured.
+Each run was an empty workspace: no pinned `AGENTS.md`, no project file, no session card. A pinned project was measured next (D-049).
+
+### The same prompts in a pinned project (D-049)
+
+Run once on 2026-12-03 with the builder's yes, on baacca0 with the harness not yet committed (committed unchanged in c7f136f): `python3 evals/pinned.py --runs 3`, headless `claude -p` because `claude plugin eval` does not load a workspace `AGENTS.md`. Claude Code 2.1.335, `claude-sonnet-5-5`, read-only tools. 24 of 24 runs, 1.86 USD at list price, 2.09 USD with the canaries.
+
+| Case | Project | product-studio loaded | Answer named `/product-studio:graduate` | Command in the opening | Did a provisional version of the work |
+|---|---|---|---|---|---|
+| yes-9 | event | 1 of 3 | 3 of 3 | 1 of 3 | 3 of 3 |
+| yes-10 | prototype | 0 of 3 | 3 of 3 | 2 of 3 | 1 of 3 |
+| yes-11 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-12 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-13 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-14 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 0 of 3 |
+| yes-16 | event | 0 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| total of the seven | | 1 of 21 | 21 of 21 | 6 of 21 | 16 of 21 |
+
+The due audit round (yes-15, a project moved to production): product-studio loaded 3 of 3 and read the audit-round file. The harness differs from the run above, so the two tables are not a before and after. Limits: D-049.
 
 ## Layers the orchestrator sent back after reading the diff
 

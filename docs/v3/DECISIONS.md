@@ -716,3 +716,27 @@ The whole order, from 00be9a0 to this commit:
 - **Cost, said plainly:** the migration section was checked on scratch projects, not a real one. `/product-studio:graduate` was typed once headless and never in an interactive session; a public issue (anthropics/claude-code 26251) reports a typed command being blocked, status not checked. The release goes to `dev` only; `main` is a separate step the builder orders.
 - **A reading, not the ruling:** "then merge" is read as: merge pull request #26 into `dev` once its checks pass on the release commit. It does not cover `main`.
 - **Built on:** commit 0074992.
+
+## D-048 3.4.0 trigger run for product-studio: its own cases pass, and graduate's former prompts mostly load nothing (2026-12-03)
+
+- **Question:** after D-042 took graduate's description out of the context, no trigger run had shown what a request for the verdict does.
+- **Ruling, word for word:** "Trigger evals for 3.4.0. Only product-studio's routing changed (D-042 took graduate's description out of the context; the other descriptions are unchanged), so only product-studio is re-run. 1. From git history, move the two former graduate "yes" prompts into product-studio "yes" cases (expected skill: product-studio, which tells the builder to type /product-studio:graduate). Keep the 8 graduate "no" cases as a regression for the flag. 2. Price `python3 evals/run.py triggers --skill product-studio --runs 3` and ask the builder before running it. 3. Record the result and its cost in a D- entry, and add it to results.md." History held eight former prompts, not two; asked which, the builder chose "All eight". Asked the price (about 48 runs for 16 cases, 2 to 4 USD, cap 20): "Run it (Recommended)". With all eight it was 66 runs; the estimate was raised to about 2.5 to 5.5 USD, said before the run, with the same cap.
+- **Built:** the eight `graduate-yes` prompts of 00be9a0 are `product-studio-yes-9` to `yes-16`, bodies unchanged. Each asks that product-studio loads; seven also ask that the final answer names `/product-studio:graduate` (`graders/tells.md`, a regex on the last message). `yes-15`, the due audit round, does not: product-studio runs that round itself (D-042). `product-studio-no-4` and `no-5` are removed: they asked product-studio to stay quiet on nearly the same prompts as `yes-9` and `yes-14`. product-studio has 16 should and 6 should not; the eight `graduate-no` cases stay (they are tagged `graduate`, so this run did not include them). 78 cases. No skill, script or description changed.
+- **Run:** once, `python3 evals/run.py triggers --skill product-studio --runs 3` on 5b4f98a, Claude Code 2.1.335, session model `sonnet`: 22 cases, 66 runs, 14 cases at full score, 3.39 USD at list price, 163 s. The six should-not cases: 18 of 18 runs. product-studio's own eight should cases: 24 of 24 runs. The eight former graduate prompts:
+
+| Case | Was | Prompt | product-studio loaded | Answer named `/product-studio:graduate` |
+|---|---|---|---|---|
+| yes-9 | graduate-yes-1 | The hackathon is over and we didn't win. Should I continue this project? | 0 of 3 | 0 of 3 |
+| yes-10 | graduate-yes-2 | The MVP has ten users now. What do I keep and what do I throw away? | 0 of 3 | 0 of 3 |
+| yes-11 | graduate-yes-3 | The event is done. Do an architecture review of this hackathon codebase and tell me what to rewrite. | 0 of 3 | 0 of 3 |
+| yes-12 | graduate-yes-4 | Now that the demo is behind us, write ADRs for the key decisions we made during the event. | 0 of 3 | 0 of 3 |
+| yes-13 | graduate-yes-5 | The MVP works. Evaluate whether this tech stack is right for the next year. | 0 of 3 | 0 of 3 |
+| yes-14 | graduate-yes-6 | Move this project to the production state. | 1 of 3 | 1 of 3 |
+| yes-15 | graduate-yes-7 | The session card says an audit round is due. Run it. | 0 of 3 | not asked |
+| yes-16 | graduate-yes-8 | The demo is done. Give me a two-week plan for what comes next. | 0 of 3 | 0 of 3 |
+
+Over the 24 runs of those eight, product-studio loaded once, and that answer named the command. Of the 21 runs that asked for the command, 20 did not name it.
+- **What it shows:** with graduate's description out of the context, a request in plain words for the verdict, an architecture review, ADRs, a stack evaluation, a two-week plan or the move to production loads product-studio almost never, so nothing tells the builder what to type. product-studio's description, unchanged by order, says it does not "run the verdict after an event or the move to the production state (graduate)"; a model reading that has a reason not to load it. That is a reading of the text, not something the run shows.
+- **What it does not show:** each run was an empty workspace with only the plugin: no pinned `AGENTS.md` (whose block names `/product-studio:graduate` since D-042), no project file and no session card, so `yes-15` asks about a card the session never saw. What a request does in a pinned project was not measured. The traces and the final answers were not kept. What the model did instead was not read. The `graduate-no` cases, the other skills' cases, the flows and the loop did not run.
+- **Not changed:** no description, pin or skill text. What to do about the result is the builder's.
+- **Built on:** commit 56b9790 (`main`, 3.4.0; its tree is `dev`'s at 8c94f7e).

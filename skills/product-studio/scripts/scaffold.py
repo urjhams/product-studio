@@ -40,6 +40,7 @@ RELEASED_STUDIO = {
     "dc2f4611c615f710cc5c5a9e63bbac0c45009e0e511d23749dafe9e9ae80281c": "3.2.0",  # 1b630d0, and 230ae22, the merge of #21 into dev
     "a94c4db03d98e01f8129908e8a7106d1ea34f235e829c5addb99478b62d40d19": "3.3.0",  # 6441921 to 4f502b9, the merge of #22 into dev; main 0f8f670
     "a0e0b260471ef2b965336ac38a4b75cfd11f062c97b200b2af9187baf2f79bcc": "3.4.0",  # 10b1f8d, the last change to studio.py on v3.4
+    "c31fe34da5e31670eaaffa415df5de2d5f343f6e07cd46c5c24469e15c78dcdf": "3.4.1",  # 8c8d24b, the last change to studio.py before 3.4.1 (D-052)
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.

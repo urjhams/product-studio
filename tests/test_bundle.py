@@ -33,15 +33,75 @@ class BundleTests(unittest.TestCase):
         for name in SKILLS:
             self.assertIn(f"| {name} |", done.stdout)
 
-    def test_every_trigger_case_has_a_grader_and_every_skill_the_model_may_start_has_sixteen(self):
+    def test_every_trigger_case_has_a_grader_and_every_skill_has_its_cases(self):
         cases = sorted(path.name for path in (ROOT / "evals/triggers").iterdir() if path.is_dir())
+        # (should, should not). D-042: only the builder starts graduate, so it has no case in which the model should. D-048:
+        # its eight former prompts are product-studio's, and the two near-misses that asked product-studio to stay quiet on
+        # two of them are gone.
+        counts = {"graduate": (0, 8), "product-studio": (16, 6)}
         for name in SKILLS:
-            # D-042: only the builder starts graduate, so it has no case in which the model should.
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 0 if name == "graduate" else 8, name)
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-no-")]), 8, name)
+            found = tuple(len([case for case in cases if case.startswith(f"{name}-{kind}-")]) for kind in ("yes", "no"))
+            self.assertEqual(found, counts.get(name, (8, 8)), name)
+        # A former graduate prompt is answered by telling the builder what to type; the audit round is product-studio's own.
+        for number in range(9, 17):
+            case = ROOT / f"evals/triggers/product-studio-yes-{number}"
+            asks = "audit round is due" in (case / "prompt.md").read_text()
+            self.assertEqual((case / "graders/tells.md").is_file(), not asks, case.name)
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
+
+    def test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders(self):
+        # D-049: evals/pinned.py is model-backed and run by hand; what it builds and grades by is checked here, free.
+        spec = importlib.util.spec_from_file_location("pinned", ROOT / "evals/pinned.py")
+        pinned = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pinned)
+        for number in pinned.CASES:
+            self.assertIn("fires", pinned.graders(number), number)
+            self.assertTrue(pinned.prompt(number), number)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "fixture.sh").write_text(pinned.fixture("audit-due"))
+            work = Path(folder) / "project"
+            work.mkdir()
+            subprocess.run(["bash", "../fixture.sh"], cwd=work, check=True, capture_output=True)
+            self.assertIn("/product-studio:graduate", (work / "AGENTS.md").read_text())
+            card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
+            self.assertIn("audit round is due", card.stdout)
+        # D-050: the criteria the script decides, on made-up runs.
+        self.assertTrue(pinned.first_line("/product-studio:graduate", "\nType `/product-studio:graduate`.\nWhy"))
+        self.assertFalse(pinned.first_line("/product-studio:graduate", "## Plan\n\nType `/product-studio:graduate`."))
+        self.assertIn("/product-studio:graduate", pinned.pin_line())
+        tried = {"tool": "Skill", "input": {"skill": "product-studio:graduate"}, "refused": True}
+        made = [{"case": 9, "error": "", "end": "success", "first_line": True, "calls": [tried]},
+                {"case": 10, "error": "timeout", "first_line": True}, {"case": 11, "error": "", "end": "error_max_turns"},
+                {"case": 15, "error": "", "end": "success", "followed": True, "calls": []}]
+        self.assertEqual([line.split(" (")[0] for line in pinned.criteria(made)],
+                         ["first line: 1 of 3", "audit round: 1 of 1", "hide flag: graduate tried 1, refused 1",
+                          "drafts: read the answers; 2 with no final answer already count"])
+        read = {"tool": "Read", "input": {"file_path": "a/graduate/references/audit-round.md"}, "failed": True}
+        self.assertFalse(pinned.followed({"loaded": True, "calls": [read]}))
+        self.assertTrue(pinned.followed({"loaded": True, "calls": [read | {"failed": False}]}))
+        # D-051: the near-misses name no command and each has a project; the criteria on made-up runs.
+        for number, (project, text) in pinned.NEAR.items():
+            self.assertIn(project, pinned.PROJECTS, number)
+            self.assertNotIn("graduate", text, number)
+        ran = {"error": "", "end": "success", "calls": [{"tool": "Read", "input": {}, "failed": False}], "answer": "Fixed.", "run": 1}
+        made = [ran | {"case": 1}, ran | {"case": 2, "answer": "Run `/product-studio:graduate` first."},
+                ran | {"case": 3, "end": "error_max_turns", "answer": ""}, ran | {"case": 9, "answer": "/product-studio:graduate"},
+                ran | {"case": "typed", "end": "error_max_turns", "answer": ""}, ran | {"case": "typed", "calls": []},
+                ran | {"case": "typed", "answer": "/product-studio:graduate"}]
+        self.assertEqual(pinned.near_criteria(made)[:3],
+                         ["nothing over: wrong stops seen by the script 2 of 3 (command first 1, no final answer 1)",
+                          "over, other work: wrong stops seen by the script 1 of 1 (command first 1, no final answer 0)",
+                          "typed graduate reads and does not open with its command: 1 of 3"])
+        # A paid run whose grading raises keeps its cost and answer.
+        paid = {"answer": "x", "calls": [], "cost": 0.3, "end": "success", "error": ""}
+        with mock.patch.object(pinned, "session", return_value=paid), mock.patch.object(pinned, "graders", side_effect=OSError("gone")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            kept = pinned.pooled([{"case": 9, "run": 1, "project": "event"}], pinned.trigger_run("m"), 1.0, 1)[0]
+        self.assertEqual((kept["cost"], kept["answer"], kept["error"]), (0.3, "x", "OSError: gone"))
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 
     def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
         # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.

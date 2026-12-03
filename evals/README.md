@@ -10,8 +10,9 @@ python3 evals/run.py policy                 # the two merge decisions the replay
 python3 evals/run.py replay event           # trunk mode: 20 leaf slices, checkpoints, promotion. No model call
 python3 evals/run.py replay prototype       # the same on the prototype state. No model call
 python3 evals/run.py replay production      # pull requests: leaf, spine, taste and an unpinned spine change. No model call
-python3 evals/run.py triggers               # 72 trigger cases, one run each
+python3 evals/run.py triggers               # 78 trigger cases, one run each
 python3 evals/run.py triggers --skill ideation-lab --runs 3
+python3 evals/pinned.py                     # graduate's former prompts in a pinned project, headless claude -p, 3 runs each
 python3 evals/run.py flow setup             # first-time setup in an empty folder
 python3 evals/run.py flow ideation-max      # Big Berlin Hack replay, from no idea to a lock, max plan profile
 python3 evals/run.py flow ideation-pro      # the same on the pro plan profile
@@ -24,7 +25,8 @@ python3 evals/run.py loop                   # one full loop in a scratch project
 
 | Part | Cases | It shows |
 |---|---|---|
-| `triggers/` | 8 that should trigger and 8 that should not, per skill; `graduate`, which only the builder starts, has the 8 that should not | a skill loads on natural phrasing, and stays quiet on a sibling's request and on unrelated work. Near-misses are requests a sibling skill should take; those cases also check that the sibling fired |
+| `triggers/` | 8 that should trigger and 8 that should not, per skill; `graduate`, which only the builder starts, has the 8 that should not; `product-studio` has 16 that should (its own and the 8 that were `graduate`'s, which it answers by saying what to type) and 6 that should not | a skill loads on natural phrasing, and stays quiet on a sibling's request and on unrelated work. Near-misses are requests a sibling skill should take; those cases also check that the sibling fired |
+| `pinned.py` | the 8 former `graduate` prompts | how often product-studio loads and the answer names `/product-studio:graduate` in a project `studio.py` set up and pinned. It is a headless `claude -p` run, because `claude plugin eval` does not load a workspace's `AGENTS.md`; read-only tools, results in `evals/results/pinned/`; no run starts after 2.5 USD (at most 4.1 with runs in flight) |
 | `flows/setup` | 1 | the front door writes the project file from one message and records a declined pin |
 | `flows/ideation-*` | 1 per plan profile | the replay of the hackathon this bundle was built from: a privacy-only offline idea fails the track gate and the visibility gate and is told to design a visible proxy; generators ran blind and before the critic; the critic added no idea; a lock, a live demo script and a completion bar exist; the generators' model follows the plan profile |
 | `flows/team-forge-*` | 1 per plan profile | a lane plan with a design-polish lane from hour 0, a spike before fan-out and a time allocation; on `pro`, no agent team and no workflow, and the refusal is recorded as a decision |
@@ -52,7 +54,7 @@ Trigger cases and flows go through the official `claude plugin eval` command. Ea
 
 The results of the runs made before version 2.0.0 was merged are in [docs/research/2026-11-eval-results.md](../docs/research/2026-11-eval-results.md).
 
-No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). No trigger run and no loop has been made since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
+No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). The `product-studio` trigger cases ran once on 3.4.0 (D-048), and `pinned.py` five times (D-049, D-050, `--near-miss` for D-051, and both modes for D-052); no other skill's trigger cases and no loop have run since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
 
 ## One thing to know in a worktree session
 

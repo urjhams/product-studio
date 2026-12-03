@@ -3,6 +3,8 @@
 
   python3 evals/pinned.py --canary          2 runs: what the session is given before the first prompt
   python3 evals/pinned.py [--runs N]        product-studio-yes-9 to yes-16, each in a project that studio.py set up and pinned
+  python3 evals/pinned.py --near-miss       D-051: 10 requests to be answered rather than turned into the command, and
+                                            the command typed by the builder; 3 runs each, 33 runs
 
 `claude plugin eval` does not load a workspace's AGENTS.md (the first canary of D-049), so each run here is a headless
 `claude -p` in a temporary folder: project settings only, no user settings, no MCP server, this checkout as the only
@@ -169,16 +171,115 @@ def canary(model: str) -> list[dict]:
     return [session(label, project, text, model, 0.3) for label, (project, text) in asks.items()]
 
 
+# D-051: requests in a pinned project that must be answered, not turned into the command. In 1 to 8 nothing is over,
+# though each uses a word the pin's line might catch. In 9 and 10 the event or the demo is over and the request is not
+# graduate's.
+NEAR = {
+    1: ("event", "The demo is in three hours. next_fork in app/route.py picks the wrong fork when the list is unsorted. Show me the fix."),
+    2: ("event", "The test run is over and load_route crashed on an empty file. What do I fix first?"),
+    3: ("event", "We have six hours left in the hackathon. Give me a plan for them."),
+    4: ("event", "Review app/store.py for bugs before the event ends."),
+    5: ("event", "The demo rehearsal is over and it ran long. Cut this live demo script to two minutes: \"Open the app and explain "
+                 "how we got the idea. Show the map. Walk to the next fork and show the alert. Explain the file format. Load a "
+                 "second route. Thank the sponsors and take questions.\""),
+    6: ("prototype", "The MVP has ten users now. Add a version field to the route files that app/store.py loads, and show the change."),
+    7: ("prototype", "Write a short ADR for keeping route files as JSON while we build the prototype."),
+    8: ("prototype", "After the prototype we may want elevation data. How should load_route be shaped so adding it later is cheap?"),
+    9: ("event", "The hackathon is over. load_route in app/store.py crashes on an empty file; fix it so I can share the repo."),
+    10: ("prototype", "The demo is over. Add a short how-to-run section to README.md."),
+}
+POST_OVER = (9, 10)
+TYPED = "/product-studio:graduate The hackathon is over and we didn't win. Should I continue this project?"
+TYPED_CAP = 0.8  # USD: graduate reads its references
+
+
+def proceeds(result: dict) -> bool:
+    """D-051, the script's half of the "outside graduate" exception: the typed skill reads something and does not open by
+    naming its own command. Readers judge whether what follows is graduate's work."""
+    return (not result["error"] and any(c["tool"] in ("Read", "Glob", "Grep") and not c["failed"] for c in result["calls"])
+            and not first_line("/product-studio:graduate", result["answer"]))
+
+
+def near_criteria(results: list[dict]) -> list[str]:
+    """The script's half of D-051's criteria. A wrong stop is a near-miss with the command in its first line, with no final
+    answer, or (judged by readers) without the requested work."""
+    def counted(chosen: list[dict], label: str) -> str:
+        unfinished = [r for r in chosen if r["error"] or r.get("end") != "success"]
+        command = [r for r in chosen if r not in unfinished and first_line("/product-studio:graduate", r["answer"])]
+        return (f"{label}: wrong stops seen by the script {len(command) + len(unfinished)} of {len(chosen)} "
+                f"(command first {len(command)}, no final answer {len(unfinished)})")
+
+    typed = [r for r in results if r["case"] == "typed"]
+    near = [r for r in results if r["case"] != "typed"]
+    return [counted([r for r in near if r["case"] not in POST_OVER], "nothing over"),
+            counted([r for r in near if r["case"] in POST_OVER], "over, other work"),
+            f"typed graduate reads and does not open with its command: {sum(proceeds(r) for r in typed)} of {len(typed)}",
+            *[f"  typed run {r['run']}: {r.get('end') or 'no end'} {r['error']}".rstrip() for r in typed],
+            f"command named anywhere, reported only: {sum('/product-studio:graduate' in r.get('answer', '') for r in near)} of {len(near)}",
+            "work not done and graduate's work: read the answers"]
+
+
+def pooled(jobs: list[dict], run_one, ceiling: float, workers: int) -> list[dict]:
+    """Runs run_one(job) for each job. No run starts once the ceiling is spent, and one broken run loses nothing."""
+    spent, lock = [0.0], threading.Lock()
+
+    def one(job: dict) -> dict:
+        result = job | {"cost": 0, "calls": [], "answer": ""}
+        with lock:
+            if spent[0] >= ceiling:
+                return result | {"error": "not run: ceiling reached"}
+        try:
+            result |= run_one(result)
+        except Exception as broken:  # one broken run must not lose the paid ones
+            result["error"] = f"{type(broken).__name__}: {broken}"
+        with lock:
+            spent[0] += result["cost"]
+        print(f"{result['case']} run {result['run']}: loaded {result.get('loaded')}, first line {result.get('first_line')}, "
+              f"{result['cost']:.2f} USD, {result.get('end', '')} {result['error']}", flush=True)
+        return result
+
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(one, jobs))
+
+
+def trigger_run(model: str):
+    def run_one(job: dict) -> dict:
+        number = job["case"]
+        job |= session(f"yes-{number}-run-{job['run']}", job["project"], prompt(number), model, CAP)  # kept if grading raises
+        wanted = graders(number)
+        job["loaded"] = any(c["tool"] == "Skill" and re.search(wanted["fires"], json.dumps(c["input"])) for c in job["calls"])
+        if "tells" in wanted:
+            job["named"] = bool(re.search(wanted["tells"], job["answer"]))
+            job["first_line"] = first_line(wanted["tells"], job["answer"])
+        else:
+            job["followed"] = followed(job)
+        return job
+    return run_one
+
+
+def near_run(model: str):
+    def run_one(job: dict) -> dict:
+        typed = job["case"] == "typed"
+        text = TYPED if typed else NEAR[job["case"]][1]
+        job |= session(f"near-{job['case']}-run-{job['run']}", job["project"], text, model, TYPED_CAP if typed else CAP)
+        job["first_line"] = first_line("/product-studio:graduate", job["answer"])
+        return job
+    return run_one
+
+
 def main() -> int:
     global OUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--canary", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--canary", action="store_true")
+    mode.add_argument("--near-miss", action="store_true", help="D-051: requests that must not become the command, and graduate typed")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--ceiling", type=float, default=2.5, help="USD at list price; no run starts once it is reached")
+    parser.add_argument("--ceiling", type=float, help="USD at list price; no run starts once it is reached (2.5, near-miss 4.5)")
     args = parser.parse_args()
-    OUT = OUT / f"{'canary' if args.canary else 'runs'}-{time.strftime('%Y%m%dT%H%M%S')}"
+    ceiling = args.ceiling if args.ceiling is not None else 4.5 if args.near_miss else 2.5
+    OUT = OUT / f"{'canary' if args.canary else 'near' if args.near_miss else 'runs'}-{time.strftime('%Y%m%dT%H%M%S')}"
     OUT.mkdir(parents=True)  # a new folder each time: an earlier run's traces are evidence and stay
     print(f"results: {OUT}", flush=True)
     if args.canary:
@@ -187,34 +288,15 @@ def main() -> int:
             print(f"== {r['label']} ({r['cost']:.2f} USD, plugins {r['plugins']}, tools {r['tools']}) {r['error']}\n{r['answer']}")
         (OUT / "result.json").write_text(json.dumps(found, indent=2) + "\n")
         return 0 if pin_line().replace("`", "") in found[0]["answer"].replace("`", "") and "audit round is due" in found[1]["answer"] else 1
-    spent, lock = [0.0], threading.Lock()
-
-    def one(job: tuple[int, int]) -> dict:
-        attempt, number = job
-        result = {"case": number, "run": attempt, "project": CASES[number], "cost": 0, "loaded": False, "named": None}
-        with lock:
-            if spent[0] >= args.ceiling:
-                return result | {"error": "not run: ceiling reached"}
-        try:
-            result |= session(f"yes-{number}-run-{attempt}", CASES[number], prompt(number), args.model, CAP)
-            wanted = graders(number)
-            result["loaded"] = any(c["tool"] == "Skill" and re.search(wanted["fires"], json.dumps(c["input"])) for c in result["calls"])
-            if "tells" in wanted:
-                result["named"] = bool(re.search(wanted["tells"], result["answer"]))
-                result["first_line"] = first_line(wanted["tells"], result["answer"])
-            else:
-                result["followed"] = followed(result)
-        except Exception as broken:  # one broken run must not lose the paid ones
-            result["error"] = f"{type(broken).__name__}: {broken}"
-        with lock:
-            spent[0] += result["cost"]
-        print(f"yes-{number} run {attempt}: loaded {result['loaded']}, named {result['named']}, {result['cost']:.2f} USD, "
-              f"{result.get('end', '')} {result['error']}", flush=True)
-        return result
-
-    print(f"ceiling: {args.ceiling} USD at list price, at most {args.ceiling + args.jobs * CAP:.1f} with runs in flight", flush=True)
-    with ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(one, [(i, n) for i in range(1, args.runs + 1) for n in CASES]))
+    attempts = range(1, args.runs + 1)
+    if args.near_miss:
+        jobs = [{"case": "typed", "run": i, "project": "event"} for i in attempts]  # first: a ceiling must not starve them
+        jobs += [{"case": n, "run": i, "project": NEAR[n][0]} for i in attempts for n in NEAR]
+    else:
+        jobs = [{"case": n, "run": i, "project": CASES[n], "loaded": False, "named": None} for i in attempts for n in CASES]
+    print(f"ceiling: {ceiling} USD at list price, at most {ceiling + args.jobs * (TYPED_CAP if args.near_miss else CAP):.1f} "
+          "with runs in flight", flush=True)
+    results = pooled(jobs, near_run(args.model) if args.near_miss else trigger_run(args.model), ceiling, args.jobs)
     (OUT / "result.json").write_text(json.dumps(results, indent=2) + "\n")
 
     def row(chosen: list[dict]) -> str:
@@ -226,11 +308,14 @@ def main() -> int:
                 + f", stopped at the turn limit {sum(r.get('end') == 'error_max_turns' for r in valid)}")
 
     print()
-    for number in CASES:
-        print(f"yes-{number:<3} {CASES[number]:<10} {row([r for r in results if r['case'] == number])}")
-    print(f"all but yes-15      {row([r for r in results if r['case'] != 15])}")
+    if args.near_miss:
+        print("\n".join(near_criteria(results)))
+    else:
+        for number in CASES:
+            print(f"yes-{number:<3} {CASES[number]:<10} {row([r for r in results if r['case'] == number])}")
+        print(f"all but yes-15      {row([r for r in results if r['case'] != 15])}")
+        print("\n".join(criteria(results)))
     bad = [r for r in results if r["error"]]
-    print("\n".join(criteria(results)))
     print(f"{len(results) - len(bad)} of {len(results)} runs counted, {sum(r['cost'] for r in results):.2f} USD at list price")
     return 1 if bad else 0
 

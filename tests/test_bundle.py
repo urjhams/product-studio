@@ -81,6 +81,25 @@ class BundleTests(unittest.TestCase):
         read = {"tool": "Read", "input": {"file_path": "a/graduate/references/audit-round.md"}, "failed": True}
         self.assertFalse(pinned.followed({"loaded": True, "calls": [read]}))
         self.assertTrue(pinned.followed({"loaded": True, "calls": [read | {"failed": False}]}))
+        # D-051: the near-misses name no command and each has a project; the criteria on made-up runs.
+        for number, (project, text) in pinned.NEAR.items():
+            self.assertIn(project, pinned.PROJECTS, number)
+            self.assertNotIn("graduate", text, number)
+        ran = {"error": "", "end": "success", "calls": [{"tool": "Read", "input": {}, "failed": False}], "answer": "Fixed.", "run": 1}
+        made = [ran | {"case": 1}, ran | {"case": 2, "answer": "Run `/product-studio:graduate` first."},
+                ran | {"case": 3, "end": "error_max_turns", "answer": ""}, ran | {"case": 9, "answer": "/product-studio:graduate"},
+                ran | {"case": "typed", "end": "error_max_turns", "answer": ""}, ran | {"case": "typed", "calls": []},
+                ran | {"case": "typed", "answer": "/product-studio:graduate"}]
+        self.assertEqual(pinned.near_criteria(made)[:3],
+                         ["nothing over: wrong stops seen by the script 2 of 3 (command first 1, no final answer 1)",
+                          "over, other work: wrong stops seen by the script 1 of 1 (command first 1, no final answer 0)",
+                          "typed graduate reads and does not open with its command: 1 of 3"])
+        # A paid run whose grading raises keeps its cost and answer.
+        paid = {"answer": "x", "calls": [], "cost": 0.3, "end": "success", "error": ""}
+        with mock.patch.object(pinned, "session", return_value=paid), mock.patch.object(pinned, "graders", side_effect=OSError("gone")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            kept = pinned.pooled([{"case": 9, "run": 1, "project": "event"}], pinned.trigger_run("m"), 1.0, 1)[0]
+        self.assertEqual((kept["cost"], kept["answer"], kept["error"]), (0.3, "x", "OSError: gone"))
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 

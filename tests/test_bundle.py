@@ -51,6 +51,23 @@ class BundleTests(unittest.TestCase):
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
 
+    def test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders(self):
+        # D-049: evals/pinned.py is model-backed and run by hand; what it builds and grades by is checked here, free.
+        spec = importlib.util.spec_from_file_location("pinned", ROOT / "evals/pinned.py")
+        pinned = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pinned)
+        for number in pinned.CASES:
+            self.assertIn("fires", pinned.graders(number), number)
+            self.assertTrue(pinned.prompt(number), number)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "fixture.sh").write_text(pinned.fixture("audit-due"))
+            work = Path(folder) / "project"
+            work.mkdir()
+            subprocess.run(["bash", "../fixture.sh"], cwd=work, check=True, capture_output=True)
+            self.assertIn("/product-studio:graduate", (work / "AGENTS.md").read_text())
+            card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
+            self.assertIn("audit round is due", card.stdout)
+
     def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
         # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.
         pointer = (ROOT / "skills/product-studio/references/house-rules.md").read_text()

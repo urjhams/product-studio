@@ -47,12 +47,16 @@ STATES = ("event", "prototype", "production")
 STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in (("state", "build") if state != "production" else ("state",))]
                    for state in STATES}
 # What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
-# for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab reads
-# the state file only, product-studio reads both, team-forge reads both in event and prototype and the state file in production.
+# for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab and
+# product-studio read the state file only, team-forge reads both in event and prototype and the state file in production.
 FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
               "review-loop": [], "graduate": []}
-READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
+STATE_ONLY = {state: files[:1] for state, files in STATE_REFERENCE.items()}
+READS_STATE = {"product-studio": STATE_ONLY, "ideation-lab": {state: STATE_ONLY[state] for state in ("event", "prototype")},
                "team-forge": STATE_REFERENCE}
+# product-studio reads the build file only once the project is in build or later (D-039). That session has rows of its own,
+# so the build files keep a ceiling.
+IN_BUILD = {"product-studio": {state: files for state, files in STATE_REFERENCE.items() if len(files) > 1}}
 # What the first run in a project reads besides what a later session reads (D-026, D-031), per state. With no project
 # file, product-studio, ideation-lab (item 1 before its first step) and graduate (step 1) send the run to setup.md, which
 # in a prototype says to follow growth-loop.md and to write docs/learning/MISSION.md from its template. product-studio's
@@ -82,6 +86,8 @@ BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", 
 # it all the same.
 READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
+    ("product-studio/SKILL.md", "product-studio/references/event-build.md"): (("build or later",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
     ("product-studio/SKILL.md", "product-studio/references/plan-profile.md"): (("before spawning",), ()),
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
@@ -587,6 +593,8 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
         rows = [("before work", "before work", "first step", state, FIRST_STEP[name] + reads) for state, reads in READS_STATE.get(name, {"": []}).items()]
         rows += [("first run", "on a first run", "first run", state, FIRST_STEP[name] + READS_STATE.get(name, {}).get(state, []) + extra)
                  for state, extra in FIRST_RUN.get(name, {}).items()]
+        rows += [("in build", "in the build phase", "build phase", state, FIRST_STEP[name] + files)
+                 for state, files in IN_BUILD.get(name, {}).items()]
         for label, phrase, step, state, reads in rows:
             files = [skill_text] + [ROOT / "skills" / item for item in reads]
             missing = [item for item in files if not item.is_file()]

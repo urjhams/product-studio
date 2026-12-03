@@ -307,11 +307,13 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertIn("in prototype", done.stderr)
         self.assertNotIn("in event", done.stderr)
 
-    def test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab(self):
+    def test_the_build_file_counts_for_product_studio_in_build_and_not_before_it(self):
+        # D-039: product-studio reads it only once the project is in build or later.
         self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "word " * 2000)
         done = self.validate()
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("product-studio loads", done.stderr)
+        self.assertRegex(done.stderr, r"product-studio loads \d+ tokens in the build phase in event")
+        self.assertNotRegex(done.stderr, r"product-studio loads \d+ tokens (before work|on a first run)")
         self.assertIn("in event", done.stderr)
         self.assertNotIn("ideation-lab loads", done.stderr)
         self.assertNotIn("in prototype", done.stderr)
@@ -409,7 +411,7 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def rows(self) -> dict[str, int]:
         out = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True).stdout
-        return {row: int(count) for row, count in re.findall(r"^\| ([a-z-]+ (?:before work|first run)[a-z, ]*) \| (\d+) \|", out, re.M)}
+        return {row: int(count) for row, count in re.findall(r"^\| ([a-z-]+ (?:before work|first run|in build)[a-z, ]*) \| (\d+) \|", out, re.M)}
 
     def test_every_skill_names_where_it_reads_before_work_and_only_ideation_lab_calls_it_before_the_first_step(self):
         module = self.module()
@@ -429,7 +431,8 @@ class ValidatorFailureTests(unittest.TestCase):
         cases = (("ideation-lab", "## Before the first step\n", "references/library-bank.md",
                   ("before work, event", "before work, prototype", "first run, event", "first run, prototype")),
                  ("product-studio", "## Every session starts here\n", "references/loop-more.md",
-                  ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype")),
+                  ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype",
+                   "in build, event", "in build, prototype")),
                  ("team-forge", "## Inputs\n", "references/roles.md", ("before work, event", "before work, prototype", "before work, production")),
                  ("review-loop", "## Install, once per project\n", "references/lenses.md", ("before work",)),
                  ("graduate", "## 1. Start\n", "references/adr.md", ("before work", "first run, event", "first run, prototype")))

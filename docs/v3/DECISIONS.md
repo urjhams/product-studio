@@ -432,3 +432,40 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** a first run of ideation-lab or graduate reads `setup.md`, so it now reads what only product-studio read: those rows rose by 239 tokens here (items D and later lower them again). A session in a project that is set up reads 437 tokens less.
 - **A reading, not the ruling:** the line sits in step 3 of "Every session starts here", the one place a run with no project file passes.
 - **Built on:** commit a991c41.
+
+## D-039 v3.4 item G: product-studio reads <state>-build.md only in build or later (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "G. product-studio reads <state>-build.md only when the project's phase is build or later (studio.py show phase), not on a first run or before build. Update READS_STATE and FIRST_RUN in validate_bundle.py, and READ_LATER with the words that say when."
+- **Built (`v3.4`, on 77da29c):** `skills/product-studio/SKILL.md`, Project state: each table row names the build file with "in build or later", and "Read the state's references before running any phase in it." became "Read the state's `<state>-state.md` before running any phase in it. Read its `<state>-build.md` only when the project is in build or later, never on a first run: `studio.py show phase` then names `review-loop` as current or next, or `graduate` as next." `validate_bundle.py`: `READS_STATE` for product-studio is the state file only, so its before-work and first-run rows (`FIRST_RUN` rows are built on `READS_STATE`) no longer count a build file; `READ_LATER` lists `event-build.md` and `prototype-build.md` from SKILL.md with "build or later". New `IN_BUILD`: rows "product-studio in build, <state>" count SKILL.md and both files of the state against the same 6,000. team-forge's rows are unchanged: it reads the build file in event and prototype.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 3629 | 2567 | 6000 | 42.8 |
+| product-studio before work, prototype | 3621 | 2464 | 6000 | 41.1 |
+| product-studio before work, production | 4457 | 4515 | 6000 | 75.3 |
+| product-studio first run, event | 5481 | 4419 | 6000 | 73.7 |
+| product-studio first run, prototype | 5732 | 4575 | 6000 | 76.3 |
+| product-studio in build, event | - | 3687 | 6000 | 61.5 |
+| product-studio in build, prototype | - | 3679 | 6000 | 61.3 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 5039 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 4126 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 59 passed, 90 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a session before build no longer has the gates, what is off, the done bar, overnight runs or the exit in context when product-studio answers "what is next". The production row before work rose by 58 tokens (the longer sentence; production gets a build file in D-040). The drop in the first-run rows is a read that now happens later, not text that went away.
+- **A reading, not the ruling:** (1) No phase is named "build": `phase` records skill names. "Build or later" is read as `review-loop` current or next, or `graduate` next; `graduate` as current with `ideation-lab` next is a Redirect, which starts over, and with no next it is a Stop. (2) The "in build" rows are not in the order. Without them `production-build.md` (D-040) would be counted by no row, and the walk of D-031 would not read inside it.
+- **Built on:** commit 77da29c.

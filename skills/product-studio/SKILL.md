@@ -36,11 +36,13 @@ In Claude Code with the plugin, a session hook prints the first lines for you at
 
 | State | For | Reference |
 |---|---|---|
-| `event` | a hackathon or any deadline with judges | `references/event-state.md`, `event-build.md` |
-| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`, `prototype-build.md` |
+| `event` | a hackathon or any deadline with judges | `references/event-state.md`; in build or later, `event-build.md` |
+| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`; in build or later, `prototype-build.md` |
 | `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md` |
 
-Read the state's references before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
+Read the state's `<state>-state.md` before running any phase in it. Read its `<state>-build.md` only when the project is in build or later, never on a first run: `studio.py show phase` then names `review-loop` as current or next, or `graduate` as next.
+
+The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
 
 An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
 

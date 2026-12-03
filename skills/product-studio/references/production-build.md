@@ -29,7 +29,7 @@ The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `p
 
 ## The audit round
 
-A state change makes one audit round due. Run it through `graduate`:
+A state change makes one audit round due. Run it as `../../graduate/references/audit-round.md` says:
 
 ```
 python3 scripts/studio/studio.py audit

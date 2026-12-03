@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -32,10 +33,11 @@ class BundleTests(unittest.TestCase):
         for name in SKILLS:
             self.assertIn(f"| {name} |", done.stdout)
 
-    def test_every_trigger_case_has_a_grader_and_every_skill_has_sixteen(self):
+    def test_every_trigger_case_has_a_grader_and_every_skill_the_model_may_start_has_sixteen(self):
         cases = sorted(path.name for path in (ROOT / "evals/triggers").iterdir() if path.is_dir())
         for name in SKILLS:
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 8, name)
+            # D-042: only the builder starts graduate, so it has no case in which the model should.
+            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 0 if name == "graduate" else 8, name)
             self.assertEqual(len([case for case in cases if case.startswith(f"{name}-no-")]), 8, name)
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
@@ -110,6 +112,73 @@ class SetupSplitTests(unittest.TestCase):
                 self.assertIn(moved, write)
                 self.assertNotIn(moved, setup)
         self.assertIn("Read `references/setup-write.md` after the builder answers", setup)
+
+
+# D-042: only the builder starts graduate. A line that tells the model to start it: a verb of starting before the skill's
+# name in the same sentence, or the skill said to run. "the builder types `/product-studio:graduate`" matches neither.
+STARTS_GRADUATE = re.compile(r"\b(?:run|runs|use|invoke|load|call|start|hand(?:s)? over to|run it (?:with|through))\b(?:(?!\. )[^|\n]){0,40}?`graduate`"
+                             r"|\b(?:run|use|invoke|load) (?:it )?(?:with |through )?the graduate skill"
+                             r"|\bso `graduate` runs\b", re.I)
+
+
+class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
+    def studio(self):
+        spec = importlib.util.spec_from_file_location("studio_card", ROOT / "skills/product-studio/scripts/studio.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_pattern_finds_the_sentences_that_were_there_before(self):
+        for old in ("Run it with the graduate skill before other work.", "When the event is over, run `graduate`.",
+                    "the state changed, so `graduate` runs one audit round before other work.",
+                    "A state change makes one audit round due. Run it through `graduate`:", "Then invoke `graduate`."):
+            with self.subTest(old=old):
+                self.assertRegex(old, STARTS_GRADUATE)
+
+    def test_nothing_in_product_studio_tells_the_model_to_start_graduate(self):
+        studio = self.studio()
+        texts = {path.relative_to(ROOT).as_posix(): path.read_text() for path in sorted((ROOT / "skills/product-studio").rglob("*.md"))}
+        for state in ("event", "prototype", "production"):
+            texts[f"pin, {state}"] = studio.render_pin(studio.new_project("Demo", state, "pro"))
+        for name, text in texts.items():
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text  # the description is unchanged by order
+            with self.subTest(text=name):
+                self.assertIsNone(STARTS_GRADUATE.search(body), STARTS_GRADUATE.search(body))
+        self.assertIn("`/product-studio:graduate`", texts["pin, event"])
+        self.assertIn("tell the builder to type `/product-studio:graduate`", texts["skills/product-studio/SKILL.md"])
+
+    def test_the_session_card_names_the_audit_file_and_asks_the_builder_to_start_graduate(self):
+        studio = self.studio()
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = studio.new_project("Demo", "prototype", "pro")
+            doc["audit"] = {"due": True, "reason": "the state changed"}
+            doc["phase"] = {"current": "review-loop", "next": "graduate"}
+            studio.save(Path(tmp), doc)
+            card = studio.card(Path(tmp))
+        self.assertIsNone(STARTS_GRADUATE.search(card), card)
+        self.assertIn("follow `graduate/references/audit-round.md`", card)
+        self.assertIn("ask them to type `/product-studio:graduate`", card)
+        self.assertTrue((ROOT / "skills/graduate/references/audit-round.md").is_file())
+
+    def test_graduate_is_started_by_the_builder_only_and_its_description_is_not_always_loaded(self):
+        head = (ROOT / "skills/graduate/SKILL.md").read_text().split("\n---\n", 1)[0]
+        self.assertIn("\ndisable-model-invocation: true", head)
+        shown = script("validate_bundle.py", "--budget").stdout
+        counted = int(re.search(r"\| skill descriptions \| (\d+) \|", shown).group(1))
+        described = sum(math.ceil(len(re.search(r"^description: (.*)$", (ROOT / "skills" / name / "SKILL.md").read_text(), re.M).group(1)) / 4)
+                        for name in SKILLS if name != "graduate")
+        self.assertEqual(counted, described)
+
+    def test_only_graduate_may_carry_the_key(self):
+        copy = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, copy, True)
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+            shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        path = copy / "skills/team-forge/SKILL.md"
+        path.write_text(path.read_text().replace("\n---\n", "\ndisable-model-invocation: true\n---\n", 1))
+        done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("frontmatter key disable-model-invocation is not in the portable set", done.stderr)
 
 
 class LedgerTests(unittest.TestCase):
@@ -325,7 +394,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
         done = script("validate_bundle.py", "--budget")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertRegex(done.stdout, r"warning: always-loaded context is at \d+% of its ceiling")
+        self.assertRegex(done.stdout, r"warning: the lead brief \(words\) is at \d+% of its ceiling")
         self.assertEqual(script("validate_bundle.py").returncode, 0)
 
     def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):

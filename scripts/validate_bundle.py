@@ -33,6 +33,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate")
 PORTABLE_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+# Only the builder starts these (D-042). Claude Code then leaves the description out of the context, so it is not counted
+# as always loaded. The key is not in the portable set: another host ignores it and still lists the description.
+USER_ONLY = ("graduate",)
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
@@ -86,6 +89,9 @@ BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", 
 # it all the same.
 READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
+    ("product-studio/SKILL.md", "graduate/references/audit-round.md"): (("audit round is due",), ()),
+    ("graduate/SKILL.md", "graduate/references/audit-round.md"): (("audit round is due",), ()),
+    ("product-studio/references/production-build.md", "graduate/references/audit-round.md"): (("makes one audit round due",), ()),
     ("product-studio/SKILL.md", "product-studio/references/event-build.md"): (("build or later",), ()),
     ("product-studio/SKILL.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
     ("product-studio/SKILL.md", "product-studio/references/production-build.md"): (("build or later",), ()),
@@ -196,7 +202,8 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
     report.append(f"| {name} | {lines} | {len(description)} | {listing} |")
     if head.get("name") != name:
         problems.append(f"skills/{name}: frontmatter name is {head.get('name')!r}, the directory is {name}")
-    for key in sorted(set(head) - PORTABLE_KEYS):
+    allowed = PORTABLE_KEYS | ({"disable-model-invocation"} if name in USER_ONLY else set())
+    for key in sorted(set(head) - allowed):
         problems.append(f"skills/{name}: frontmatter key {key} is not in the portable set; other hosts ignore or reject it")
     if lines > MAX_LINES:
         problems.append(f"skills/{name}/SKILL.md has {lines} lines, the hard limit is {MAX_LINES}")
@@ -580,7 +587,8 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     descriptions = 0
     for name in SKILLS:
         head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
-        descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
+        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
+            descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
     card = tokens(session_card(studio))
     pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan))) for state in STATES for plan in ("pro", "max"))
     always = descriptions + pin + card

@@ -12,7 +12,7 @@ It was built from one lost hackathon. The product worked and was measured carefu
 | `ideation-lab` | there is no locked idea yet | `lock.md`, a live demo script, a completion bar, a spike |
 | `team-forge` | an idea is locked and the work must be split | `TEAM.md`, contracts, agent roles, hooks |
 | `review-loop` | a task must be built, reviewed and landed | a merged pull request, or a stack that waits for you |
-| `graduate` | the event or the MVP is over | a verdict, ADRs, a stack evaluation, a two-week plan |
+| `graduate`, which only you start | the event or the MVP is over | a verdict, ADRs, a stack evaluation, a two-week plan |
 
 Each skill runs alone and ends with a handoff document the next one reads. Nothing forces the whole path.
 
@@ -34,7 +34,7 @@ claude plugin marketplace add urjhams/product-studio
 claude plugin install product-studio@urjhams
 ```
 
-The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. They also load on their own when a request matches. Update with `claude plugin update product-studio@urjhams`.
+The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. All but `graduate` also load on their own when a request matches. You start `graduate` by typing `/product-studio:graduate`: it carries `disable-model-invocation: true`, so Claude Code neither keeps its description in context nor starts it, and another host ignores the key. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Update with `claude plugin update product-studio@urjhams`.
 
 Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI.
 
@@ -316,7 +316,7 @@ Version 3.2.0 adds no field that `ideation.py check --lock` asks for: a lock wri
 - **EUPL, OSL and SSPL block like GPL.** A row of one of those licences classed `permissive` now blocks in production. Class it `copyleft`, replace it, or have the builder land a Licence exception. The reverse also holds: a GPL name after "not", before "compatible", in an OR with a non-copyleft option or with the linking, Classpath or GCC Runtime Library exception no longer blocks.
 - **The Licence cell holds the one licence the project uses**, as an SPDX id. The check does not read SPDX: write the option you use, not the expression.
 - **The spike result moves to the leverage map.** Write it in `leverage-map.md`, Spike, Result. Leave `lock.md` at "Result: not run yet": lock.md is an intent file, so a change to it is a pull request for the builder, and a result is not a change to the lock. Nothing reads the result from lock.md, so an old lock needs no edit. `team.json` keeps `spike.status` for the fan-out gate.
-- **A production project with no CI:** run step 5 of graduate's section 8, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
+- **A production project with no CI:** run the Project CI step of `skills/graduate/references/audit-round.md`, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
 
 Layers 2 and 2b (the references the skills read, and the budget count for team-forge) change only the bundle: a project does nothing for them.
 

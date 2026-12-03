@@ -1,6 +1,7 @@
 ---
 name: graduate
 description: Decide what happens to a project after the event or the MVP, with evidence. Use when the user says the hackathon, the demo or the MVP is over and asks whether to continue, what to keep or throw away, for an architecture review, ADRs, a tech stack evaluation, a risk list or a two-week plan, or wants to move the project to the production state. Also runs the one audit round that is due after a project state change, and installs the production guardrails. Runs this one phase only and ends with a report as the handoff document. Not for building or reviewing a task (review-loop), planning lanes (team-forge), finding an idea (ideation-lab), or first-time setup (product-studio).
+disable-model-invocation: true
 ---
 
 # Graduate
@@ -14,7 +15,7 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 | The builder says | Do |
 |---|---|
 | "The event is over", "the MVP is out", "should I continue", "what do I keep" | the whole path below, steps 1 to 8 |
-| "An audit round is due", or the session card says so | only the audit round, step 8 |
+| "An audit round is due", or the session card says so | only the audit round: `references/audit-round.md` |
 
 ## 1. Start
 
@@ -77,18 +78,8 @@ Moving to `production` is a decision, not a default. A project that continues as
 
 1. `python3 scripts/studio/studio.py set state=production`, then `studio.py decide "State: production" --why "<verdict and evidence>"`. The merge policy becomes `ask`, CI becomes required, guardrails become `standard`, and one audit round becomes due.
 2. Run the scaffold again for every installed module, so the agents, the hooks and the permissions follow the new profile (`../review-loop/SKILL.md`, Install).
-3. **The audit round.** Follow `references/audit-round.md`: audit the top weaknesses with numbers, add the guardrails with today's debt recorded and not fixed, then pay it down in small pull requests.
-   ```sh
-   python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift
-   scripts/check.sh --baseline
-   ```
-   The module refuses while guardrails are `off`. Only a Swift template exists so far: another stack gets the written rules, and its template is added after a real repository has run it. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
-4. Run `python3 scripts/studio/studio.py licences` (`references/audit-round.md`, Licences). It must exit 0 in `production`.
-5. **Project CI.** Run `python3 scripts/studio/studio.py ci-gate --template <this skill's directory>/templates/studio-gate.yml` from the project root. With no CI it writes `.github/workflows/studio-gate.yml`: it fetches the integration branch and runs the project gate and `studio.py licences` against the fetched ref. With a workflow or another CI it edits nothing and prints the steps to add. `.github` is a sensitive path: land the file as a pull request for the builder, and ask them to make the check `studio-gate` required for the integration branch in the repository settings. Until then it only reports.
-6. Close the round: `python3 scripts/studio/studio.py audit --done`. Then the one retro (`../product-studio/references/friction.md`, The retro): `studio.py retro --due`.
-7. **The learning mission.** Read `docs/learning/MISSION.md` with the builder and write what changed. From an event, where the growth loop was off, write it now from `../product-studio/templates/learning/MISSION.md` (`../product-studio/references/growth-loop.md`).
-
-The audit round is the same when a project moves between any two states: apply the new state's bar once to what already exists, record each accepted gap as a `D-###`, then close it.
+3. **The audit round.** Follow `references/audit-round.md`, all of it: the audit, the guardrails, the licences, the project CI and closing the round.
+4. **The learning mission.** Read `docs/learning/MISSION.md` with the builder and write what changed. From an event, where the growth loop was off, write it now from `../product-studio/templates/learning/MISSION.md` (`../product-studio/references/growth-loop.md`).
 
 This bundle does not give a project a production process. Release management, alerting, data migrations and on-call are the builder's to plan. `../product-studio/references/production-state.md` says what the state does change.
 

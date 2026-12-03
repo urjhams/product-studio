@@ -41,7 +41,7 @@ The safety floor stays: no secrets in the repository, test data labelled as fake
 
 ## Exit
 
-When the testers have answered the question, or the timebox ends, run `graduate`. It reaches one verdict, citing the validation evidence: Continue (start production), Redirect, Cut or Stop. Continue may move the project to `production`; what production keeps is the validated intent, not the code.
+When the testers have answered the question, or the timebox ends, the builder types `/product-studio:graduate`. It reaches one verdict, citing the validation evidence: Continue (start production), Redirect, Cut or Stop. Continue may move the project to `production`; what production keeps is the validated intent, not the code.
 
 What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. `graduate` decides whether any of the code is kept or rewritten.
 

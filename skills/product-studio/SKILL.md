@@ -15,7 +15,7 @@ This skill is the front door. It sets a project up once, then tells every later 
 | No locked idea yet | `ideation-lab` | `.product-studio/ideation/lock.md`, the live demo script, the completion bar |
 | Lanes, contracts, agent roles, hooks | `team-forge` | `docs/agent/TEAM.md`, `CONTRACTS.md`, `.claude/` agents, hooks and settings |
 | Deliver a task: gates, review, merge or stack | `review-loop` | a merged pull request, or a stack that waits for a person |
-| After the event or the prototype (an MVP) | `graduate` | a verdict, a report, ADRs and a two-week plan |
+| After the event or the prototype (an MVP) | `graduate`, which the builder starts: `/product-studio:graduate` | a verdict, a report, ADRs and a two-week plan |
 
 In Claude Code with the plugin installed these are `/product-studio:<skill>`. On other hosts, name the skill: "Use ideation-lab to find an idea for this hackathon."
 
@@ -27,9 +27,9 @@ In Claude Code with the plugin, a session hook prints the first lines for you at
 
 1. Look for `.product-studio/project.json`.
 2. **It exists.** Run `python3 scripts/studio/studio.py show` and say, in three lines: the state and plan profile, the current phase, and the next action. Then check two things and mention only what is true:
-   - `python3 scripts/studio/studio.py audit` says an audit round is due: the state changed, so `graduate` runs one audit round before other work.
+   - `python3 scripts/studio/studio.py audit` says an audit round is due: the state changed. Read `../graduate/references/audit-round.md` and run that one round before other work.
    - `python3 scripts/studio/studio.py friction` lists repeats: something was blocked more than once. Read `references/friction.md` and fix the cause now.
-   Then hand over to the skill the phase names. Do not repeat setup.
+   Then hand over to the skill the phase names. `graduate` is the exception: it is not yours to start, so tell the builder to type `/product-studio:graduate`. Do not repeat setup.
 3. **It does not exist.** No project file: set the project up, once per project, as `references/setup.md` says.
 
 ## Project state

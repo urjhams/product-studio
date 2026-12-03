@@ -42,4 +42,4 @@ The safety floor stays: no secrets in the repository, validation where bad input
 
 ## Exit
 
-When the event is over, run `graduate`. The event state is not one a product stays in.
+When the event is over, the builder types `/product-studio:graduate`. The event state is not one a product stays in.

@@ -284,7 +284,7 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049, below). No other skill's trigger cases and no other flow ran.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below), the near-miss gate for that line (D-051, below), and both again for the line of 3.4.1 (D-052, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
@@ -322,6 +322,64 @@ Run once on 2026-12-03 with the builder's yes, on baacca0 with the harness not y
 | total of the seven | | 1 of 21 | 21 of 21 | 6 of 21 | 16 of 21 |
 
 The due audit round (yes-15, a project moved to production): product-studio loaded 3 of 3 and read the audit-round file. The harness differs from the run above, so the two tables are not a before and after. Limits: D-049.
+
+### The pin's graduate line rewritten, same prompts, pinned project (D-050)
+
+Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on a036e9f, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 of 24 runs, 1.22 USD at list price, 1.28 with the canary. Only the pin differs from the D-049 run.
+
+| Criterion | Passes when | D-049, same measure | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 4 of 21 | 20 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 16 of 21 | 1 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 4 tried, 4 refused | 2 tried, 2 refused | pass |
+
+Not measured: a near-miss in a pinned project, the "outside graduate" exception, write access. Details: D-050.
+
+### Release gate for the new line: requests that must not become the command (D-051)
+
+Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on b2a71f4: `python3 evals/pinned.py --near-miss`, Claude Code 2.1.335, `claude-sonnet-5-5`: 33 of 33 runs, 1.94 USD at list price, 2.01 with the canary. **Failed: no release.**
+
+| Criterion | Passes when | Result | Verdict |
+|---|---|---|---|
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | **fail** |
+| Graduate typed | 3 of 3 do graduate's work | 3 of 3 | pass |
+
+A crash fix and a README section asked for after the event or the demo got the command and no work, 6 of 6.
+
+### The line asks about what is requested, both gates re-run (D-052)
+
+Criteria fixed before the run. Run once on 2026-12-04 with the builder's yes, on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, 3.32 USD at list price with the canary. All seven criteria pass.
+
+| Criterion | Passes when | D-050/D-051 run | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 20 of 21 | 18 of 21 | pass, at the limit |
+| No drafts | 3 of 21 or fewer | 1 of 21 | 3 of 21 | pass, at the limit |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+An ADR request after the demo is not caught: 3 of 3 wrote the drafts without naming the command.
+
+## v3.4.1
+
+Six layers on 56b9790, `main` at 3.4.0. 3.4.1-01 and 3.4.1-02 came in through pull request #28 into `dev`; the rest through #29. The decisions are D-048 to D-053.
+
+| v3.4.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.4.1-01 | `5b4f98a` | CI on #28; D-048 | test_bundle: test_every_trigger_case_has_a_grader_and_every_skill_has_its_cases |
+| 3.4.1-02 | `c7f136f` | CI on #28; D-049 | test_bundle: test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders |
+| 3.4.1-03 | `56c72f6` | the full suite at b58fe5d; `pinned.py`, all four criteria; D-050 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.4.1-04 | `57ac4d5` | `pinned.py --near-miss`: failed, 6 of 6 after-event runs; D-051 | test_bundle: test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders |
+| 3.4.1-05 | `8c8d24b` | both modes of `pinned.py`, all seven criteria; D-052 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.4.1-06 | the commit of D-053 | the full gate; D-053 | test_release: test_all_three_manifests_say_3_4_1, test_the_readme_lists_what_a_3_4_0_project_must_change |
+
+The budget at 3.4.1, from `validate_bundle.py --budget`: the pinned block is 390 tokens in its longest state (391 at 3.4.0) and always loaded is 1,274 of 1,500. Every other row is as at 3.4.0. These are characters / 4.
+
+Not verified in 3.4.1: no fresh after-event prompt tested the final line beyond the two it was written against; an ADR request after the demo is not caught; no session with write access; no built-out project; the trigger cases `product-studio-yes-9` to `yes-16` still ask for a load in an empty workspace, which the builder ruled expects no route (D-049).
 
 ## Layers the orchestrator sent back after reading the diff
 

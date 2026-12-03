@@ -142,6 +142,19 @@ Built on 00be9a0, the merge of pull request #24 into `dev`, which holds 3.3.1: t
 | 3.4-09 | `v3.4` | The paid `ideation-pro` flow, recorded | D-046 |
 | 3.4-10 | `v3.4` | Version 3.4.0 in the three manifests, the README section "Migrating from 3.3.1", this plan and the results brought to 3.4.0 | D-047 |
 
+## v3.4.1 (2026-12-03 to 2026-12-04)
+
+Built on 56b9790, `main` at 3.4.0: the orders about the trigger evals for 3.4.0, then the pin's line about `graduate`.
+
+| v3.4.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.4.1-01 | `evals-3.4.0-triggers` | `graduate`'s former trigger prompts become `product-studio`'s; the trigger run | D-048 |
+| 3.4.1-02 | `evals-3.4.0-triggers` | `evals/pinned.py`: the same prompts in a pinned project | D-049 |
+| 3.4.1-03 | `pin-graduate-first-line` | The pin asks for the command in the first line; criteria before the run | D-050 |
+| 3.4.1-04 | `pin-graduate-first-line` | The near-miss gate, which that line failed | D-051 |
+| 3.4.1-05 | `pin-graduate-first-line` | The line fires on what is asked; both gates pass | D-052 |
+| 3.4.1-06 | `pin-graduate-first-line` | Version 3.4.1 in the three manifests, the README section "Migrating from 3.4.0", this plan and the results | D-053 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

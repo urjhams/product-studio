@@ -1255,26 +1255,26 @@ def render_pin(doc: dict[str, Any]) -> str:
     budget, research = caps["budget"], caps["research"]
     state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
     if research["provider"] == "builtin":
-        search = "the built-in search and fetch tools."
+        search = "built-in search and fetch."
     else:
-        search = (f"`mcp__{research['provider']}__*` is this project's search tool. If it is not in the session, "
+        search = (f"`mcp__{research['provider']}__*` is the search tool here. If it is missing, "
                   "use the built-in search and say so.")
     return "\n".join([
         PIN_START,
         "## Product Studio",
         "",
-        "This project runs on Product Studio. State: `.product-studio/project.json`, written only by",
+        "State: `.product-studio/project.json`, written only by",
         "`python3 scripts/studio/studio.py`. Decisions: `docs/agent/DECISIONS.md`. Standards: `docs/agent/CODING_STANDARDS.md`.",
         "",
         f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
-        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% of the usage window, stop fanning out and report.",
+        f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% usage window, stop fan-out, report.",
         f"- Search: {search}",
-        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. If this session lists a skill named `design-taste-frontend`, load it before any design work.",
-        "- Agents: choose the model tier and the effort before the brief (`studio.py show capabilities.budget.roles`).",
-        "- A decision is written once (`studio.py decide`); new data supersedes it as a new entry.",
-        "- Blocked twice by the same thing: fix the cause with a rule, a hook or a setting (`studio.py friction`).",
+        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. Load any `design-taste-frontend` skill before design work.",
+        "- Agents: choose model tier and effort before briefing (`studio.py show capabilities.budget.roles`).",
+        "- Write a decision once (`studio.py decide`); new data supersedes it by a new entry.",
+        "- Blocked twice by one thing: fix its cause by rule, hook or setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        "- After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`.",
+        "- When, outside graduate, the builder asks for a judgment or plan after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
         PIN_END,
     ])

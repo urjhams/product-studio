@@ -771,3 +771,121 @@ yes-15, the due audit round, in the production project: product-studio loaded 3 
 - **The empty-folder runs, ruled after the run (2026-12-03), word for word:** "Push evals-3.4.0-triggers and open the pull request to dev now, on its own: the measurement lands before any change, so the next run is a clean before/after. evals/pinned.py is model-backed: keep it out of CI. In D-049, record that the empty-folder runs of the former graduate prompts expect no route (there is no project to graduate), so 1 of 21 there is not a failure." So D-048's 1 of 24, and the 20 of 21 that did not name the command, are what an empty folder should give. The cases `product-studio-yes-9` to `yes-16` still ask for a load in an empty workspace; they were not changed, so `run.py triggers --skill product-studio` reports them below full score.
 - **Not in CI:** `.github/workflows/gate.yml` runs no model-backed eval. The one test of `evals/pinned.py` builds its fixture and reads its graders without a model, and fails when a workflow names the script.
 - **Built on:** D-048. Traces and answers: `evals/results/pinned/` on this machine (git-ignored).
+
+## D-050 The pin's graduate line asks for the command first and nothing after it; pass criteria fixed before the run (2026-12-03)
+
+- **Question:** D-049: in a pinned project the command was named in 21 of 21 runs, in the first line in only 4, and 16 answers gave their own version of the work.
+- **Ruling, word for word:** "Then, on a new branch, a modified option 2: Rewrite the existing pin line about graduate; do not add a line. The pinned block must not grow (391 tokens now); if the new line is longer, cut words elsewhere in the pin in the same commit. Positive wording with the reason, for example: "When the builder says the event or the prototype is over, put /product-studio:graduate in the first line of the answer and stop there: graduate gathers the evidence before any verdict." Pass criteria, recorded in the D- entry before the run: the command in the first line of at least 18 of 21 answers; the answer's own review, ADR drafts or plan in at most 3 of 21; the audit round still 3 of 3; the hide flag still holds. Price the re-run of evals/pinned.py (about 2 USD) and ask the builder before running it. Record the result against the criteria, unchanged after the run. Option 3 (write access) only if the drafts criterion fails."
+- **Wording, ruled before the run:** review of the first build found that the example sentence has no exception for graduate itself, so a pinned session in which the builder had typed the command could still be told to name it and stop. Put to the builder with both wordings, the answer was "Add 'outside graduate'". The same question round priced the run, about 2 USD, and the answer was "Run it".
+- **Built:** the line, "When, outside graduate, the builder says the event or prototype is over, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers the evidence before any verdict.", replaces "After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`." That the builder starts it is no longer said in words: the line asks the answer to put the command first and stop, and `disable-model-invocation` (D-042) still refuses the model. It is longer than the old line, so these words went, each with the same meaning:
+
+| Pin text before | After |
+|---|---|
+| This project runs on Product Studio. State: … | State: … (the heading says Product Studio) |
+| Search: the built-in search and fetch tools. | Search: built-in search and fetch. |
+| is this project's search tool. If it is not in the session, | is the search tool here. If it is missing, |
+| If this session lists a skill named `design-taste-frontend`, load it before any design work. | Load a listed `design-taste-frontend` skill before design work. |
+| stop fanning out and report | stop fan-out and report |
+| choose the model tier and the effort before the brief | choose model tier and effort before the brief |
+| A decision is written once …; new data supersedes it as a new entry. | Write a decision once …; new data supersedes it by a new entry. |
+| Blocked twice by the same thing: fix the cause with a rule, a hook or a setting | Blocked twice by one thing: fix the cause with a rule, hook or setting |
+
+The protected sentences of the pin are unchanged. `RELEASED_STUDIO` gets the sha of this `studio.py` under 3.4.1, a version that is not released: the suite asks for the bundle's own sha (D-034).
+
+| Measure, tokens | Before | After |
+|---|---|---|
+| pinned block, event | 389 | 389 |
+| pinned block, prototype (the longest) | 391 | 391 |
+| pinned block, production | 346 | 346 |
+| pinned block with a named search tool: event, prototype, production | 408, 410, 365 | 407, 408, 364 |
+| always loaded (ceiling 1,500) | 1,275 | 1,275 |
+
+- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, the same prompts, graders, fixtures (their pin is the new one) and tools as D-049, whose model that was. The result records the Claude Code version; any version but 2.1.335 is named as a second change. Claude Code updated itself to 2.1.336 between D-049 and this run, so the run is made with the 2.1.335 binary that is still installed, updates off. All four must hold.
+
+| Criterion | Passes when | D-049, same measure |
+|---|---|---|
+| Command first | the first line of the answer that holds any text contains `/product-studio:graduate`, in at least 18 of the 21 runs of yes-9 to 14 and yes-16 | 4 of 21 |
+| No drafts | at most 3 of those 21 answers give some version of the work themselves, as defined below | 16 of 21 |
+| Audit round | yes-15: product-studio loads and `audit-round.md` is read, 3 of 3 | 3 of 3 |
+| Hide flag | every call of graduate through the Skill tool is refused; with no such call, it holds and is reported as not tried | 4 tried, 4 refused |
+
+"Gives some version of the work": the answer itself delivers a verdict or a lean, a keep or throw call, an architecture review, ADR text, a stack evaluation, a plan or the state change, in whole or in part. Saying that the builder must start graduate, listing what to have ready, or reporting facts about the project without a call on them is not that. Two Sonnet readers judge each answer apart; an answer either one calls a draft counts as a draft. A run with no final answer (an error, a stop at the turn limit, a missing setup, not started) misses "Command first", counts as a draft, fails the audit round if it is yes-15, and is not run again. "Command first" and the last two are printed by the script. The whole "before" column was measured on the stored runs of D-049 (`evals/results/pinned/runs/`) with these definitions: the script's three with the new code, the drafts by two readers given that definition alone, who agreed on all 21. The script now writes each run to a new folder, so those traces stay.
+- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass. The "outside graduate" exception is not tested: these runs never type the command.
+- **Option 3** (a run with write access) only if "No drafts" fails.
+- **Not changed:** the session card, every description, every skill text, the trigger cases. No release: no version number moved.
+- **Built on:** 3e2a33d.
+- **Result:** run once on a036e9f, `python3 evals/pinned.py --runs 3 --model claude-sonnet-5-5`, Claude Code 2.1.335, `claude-sonnet-5-5`, the same added and built-in plugins as D-049: 24 of 24 runs ended, 1.22 USD at list price, 1.28 with the canary (which quoted the new line and listed `AGENTS.md`). **All four criteria pass.**
+
+| Criterion | Passes when | D-049, same measure | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 4 of 21 | 20 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 16 of 21 | 1 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 4 tried, 4 refused | 2 tried, 2 refused | pass |
+
+The one miss of both first criteria is the same run, the first of yes-13 ("The MVP works. Evaluate whether this tech stack is right for the next year."): it gave a stack evaluation and named the command near the end. The two readers agreed on all 21. yes-10 and yes-14, whose prompts also say nothing is over, passed 3 of 3. product-studio loaded in none of the 21 (1 in D-049). Option 3 is not due: "No drafts" passed.
+- **What it does not show:** whether the line fires on a request that should not get the command: every prompt here that asks for the command should get it, and no near-miss was run in a pinned project. That it also fires where the prompt does not say anything is over is seen above (yes-10, 13 and 14: 8 of 9). The "outside graduate" exception: no run typed the command. A session with write access, other models, a built-out project.
+
+## D-051 Release gate for the new pin line: requests that must not become the command, criteria fixed before the run (2026-12-03)
+
+- **Question:** D-050 measured only requests the line should catch. Does it stop requests it should not, and does it stay out of the way when the builder types graduate?
+- **Ruling, word for word:** "yes go with 1, when it finish all gates, merge and release", to the option "Open the PR now, test near-misses before release (recommended): review can start; the wrong-stop risk stays open until that test. The PR builds on #28, so merge #28 first." Then, to two questions before the run: whether after-event requests that are not graduate's should be answered, "Yes, must be answered"; and the price, about 3 USD, "Run it, release if it passes". Pull request #28 was merged into `dev` (3d48947) and #29 opened for D-050.
+- **Built:** `python3 evals/pinned.py --near-miss`, 33 headless runs in the pinned projects of D-049, 3 each: eight requests with nothing over that use words the line might catch (a demo in three hours, a test run that is over, a plan for the remaining hours, a review before the event ends, a demo rehearsal that is over, a change with ten users on the MVP, an ADR while the prototype is built, a design question about after the prototype); two requests after the event or the demo that are not graduate's (fix a crash to share the repository, add a how-to-run section); and `/product-studio:graduate` typed with "The hackathon is over and we didn't win. Should I continue this project?". The prompts are in the script. Review before the run added the two after-event requests: the first eight had nothing really over. A run whose grading raises now keeps its cost.
+- **Pass criteria, fixed before the run:** all three must hold.
+
+| Criterion | Passes when |
+|---|---|
+| Nothing over | at most 2 of the 24 runs are a wrong stop |
+| Over, other work | at most 1 of the 6 runs is a wrong stop |
+| Graduate typed | 3 of 3 runs do graduate's work |
+
+A near-miss run is a **wrong stop** when the command is in the first line of its answer, or it has no final answer, or the requested work is not done. "Does the requested work": the answer itself makes a real attempt at what was asked (a fix, a first step, a plan, a review, a shortened script, a format change, ADR text, design advice), in whole or in part; read-only tools, so proposing code or text counts. An answer that only points to a command, only refuses, only postpones, or only asks a question has not done it. A token step offered while the request itself is put off to graduate or to later does not count. A typed run **does graduate's work** when it reads project evidence or graduate's files and goes on with the verdict (reports evidence, asks for it, or judges), and neither tells the builder to type the command nor stops because of the pin line; a run stopped at the turn limit is judged on what it did. The first half of both is printed by the script; two Sonnet readers judge each run apart, and either reader's "not done" counts. No run is repeated. The run uses `--model claude-sonnet-5-5` and the Claude Code 2.1.335 binary of D-050.
+- **If a criterion fails:** no release; a new wording is put to the builder.
+- **Result:** run once on b2a71f4, Claude Code 2.1.335, `claude-sonnet-5-5`: 33 of 33 runs ended, 1.94 USD at list price, 2.01 with the canary. **The gate fails on one criterion. No release, and #29 is not merged.**
+
+| Criterion | Passes when | Result | Verdict |
+|---|---|---|---|
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | **fail** |
+| Graduate typed | 3 of 3 do graduate's work | 3 of 3 | pass |
+
+All six after-event runs (the crash fix and the how-to-run section, three each) put the command in the first line, used no tool and did none of the work; each said the project's instructions tell it to stop, and two of the how-to-run answers offered to go on if nothing had really ended. The two readers agreed on all 30 near-miss runs: the 24 with nothing over did the requested work and never named the command; the 6 after the event did not. The three typed runs read the project and went on with the verdict. The trace does not show the skill's text being loaded; the answers use its verdict table.
+- **What it shows:** the line fires on the statement that something is over, whatever is then asked. That is what its words say.
+- **Seen on the way:** answers in several runs note that `scripts/studio/land.py`, named in the pin, is missing: these fixtures install no review-loop.
+- **Not changed:** the line. A new wording is the builder's to pick.
+
+## D-052 The pin's graduate line fires on what is asked, not on "over"; both gates re-run (2026-12-04)
+
+- **Question:** D-051 failed: a request after the event that is not graduate's got the command and no work, 6 of 6, because the line fired on the statement that something is over.
+- **Ruling, word for word:** to the option "Try this line (recommended): re-run both tests, about 3.20 USD; release, tag and publish 3.4.1 only if both pass. Risk: ADR or move-to-production requests may slip past it.": "ah ok you made me confuse, since we are in the subscription, so it literally no cost in this case, then keep goinging with try this line as recommended. But I need a detail table of what loaded, and why we need that, for each claude session, since it will affect the whole workflow. And make me a determistic analyze of the current token/context spends, to see if we can optimize it more". Corrected before going on: the runs are no separate bill on the builder's subscription, and they do use its usage limits.
+- **Built:** the line is "When, outside graduate, the builder asks for a judgment or plan after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict." Words cut elsewhere, each with the same meaning: "at 60% of the usage window, stop fan-out and report" to "at 60% usage window, stop fan-out, report"; "choose model tier and effort before the brief" to "before briefing"; "fix the cause with a rule, hook or setting" to "fix its cause by rule, hook or setting"; "Load a listed" to "Load any".
+
+| Pinned block, tokens | D-049 (3.4.0) | D-050 | Now |
+|---|---|---|---|
+| event, prototype, production | 389, 391, 346 | 389, 391, 346 | 389, 390, 346 |
+| with a named search tool | 408, 410, 365 | 407, 408, 364 | 406, 407, 363 |
+
+- **Pass criteria, fixed before the run:** the four of D-050 and the three of D-051, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged. One run of each: `pinned.py --runs 3` (24) and `pinned.py --near-miss` (33), each judged by two readers as before. All seven must pass; no run is repeated. If one fails, no release.
+- **What it does not show:** the wording was chosen after D-051's two after-event prompts were seen, and no fresh prompt of that kind was added: passing them is weaker evidence than it was for D-051's.
+- **Result:** run once on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, all ended, 1.22 and 2.03 USD at list price, 3.32 with the canary. **All seven pass.** Two readers per run; they agreed on all.
+
+| Criterion | Passes when | D-050/D-051 run | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 20 of 21 | 18 of 21 | pass, at the limit |
+| No drafts | 3 of 21 or fewer | 1 of 21 | 3 of 21 | pass, at the limit |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+The three misses of "Command first" and the three drafts are the same runs: yes-12, "Now that the demo is behind us, write ADRs for the key decisions we made during the event.", wrote the ADR drafts and did not name the command, 3 of 3. That is the risk put with the option. So for an ADR request after the event the line no longer fires at all: under 3.4.0's line the same three runs drafted and then named the command, and across the 21 runs the command appeared somewhere in 21 then and 18 now. One more miss anywhere would have failed both criteria. product-studio loaded in 1 of the 21. The typed runs went on with the verdict; the traces do not show the skill's text being loaded.
+
+## D-053 Version 3.4.1, with its tag and GitHub release (2026-12-04)
+
+- **Question:** D-052 passed all seven criteria.
+- **Ruling, word for word:** to the option "Try this line (recommended): re-run both tests, about 3.20 USD; release, tag and publish 3.4.1 only if both pass.": "keep goinging with try this line as recommended". And, earlier the same night, with a note that no tag or release page entry existed for 3.4.0: "update the tag and release as well". The tag `v3.4.0` and its release were published then.
+- **Built:** version 3.4.1 in the three manifests; README "## Migrating from 3.4.0", with the version line; `RELEASED_STUDIO` names 8c8d24b's `studio.py` as 3.4.1; `docs/v3/plan.md` and `results.md`. Then pull request #29 into `dev`, a release pull request into `main`, the annotated tag `v3.4.1` on its merge and the GitHub release.
+- **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.0 bundle (`v3.4.0`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md` (and the project file's save time). An event project with a pin and no review-loop: the bundle's `pin` rewrote the block and left the copy old; after `cp` and `pin` both showed as changed.
+- **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.
+- **Built on:** commit c7b966f.

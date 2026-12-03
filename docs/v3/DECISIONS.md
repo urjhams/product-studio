@@ -788,7 +788,7 @@ yes-15, the due audit round, in the production project: product-studio loaded 3 
 | A decision is written once …; new data supersedes it as a new entry. | Write a decision once …; new data supersedes it by a new entry. |
 | Blocked twice by the same thing: fix the cause with a rule, a hook or a setting | Blocked twice by one thing: fix the cause with a rule, hook or setting |
 
-The protected sentences of the pin are unchanged.
+The protected sentences of the pin are unchanged. `RELEASED_STUDIO` gets the sha of this `studio.py` under 3.4.1, a version that is not released: the suite asks for the bundle's own sha (D-034).
 
 | Measure, tokens | Before | After |
 |---|---|---|

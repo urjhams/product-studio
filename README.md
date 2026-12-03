@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.4.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.4.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -289,9 +289,9 @@ Version 3.4.1 adds no field that `ideation.py check --lock` asks for, and a proj
 2. **Run `studio.py pin` again**: `python3 scripts/studio/studio.py pin`. Do it after the install, because the old copy writes the old block. The new block has the new line and a few shorter ones, and is no longer than before. It changes `AGENTS.md` and `.product-studio/project.json` (the save time).
 3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `AGENTS.md` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
 
-**A pinned project without the review-loop install**: copy the script by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then run `pin`, in that order. A project that is not pinned has nothing to do.
+**A pinned project without the review-loop install**: copy the script by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then run `pin`, in that order. A 3.4.0 project that is not pinned has nothing to do.
 
-Checked once in a scratch folder: a production and a prototype project made with the 3.4.0 bundle, its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop. A project on 3.3.1 or earlier reads this section too: its steps are the same as the next section's, so one pass covers both.
+Checked once in a scratch folder: a production and a prototype project made with the 3.4.0 bundle, its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop. A project on 3.3.1 or earlier, pinned or not, follows the next section as well: its install and `pin` then bring the 3.4.1 files.
 
 ## Migrating from 3.3.1
 

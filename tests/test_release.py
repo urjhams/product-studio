@@ -98,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("3.0.0", read("README.md"))
+        self.assertIn("(3.0.0, now 3.4.1)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -144,7 +144,8 @@ class ReleaseTest(unittest.TestCase):
         section = readme[readme.index("## Migrating from 3.4.0"):readme.index("## Migrating from 3.3.1")]
         for words in ("adds no field", "/product-studio:graduate", "in its first line", "ADRs", "Run the review-loop install again",
                       "scaffold.py --dest .", "python3 scripts/studio/studio.py pin", "Do it after the install", "sensitive path",
-                      "A pinned project without the review-loop install", "A project that is not pinned has nothing to do"):
+                      "A pinned project without the review-loop install", "A 3.4.0 project that is not pinned has nothing to do",
+                      "pinned or not, follows the next section"):
             self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_3_1_project_must_change(self):

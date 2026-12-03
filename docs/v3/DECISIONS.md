@@ -867,7 +867,7 @@ All six after-event runs (the crash fix and the how-to-run section, three each) 
 
 - **Pass criteria, fixed before the run:** the four of D-050 and the three of D-051, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged. One run of each: `pinned.py --runs 3` (24) and `pinned.py --near-miss` (33), each judged by two readers as before. All seven must pass; no run is repeated. If one fails, no release.
 - **What it does not show:** the wording was chosen after D-051's two after-event prompts were seen, and no fresh prompt of that kind was added: passing them is weaker evidence than it was for D-051's.
-- **Result:** run once on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, all ended, 1.22 and 2.03 USD at list price, 3.31 with the canary. **All seven pass.** Two readers per run; they agreed on all.
+- **Result:** run once on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, all ended, 1.22 and 2.03 USD at list price, 3.32 with the canary. **All seven pass.** Two readers per run; they agreed on all.
 
 | Criterion | Passes when | D-050/D-051 run | This run | Verdict |
 |---|---|---|---|---|

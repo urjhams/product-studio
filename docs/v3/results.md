@@ -350,7 +350,7 @@ A crash fix and a README section asked for after the event or the demo got the c
 
 ### The line asks about what is requested, both gates re-run (D-052)
 
-Criteria fixed before the run. Run once on 2026-12-04 with the builder's yes, on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, 3.31 USD at list price with the canary. All seven criteria pass.
+Criteria fixed before the run. Run once on 2026-12-04 with the builder's yes, on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, 3.32 USD at list price with the canary. All seven criteria pass.
 
 | Criterion | Passes when | D-050/D-051 run | This run | Verdict |
 |---|---|---|---|---|

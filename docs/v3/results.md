@@ -159,7 +159,7 @@ The budget at layers 3.3-11 and 3.3-12 (D-033 changed no counted file), from `va
 
 ### CI runs
 
-Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --limit 30` on 2026-12-02, a read-only call: nine runs when layer 3.3-11 was written, fifteen when layer 3.3.1-03 was.
+Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --limit 30` on 2026-12-02, a read-only call: nine runs when layer 3.3-11 was written, fifteen when layer 3.3.1-03 was, twenty-one when layer 3.4-10 was (read again on 2026-12-03).
 
 | Run | Event | Branch | Commit | Layers | Result |
 |---|---|---|---|---|---|
@@ -177,7 +177,13 @@ Every run of `gate.yml` there has been, from `gh run list --workflow gate.yml --
 | 46898936843 | push | `dev` | `4f502b9` | the merge of #22 | success |
 | 46898980375 | pull request #23 | `dev` | `4f502b9` | the release of 3.3.0 to `main` | success |
 | 46915288899 | pull request #23 | `dev` | `4f502b9` | the same commit, a second run | success |
-| 46918957275 | push | `main` | `0f8f670` | the merge of #23 | failure: suite passed; floor (macos-latest) ran 15 minutes, its `timeout-minutes`, with no step reported, and was cancelled. Not looked into further |
+| 46918957275 | push | `main` | `0f8f670` | the merge of #23 | failure on the first attempt: suite passed; floor (macos-latest) ran 15 minutes, its `timeout-minutes`, with no step reported, and was cancelled. Not looked into further. A second attempt passed |
+| 46946942077 | pull request #24 | `v3.3.1` | `e3a3d90` | 3.3.1-01 to 3.3.1-03 | cancelled: floor passed, suite was cancelled |
+| 46947279331 | pull request #24 | `v3.3.1` | `e3a3d90` | 3.3.1-01 to 3.3.1-03 | success |
+| 46977240338 | push | `dev` | `00be9a0` | the merge of #24 | success, second attempt |
+| 46977269667 | pull request #25 | `dev` | `00be9a0` | the release of 3.3.1 to `main` | success, second attempt |
+| 46982233240 | push | `main` | `4d8253d` | the merge of #25 | success, third attempt |
+| 47136803472 | pull request #26 | `v3.4` | `0074992` | 3.4-01 to 3.4-09 | success |
 
 Not verified in v3.2 and v3.3:
 
@@ -189,7 +195,7 @@ Not verified in v3.2 and v3.3:
 
 ## v3.3.1
 
-Three layers on 4f502b9, the merge of pull request #22 into `dev`, which holds 3.3.0: items 1 and 2 of the offer put to the builder on 2026-12-02, then the release. The ruling, word for word: "go 3.3.1". The decisions are D-034 to D-036. Nothing was pushed, so CI has not run on any of them. Layers 3.3.1-01 and 3.3.1-02 ran their touched test files with `python3` and `/usr/bin/python3`, and the validator, both replays and the policy eval with both. Layer 3.3.1-03 ran the whole suite: 19 test files and 762 tests (1,371 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
+Three layers on 4f502b9, the merge of pull request #22 into `dev`, which holds 3.3.0: items 1 and 2 of the offer put to the builder on 2026-12-02, then the release. The ruling, word for word: "go 3.3.1". The decisions are D-034 to D-036. When the layers were built nothing was pushed; pull request #24 took them to `dev` afterwards. Layers 3.3.1-01 and 3.3.1-02 ran their touched test files with `python3` and `/usr/bin/python3`, and the validator, both replays and the policy eval with both. Layer 3.3.1-03 ran the whole suite: 19 test files and 762 tests (1,371 subtests), all passing on Python 3.12; the validator, both replays and the policy eval pass on 3.12 and under `/usr/bin/python3` (3.9.6).
 
 | v3.3.1 layer | Commit | Gate that passed | Tests that prove it |
 |---|---|---|---|
@@ -225,10 +231,63 @@ The budget at layer 3.3.1-03, from `validate_bundle.py --report --budget`: every
 
 Not verified in 3.3.1:
 
-- No model-backed eval ran, and nothing was pushed, so no CI run covers 3.3.1.
+- No model-backed eval ran. At layer 3.3.1-03 nothing had been pushed; pull requests #24 and #25 ran CI on it afterwards (the table of runs above).
 - The "Migrating from 3.3.0" section was checked once, in a scratch folder, not on a real project: a production project made with the 3.3.0 bundle (4f502b9) and its review-loop install, then the 3.3.1 install. Only `scripts/studio/land.py` and `.product-studio/scaffold.json` changed; `studio.py` kept its bytes, and the install printed nothing about it.
 - `land.py protection` ran against the real repository with GET calls only and one token, a fine-grained one that can read the bypass setting (D-035). The classic token and the token with Administration set to No access were run against a fake `gh` only.
 - A 2.0.0 project on the 3.3.1 `studio.py` was not checked; the install keeps a 2.0.0 copy (D-034).
+
+## v3.4
+
+Ten layers on 00be9a0, the merge of pull request #24 into `dev`, which holds 3.3.1: the budget order of 2026-12-03 (3.4-01 to 3.4-07), the review of the branch (3.4-08), the paid flow (3.4-09) and the release (3.4-10). The decisions are D-037 to D-047. Pull request #26 holds them; at layer 3.4-09 it was pushed as one branch and CI ran on its head, `0074992` (run 47136803472, `suite` and `floor` passed). The earlier layers have no CI run of their own.
+
+| v3.4 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.4-01 | `a991c41` | three touched test files and the validator; D-037 | test_bundle: test_every_step_file_of_ideation_lab_is_listed_to_be_read_before_its_step; test_ideation: test_each_steps_detail_is_in_its_own_file_and_gone_from_skill_md |
+| 3.4-02 | `77da29c` | three touched test files and the validator; D-038 | test_bundle: SetupMoveTests |
+| 3.4-03 | `a7a3e22` | test_bundle and the validator; D-039 | test_bundle: test_the_build_file_counts_for_product_studio_in_build_and_not_before_it |
+| 3.4-04 | `b6b46c8` | test_bundle and the validator; D-040 | test_bundle: ProductionSplitTests |
+| 3.4-05 | `d11c1dd` | test_bundle and the validator; D-041 | test_bundle: SetupSplitTests |
+| 3.4-06 | `c412aaf` | seven touched test files, two of them rerun after two fixes, and `claude plugin validate`; D-042 | test_bundle: OnlyTheBuilderStartsGraduateTests |
+| 3.4-07 | `8a3e785` | four touched test files and the validator; D-043, D-044 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.4-08 | `10b1f8d` | wider gate; D-045 | test_bundle: test_what_needs_the_project_file_is_done_before_the_pin_and_the_route |
+| 3.4-09 | `0074992` | test_release; CI run 47136803472; D-046 | `evals/run.py flow ideation-pro`: 15 of 15 graders |
+| 3.4-10 | the commit of D-047 | wider gate; D-047 | test_release: test_all_three_manifests_say_3_4_0, test_the_readme_lists_what_a_3_3_1_project_must_change |
+
+The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was raised and no skill description changed.
+
+| What | Tokens | Ceiling |
+|---|---|---|
+| skill descriptions | 822 | |
+| pinned block, the longest of the states | 391 | |
+| session card | 62 | |
+| **always loaded** | 1275 | 1500 |
+| product-studio before work, event | 2638 | 6000 |
+| product-studio before work, prototype | 2542 | 6000 |
+| product-studio before work, production | 3438 | 6000 |
+| product-studio first run, event | 4039 | 6000 |
+| product-studio first run, prototype | 4202 | 6000 |
+| product-studio in build, event | 3765 | 6000 |
+| product-studio in build, prototype | 3764 | 6000 |
+| product-studio in build, production | 4679 | 6000 |
+| ideation-lab before work, event | 3544 | 6000 |
+| ideation-lab before work, prototype | 3448 | 6000 |
+| ideation-lab first run, event | 4432 | 6000 |
+| ideation-lab first run, prototype | 4595 | 6000 |
+| team-forge before work, event | 5090 | 6000 |
+| team-forge before work, prototype | 5089 | 6000 |
+| team-forge before work, production | 4763 | 6000 |
+| review-loop before work | 4708 | 6000 |
+| graduate before work | 2152 | 6000 |
+| graduate first run, event | 3040 | 6000 |
+| graduate first run, prototype | 3299 | 6000 |
+| longest agent brief (lead), words | 386 | 400 |
+
+Not verified in 3.4:
+
+- One model-backed run, `flow ideation-pro`, once, in the event state. No trigger eval and no other flow ran, though the pin lost its routing table and `graduate` left the model's context.
+- `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
+- The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
+- Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
 
 ## Layers the orchestrator sent back after reading the diff
 
@@ -260,7 +319,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
 - **Settling act:** the builder runs `python3 evals/run.py flow ideation-pro` (then `ideation-max`) and reads the summary.
-- **State:** open
+- **State:** Partly settled 2026-12-03: `flow ideation-pro` ran on 3.4 with the builder's yes, 15 of 15 graders (D-046). `ideation-max` was not run
 
 ### Q-002 The installer for other hosts does not copy `commands/` (2026-11-30, layer 05)
 

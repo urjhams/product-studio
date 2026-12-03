@@ -34,7 +34,7 @@ Type:
 
 > Set this folder up with Product Studio. It is a prototype, I am on the pro plan, use the built-in search and no design tool. Pin it.
 
-Look for: `.product-studio/project.json`, an `AGENTS.md` with a block of about 25 lines, and three lines telling you the state, the phase and that `ideation-lab` is next.
+Look for: `.product-studio/project.json`, an `AGENTS.md` with a block of about 17 lines, and three lines telling you the state, the phase and that `ideation-lab` is next.
 
 ## 2. Find and lock an idea (6 minutes)
 

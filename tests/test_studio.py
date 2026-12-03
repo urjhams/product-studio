@@ -1097,11 +1097,14 @@ class PinTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.doc = studio.new_project("Demo", "event", "max")
 
-    def test_the_pin_is_short_and_names_every_skill(self):
+    def test_the_pin_is_short_and_holds_no_routing_table(self):
+        # D-043: the skill descriptions route. graduate has none in context (D-042), so the pin names its command.
         block = studio.render_pin(self.doc)
-        self.assertLessEqual(len(block.splitlines()), 30)
-        for skill in ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate"):
-            self.assertIn(skill, block)
+        self.assertLessEqual(len(block.splitlines()), 20)
+        self.assertNotIn("| Need | Skill |", block)
+        for skill in ("ideation-lab", "team-forge", "review-loop"):
+            self.assertNotIn(skill, block)
+        self.assertIn("the builder starts the verdict: `/product-studio:graduate`", block)
         self.assertIn("model tier and the effort", block)
         self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
 

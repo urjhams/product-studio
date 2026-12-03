@@ -1,6 +1,10 @@
 # Audit round
 
-The one audit round that runs when the project state changes to `production`, and how the guardrails are installed. Adapted from "All Code Is Slop (Except Mine)" by Lauren Tan.
+The one audit round that is due after a project state change, and how the guardrails are installed for `production`. Adapted from "All Code Is Slop (Except Mine)" by Lauren Tan.
+
+`graduate` runs it at its step 8. When `studio.py audit` says a round is due, `product-studio` runs it from this file before other work. Paths here that start with `../` or `templates/` start from the `graduate` skill's directory; `scripts/...`, `docs/...` and `.product-studio/...` are in the project.
+
+The audit round is the same when a project moves between any two states: apply the new state's bar once to what already exists, record each accepted gap as a `D-###`, then close it.
 
 ## Why
 
@@ -29,7 +33,7 @@ A demo is not asked to carry machinery it will never maintain. A product that wi
 ## Order of work
 
 1. **Audit** the top three to five weaknesses, with numbers (counts per rule, longest files, duplicated blocks). Use `architecture-review.md`.
-2. **Add the guardrails with today's debt recorded, not fixed.** Install the stack's module (today: `swift`) with `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift`. It writes `scripts/check.sh`, the linter configuration for the level, an empty ratchet file and `docs/agent/ANTI-SLOP.md`. Then run `scripts/check.sh --baseline` once and review the ratchet diff before committing.
+2. **Add the guardrails with today's debt recorded, not fixed.** Install the stack's module (today: `swift`) with `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift`. It writes `scripts/check.sh`, the linter configuration for the level, an empty ratchet file and `docs/agent/ANTI-SLOP.md`. Then run `scripts/check.sh --baseline` once and review the ratchet diff before committing. The module refuses while guardrails are `off`. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
 3. **Pay it down in small pull requests** that each stay green. Each one records its fall with `scripts/check.sh --update`.
 
 A stack with no template gets the written rules and nothing else; add its template after a real repository has run it.
@@ -40,7 +44,11 @@ Record existing violations per rule in a committed file. A count may fall, never
 
 ## Licences
 
-Before the round closes, run `python3 scripts/studio/studio.py licences`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset, or a `copyleft` one (a GPL, AGPL, EUPL, OSL or SSPL name counts unless the text says "not", "compatible", an OR with a non-copyleft licence, or the linking, Classpath or GCC Runtime Library exception) in a closed-source distributed app that no Licence exception line names with the builder's reason (the library when the row names one, else the component), in lock.md as landed on the integration branch (`origin/<integration>`, local ref): replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. In production a change to `docs/ATTRIBUTION.md` is a pull request for the builder, and a row on the integration branch counts until the change that drops it has landed. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+Before the round closes, run `python3 scripts/studio/studio.py licences`. It must exit 0 in `production`. In `production` it exits non-zero while `docs/ATTRIBUTION.md` lists an `NC` or `research-only` asset, or a `copyleft` one (a GPL, AGPL, EUPL, OSL or SSPL name counts unless the text says "not", "compatible", an OR with a non-copyleft licence, or the linking, Classpath or GCC Runtime Library exception) in a closed-source distributed app that no Licence exception line names with the builder's reason (the library when the row names one, else the component), in lock.md as landed on the integration branch (`origin/<integration>`, local ref): replace the asset or get a licence, then rewrite the file with `ideation.py attribution`. In production a change to `docs/ATTRIBUTION.md` is a pull request for the builder, and a row on the integration branch counts until the change that drops it has landed. This answers the failure of shipping a borrowed asset whose licence forbids it (spec P2-14).
+
+## Project CI
+
+Run `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml` from the project root. With no CI it writes `.github/workflows/studio-gate.yml`: it fetches the integration branch and runs the project gate and `studio.py licences` against the fetched ref. With a workflow or another CI it edits nothing and prints the steps to add. `.github` is a sensitive path: land the file as a pull request for the builder, and ask them to make the check `studio-gate` required for the integration branch in the repository settings. Until then it only reports.
 
 ## Close the round
 
@@ -49,3 +57,5 @@ When the baseline is committed and CI runs `scripts/check.sh`, run:
 ```
 python3 scripts/studio/studio.py audit --done
 ```
+
+Then the one retro (`../product-studio/references/friction.md`, The retro): `studio.py retro --due`.

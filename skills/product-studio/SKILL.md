@@ -15,7 +15,7 @@ This skill is the front door. It sets a project up once, then tells every later 
 | No locked idea yet | `ideation-lab` | `.product-studio/ideation/lock.md`, the live demo script, the completion bar |
 | Lanes, contracts, agent roles, hooks | `team-forge` | `docs/agent/TEAM.md`, `CONTRACTS.md`, `.claude/` agents, hooks and settings |
 | Deliver a task: gates, review, merge or stack | `review-loop` | a merged pull request, or a stack that waits for a person |
-| After the event or the prototype (an MVP) | `graduate` | a verdict, a report, ADRs and a two-week plan |
+| After the event or the prototype (an MVP) | `graduate`, which the builder starts: `/product-studio:graduate` | a verdict, a report, ADRs and a two-week plan |
 
 In Claude Code with the plugin installed these are `/product-studio:<skill>`. On other hosts, name the skill: "Use ideation-lab to find an idea for this hackathon."
 
@@ -27,37 +27,22 @@ In Claude Code with the plugin, a session hook prints the first lines for you at
 
 1. Look for `.product-studio/project.json`.
 2. **It exists.** Run `python3 scripts/studio/studio.py show` and say, in three lines: the state and plan profile, the current phase, and the next action. Then check two things and mention only what is true:
-   - `python3 scripts/studio/studio.py audit` says an audit round is due: the state changed, so `graduate` runs one audit round before other work.
+   - `python3 scripts/studio/studio.py audit` says an audit round is due: the state changed. Read `../graduate/references/audit-round.md` and run that one round before other work.
    - `python3 scripts/studio/studio.py friction` lists repeats: something was blocked more than once. Read `references/friction.md` and fix the cause now.
-   Then hand over to the skill the phase names. Do not repeat setup.
-3. **It does not exist.** Run setup, below.
-
-## Setup, once per project
-
-Read `references/setup.md` and follow it. In short:
-
-1. **Discover tools** before asking anything. Never claim a tool was used unless a call to it succeeded.
-2. **Ask one message of numbered questions**, each with your guess, and skip any the user already answered:
-   - **State**: `event` (a deadline with judges) or `prototype` (a quick proof of concept to validate with real users; people also call it an MVP). The state is set before any brainstorming, because it decides how much rigor everything after it carries.
-   - **Plan profile**: `max` or `pro`. If the user does not know, use `pro`. Never assume the large one.
-   - **Search tool** for this project: list the search servers you found, plus the built-in tool. The built-in tool is the default and always the fallback.
-   - **Design tool**: the ones you found, or none.
-3. **Write the project file**: `python3 scripts/studio.py --dir <project> init "<name>" --state <state> --plan <plan> --research <tool> --design <tool>`. This also copies `studio.py` into the project as `scripts/studio/studio.py`, so later sessions and lanes need no plugin path.
-4. **Record what was found**: `python3 scripts/studio/studio.py discover --write`.
-5. **Offer the pin, once.** "Pin Product Studio in this project's AGENTS.md? It adds about 25 lines that every session reads: the state, the budget, the search tool, and which skill to use when. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
-6. **Route.** No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`. Record it: `python3 scripts/studio/studio.py phase setup --next <skill>`.
-
-Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin.
+   Then hand over to the skill the phase names. `graduate` is the exception: it is not yours to start, so tell the builder to type `/product-studio:graduate`. Do not repeat setup.
+3. **It does not exist.** No project file: set the project up, once per project, as `references/setup.md` says.
 
 ## Project state
 
 | State | For | Reference |
 |---|---|---|
-| `event` | a hackathon or any deadline with judges | `references/event-state.md`, `event-build.md` |
-| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`, `prototype-build.md` |
-| `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md` |
+| `event` | a hackathon or any deadline with judges | `references/event-state.md`; in build or later, `event-build.md` |
+| `prototype` | a proof of concept to validate with real users; "an MVP" routes here | `references/prototype-state.md`; in build or later, `prototype-build.md` |
+| `production` | a product that will be maintained; reached through `graduate` | `references/production-state.md`; in build or later, `production-build.md` |
 
-Read the state's references before running any phase in it. The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
+Read the state's `<state>-state.md` before running any phase in it. Read its `<state>-build.md` only when the project is in build or later, never on a first run: `studio.py show phase` then names `review-loop` as current or next, or `graduate` as next.
+
+The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
 
 An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
 
@@ -86,7 +71,7 @@ Read `references/host-capabilities.md` before telling the user that something is
 
 | Read | When |
 |---|---|
-| `references/setup.md` | setting a project up; `setup-more.md` changing the search or design tool |
+| `references/setup.md` | setting a project up; `setup-write.md` after the builder answers; `setup-more.md` changing the search or design tool |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
 | `references/human-loop.md` | before asking the builder anything; `loop-more.md` before writing a report, asking with `studio.py ask` or parking a question |

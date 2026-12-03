@@ -1,4 +1,4 @@
-"""Version 3.3.1: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.4.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_3_1(self):
+    def test_all_three_manifests_say_3_4_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.3.1"}, versions)
+        self.assertEqual(set(versions.values()), {"3.4.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -64,12 +64,13 @@ class ReleaseTest(unittest.TestCase):
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {layer} \| ", re.M), f"layer {layer} has no row in results.md")
 
-    def test_results_names_every_layer_of_v3_1_to_v3_3_1(self):
+    def test_results_names_every_layer_of_v3_1_to_v3_4(self):
         # D-032: the plan's rows for the later orders, each with a row in results.md. D-036: and the rows of 3.3.1, whose
-        # branch is `v3.3.1` itself.
-        layers = re.findall(r"^\| (3\.\d(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d(?:/|\.\d`)", read("docs/v3/plan.md"), re.M)
+        # branch is `v3.3.1` itself. D-047: and those of 3.4, on the branch `v3.4`.
+        layers = re.findall(r"^\| (3\.\d(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d(?:/|\.\d`|`)", read("docs/v3/plan.md"), re.M)
         results = read("docs/v3/results.md")
-        for layer in ("3.1-15", "3.2-01", "3.2-02b", "3.3-01", "3.3-09", "3.3-11", "3.3-12", "3.3.1-01", "3.3.1-02", "3.3.1-03"):
+        for layer in ("3.1-15", "3.2-01", "3.2-02b", "3.3-01", "3.3-09", "3.3-11", "3.3-12", "3.3.1-01", "3.3.1-02", "3.3.1-03",
+                      "3.4-01", "3.4-09", "3.4-10"):
             self.assertIn(layer, layers)
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
@@ -135,6 +136,17 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_3_1_project_must_change(self):
+        # D-047: the 3.4.0 changes a project meets, before the 3.3.0 section.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.3.1"), readme.index("## Migrating from 3.3.0"))
+        section = readme[readme.index("## Migrating from 3.3.1"):readme.index("## Migrating from 3.3.0")]
+        for words in ("adds no field", "/product-studio:graduate", "audit-round.md", "Run the review-loop install again", "scaffold.py --dest .",
+                      "scripts/studio/studio.py", "python3 scripts/studio/studio.py pin", "Do it after the install", "no skill routing table",
+                      "AGENTS.md", "sensitive path", "A project without the review-loop install",
+                      "cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py", "then the next one"):
+            self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_3_0_project_must_change(self):
         # D-036: the 3.3.1 changes a project meets, before the 3.2.0 section.

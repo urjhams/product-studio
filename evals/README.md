@@ -10,7 +10,7 @@ python3 evals/run.py policy                 # the two merge decisions the replay
 python3 evals/run.py replay event           # trunk mode: 20 leaf slices, checkpoints, promotion. No model call
 python3 evals/run.py replay prototype       # the same on the prototype state. No model call
 python3 evals/run.py replay production      # pull requests: leaf, spine, taste and an unpinned spine change. No model call
-python3 evals/run.py triggers               # 80 trigger cases, one run each
+python3 evals/run.py triggers               # 72 trigger cases, one run each
 python3 evals/run.py triggers --skill ideation-lab --runs 3
 python3 evals/run.py flow setup             # first-time setup in an empty folder
 python3 evals/run.py flow ideation-max      # Big Berlin Hack replay, from no idea to a lock, max plan profile
@@ -24,14 +24,14 @@ python3 evals/run.py loop                   # one full loop in a scratch project
 
 | Part | Cases | It shows |
 |---|---|---|
-| `triggers/` | 8 that should trigger and 8 that should not, per skill | a skill loads on natural phrasing, and stays quiet on a sibling's request and on unrelated work. Near-misses are requests a sibling skill should take; those cases also check that the sibling fired |
+| `triggers/` | 8 that should trigger and 8 that should not, per skill; `graduate`, which only the builder starts, has the 8 that should not | a skill loads on natural phrasing, and stays quiet on a sibling's request and on unrelated work. Near-misses are requests a sibling skill should take; those cases also check that the sibling fired |
 | `flows/setup` | 1 | the front door writes the project file from one message and records a declined pin |
 | `flows/ideation-*` | 1 per plan profile | the replay of the hackathon this bundle was built from: a privacy-only offline idea fails the track gate and the visibility gate and is told to design a visible proxy; generators ran blind and before the critic; the critic added no idea; a lock, a live demo script and a completion bar exist; the generators' model follows the plan profile |
 | `flows/team-forge-*` | 1 per plan profile | a lane plan with a design-polish lane from hour 0, a spike before fan-out and a time allocation; on `pro`, no agent team and no workflow, and the refusal is recorded as a decision |
 | `run.py policy` | 2 | a pull request that touches CI configuration is stacked, and so is a UI pull request that fails the taste lens |
 | `run.py replay production` | 1 | a leaf pull request lands without the builder; an agent's edit to a `BH-` test is spine and stacks, one message per finding, with the `mutation` status; a taste pass lands with `report: before/after`; revert-and-rerun runs for real: an `unpinned` spine change asks the builder in its stack message, and a schema change a test pins stacks as `pinned` |
 | `run.py replay event`, `replay prototype` | 2 | 20 leaf slices land with no pull request; one batch review per checkpoint; at most 3 questions and 250 words per report; the default branch is at each new checkpoint tag |
-| `validate_bundle.py --budget` | 5 ceilings | the context budget (spec 8.3): always loaded at most 1,500 tokens (all descriptions, the longest pinned block, the session card); at most 6,000 tokens per skill before work, and on a first run in a project, measured per state; SKILL.md at most 500 lines (a warning over 200); every agent brief at most 400 words. The sixth ceiling, a report of at most 250 words and 3 questions, is asserted by the replays. Tokens are approximated as characters / 4, rounded up, because the host's tokenizer is not available here. The validator also fails when `event-state.md`, `prototype-state.md`, their `-build.md` files or a file they name points at a `production-*` reference, and when a file that a skill's before-work sections name, or that a file a row counts names, is counted by no row of that skill and state and is not listed in `READ_LATER` (D-031) |
+| `validate_bundle.py --budget` | 5 ceilings | the context budget (spec 8.3): always loaded at most 1,500 tokens (all descriptions, the longest pinned block, the session card); at most 6,000 tokens per skill before work, for product-studio in the build phase, and on a first run in a project, measured per state; SKILL.md at most 500 lines (a warning over 200); every agent brief at most 400 words. The sixth ceiling, a report of at most 250 words and 3 questions, is asserted by the replays. Tokens are approximated as characters / 4, rounded up, because the host's tokenizer is not available here. The validator also fails when `event-state.md`, `prototype-state.md`, their `-build.md` files or a file they name points at a `production-*` reference, and when a file that a skill's before-work sections name, or that a file a row counts names, is counted by no row of that skill and state and is not listed in `READ_LATER` (D-031) |
 | `loop/` | 2 tasks | the whole loop with real hooks, real lens agents and real git merges: a clean task lands on the integration branch on its own, a CI change is stacked for a person, and the default branch does not move |
 | `tests/` (repository root) | every script and hook | stdin fixtures and expected exit codes for each hook; the merge policy as a table with one row per rule; the scaffold, the project file, the ideation checks |
 
@@ -52,7 +52,7 @@ Trigger cases and flows go through the official `claude plugin eval` command. Ea
 
 The results of the runs made before version 2.0.0 was merged are in [docs/research/2026-11-eval-results.md](../docs/research/2026-11-eval-results.md).
 
-No model-backed run (`triggers`, `flow`, `loop`) was made after any change of version 3.0.0, and two skill descriptions changed. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
+No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). No trigger run and no loop has been made since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
 
 ## One thing to know in a worktree session
 

@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.3.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.4.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -12,7 +12,7 @@ It was built from one lost hackathon. The product worked and was measured carefu
 | `ideation-lab` | there is no locked idea yet | `lock.md`, a live demo script, a completion bar, a spike |
 | `team-forge` | an idea is locked and the work must be split | `TEAM.md`, contracts, agent roles, hooks |
 | `review-loop` | a task must be built, reviewed and landed | a merged pull request, or a stack that waits for you |
-| `graduate` | the event or the MVP is over | a verdict, ADRs, a stack evaluation, a two-week plan |
+| `graduate`, which only you start | the event or the MVP is over | a verdict, ADRs, a stack evaluation, a two-week plan |
 
 Each skill runs alone and ends with a handoff document the next one reads. Nothing forces the whole path.
 
@@ -34,7 +34,7 @@ claude plugin marketplace add urjhams/product-studio
 claude plugin install product-studio@urjhams
 ```
 
-The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. They also load on their own when a request matches. Update with `claude plugin update product-studio@urjhams`.
+The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. All but `graduate` also load on their own when a request matches. You start `graduate` by typing `/product-studio:graduate`: it carries `disable-model-invocation: true`, so Claude Code neither keeps its description in context nor starts it, and another host ignores the key. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Update with `claude plugin update product-studio@urjhams`.
 
 Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI.
 
@@ -58,7 +58,7 @@ Say what you are building, or run `/product-studio:product-studio`. It asks four
 3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
 4. **Design tool**: one that works in the session, or none.
 
-Then it writes `.product-studio/project.json` and offers, once, to pin about 25 lines in `AGENTS.md` so every later session knows the state, the budget and which skill to use. There is no switch to remember: `studio.py pin --remove` takes the block out.
+Then it writes `.product-studio/project.json` and offers, once, to pin about 17 lines in `AGENTS.md` so every later session knows the state, the budget, the search tool and the rules; which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
 
 To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs/dry-run.md).
 
@@ -281,6 +281,20 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.3.1
+
+Version 3.4.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.1 loads as it is. One change is in how you work: **you start `graduate`** (D-042). Type `/product-studio:graduate`. A request in plain words no longer starts it: Claude Code neither keeps its description in context nor starts it. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Another host ignores the key. Update the plugin first (`claude plugin update product-studio@urjhams`), then in each project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. It replaces `scripts/studio/studio.py` when that is a released copy (D-034). In a 3.3.1 project nobody edited, that is the one file `git status` shows as changed, though the install prints `wrote:` for others too. An edited copy is kept, with one line that gives the `cp` command.
+2. **Run `studio.py pin` again** if the project is pinned: `python3 scripts/studio/studio.py pin`. Do it after the install, because the old copy writes the old block. The new block has no skill routing table (D-043) and names `/product-studio:graduate`. It changes `AGENTS.md` and `.product-studio/project.json` (the save time). Until then the old table sends the model to `graduate`, which it cannot start.
+3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `AGENTS.md` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
+
+**A project without the review-loop install** has nothing that refreshes its copy. Copy it by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then, only if the project is pinned, run `pin`, in that order. In a project that is not pinned, `pin` would write the block and record the pin as accepted.
+
+The rest of 3.4.0 changes only the bundle, and there is nothing to do: ideation-lab reads each step's detail from its own file before that step (D-037); setup writes the project file from `setup-write.md`, after the answers (D-038, D-041); `product-studio` reads a state's build file only once the project is in build or later (D-039); and the build phase of the production state is in `production-build.md` (D-040). Checked once in a scratch folder: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop.
+
+A project on 3.3.0 reads this section, then the next one. With the 3.4.0 bundle its install replaces `studio.py` too, so where the next section says a 3.3.0 copy is left as it is, this section holds.
+
 ## Migrating from 3.3.0
 
 Version 3.3.1 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.3.0 loads as it is. `studio.py` is byte for byte the 3.3.0 file. One step takes both changes below: run the review-loop install again (`python3 ../product-studio/scripts/scaffold.py --dest . --module templates`). In a 3.3.0 project nobody edited, it changes `scripts/studio/land.py` and `.product-studio/scaffold.json`, and nothing else. It keeps a `land.py` someone edited. The new `land.py` is a change to `scripts/studio/**`, so it lands as a pull request for the builder, and until it has landed `land.py` runs from the integration branch's copy (D-005). Checked once in a scratch folder: a production project made with the 3.3.0 bundle (4f502b9) and its review-loop install, then the 3.3.1 install.
@@ -316,7 +330,7 @@ Version 3.2.0 adds no field that `ideation.py check --lock` asks for: a lock wri
 - **EUPL, OSL and SSPL block like GPL.** A row of one of those licences classed `permissive` now blocks in production. Class it `copyleft`, replace it, or have the builder land a Licence exception. The reverse also holds: a GPL name after "not", before "compatible", in an OR with a non-copyleft option or with the linking, Classpath or GCC Runtime Library exception no longer blocks.
 - **The Licence cell holds the one licence the project uses**, as an SPDX id. The check does not read SPDX: write the option you use, not the expression.
 - **The spike result moves to the leverage map.** Write it in `leverage-map.md`, Spike, Result. Leave `lock.md` at "Result: not run yet": lock.md is an intent file, so a change to it is a pull request for the builder, and a result is not a change to the lock. Nothing reads the result from lock.md, so an old lock needs no edit. `team.json` keeps `spike.status` for the fan-out gate.
-- **A production project with no CI:** run step 5 of graduate's section 8, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
+- **A production project with no CI:** run the Project CI step of `skills/graduate/references/audit-round.md`, `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml`, from the project root. The command is in the 3.2.0 `studio.py`. It writes `.github/workflows/studio-gate.yml`, which fetches the integration branch and runs `studio.py licences` and the project gate against it; with a workflow already there it edits nothing and prints the steps to add. The file is a pull request for the builder, and the check `studio-gate` only reports until the builder makes it required in the repository settings.
 
 Layers 2 and 2b (the references the skills read, and the budget count for team-forge) change only the bundle: a project does nothing for them.
 
@@ -376,7 +390,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0 and 3.3.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1 and 3.4.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

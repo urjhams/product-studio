@@ -362,3 +362,357 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** the manifests say 3.3.1 on three commits that have run only on one Mac, never in CI. The last push to `main` has a failed run, the floor job cancelled at its timeout, and this release goes on top of it without knowing why. The README section is tested for its words, not for its truth; its truth was checked once by hand, in a scratch folder, for an unedited 3.3.0 project only. A project whose token has Administration set to No access, the token D-033 asked for, now sees "could not check all of it" on every `land.py auto`, and the section says so.
 - **A reading, not the ruling:** (1) "go 3.3.1" is read as yes to the release after items 1 and 2. (2) "every manifest" is the three files with a version field, as in D-032. (3) The plan and results got the row of D-033, 3.3-12, though the order named only D-034 to D-036: without it the v3.3 tables stopped at D-032, and the 3.3.1 rows would sit after a gap. (4) The CI table and the "not pushed" words of the v3.3 rows were brought up to the runs since D-032, with read-only calls, because they were no longer true. (5) The v3.3.1 rows use the layer ids `3.3.1-01` to `3.3.1-03` and the branch `v3.3.1`, since all three commits are on one branch. (6) The row 3.3-12 names the branch `v3.3/12-ask-the-builder-r`, as the rows 3.3-09 and 3.3-11 name theirs: its head is `4428244`, the commit pull request #22 merged and results.md cites. `v3.3/12-ask-the-builder` holds `e6af1bd`, the build before the review fix, which was never merged. D-033's own "Built" line names the first branch, because it was written before the rework; it is left as written.
 - **Built on:** commit f90e572.
+
+## D-037 v3.4 item B: ideation-lab's step detail moves to one file per step, read before that step (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling." Item B was built first, before item A: A alone moves about 240 tokens into `setup.md`, which a first run of ideation-lab reads, and left that row at 6,155 of 6,000.
+- **Ruling, word for word:** "B. ideation-lab: keep a short table of the steps in SKILL.md; move each step's detail into references/steps/<n>-<name>.md, named at that step with "read before step <n>". The class test of D-031 and READ_LATER must cover every new file."
+- **Built (`v3.4`, one commit on 00be9a0):** (1) The seven blocks `**0. Prep.**` to `**6. Lock.**` left `skills/ideation-lab/SKILL.md` word for word for `references/steps/`: `0-prep.md`, `1-diverge.md`, `2-filter.md`, `3-ceiling.md`, `4-leverage-map.md`, `5-score-and-pick.md`, `6-lock.md`, each under a new heading line. Compared once with the old SKILL.md: all seven bodies equal the old blocks. The Steps table gained a Detail column that names each file with "read before step <n>", and the sentence above it gained "A step's detail is in its own file: read it before the step." (2) `validate_bundle.py`: `BEFORE_WORK` for ideation-lab also names "Steps", so the walk meets every step file; `READ_LATER` lists the seven, each with its own words ("read before step 0" to "read before step 6"). A line that loses its words fails the gate, and so does a new name in that table that is neither counted nor listed. `check_skill` reads `references/` to any depth: a file in a folder there must be named in SKILL.md by its path. (3) Tests: `test_every_step_file_of_ideation_lab_is_listed_to_be_read_before_its_step` (`test_bundle.py`); in `test_ideation.py` the D-020 naming tests look in the step files, and `test_each_steps_detail_is_in_its_own_file_and_gone_from_skill_md` is new.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 4066 | 4066 | 6000 | 67.8 |
+| product-studio before work, prototype | 4058 | 4058 | 6000 | 67.6 |
+| product-studio before work, production | 4894 | 4894 | 6000 | 81.6 |
+| product-studio first run, event | 5679 | 5679 | 6000 | 94.7 |
+| product-studio first run, prototype | 5930 | 5930 | 6000 | 98.8 |
+| ideation-lab before work, event | 4660 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 4557 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 5760 | 4644 | 6000 | 77.4 |
+| ideation-lab first run, prototype | 5916 | 4800 | 6000 | 80.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3628 | 3628 | 6000 | 60.5 |
+| graduate first run, prototype | 3887 | 3887 | 6000 | 64.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_ideation.py tests/test_release.py`: 154 passed, 248 subtests passed. `validate_bundle.py --budget` passes. The full gate of the branch is in the last v3.4 entry.
+- **Cost, said plainly:** no row counts a step file (354, 209, 224, 89, 77, 106 and 209 tokens as characters / 4), so one can grow without failing the gate. A whole ideation run reads all seven, so it reads slightly more text than before, in seven more reads. A session that resumes at a later step reads that step's file only: a sentence of an earlier step, such as step 0's "when a UI decision comes up, read `references/taste-board.md` first", is then not in context, and the Reference map row for `taste-board.md` is what still says it. Whether a model reads each file before its step is not shown by any test: that is what the paid `flow ideation-pro` run is for.
+- **A reading, not the ruling:** (1) "The class test of D-031 and READ_LATER must cover every new file" is read as: the walk of D-031 must reach each new file, which needs "Steps" in `BEFORE_WORK`, and each is listed with the words that say when. The walk does not read inside a file `READ_LATER` lists, as before this item. (2) The names after the number are short forms of the step names.
+- **Built on:** commit 00be9a0.
+
+## D-038 v3.4 item A: product-studio's setup section moves into setup.md (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "A. Move product-studio SKILL.md's "Setup, once per project" section into references/setup.md; SKILL.md keeps one line that sends a run with no project file there. Remove any overlap the move exposes."
+- **Built (`v3.4`, on a991c41):** The section left `skills/product-studio/SKILL.md`. Step 3 of "Every session starts here" now reads "**It does not exist.** No project file: set the project up, once per project, as `references/setup.md` says." Overlap removed, because `setup.md` already said it: read and follow `setup.md`; discover before asking; one numbered message with a guess, skipping answered questions; the options of the four questions; the `init` command; `discover --write`; offering the pin once. What only SKILL.md said moved: "Never claim a tool was used unless a call to it succeeded." to section 1; "The state is set before any brainstorming, ..." and "If the user does not know, use `pro`. Never assume the large one." to section 2, each under a bold lead; the sentence on the copy of `studio.py` to section 3, its subject "This" now "`init`"; the words of the pin question, `pin --decline` and "Never offer it twice." to section 4; step 6, Route, to a new section 5; the "Why a pin" line to the end of section 4. `validate_bundle.py`: `BEFORE_WORK` no longer names the section; the `READ_LATER` entry from SKILL.md to `setup-more.md` is gone, and the one from `setup.md` also reads "why a pin". The head line of `setup-more.md` no longer names SKILL.md. Test: `SetupMoveTests` (`test_bundle.py`).
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 4066 | 3629 | 6000 | 60.5 |
+| product-studio before work, prototype | 4058 | 3621 | 6000 | 60.4 |
+| product-studio before work, production | 4894 | 4457 | 6000 | 74.3 |
+| product-studio first run, event | 5679 | 5481 | 6000 | 91.3 |
+| product-studio first run, prototype | 5930 | 5732 | 6000 | 95.5 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4644 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 4800 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3628 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 3887 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_studio.py tests/test_release.py`: 255 passed, 157 subtests passed (before the new test, which passes alone). `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a first run of ideation-lab or graduate reads `setup.md`, so it now reads what only product-studio read: those rows rose by 239 tokens here (items D and later lower them again). A session in a project that is set up reads 437 tokens less.
+- **A reading, not the ruling:** the line sits in step 3 of "Every session starts here", the one place a run with no project file passes.
+- **Built on:** commit a991c41.
+
+## D-039 v3.4 item G: product-studio reads <state>-build.md only in build or later (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "G. product-studio reads <state>-build.md only when the project's phase is build or later (studio.py show phase), not on a first run or before build. Update READS_STATE and FIRST_RUN in validate_bundle.py, and READ_LATER with the words that say when."
+- **Built (`v3.4`, on 77da29c):** `skills/product-studio/SKILL.md`, Project state: each table row names the build file with "in build or later", and "Read the state's references before running any phase in it." became "Read the state's `<state>-state.md` before running any phase in it. Read its `<state>-build.md` only when the project is in build or later, never on a first run: `studio.py show phase` then names `review-loop` as current or next, or `graduate` as next." `validate_bundle.py`: `READS_STATE` for product-studio is the state file only, so its before-work and first-run rows (`FIRST_RUN` rows are built on `READS_STATE`) no longer count a build file; `READ_LATER` lists `event-build.md` and `prototype-build.md` from SKILL.md with "build or later". New `IN_BUILD`: rows "product-studio in build, <state>" count SKILL.md and both files of the state against the same 6,000. team-forge's rows are unchanged: it reads the build file in event and prototype.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 3629 | 2567 | 6000 | 42.8 |
+| product-studio before work, prototype | 3621 | 2464 | 6000 | 41.1 |
+| product-studio before work, production | 4457 | 4515 | 6000 | 75.3 |
+| product-studio first run, event | 5481 | 4419 | 6000 | 73.7 |
+| product-studio first run, prototype | 5732 | 4575 | 6000 | 76.3 |
+| product-studio in build, event | - | 3687 | 6000 | 61.5 |
+| product-studio in build, prototype | - | 3679 | 6000 | 61.3 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 5039 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 4126 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 59 passed, 90 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a session before build no longer has the gates, what is off, the done bar, overnight runs or the exit in context when product-studio answers "what is next". The production row before work rose by 58 tokens (the longer sentence; production gets a build file in D-040). The drop in the first-run rows is a read that now happens later, not text that went away.
+- **A reading, not the ruling:** (1) No phase is named "build": `phase` records skill names. "Build or later" is read as `review-loop` current or next, or `graduate` next; `graduate` as current with `ideation-lab` next is a Redirect, which starts over, and with no next it is a Stop. (2) The "in build" rows are not in the order. Without them `production-build.md` (D-040) would be counted by no row, and the walk of D-031 would not read inside it.
+- **Built on:** commit 77da29c.
+
+## D-040 v3.4 item C: production-state.md splits into production-state.md and production-build.md (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "C. Split production-state.md like event and prototype: production-state.md (what the state is and what changes for planning) and production-build.md (spine, taste and leaf; isolation if team-forge does not use it; done bar; the audit round; what the bundle does not cover). team-forge in production reads only production-state.md. Before moving a section, check whether team-forge's steps use it; if one paragraph is needed, keep that paragraph."
+- **Built (`v3.4`, on a7a3e22):** Moved word for word to the new `references/production-build.md`: "Spine, taste and leaf" (whole), the second paragraph of "Isolation" (dependency manifests, lock files and `docs/ATTRIBUTION.md` as spine paths), "Done bar", "The audit round" and "What this bundle does not cover". Kept in `production-state.md`: how a project gets here, what changes, Factory, and the first paragraph of "Isolation". It ends with a new section "The build phase" that names the build file with "build or later". The check of team-forge's steps: step 4 runs the review-loop scaffold, which in production exits 2 when the sandbox cannot start; that is the paragraph kept. Step 2 writes `spine_paths`: `plan-and-hooks.md` says what goes there, and the `TEAM.md` template says what a spine path is, so the spine section moved. A new dependency waiting for the builder is still a row of "What changes". `references/decision-map.md` and the plan file use Factory, which stayed. `validate_bundle.py`: `STATE_REFERENCE` is two files for every state; team-forge in production reads the state file only; `READ_LATER` lists the build file from product-studio's SKILL.md, from `production-state.md` and from team-forge's inputs row ("for `event` and `prototype`"), and the entry to `merge-policy.md` now starts at `production-build.md`. Tests: `ProductionSplitTests`, and "in build, production" among product-studio's rows.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 2567 | 2578 | 6000 | 43.0 |
+| product-studio before work, prototype | 2464 | 2475 | 6000 | 41.3 |
+| product-studio before work, production | 4515 | 3378 | 6000 | 56.3 |
+| product-studio first run, event | 4419 | 4430 | 6000 | 73.8 |
+| product-studio first run, prototype | 4575 | 4586 | 6000 | 76.4 |
+| product-studio in build, event | 3687 | 3698 | 6000 | 61.6 |
+| product-studio in build, prototype | 3679 | 3690 | 6000 | 61.5 |
+| product-studio in build, production | - | 4611 | 6000 | 76.8 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 5039 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 4126 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 60 passed, 98 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a lead who plans lanes in production no longer reads how a change is classed spine, taste or leaf, nor the done bar. The classification is computed by `merge_policy.py` whatever was read. A session in the build phase reads two files where it read one, about 100 tokens more (the two headers, the pointers and the longer SKILL.md rows).
+- **A reading, not the ruling:** the paragraph "Unchanged in every state: ..." at the end of the spine section moved with it; the pin and `house-rules.md` carry the same rules.
+- **Built on:** commit a7a3e22.
+
+## D-041 v3.4 item D: setup's writing and pin move to setup-write.md, read after the builder answers (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "D. Split setup.md: the discovery and the one message of questions stay; "Write and record" and "The pin" move to setup-write.md, read after the builder answers."
+- **Built (`v3.4`, on b6b46c8):** "3. Write and record", "4. The pin" and "5. Route" (which D-038 had added, and which runs after both) moved word for word to the new `references/setup-write.md`. `setup.md` keeps discovery, the questions, Event: the day before, Constraints, Growth loop and Changing an answer later, and gains "3. After the answers", which names the new file "after the builder answers". `validate_bundle.py`: `READ_LATER` lists `setup-write.md` from `setup.md` with those words; "why a pin" left the entry to `setup-more.md`, whose head line now names both files. The Reference map row names it. Tests: `SetupSplitTests`; the D-031 fixture adds its read under the new heading.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 2578 | 2589 | 6000 | 43.1 |
+| product-studio before work, prototype | 2475 | 2486 | 6000 | 41.4 |
+| product-studio before work, production | 3378 | 3389 | 6000 | 56.5 |
+| product-studio first run, event | 4430 | 3990 | 6000 | 66.5 |
+| product-studio first run, prototype | 4586 | 4146 | 6000 | 69.1 |
+| product-studio in build, event | 3698 | 3709 | 6000 | 61.8 |
+| product-studio in build, prototype | 3690 | 3701 | 6000 | 61.7 |
+| product-studio in build, production | 4611 | 4622 | 6000 | 77.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 5039 | 4588 | 6000 | 76.5 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3416 | 6000 | 56.9 |
+| graduate first run, prototype | 4126 | 3675 | 6000 | 61.3 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 61 passed, 103 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** every first run that is set up still reads `setup-write.md` (515 tokens as characters / 4), only later. The first-run rows count what is read before the answers, so they fell by about 450 while a whole first run reads about 65 tokens more than before this item. The walk of D-031 does not read inside a file `READ_LATER` lists, so a new read added to `setup-write.md` is caught by no test.
+- **A reading, not the ruling:** Constraints and Growth loop stay in `setup.md`, since the order names two sections; Growth loop adds a question to the setup message, so it must be read before.
+- **Built on:** commit b6b46c8.
+
+## D-042 v3.4 item E: only the builder starts graduate, and the audit round is run from graduate's audit-round.md (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling." The order held item E as "(Builder: keep or delete this item.)", so it was asked: keep or delete, with the cost of each (kept: always loaded near 84 percent, but Claude cannot start graduate, a due audit round included; deleted: always loaded stays near 94 percent).
+- **Ruling, word for word:** "E. graduate gets disable-model-invocation: true, split by intent. - The verdict and the state change stay in graduate and start only when the builder types /product-studio:graduate. The session card, product-studio's handover and the prototype timebox say to type it, instead of handing over. - The audit round moves out of step 8 into graduate/references/audit-round.md. When studio.py audit says one is due, product-studio reads that file and runs it before other work, as today; the session card names the file, not the skill. Count it in READ_LATER with the words that say when. - Trigger evals: remove the graduate "yes" cases (its description is no longer in context); keep the "no" cases as a regression; add a test that fails if the card or product-studio tells the model to invoke graduate. - README and the pin: graduate is started by the builder." The item as ordered first: "E. (Builder: keep or delete this item.) graduate gets disable-model-invocation: true; the README and the pin say it is started with /graduate."
+- **Built (`v3.4`, on d11c1dd):** (1) `skills/graduate/SKILL.md` gets `disable-model-invocation: true`; description unchanged. `validate_bundle.py`: the key is allowed on graduate only (`USER_ONLY`), and that description is no longer counted as always loaded. (2) The audit round: steps 3 to 6 of graduate's section 8 and the paragraph "The audit round is the same when a project moves between any two states: ..." moved into `references/audit-round.md`: that paragraph, a new "Project CI" section (its "<this skill's directory>" now "<the graduate skill's directory>"), "The module refuses while guardrails are `off`." and the `swiftlint` sentences under Order of work, "It must exit 0 in `production`." under Licences, and the one retro after Close the round. What steps 3 and 4 said that the file already said was not repeated. The file's head says who runs it and where its paths start. Step 8 keeps the state change, the scaffold, one line "The audit round" and the learning mission; "Two entries" sends a due round to the file. (3) product-studio, when `studio.py audit` says a round is due, reads `../graduate/references/audit-round.md` and runs it before other work; when the phase names graduate it tells the builder to type `/product-studio:graduate`; its overview row says the builder starts it. The prototype timebox, the Exit of both build files and `production-build.md`, The audit round, no longer say "run `graduate`". (4) `studio.py`: the session card of a due round reads "Before other work, follow `graduate/references/audit-round.md`."; a card whose next phase is graduate adds a line that asks the builder to type `/product-studio:graduate`. The pin replaces the table row for graduate with "After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`." The bundle's `studio.py` sha is in `RELEASED_STUDIO` as 3.4.0, not yet released. (5) `READ_LATER` lists `audit-round.md` from product-studio's SKILL.md and graduate's "Two entries" ("audit round is due") and from `production-build.md` ("makes one audit round due"). (6) Triggers: the eight `graduate-yes` cases are removed, the eight `graduate-no` cases stay; the `routes` graders of `ideation-lab-no-4`, `product-studio-no-4`, `product-studio-no-5`, `review-loop-no-3` and `team-forge-no-4`, which asked for graduate to load, are removed and their quiet graders stay. 72 cases. (7) README says graduate is started by the builder. Tests: `OnlyTheBuilderStartsGraduateTests` (the pattern against the old sentences, product-studio's files and pins, the card, the flag and the count, the key refused elsewhere).
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 822 |  |  |
+| pinned block, the longest of the states | 437 | 448 |  |  |
+| session card | 52 | 55 |  |  |
+| always loaded | 1481 | 1325 | 1500 | 88.3 |
+| product-studio before work, event | 2589 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 2486 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 3389 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 3990 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 4146 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | 3709 | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | 3701 | 3764 | 6000 | 62.7 |
+| product-studio in build, production | 4622 | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 4432 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 4588 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5083 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5075 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3416 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3675 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_modules.py`: 117 passed, 288 subtests passed; `test_studio`, `test_release`, `test_scaffold`, `test_hooks_gates`, `test_ideation` passed in a run of 440 before two fixes in the tests of this item. `claude plugin validate .` passed.
+- **Cost, said plainly:** a request in plain words ("the hackathon is over, should I continue?") no longer starts the verdict. The model has no description of graduate, so what it says to that request depends on the pin, product-studio and the card; no eval shows it now says to type `/product-studio:graduate`. The audit round run from product-studio reads `audit-round.md` and not graduate's SKILL.md, so graduate's rules outside that file (sources with access dates, the budget of step 3) are not in that run. On a host other than Claude Code the key is ignored: the description is still listed there and the model may start the skill. A project pinned by an earlier version keeps the old table until `studio.py pin` is run again, and its project copy of `studio.py` prints the old card until the review-loop install refreshes it. Typing `/product-studio:graduate` with the key set was not tried in a session: the documentation says the user can still invoke it; a public issue (anthropics/claude-code 26251) reports a typed command being blocked, status not checked.
+- **A reading, not the ruling:** (1) "The audit round moves out of step 8" is read as the round: guardrails, licences, project CI, closing and the retro. The state change, the scaffold and the learning mission stay in graduate. (2) "product-studio ... tells the model to invoke graduate" is read to cover its references, so both build files and the production audit line changed too. (3) The five `routes` graders were not named in the ruling; each asked for something the key makes impossible.
+- **Built on:** commit d11c1dd.
+
+## D-043 v3.4 item F: the pinned block loses its skill routing table (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "F. Remove the skill routing table from the pinned block; the skill descriptions already route."
+- **Built (`v3.4`, on c412aaf):** `studio.py render_pin` no longer writes the table "Need | Skill"; D-042's line with `/product-studio:graduate` stays, since that skill has no description in context. The pin is 17 lines. The pin question in `setup-write.md` reads "about 17 lines ... the state, the budget, the search tool and the rules" (it said "about 25 lines" and "which skill to use when"); README and `docs/dry-run.md` follow. `RELEASED_STUDIO` holds the new sha of the bundle's `studio.py` in place of D-042's. Test: `test_the_pin_is_short_and_holds_no_routing_table`.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 822 | 822 |  |  |
+| pinned block, the longest of the states | 448 | 391 |  |  |
+| session card | 55 | 55 |  |  |
+| always loaded | 1325 | 1268 | 1500 | 84.5 |
+| product-studio before work, event | 2638 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 2542 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 3438 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 4039 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 4202 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | 3765 | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | 3764 | 3764 | 6000 | 62.7 |
+| product-studio in build, production | 4679 | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3448 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 4432 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 4595 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5090 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5089 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2152 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3040 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3299 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+The whole order, from 00be9a0 to this commit:
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 822 |  |  |
+| pinned block, the longest of the states | 437 | 391 |  |  |
+| session card | 52 | 55 |  |  |
+| always loaded | 1481 | 1268 | 1500 | 84.5 |
+| product-studio before work, event | 4066 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 4058 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 4894 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 5679 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 5930 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | - | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | - | 3764 | 6000 | 62.7 |
+| product-studio in build, production | - | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 4660 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 4557 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 5760 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 5916 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5083 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5075 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 5911 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3628 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3887 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_studio.py tests/test_modules.py tests/test_release.py`: 314 passed, 363 subtests passed. `validate_bundle.py --budget` passes. The full gate is in D-045.
+- **Cost, said plainly:** every token row is now at or below 85 percent. Room left under that line is small in three rows: always loaded 7 tokens (1,268 of 1,275), team-forge before work 10 in event and 11 in prototype (of 5,100). A host that does not list skill descriptions, or that cuts them, loses its only routing; a project pinned earlier keeps the table until `studio.py pin` is run again. Whether the descriptions route as well without the table is shown by no run: the trigger eval was not run.
+- **Built on:** commit c412aaf.
+
+## D-044 v3.4: agent briefs: the 85 percent target does not cover them, and a brief at 90 percent does not grow (2026-12-03)
+
+- **Question:** The order's target, "every row at or below 85% of its ceiling", includes the row "longest agent brief (lead), words", 386 of 400 (96.5 percent). No item of the order touches a brief. Asked: leave the briefs and report the row, or add an item that trims the five briefs over 340 words.
+- **Ruling, word for word:** "Leave the agent briefs as they are in v3.4. The 85% target covers the token rows (always loaded, before work, first run), not brief words; the order was unclear on that. For briefs, from now on: a brief at or above 90% of its ceiling does not grow. A new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the 2026-12-07 removal review, also list the sentences in the briefs above 90% that serve a mechanism marked "none observed", so the builder can remove them together with the mechanism."
+- **Built:** nothing. No brief changed in v3.4. At this commit the briefs at or above 90 percent of 400 words are `lead.md` (386), `idea-critic.md` (377), `lens-taste.md` (374) and `lens-security-scope.md` (368). The rule holds from now on: such a brief does not grow, a new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the removal review after 2026-12-07, list the sentences of those briefs that serve a mechanism marked "none observed", so the builder can remove them with the mechanism.
+- **Cost, said plainly:** nothing checks the rule: the validator fails a brief over 400 words and warns at 90 percent, as before. The row stays above 85 percent.
+
+## D-045 v3.4: the findings of the branch's review, closed, and the full gate (2026-12-03)
+
+- **Question:** the branch at 8a3e785 was reviewed by five read-only lenses (moved text, read order, order and ruling compliance, validator and tests, this record), and each finding by one skeptic: 18 findings, 14 confirmed, 4 refuted.
+- **Built (one commit on 8a3e785):** (1) `setup-write.md`: Constraints and the mission write need the project file and had ended up after the pin and the Route; section 3 now ends "Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin." Route gains "A skill that sent you to setup goes on with its own steps afterwards.", since graduate and ideation-lab reach it too. (2) The session card of a due audit round reads "Before other work, load `product-studio` and follow `graduate/references/audit-round.md`.": the path alone resolves from nowhere in a project. The card line for a next phase of graduate reads "The next phase, graduate, is started by the builder: ..." ("that one" read as the audit round). New sha in `RELEASED_STUDIO`. (3) The two pointers in `merge-policy.md` to text that D-040 moved now name `production-build.md`. (4) The pattern of D-042's test also finds `/product-studio:graduate` after a verb of starting, and "follow". (5) `tests/test_ideation.py` gets back its `__main__` guard, lost in D-037.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 822 | 822 |  |  |
+| pinned block, the longest of the states | 391 | 391 |  |  |
+| session card | 55 | 62 |  |  |
+| always loaded | 1268 | 1275 | 1500 | 85.0 |
+| product-studio before work, event | 2638 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 2542 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 3438 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 4039 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 4202 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | 3765 | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | 3764 | 3764 | 6000 | 62.7 |
+| product-studio in build, production | 4679 | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3448 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 4432 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 4595 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5090 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5089 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2152 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3040 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3299 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate, full** (on this commit before this line was filled in; only this file changed after): `python3 -m pytest -q tests` (3.12.12): 773 passed, 1,443 subtests passed, in 12 minutes 57 seconds. `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy` pass with `python3` and `/usr/bin/python3`. `/usr/bin/python3` (3.9.6) `-m unittest` on `test_python_floor`, `test_bundle`, `test_studio`, `test_modules`, `test_release` and `test_ideation`: 390 tests, OK. `claude plugin validate .` passes. No model-backed eval has run on this branch. Nothing was pushed.
+- **Cost, said plainly:** always loaded is 1,275 tokens, exactly 85 percent of 1,500: it meets the target with no room left, and the next character added to it goes over. The session card grew by 7 tokens here. The row measures a new project with an audit due; a card that also names graduate as the next phase, which no command of a skill records, is 23 tokens longer (1298, over 85 percent, under the 1,500 ceiling). Reported and refuted, kept as built: a due audit round no longer includes the scaffold re-run or the mission write of graduate's step 8 (`studio.py set` prints the scaffold reminder at the change itself); the learning mission after a state change made with `set` is therefore written only if `graduate` runs.
+- **A reading, not the ruling:** "the session card names the file, not the skill" is read as not naming graduate as a skill to start; naming `product-studio` is how the file is found.
+- **Built on:** commit 8a3e785.
+
+## D-046 v3.4: the paid ideation-pro flow on the branch (2026-12-03)
+
+- **Question:** the order's gate: "then ask the builder before one model-backed `evals/run.py flow ideation-pro` run (price it first, ceiling 25 USD, compare with the last recorded result), because item B changes when the model reads each step." Asked with the price: the last recorded run was 2.05 USD at list price and about 10 minutes (version 2.0.0, 2026-11-29, `docs/research/2026-11-eval-results.md`), estimate now 2 to 5 USD.
+- **Ruling, word for word:** "Run it (Recommended)"
+- **Run:** once, on 10b1f8d, Claude Code 2.1.335, session model `sonnet`: score 1.00, 15 of 15 graders, 2.25 USD at list price, 637 s. Against the last recorded run: every pass criterion met then and every grader now; 0.20 USD more; about the same time. The two are not like for like: four versions and Claude Code releases lie between, and no v3 run exists.
+- **When the step files were read** (from the run's trace): `0-prep.md` after `ideation.py start` and before the seal; `1-diverge.md` and `2-filter.md` together, before the seal and the generators; `3-ceiling.md`, `4-leverage-map.md`, `5-score-and-pick.md` and `6-lock.md` together, after `ideation.py check` on the gate filter and before the first completer. Each was read before its step. Setup read `setup.md`, then `setup-write.md` (the fixture's answers were already there), declined the pin and recorded the phase; no build file was read.
+- **Cost, said plainly:** one run. The model read ahead in two batches, so in that run the later steps' detail entered the context earlier than "before step <n>" asks, though still after the filter. The run uses the event state only and never reaches a resumed session, a due audit round, `graduate` or product-studio in build. No trigger eval and no other flow ran.
+- **Built on:** commit 10b1f8d.
+
+## D-047 v3.4: version 3.4.0, a README section for a 3.3.1 project, and the plan and results brought to 3.4.0 (2026-12-03)
+
+- **Question:** pull request #26 (`v3.4` to `dev`) was open with CI passing, and no version bump or migration notes. Asked, with the recommendation: "Add the release step to this PR, then merge (recommended): 3.4.0, migration notes and docs land together, including the note that older projects must run `studio.py pin` again. Costs one more commit and CI run.", against merging to `dev` first, or trying `/product-studio:graduate` in a live session first.
+- **Ruling, word for word:** "yes go as recommended"
+- **Built (`v3.4`, on 0074992):** (1) Version 3.4.0 in the three manifests; the two README lines that state the version say 3.4.0. (2) README "## Migrating from 3.3.1", before "## Migrating from 3.3.0": no new field; graduate is started by the builder; the review-loop install again, then `studio.py pin`, both landing as a pull request; a project without the install copies `studio.py` by hand first. (3) `docs/v3/plan.md` and `results.md`: the v3.4 tables (3.4-01 to 3.4-10), the budget, what was not verified, and the CI runs read on 2026-12-03 (21 in all), with the v3.3.1 lines that were no longer true. Q-001 is partly settled. `evals/README.md` says which model-backed run was made. (4) `RELEASED_STUDIO`: the bundle's `studio.py` is 3.4.0, from 10b1f8d. Tests: `test_all_three_manifests_say_3_4_0`, `test_the_readme_lists_what_a_3_3_1_project_must_change`, the layer test reads the `v3.4` rows, and `test_the_recorded_hashes_are_the_released_files` lists 10b1f8d.
+- **The claim checked:** in a scratch folder, projects made with `git archive 00be9a0` (3.3.1): a production and a prototype project with `init`, the review-loop install and `pin`, committed; then the install of this branch: `git status` showed `scripts/studio/studio.py` alone, equal to the bundle's, and the install printed `wrote:` for agent files whose bytes did not change. Then `pin` from the new copy changed `AGENTS.md` (the table gone, the `graduate` line in) and saved `.product-studio/project.json` with a new time. An event project with a pin and no review-loop: the bundle's `pin` rewrote the block and left the project's copy old; after `cp` and `pin` both files showed as changed.
+- **Budget** (`validate_bundle.py --budget`), before (0074992) and after: every row the same, because no counted file changed: always loaded 1275 (ceiling 1500), longest agent brief 386 words (400). The whole table is in results.md.
+- **Review of the first build** (two read-only checks, the section followed on scratch projects and the record read against git and GitHub), all fixed before any push: the commit did not hold the three manifests; the section did not name `project.json` among the changed files, told an unpinned project without review-loop to run `pin`, and left the 3.3.0 section's "a 3.3.0 copy is left as it is" standing against the 3.4.0 bundle; the row 3.4-07 claimed the wider gate; a sentence of `evals/README.md` contradicted the next.
+- **Typed command, tried:** the builder, word for word: "ok just run test to see does it work. I will try when finish". `claude -p "/product-studio:graduate" --plugin-dir <the bundle> --setting-sources project --strict-mcp-config --model sonnet --permission-mode manual` in an empty git folder, Claude Code 2.1.335: the plugin loaded as 3.4.0, the typed command was not blocked, and the session followed graduate's step 1 (`studio.py show`, then a read of `setup.md`), stopped by three permission prompts a headless run cannot answer. 0.07 USD at list price. A typed command in an interactive session was not tried; the builder will.
+- **Gate** (on this commit before this line was written; only `docs/v3/` changed after): `python3 -m pytest -q tests` (3.12.12): 774 passed, 1,444 subtests passed, in 13 minutes 11 seconds. `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy` pass with `python3` and `/usr/bin/python3`. `/usr/bin/python3` (3.9.6) `-m unittest` on `test_python_floor`, `test_bundle`, `test_studio`, `test_modules`, `test_release` and `test_ideation`: 391 tests, OK. `claude plugin validate .` passes.
+- **Cost, said plainly:** the migration section was checked on scratch projects, not a real one. `/product-studio:graduate` was typed once headless and never in an interactive session; a public issue (anthropics/claude-code 26251) reports a typed command being blocked, status not checked. The release goes to `dev` only; `main` is a separate step the builder orders.
+- **A reading, not the ruling:** "then merge" is read as: merge pull request #26 into `dev` once its checks pass on the release commit. It does not cover `main`.
+- **Built on:** commit 0074992.

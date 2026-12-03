@@ -16,7 +16,7 @@ Run these, one command per call, and keep the output for the questions below.
 
 On a host that is not Claude Code, skip the first two and read the tool list instead.
 
-A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used.
+A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used. Never claim a tool was used unless a call to it succeeded.
 
 ## 2. The one message of questions
 
@@ -28,6 +28,10 @@ Ask once, numbered, each with your guess. Skip a question the user already answe
 3. Search tool for this project: 1) built-in search (default)  2) <server found>  3) another one (name it)
 4. Design tool: 1) <tool found>  2) <tool found>  3) none
 ```
+
+**State.** The state is set before any brainstorming, because it decides how much rigor everything after it carries.
+
+**Plan profile.** If the user does not know, use `pro`. Never assume the large one.
 
 **Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list). The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
 
@@ -41,21 +45,9 @@ If the user names a search server that is not connected, or asks how the choice 
 
 In an empty repository, read `references/setup-more.md`, Event: the day before.
 
-## 3. Write and record
+## 3. After the answers
 
-```sh
-python3 scripts/studio.py --dir <project> init "<name>" --state <event|prototype> --plan <max|pro> --research <builtin|server> --design <tool>
-python3 scripts/studio/studio.py discover --write
-python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, search <tool>, design <tool>" --why "<the user's answers, in their words>"
-```
-
-If the project has a test, build or format command, set it now so the hooks can use it:
-
-```sh
-python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile.gates.build_cmd=<command>" "profile.gates.format_cmd=<command> {file}"
-```
-
-Commit the project file. Once review-loop is installed, it lands on the integration branch with the builder's approval, and a later `studio.py set` is a change to a sensitive file that lands the same way.
+Read `references/setup-write.md` after the builder answers: it writes and records the project file, offers the pin and routes.
 
 ## Constraints (P1-13)
 
@@ -69,10 +61,6 @@ In production, and for `--set` and a number with no check command, read `referen
 ## Growth loop
 
 In a prototype or production project, follow `references/growth-loop.md`: add the learning mission as one optional question to the setup message and write `docs/learning/MISSION.md`. An event skips it.
-
-## 4. The pin
-
-Offer it once, right after the project file exists. `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
 
 ## Changing an answer later
 

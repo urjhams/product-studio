@@ -125,6 +125,23 @@ Built on 4f502b9, the merge of pull request #22 into `dev`, which holds 3.3.0. L
 | 3.3.1-02 | `v3.3.1` | `land.py protection` judges the token by what it is, not by the account's admin role, and says "could not check" when the token cannot read the bypass setting | D-035 |
 | 3.3.1-03 | `v3.3.1` | Version 3.3.1 in the three manifests, the README section "Migrating from 3.3.0", this plan and the results brought to 3.3.1 | D-036 |
 
+## v3.4 (2026-12-03)
+
+Built on 00be9a0, the merge of pull request #24 into `dev`, which holds 3.3.1: the budget order of 2026-12-03, items A to G, then the release. Target: every token row of the budget at or below 85 percent of its ceiling, with no ceiling raised. Item B was built first, since item A alone broke a ceiling. The commits are on one branch, `v3.4`, in the order below.
+
+| v3.4 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.4-01 | `v3.4` | Item B: each step of ideation-lab has its own file, read before that step | D-037 |
+| 3.4-02 | `v3.4` | Item A: product-studio's setup section moves into `setup.md` | D-038 |
+| 3.4-03 | `v3.4` | Item G: product-studio reads a build file only in build or later | D-039 |
+| 3.4-04 | `v3.4` | Item C: `production-state.md` splits, and team-forge reads the state file only | D-040 |
+| 3.4-05 | `v3.4` | Item D: writing the project file and the pin move to `setup-write.md` | D-041 |
+| 3.4-06 | `v3.4` | Item E: only the builder starts `graduate`; `product-studio` runs a due audit round | D-042 |
+| 3.4-07 | `v3.4` | Item F: the pin loses its routing table; the ruling on agent briefs | D-043, D-044 |
+| 3.4-08 | `v3.4` | The findings of the branch's review, closed | D-045 |
+| 3.4-09 | `v3.4` | The paid `ideation-pro` flow, recorded | D-046 |
+| 3.4-10 | `v3.4` | Version 3.4.0 in the three manifests, the README section "Migrating from 3.3.1", this plan and the results brought to 3.4.0 | D-047 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

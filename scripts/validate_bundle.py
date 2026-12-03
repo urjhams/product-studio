@@ -33,6 +33,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate")
 PORTABLE_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+# Only the builder starts these (D-042). Claude Code then leaves the description out of the context, so it is not counted
+# as always loaded. The key is not in the portable set: another host ignores it and still lists the description.
+USER_ONLY = ("graduate",)
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
@@ -42,17 +45,21 @@ MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
 ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
 STATES = ("event", "prototype", "production")
-# A state's reference. Event and prototype are two files: <state>-state.md says what the state is, <state>-build.md holds
-# the build phase (gates and review, what is off, the done bar, overnight runs, exit). Production is one file.
-STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in (("state", "build") if state != "production" else ("state",))]
-                   for state in STATES}
+# A state's reference is two files: <state>-state.md says what the state is and what changes for planning,
+# <state>-build.md holds the build phase (event and prototype: gates and review, what is off, the done bar, overnight runs,
+# exit; production, D-040: spine, taste and leaf, the dependency paths, the done bar, the audit round).
+STATE_REFERENCE = {state: [f"product-studio/references/{state}-{kind}.md" for kind in ("state", "build")] for state in STATES}
 # What each skill's first step has the model read before work begins, besides SKILL.md. The state's reference is added
-# for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab reads
-# the state file only, product-studio reads both, team-forge reads both in event and prototype and the state file in production.
+# for the skills that read it (READS_STATE, per state: the files read); the first step names it. ideation-lab and
+# product-studio read the state file only, team-forge reads both in event and prototype and the state file in production.
 FIRST_STEP = {"product-studio": [], "ideation-lab": [], "team-forge": ["team-forge/references/mechanisms.md"],
               "review-loop": [], "graduate": []}
-READS_STATE = {"product-studio": STATE_REFERENCE, "ideation-lab": {state: STATE_REFERENCE[state][:1] for state in ("event", "prototype")},
-               "team-forge": STATE_REFERENCE}
+STATE_ONLY = {state: files[:1] for state, files in STATE_REFERENCE.items()}
+READS_STATE = {"product-studio": STATE_ONLY, "ideation-lab": {state: STATE_ONLY[state] for state in ("event", "prototype")},
+               "team-forge": {**STATE_REFERENCE, "production": STATE_ONLY["production"]}}
+# product-studio reads the build file only once the project is in build or later (D-039). That session has rows of its own,
+# so the build files keep a ceiling.
+IN_BUILD = {"product-studio": STATE_REFERENCE}
 # What the first run in a project reads besides what a later session reads (D-026, D-031), per state. With no project
 # file, product-studio, ideation-lab (item 1 before its first step) and graduate (step 1) send the run to setup.md, which
 # in a prototype says to follow growth-loop.md and to write docs/learning/MISSION.md from its template. product-studio's
@@ -64,14 +71,14 @@ FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/referenc
                                 for state in SETUP},
              "ideation-lab": SETUP, "graduate": SETUP}
 # Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
-# first step". product-studio has no steps of its own: a session reads every section but the Reference map before it
+# first step"; its "Steps" table is walked too, so that each step's file is counted or listed in READ_LATER (D-037). product-studio has no steps of its own: a session reads every section but the Reference map before it
 # hands over. team-forge reads its inputs and does step 1, graduate picks one of two entries and does step 1, and
 # review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
 # project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
 # rows of a skill that has no first-run rows.
-BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per project", "Project state", "Plan profile and agents",
+BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", "Plan profile and agents",
                                   "Rules that hold in every state", "What is enforced, and where"),
-               "ideation-lab": ("Before the first step",), "team-forge": ("Inputs", "1. Research before generating"),
+               "ideation-lab": ("Before the first step", "Steps"), "team-forge": ("Inputs", "1. Research before generating"),
                "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
 # A first-run branch that sends the run to another skill names a skill, not a file, and the walk does not see it:
 # team-forge's Inputs ("No project file: run setup with `product-studio` first.") and review-loop's install ("run
@@ -82,13 +89,29 @@ BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per 
 # it all the same.
 READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
-    ("product-studio/SKILL.md", "product-studio/references/setup-more.md"): (("why a pin",), ()),
+    ("product-studio/SKILL.md", "graduate/references/audit-round.md"): (("audit round is due",), ()),
+    ("graduate/SKILL.md", "graduate/references/audit-round.md"): (("audit round is due",), ()),
+    ("product-studio/references/production-build.md", "graduate/references/audit-round.md"): (("makes one audit round due",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/event-build.md"): (("build or later",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
+    ("product-studio/SKILL.md", "product-studio/references/production-build.md"): (("build or later",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/production-build.md"): (("build or later",), ()),
+    ("team-forge/SKILL.md", "product-studio/references/production-build.md"): (("for `event` and `prototype`",), ()),
     ("product-studio/SKILL.md", "product-studio/references/plan-profile.md"): (("before spawning",), ()),
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
     ("review-loop/SKILL.md", "review-loop/references/merge-policy.md"): (("if a merge is still refused",), ()),
+    # Each step's detail, read before that step and not before work (D-037).
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"): (("read before step 0",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/1-diverge.md"): (("read before step 1",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/2-filter.md"): (("read before step 2",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/3-ceiling.md"): (("read before step 3",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/4-leverage-map.md"): (("read before step 4",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
         ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+    ("product-studio/references/setup.md", "product-studio/references/setup-write.md"): (("after the builder answers",), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
     ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
     ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),
@@ -103,7 +126,7 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
     ("product-studio/references/production-state.md", "product-studio/references/growth-more.md"): (("per report",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
-    ("product-studio/references/production-state.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
+    ("product-studio/references/production-build.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
 }
 FIRST_RUN_BRANCH = re.compile(r"once per project|no project file", re.I)
 READ_NAME = re.compile(r"[A-Za-z0-9_./<>~-]+\.md\b")
@@ -179,7 +202,8 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
     report.append(f"| {name} | {lines} | {len(description)} | {listing} |")
     if head.get("name") != name:
         problems.append(f"skills/{name}: frontmatter name is {head.get('name')!r}, the directory is {name}")
-    for key in sorted(set(head) - PORTABLE_KEYS):
+    allowed = PORTABLE_KEYS | ({"disable-model-invocation"} if name in USER_ONLY else set())
+    for key in sorted(set(head) - allowed):
         problems.append(f"skills/{name}: frontmatter key {key} is not in the portable set; other hosts ignore or reject it")
     if lines > MAX_LINES:
         problems.append(f"skills/{name}/SKILL.md has {lines} lines, the hard limit is {MAX_LINES}")
@@ -197,9 +221,11 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
             continue  # this skill ships no scripts: the path is the project's own
         if not (path.parent / target).exists():
             problems.append(f"skills/{name}/SKILL.md names {target}, which does not exist")
-    for reference in sorted((path.parent / "references").glob("*.md")) if (path.parent / "references").is_dir() else []:
-        if f"references/{reference.name}" not in text and reference.stem not in text:
-            problems.append(f"skills/{name}/references/{reference.name} is never named in SKILL.md, so nothing loads it")
+    for reference in sorted((path.parent / "references").rglob("*.md")):
+        relative = reference.relative_to(path.parent).as_posix()
+        # A file in a folder of references is named by its path: a stem such as 2-filter could be met by chance.
+        if relative not in text and (reference.parent.name != "references" or reference.stem not in text):
+            problems.append(f"skills/{name}/{relative} is never named in SKILL.md, so nothing loads it")
 
 
 def tokens(text: str) -> int:
@@ -561,7 +587,8 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     descriptions = 0
     for name in SKILLS:
         head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
-        descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
+        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
+            descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
     card = tokens(session_card(studio))
     pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan))) for state in STATES for plan in ("pro", "max"))
     always = descriptions + pin + card
@@ -578,6 +605,8 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
         rows = [("before work", "before work", "first step", state, FIRST_STEP[name] + reads) for state, reads in READS_STATE.get(name, {"": []}).items()]
         rows += [("first run", "on a first run", "first run", state, FIRST_STEP[name] + READS_STATE.get(name, {}).get(state, []) + extra)
                  for state, extra in FIRST_RUN.get(name, {}).items()]
+        rows += [("in build", "in the build phase", "build phase", state, FIRST_STEP[name] + files)
+                 for state, files in IN_BUILD.get(name, {}).items()]
         for label, phrase, step, state, reads in rows:
             files = [skill_text] + [ROOT / "skills" / item for item in reads]
             missing = [item for item in files if not item.is_file()]

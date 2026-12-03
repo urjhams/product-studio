@@ -60,39 +60,17 @@ Seal the builder's rough idea first: `ideation.py log` refuses a generator until
 
 ## Steps
 
-Each step has a timebox; the whole run takes about two hours. When one ends, decide (L6).
+Each step has a timebox; the whole run takes about two hours. When one ends, decide (L6). A step's detail is in its own file: read it before the step.
 
-| Step | Time | Who | Output |
-|---|---|---|---|
-| 0. Prep, before the event | open | builder and session | problem bank, taste board, track brief, optional field expert |
-| 1. Diverge | 20 min | generators, blind | `ideas/<lens>.md`: 15 to 20 ideas on `max`, 10 to 14 on `pro` |
-| 2. Filter | 15 min | critic, then the expert if there is one | `gate-filter.md`, `expert-notes.md` |
-| 3. Ceiling | 15 min each, top 3 | completer, one per finalist | `ceiling-<id>.md` |
-| 4. Leverage map | 15 min | completer and builder | build or borrow per component, the riskiest assumption, the spike |
-| 5. Score and pick | 10 min | builder and session | `scorecard.md`, kill criteria |
-| 6. Lock | 15 min | builder and session | `lock.md`, `live-demo.md`, `completion-bar.md`, `leverage-map.md` |
-
-**0. Prep.**
-- *Problem bank.* Ask the builder for lived moments, one question at a time ("When did you last lose time, money or patience to something?"). Write their words into `templates/problem-bank.md`. Never add a row of your own (L1).
-- *Track brief.* Read the event pages and fill `templates/track-brief.md`: tracks, rubric weights, partner technologies and the minimum count, side challenges with a compete yes or no decided now, past winners, submission requirements, deadlines, sources. Write the two re-check times (L8). In the `prototype` state the tracks table becomes "The validation question": the question, the testers and the kill metric. `ideation.py check --lock` fails a lock without a validation question and a kill metric.
-- *Past winners.* Send one researcher the brief in `references/past-winners.md`. The answer fills the "Past winners" section of the track brief.
-- *Library bank.* `references/library-bank.md` is the starting list. Verify any entry before relying on it.
-- *Field expert.* Ask once: "Which field is this for?" with your guess and "no expert" as a choice, and again whenever the builder asks. Unless the answer is "no expert", read `references/expert-forge.md` first.
-- *Taste board.* When `ideation.py start` reports it empty, and when a UI decision comes up, read `references/taste-board.md` first; `references/design-tools.md` helps choose a design tool.
-
-**1. Seal, then diverge.** Before any generator or proposal runs, ask for the builder's rough idea in their own words, and seal it: `python3 scripts/ideation.py seal --idea "<their words>"` (repeat `--idea` for more), or `seal --none` if they have no idea yet. It writes `ideas/builder.md` with a timestamp. Silence is not a seal: ask. Then follow the blind protocol (`references/blind-protocol.md`; the techniques behind the lenses: `references/divergence.md`). Every list crosses the problem bank with the tracks. After the generators have run, ask for the 10-second demo sentence and the visual layer of each sealed idea and add them to the same rows, leaving the sealed words alone. If they have none, write `none`: the critic judges the builder's ideas like any other, and a favourite gets no pass.
-
-**2. Filter.** Give the critic every list, the track brief, the problem bank, the library bank and `templates/gate-filter.md`. Save its answer as `gate-filter.md`, as written. Run `python3 scripts/ideation.py check` (what it enforces and what stays advisory: `references/enforced.md`): it fails when an idea has no demo sentence or no visual layer, when an idea was never judged, when the critic judged an idea no generator wrote, or when a finalist has no case against it. Four hard gates, no scoring (the critic's brief lists them). A submission requirement, such as a minimum number of partner technologies, is not a gate: it belongs to the leverage map and the scorecard.
-
-If fewer than two ideas pass, no gate is lowered: rerun the lens the critic names, then repair near misses, then the builder decides (L6). The order and its rules are in `references/repair-round.md`.
-
-**3. Ceiling.** One completer per finalist, at most three, inside the concurrency cap. Its brief: the finalist's rows from the gate filter, the critic's objection, the expert's verdict if there is one, the track brief, the library bank, `templates/ceiling-sheet.md` and `templates/leverage-map.md`. Save its answer as `ceiling-<id>.md`.
-
-**4. Leverage map.** Walk each finalist's map together. Every component is build or borrow. A borrowed part names a concrete library or tool with its licence and setup time, or says "not verified". Mark the riskiest assumption; write the spike and its pass rule before anything runs.
-
-**5. Score and pick.** Fill `templates/scorecard.md`: the rubric weights from the track brief, plus wow, minus risk. Copy the critic's case against each finalist; do not rewrite it. Run the decisions as a grill round (see *How to ask*). Recommend one with your reason; the builder picks. Record the kill criteria, then `python3 scripts/studio/studio.py decide "Picked <idea>" --why "<reason>"`.
-
-**6. Lock.** Write `lock.md` (the decision, kill criteria, the spike, the slice scope, the time allocation, side-challenge decisions), `live-demo.md` version 0 and `completion-bar.md` for the hero flow, and copy the picked idea's map to `leverage-map.md`. In the `event` state, add `video-recording.md` only if the track brief requires a video. Decide the open lock choices (spike pass rule, time allocation, side challenge) in a grill round too. Then run `python3 scripts/ideation.py check --lock`, and `python3 scripts/ideation.py attribution` to write `docs/ATTRIBUTION.md` from the leverage map (it fails on a borrowed row with no licence class). It fails on a missing document, an empty field, a demo script without a reset step, an empty taste board, or a taste-board row with no "what we take", tokens or date.
+| Step | Time | Who | Output | Detail |
+|---|---|---|---|---|
+| 0. Prep, before the event | open | builder and session | problem bank, taste board, track brief, optional field expert | `references/steps/0-prep.md`, read before step 0 |
+| 1. Diverge | 20 min | generators, blind | `ideas/<lens>.md`: 15 to 20 ideas on `max`, 10 to 14 on `pro` | `references/steps/1-diverge.md`, read before step 1 |
+| 2. Filter | 15 min | critic, then the expert if there is one | `gate-filter.md`, `expert-notes.md` | `references/steps/2-filter.md`, read before step 2 |
+| 3. Ceiling | 15 min each, top 3 | completer, one per finalist | `ceiling-<id>.md` | `references/steps/3-ceiling.md`, read before step 3 |
+| 4. Leverage map | 15 min | completer and builder | build or borrow per component, the riskiest assumption, the spike | `references/steps/4-leverage-map.md`, read before step 4 |
+| 5. Score and pick | 10 min | builder and session | `scorecard.md`, kill criteria | `references/steps/5-score-and-pick.md`, read before step 5 |
+| 6. Lock | 15 min | builder and session | `lock.md`, `live-demo.md`, `completion-bar.md`, `leverage-map.md` | `references/steps/6-lock.md`, read before step 6 |
 
 ## States
 

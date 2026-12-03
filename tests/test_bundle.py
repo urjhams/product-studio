@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -32,10 +33,11 @@ class BundleTests(unittest.TestCase):
         for name in SKILLS:
             self.assertIn(f"| {name} |", done.stdout)
 
-    def test_every_trigger_case_has_a_grader_and_every_skill_has_sixteen(self):
+    def test_every_trigger_case_has_a_grader_and_every_skill_the_model_may_start_has_sixteen(self):
         cases = sorted(path.name for path in (ROOT / "evals/triggers").iterdir() if path.is_dir())
         for name in SKILLS:
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 8, name)
+            # D-042: only the builder starts graduate, so it has no case in which the model should.
+            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 0 if name == "graduate" else 8, name)
             self.assertEqual(len([case for case in cases if case.startswith(f"{name}-no-")]), 8, name)
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
@@ -61,6 +63,131 @@ class BundleTests(unittest.TestCase):
                 self.assertNotIn(moved, state)
         for kept in ("## Pitch and rubric", "| Timebox |", "The rubric is the validation question and its kill metric.", "Growth loop (`profile.learning`)"):
             self.assertIn(kept, state)
+
+
+class SetupMoveTests(unittest.TestCase):
+    def test_the_setup_section_moved_to_setup_md_and_one_line_sends_a_run_there(self):
+        # D-038: what only SKILL.md said is in the setup files word for word.
+        skill = (ROOT / "skills/product-studio/SKILL.md").read_text()
+        setup = "".join(path.read_text() for path in sorted((ROOT / "skills/product-studio/references").glob("setup*.md")))
+        self.assertNotIn("## Setup, once per project", skill)
+        self.assertIn("No project file: set the project up, once per project, as `references/setup.md` says.", skill)
+        for moved in ("Never claim a tool was used unless a call to it succeeded.",
+                      "The state is set before any brainstorming, because it decides how much rigor everything after it carries.",
+                      "If the user does not know, use `pro`. Never assume the large one.",
+                      "so later sessions and lanes need no plugin path.",
+                      "\"Pin Product Studio in this project's AGENTS.md?",
+                      "Never offer it twice.",
+                      "No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`.",
+                      "Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, setup)
+                self.assertNotIn(moved, skill)
+
+
+class ProductionSplitTests(unittest.TestCase):
+    def test_the_production_build_sections_moved_word_for_word_and_team_forge_keeps_the_sandbox_paragraph(self):
+        state = (ROOT / "skills/product-studio/references/production-state.md").read_text()
+        build = (ROOT / "skills/product-studio/references/production-build.md").read_text()
+        for moved in ("## Spine, taste and leaf\n", "`merge_policy.py` computes the class from the diff",
+                      "The dependency manifests and lock files (`Package.swift`", "## Done bar\n", "- `scripts/check.sh` passes.",
+                      "## The audit round\n", "## What this bundle does not cover\n", "The state tightens how code lands. It does not run your service."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, build)
+                self.assertNotIn(moved, state)
+        # team-forge step 4 runs the review-loop scaffold, which checks the sandbox: that paragraph stays.
+        for kept in ("## How a project gets here\n", "## What changes\n", "## Factory\n",
+                     "The scaffold of `review-loop` first checks that the Bash sandbox can start"):
+            self.assertIn(kept, state)
+
+
+class SetupSplitTests(unittest.TestCase):
+    def test_what_needs_the_project_file_is_done_before_the_pin_and_the_route(self):
+        write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
+        back = write.index("Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin.")
+        self.assertLess(write.index("## 3. Write and record"), back)
+        self.assertLess(back, write.index("## 4. The pin"))
+
+    def test_discovery_and_questions_stay_and_writing_and_the_pin_are_read_after_the_answers(self):
+        setup = (ROOT / "skills/product-studio/references/setup.md").read_text()
+        write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
+        for kept in ("## 1. Discover before asking\n", "## 2. The one message of questions\n"):
+            self.assertIn(kept, setup)
+        for moved in ("## 3. Write and record\n", "## 4. The pin\n", "## 5. Route\n", "Commit the project file.", "Never offer it twice."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, write)
+                self.assertNotIn(moved, setup)
+        self.assertIn("Read `references/setup-write.md` after the builder answers", setup)
+
+
+# D-042: only the builder starts graduate. A line that tells the model to start it: a verb of starting before the skill's
+# name in the same sentence, or the skill said to run. "the builder types `/product-studio:graduate`" matches neither.
+STARTS_GRADUATE = re.compile(r"\b(?:run|runs|use|invoke|load|call|start|follow|hands? over to)\b(?:(?!\. |\btype\b)[^|\n]){0,40}?`/?(?:product-studio:)?graduate`"
+                             r"|\b(?:run|use|invoke|load|follow) (?:it )?(?:with |through )?the (?:product-studio:)?graduate skill"
+                             r"|\bso `graduate` runs\b", re.I)
+
+
+class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
+    def studio(self):
+        spec = importlib.util.spec_from_file_location("studio_card", ROOT / "skills/product-studio/scripts/studio.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_pattern_finds_the_sentences_that_were_there_before(self):
+        for old in ("Run it with the graduate skill before other work.", "When the event is over, run `graduate`.",
+                    "the state changed, so `graduate` runs one audit round before other work.",
+                    "A state change makes one audit round due. Run it through `graduate`:", "Then invoke `graduate`.",
+                    "Run `/product-studio:graduate` now.", "Invoke `product-studio:graduate`.",
+                    "Then invoke the product-studio:graduate skill.", "Follow the graduate skill."):
+            with self.subTest(old=old):
+                self.assertRegex(old, STARTS_GRADUATE)
+
+    def test_nothing_in_product_studio_tells_the_model_to_start_graduate(self):
+        studio = self.studio()
+        texts = {path.relative_to(ROOT).as_posix(): path.read_text() for path in sorted((ROOT / "skills/product-studio").rglob("*.md"))}
+        for state in ("event", "prototype", "production"):
+            texts[f"pin, {state}"] = studio.render_pin(studio.new_project("Demo", state, "pro"))
+        for name, text in texts.items():
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text  # the description is unchanged by order
+            with self.subTest(text=name):
+                self.assertIsNone(STARTS_GRADUATE.search(body), STARTS_GRADUATE.search(body))
+        self.assertIn("`/product-studio:graduate`", texts["pin, event"])
+        self.assertIn("tell the builder to type `/product-studio:graduate`", texts["skills/product-studio/SKILL.md"])
+
+    def test_the_session_card_names_the_audit_file_and_asks_the_builder_to_start_graduate(self):
+        studio = self.studio()
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = studio.new_project("Demo", "prototype", "pro")
+            doc["audit"] = {"due": True, "reason": "the state changed"}
+            doc["phase"] = {"current": "review-loop", "next": "graduate"}
+            studio.save(Path(tmp), doc)
+            card = studio.card(Path(tmp))
+        self.assertIsNone(STARTS_GRADUATE.search(card), card)
+        self.assertIn("load `product-studio` and follow `graduate/references/audit-round.md`", card)
+        self.assertIn("The next phase, graduate, is started by the builder", card)
+        self.assertIn("ask them to type `/product-studio:graduate`", card)
+        self.assertTrue((ROOT / "skills/graduate/references/audit-round.md").is_file())
+
+    def test_graduate_is_started_by_the_builder_only_and_its_description_is_not_always_loaded(self):
+        head = (ROOT / "skills/graduate/SKILL.md").read_text().split("\n---\n", 1)[0]
+        self.assertIn("\ndisable-model-invocation: true", head)
+        shown = script("validate_bundle.py", "--budget").stdout
+        counted = int(re.search(r"\| skill descriptions \| (\d+) \|", shown).group(1))
+        described = sum(math.ceil(len(re.search(r"^description: (.*)$", (ROOT / "skills" / name / "SKILL.md").read_text(), re.M).group(1)) / 4)
+                        for name in SKILLS if name != "graduate")
+        self.assertEqual(counted, described)
+
+    def test_only_graduate_may_carry_the_key(self):
+        copy = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, copy, True)
+        for part in ("skills", "commands", "scripts", "hooks", ".claude-plugin", ".codex-plugin"):
+            shutil.copytree(ROOT / part, copy / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        path = copy / "skills/team-forge/SKILL.md"
+        path.write_text(path.read_text().replace("\n---\n", "\ndisable-model-invocation: true\n---\n", 1))
+        done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("frontmatter key disable-model-invocation is not in the portable set", done.stderr)
 
 
 class LedgerTests(unittest.TestCase):
@@ -276,7 +403,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
         done = script("validate_bundle.py", "--budget")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertRegex(done.stdout, r"warning: always-loaded context is at \d+% of its ceiling")
+        self.assertRegex(done.stdout, r"warning: the lead brief \(words\) is at \d+% of its ceiling")
         self.assertEqual(script("validate_bundle.py").returncode, 0)
 
     def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
@@ -287,11 +414,13 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertIn("in prototype", done.stderr)
         self.assertNotIn("in event", done.stderr)
 
-    def test_the_build_file_counts_for_product_studio_and_not_for_ideation_lab(self):
+    def test_the_build_file_counts_for_product_studio_in_build_and_not_before_it(self):
+        # D-039: product-studio reads it only once the project is in build or later.
         self.rewrite("skills/product-studio/references/event-build.md", lambda text: text + "word " * 2000)
         done = self.validate()
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("product-studio loads", done.stderr)
+        self.assertRegex(done.stderr, r"product-studio loads \d+ tokens in the build phase in event")
+        self.assertNotRegex(done.stderr, r"product-studio loads \d+ tokens (before work|on a first run)")
         self.assertIn("in event", done.stderr)
         self.assertNotIn("ideation-lab loads", done.stderr)
         self.assertNotIn("in prototype", done.stderr)
@@ -320,7 +449,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertLessEqual(count, ceiling)
 
     def test_team_forge_counts_the_state_file_and_the_build_file_in_event_and_prototype(self):
-        # Its first step reads both (the "The state" row of its inputs table). Production has no build file (D-025 counts its state file).
+        # Its first step reads both (the "The state" row of its inputs table). In production it reads the state file only (D-040).
         for state, name, failed in (("event", "state", True), ("event", "build", True), ("prototype", "state", True),
                                     ("prototype", "build", True)):
             with self.subTest(state=state, file=name):
@@ -389,7 +518,7 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def rows(self) -> dict[str, int]:
         out = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True).stdout
-        return {row: int(count) for row, count in re.findall(r"^\| ([a-z-]+ (?:before work|first run)[a-z, ]*) \| (\d+) \|", out, re.M)}
+        return {row: int(count) for row, count in re.findall(r"^\| ([a-z-]+ (?:before work|first run|in build)[a-z, ]*) \| (\d+) \|", out, re.M)}
 
     def test_every_skill_names_where_it_reads_before_work_and_only_ideation_lab_calls_it_before_the_first_step(self):
         module = self.module()
@@ -409,7 +538,8 @@ class ValidatorFailureTests(unittest.TestCase):
         cases = (("ideation-lab", "## Before the first step\n", "references/library-bank.md",
                   ("before work, event", "before work, prototype", "first run, event", "first run, prototype")),
                  ("product-studio", "## Every session starts here\n", "references/loop-more.md",
-                  ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype")),
+                  ("before work, event", "before work, prototype", "before work, production", "first run, event", "first run, prototype",
+                   "in build, event", "in build, prototype", "in build, production")),
                  ("team-forge", "## Inputs\n", "references/roles.md", ("before work, event", "before work, prototype", "before work, production")),
                  ("review-loop", "## Install, once per project\n", "references/lenses.md", ("before work",)),
                  ("graduate", "## 1. Start\n", "references/adr.md", ("before work", "first run, event", "first run, prototype")))
@@ -434,7 +564,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(sorted(found), ["first run, event", "first run, prototype"], done.stderr)
 
     def test_a_read_in_a_file_the_first_run_is_sent_to_fails_every_first_run_that_reads_that_file(self):
-        self.rewrite("skills/product-studio/references/setup.md", lambda text: text.replace("## 3. Write and record\n", "## 3. Write and record\n\nRead `references/friction.md` first.\n", 1))
+        self.rewrite("skills/product-studio/references/setup.md", lambda text: text.replace("## 3. After the answers\n", "## 3. After the answers\n\nRead `references/friction.md` first.\n", 1))
         done = self.validate()
         found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/setup\.md names product-studio/references/friction\.md", done.stderr)
         self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")))
@@ -449,6 +579,26 @@ class ValidatorFailureTests(unittest.TestCase):
         self.setUp()
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/loop-more.md` first, before anything else.\n")
         self.assert_fails("product-studio/references/human-loop.md names product-studio/references/loop-more.md on a line that no longer says when it is read")
+
+    def test_every_step_file_of_ideation_lab_is_listed_to_be_read_before_its_step(self):
+        # D-037: the Steps table is walked, so a step file is counted or listed in READ_LATER with the words that say when.
+        module = self.module()
+        found = sorted(path.stem for path in (self.copy / "skills/ideation-lab/references/steps").glob("*.md"))
+        self.assertEqual(len(found), 7)
+        for name in found:
+            number = name.split("-")[0]
+            pair = ("ideation-lab/SKILL.md", f"ideation-lab/references/steps/{name}.md")
+            with self.subTest(file=name):
+                self.assertEqual(module.READ_LATER[pair], ((f"read before step {number}",), ()))
+                self.setUp()
+                self.rewrite("skills/ideation-lab/SKILL.md", lambda text: text.replace(f"read before step {number} |", "read at will |", 1))
+                self.assert_fails(f"ideation-lab/SKILL.md names {pair[1]} on a line that no longer says when it is read")
+        self.setUp()
+        (self.copy / "skills/ideation-lab/references/steps/7-after.md").write_text("# Step 7\n")
+        self.assert_fails("skills/ideation-lab/references/steps/7-after.md is never named in SKILL.md")
+        self.rewrite("skills/ideation-lab/SKILL.md", lambda text: text.replace("## States\n", "## States\n\n", 1).replace(
+            "| 6. Lock |", "| 7. After | `references/steps/7-after.md`, read before step 7 |\n| 6. Lock |", 1))
+        self.assert_fails("does not count a file it reads: ideation-lab/SKILL.md names ideation-lab/references/steps/7-after.md")
 
     def test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails(self):
         # The uncounted read D-026 found: ideation-lab, and graduate, send a run with no project file to setup.md.

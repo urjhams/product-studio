@@ -20,6 +20,8 @@ python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile
 
 Commit the project file. Once review-loop is installed, it lands on the integration branch with the builder's approval, and a later `studio.py set` is a change to a sensitive file that lands the same way.
 
+Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin.
+
 ## 4. The pin
 
 Offer it once, right after the project file exists: "Pin Product Studio in this project's AGENTS.md? It adds about 17 lines that every session reads: the state, the budget, the search tool and the rules. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
@@ -29,5 +31,7 @@ Offer it once, right after the project file exists: "Pin Product Studio in this 
 Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin.
 
 ## 5. Route
+
+A skill that sent you to setup goes on with its own steps afterwards.
 
 No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`. Record it: `python3 scripts/studio/studio.py phase setup --next <skill>`.

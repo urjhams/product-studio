@@ -519,9 +519,9 @@ def card(root: Path) -> str:
              f"merge policy {one_line(doc['profile']['merge_policy'])}. Phase: {one_line(phase.get('current')) or 'not recorded'}"
              + (f", next: {one_line(phase['next'])}" if phase.get("next") else "") + "."]
     if doc.get("audit", {}).get("due"):
-        lines.append(f"An audit round is due ({one_line(doc['audit']['reason'])}). Before other work, follow `graduate/references/audit-round.md`.")
+        lines.append(f"An audit round is due ({one_line(doc['audit']['reason'])}). Before other work, load `product-studio` and follow `graduate/references/audit-round.md`.")
     if phase.get("next") == "graduate":
-        lines.append("The builder starts that one: ask them to type `/product-studio:graduate`.")
+        lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")

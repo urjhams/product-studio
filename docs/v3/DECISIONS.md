@@ -656,3 +656,40 @@ The whole order, from 00be9a0 to this commit:
 - **Ruling, word for word:** "Leave the agent briefs as they are in v3.4. The 85% target covers the token rows (always loaded, before work, first run), not brief words; the order was unclear on that. For briefs, from now on: a brief at or above 90% of its ceiling does not grow. A new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the 2026-12-07 removal review, also list the sentences in the briefs above 90% that serve a mechanism marked "none observed", so the builder can remove them together with the mechanism."
 - **Built:** nothing. No brief changed in v3.4. At this commit the briefs at or above 90 percent of 400 words are `lead.md` (386), `idea-critic.md` (377), `lens-taste.md` (374) and `lens-security-scope.md` (368). The rule holds from now on: such a brief does not grow, a new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the removal review after 2026-12-07, list the sentences of those briefs that serve a mechanism marked "none observed", so the builder can remove them with the mechanism.
 - **Cost, said plainly:** nothing checks the rule: the validator fails a brief over 400 words and warns at 90 percent, as before. The row stays above 85 percent.
+
+## D-045 v3.4: the findings of the branch's review, closed, and the full gate (2026-12-03)
+
+- **Question:** the branch at 8a3e785 was reviewed by five read-only lenses (moved text, read order, order and ruling compliance, validator and tests, this record), and each finding by one skeptic: 18 findings, 14 confirmed, 4 refuted.
+- **Built (one commit on 8a3e785):** (1) `setup-write.md`: Constraints and the mission write need the project file and had ended up after the pin and the Route; section 3 now ends "Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin." Route gains "A skill that sent you to setup goes on with its own steps afterwards.", since graduate and ideation-lab reach it too. (2) The session card of a due audit round reads "Before other work, load `product-studio` and follow `graduate/references/audit-round.md`.": the path alone resolves from nowhere in a project. The card line for a next phase of graduate reads "The next phase, graduate, is started by the builder: ..." ("that one" read as the audit round). New sha in `RELEASED_STUDIO`. (3) The two pointers in `merge-policy.md` to text that D-040 moved now name `production-build.md`. (4) The pattern of D-042's test also finds `/product-studio:graduate` after a verb of starting, and "follow". (5) `tests/test_ideation.py` gets back its `__main__` guard, lost in D-037.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 822 | 822 |  |  |
+| pinned block, the longest of the states | 391 | 391 |  |  |
+| session card | 55 | 62 |  |  |
+| always loaded | 1268 | 1275 | 1500 | 85.0 |
+| product-studio before work, event | 2638 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 2542 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 3438 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 4039 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 4202 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | 3765 | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | 3764 | 3764 | 6000 | 62.7 |
+| product-studio in build, production | 4679 | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3448 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 4432 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 4595 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5090 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5089 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2152 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3040 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3299 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate, full** (on this commit before this line was filled in; only this file changed after): `python3 -m pytest -q tests` (3.12.12): 773 passed, 1,443 subtests passed, in 12 minutes 57 seconds. `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy` pass with `python3` and `/usr/bin/python3`. `/usr/bin/python3` (3.9.6) `-m unittest` on `test_python_floor`, `test_bundle`, `test_studio`, `test_modules`, `test_release` and `test_ideation`: 390 tests, OK. `claude plugin validate .` passes. No model-backed eval has run on this branch. Nothing was pushed.
+- **Cost, said plainly:** always loaded is 1,275 tokens, exactly 85 percent of 1,500: it meets the target with no room left, and the next character added to it goes over. The session card grew by 7 tokens here. The row measures a new project with an audit due; a card that also names graduate as the next phase, which no command of a skill records, is 23 tokens longer (1298, over 85 percent, under the 1,500 ceiling). Reported and refuted, kept as built: a due audit round no longer includes the scaffold re-run or the mission write of graduate's step 8 (`studio.py set` prints the scaffold reminder at the change itself); the learning mission after a state change made with `set` is therefore written only if `graduate` runs.
+- **A reading, not the ruling:** "the session card names the file, not the skill" is read as not naming graduate as a skill to start; naming `product-studio` is how the file is found.
+- **Built on:** commit 8a3e785.

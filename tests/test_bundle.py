@@ -102,6 +102,12 @@ class ProductionSplitTests(unittest.TestCase):
 
 
 class SetupSplitTests(unittest.TestCase):
+    def test_what_needs_the_project_file_is_done_before_the_pin_and_the_route(self):
+        write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
+        back = write.index("Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin.")
+        self.assertLess(write.index("## 3. Write and record"), back)
+        self.assertLess(back, write.index("## 4. The pin"))
+
     def test_discovery_and_questions_stay_and_writing_and_the_pin_are_read_after_the_answers(self):
         setup = (ROOT / "skills/product-studio/references/setup.md").read_text()
         write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
@@ -116,8 +122,8 @@ class SetupSplitTests(unittest.TestCase):
 
 # D-042: only the builder starts graduate. A line that tells the model to start it: a verb of starting before the skill's
 # name in the same sentence, or the skill said to run. "the builder types `/product-studio:graduate`" matches neither.
-STARTS_GRADUATE = re.compile(r"\b(?:run|runs|use|invoke|load|call|start|hand(?:s)? over to|run it (?:with|through))\b(?:(?!\. )[^|\n]){0,40}?`graduate`"
-                             r"|\b(?:run|use|invoke|load) (?:it )?(?:with |through )?the graduate skill"
+STARTS_GRADUATE = re.compile(r"\b(?:run|runs|use|invoke|load|call|start|follow|hands? over to)\b(?:(?!\. |\btype\b)[^|\n]){0,40}?`/?(?:product-studio:)?graduate`"
+                             r"|\b(?:run|use|invoke|load|follow) (?:it )?(?:with |through )?the (?:product-studio:)?graduate skill"
                              r"|\bso `graduate` runs\b", re.I)
 
 
@@ -131,7 +137,9 @@ class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
     def test_the_pattern_finds_the_sentences_that_were_there_before(self):
         for old in ("Run it with the graduate skill before other work.", "When the event is over, run `graduate`.",
                     "the state changed, so `graduate` runs one audit round before other work.",
-                    "A state change makes one audit round due. Run it through `graduate`:", "Then invoke `graduate`."):
+                    "A state change makes one audit round due. Run it through `graduate`:", "Then invoke `graduate`.",
+                    "Run `/product-studio:graduate` now.", "Invoke `product-studio:graduate`.",
+                    "Then invoke the product-studio:graduate skill.", "Follow the graduate skill."):
             with self.subTest(old=old):
                 self.assertRegex(old, STARTS_GRADUATE)
 
@@ -156,7 +164,8 @@ class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
             studio.save(Path(tmp), doc)
             card = studio.card(Path(tmp))
         self.assertIsNone(STARTS_GRADUATE.search(card), card)
-        self.assertIn("follow `graduate/references/audit-round.md`", card)
+        self.assertIn("load `product-studio` and follow `graduate/references/audit-round.md`", card)
+        self.assertIn("The next phase, graduate, is started by the builder", card)
         self.assertIn("ask them to type `/product-studio:graduate`", card)
         self.assertTrue((ROOT / "skills/graduate/references/audit-round.md").is_file())
 

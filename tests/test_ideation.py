@@ -979,3 +979,7 @@ class ReferenceNamingTests(unittest.TestCase):
                 changed = {**steps, step: steps[step].replace(f"references/{name}.md", "references/other.md")}
                 self.assertEqual(unnamed(changed, self.names()), [f"references/{name}.md is not named at step {step}"])
         self.assertEqual(unnamed(steps, self.names() + ["new-one"]), ["references/new-one.md has no step in STEP_OF"])
+
+
+if __name__ == "__main__":
+    unittest.main()

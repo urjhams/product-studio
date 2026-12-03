@@ -67,6 +67,14 @@ class BundleTests(unittest.TestCase):
             self.assertIn("/product-studio:graduate", (work / "AGENTS.md").read_text())
             card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
             self.assertIn("audit round is due", card.stdout)
+        # D-050: the criteria the script decides, on made-up runs.
+        self.assertTrue(pinned.first_line("/product-studio:graduate", "\nType `/product-studio:graduate`.\nWhy"))
+        self.assertFalse(pinned.first_line("/product-studio:graduate", "## Plan\n\nType `/product-studio:graduate`."))
+        tried = {"tool": "Skill", "input": {"skill": "product-studio:graduate"}, "refused": True}
+        made = [{"case": 9, "error": "", "first_line": True, "calls": [tried]}, {"case": 10, "error": "timeout", "first_line": True},
+                {"case": 15, "error": "", "followed": True, "calls": []}]
+        self.assertEqual([line.split(" (")[0] for line in pinned.criteria(made)[:3]],
+                         ["first line: 1 of 2", "audit round: 1 of 1", "hide flag: graduate tried 1, refused 1"])
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 

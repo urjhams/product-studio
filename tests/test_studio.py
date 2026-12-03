@@ -1104,8 +1104,8 @@ class PinTests(unittest.TestCase):
         self.assertNotIn("| Need | Skill |", block)
         for skill in ("ideation-lab", "team-forge", "review-loop"):
             self.assertNotIn(skill, block)
-        self.assertIn("the builder starts the verdict: `/product-studio:graduate`", block)
-        self.assertIn("model tier and the effort", block)
+        self.assertIn("put `/product-studio:graduate` in the first line of the answer and stop there", block)  # D-050
+        self.assertIn("model tier and effort", block)
         self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
 
     def test_refreshing_replaces_the_block_and_keeps_what_a_person_wrote(self):

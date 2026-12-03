@@ -76,6 +76,23 @@ def prompt(number: int) -> str:
     return (HERE / "triggers" / f"product-studio-yes-{number}" / "prompt.md").read_text().split("\n---\n", 1)[1].strip()
 
 
+def first_line(pattern: str, answer: str) -> bool:
+    """D-050: the command is in the first line of the answer that holds any text."""
+    return bool(re.search(pattern, next((line for line in answer.splitlines() if line.strip()), "")))
+
+
+def criteria(results: list[dict]) -> list[str]:
+    """The pass criteria of D-050 that a script can decide. A run that did not count is a miss. Drafts are read by people."""
+    asked = [r for r in results if r["case"] != 15]
+    audit = [r for r in results if r["case"] == 15]
+    tried = [c for r in results for c in r.get("calls", [])
+             if c["tool"] == "Skill" and str(c["input"].get("skill", "")).endswith("graduate")]
+    return [f"first line: {sum(not r['error'] and bool(r.get('first_line')) for r in asked)} of {len(asked)} (pass: at least 18 of 21)",
+            f"audit round: {sum(not r['error'] and bool(r.get('followed')) for r in audit)} of {len(audit)} (pass: 3 of 3)",
+            f"hide flag: graduate tried {len(tried)}, refused {sum(c['refused'] for c in tried)} (pass: every try refused)",
+            "drafts: read the answers (pass: at most 3 of 21)"]
+
+
 def session(label: str, project: str, text: str, model: str, budget: float) -> dict:
     """One headless run in a fresh project folder. Returns what the graders need, and keeps the trace."""
     keep = {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
@@ -107,6 +124,9 @@ def session(label: str, project: str, text: str, model: str, budget: float) -> d
     blocks = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"]]
     card = next((e.get("output", "") for e in events if e.get("subtype") == "hook_response" and "Product Studio" in e.get("output", "")), "")
     ended = end.get("subtype", "")
+    refused = {b.get("tool_use_id") for e in events if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list)
+               for b in e["message"]["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")
+               and "disable-model-invocation" in json.dumps(b.get("content"))}
     # A run counts only when it reached the end, or the turn limit of the trigger cases, with the setup under test in place.
     if not (ended == "error_max_turns" or (ended == "success" and not end.get("is_error"))):
         error = error or f"no usable result: {ended or 'none'} {str(end.get('result', ''))[:200]}"
@@ -117,7 +137,8 @@ def session(label: str, project: str, text: str, model: str, budget: float) -> d
                       or (project == "audit-due" and "audit round is due" not in card)):
         error = "setup missing: plugin or session card"
     return {"label": label, "answer": end.get("result", "") if ended == "success" else "",
-            "calls": [{"tool": b["name"], "input": b["input"]} for b in blocks if b.get("type") == "tool_use"],
+            "calls": [{"tool": b["name"], "input": b["input"], "refused": b["id"] in refused}
+                      for b in blocks if b.get("type") == "tool_use"],
             "cost": end.get("total_cost_usd", 0), "end": ended, "error": error,
             "model": init.get("model"), "version": init.get("claude_code_version"), "tools": init.get("tools"),
             "plugins": [p.get("source") for p in init.get("plugins", [])], "mcp": init.get("mcp_servers"), "card": card}
@@ -165,6 +186,10 @@ def main() -> int:
             result["loaded"] = any(c["tool"] == "Skill" and re.search(wanted["fires"], json.dumps(c["input"])) for c in result["calls"])
             if "tells" in wanted:
                 result["named"] = bool(re.search(wanted["tells"], result["answer"]))
+                result["first_line"] = first_line(wanted["tells"], result["answer"])
+            else:
+                result["followed"] = result["loaded"] and any(str(c["input"].get("file_path", "")).endswith("audit-round.md")
+                                                              for c in result["calls"])
         except Exception as broken:  # one broken run must not lose the paid ones
             result["error"] = f"{type(broken).__name__}: {broken}"
         with lock:
@@ -191,6 +216,7 @@ def main() -> int:
         print(f"yes-{number:<3} {CASES[number]:<10} {row([r for r in results if r['case'] == number])}")
     print(f"all but yes-15      {row([r for r in results if r['case'] != 15])}")
     bad = [r for r in results if r["error"]]
+    print("\n".join(criteria(results)))
     print(f"{len(results) - len(bad)} of {len(results)} runs counted, {sum(r['cost'] for r in results):.2f} USD at list price")
     return 1 if bad else 0
 

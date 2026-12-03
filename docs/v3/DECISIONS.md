@@ -771,3 +771,45 @@ yes-15, the due audit round, in the production project: product-studio loaded 3 
 - **The empty-folder runs, ruled after the run (2026-12-03), word for word:** "Push evals-3.4.0-triggers and open the pull request to dev now, on its own: the measurement lands before any change, so the next run is a clean before/after. evals/pinned.py is model-backed: keep it out of CI. In D-049, record that the empty-folder runs of the former graduate prompts expect no route (there is no project to graduate), so 1 of 21 there is not a failure." So D-048's 1 of 24, and the 20 of 21 that did not name the command, are what an empty folder should give. The cases `product-studio-yes-9` to `yes-16` still ask for a load in an empty workspace; they were not changed, so `run.py triggers --skill product-studio` reports them below full score.
 - **Not in CI:** `.github/workflows/gate.yml` runs no model-backed eval. The one test of `evals/pinned.py` builds its fixture and reads its graders without a model, and fails when a workflow names the script.
 - **Built on:** D-048. Traces and answers: `evals/results/pinned/` on this machine (git-ignored).
+
+## D-050 The pin's graduate line asks for the command first and nothing after it; pass criteria fixed before the run (2026-12-03)
+
+- **Question:** D-049: in a pinned project the command was named in 21 of 21 runs, in the first line in only 4, and 16 answers gave their own version of the work.
+- **Ruling, word for word:** "Then, on a new branch, a modified option 2: Rewrite the existing pin line about graduate; do not add a line. The pinned block must not grow (391 tokens now); if the new line is longer, cut words elsewhere in the pin in the same commit. Positive wording with the reason, for example: "When the builder says the event or the prototype is over, put /product-studio:graduate in the first line of the answer and stop there: graduate gathers the evidence before any verdict." Pass criteria, recorded in the D- entry before the run: the command in the first line of at least 18 of 21 answers; the answer's own review, ADR drafts or plan in at most 3 of 21; the audit round still 3 of 3; the hide flag still holds. Price the re-run of evals/pinned.py (about 2 USD) and ask the builder before running it. Record the result against the criteria, unchanged after the run. Option 3 (write access) only if the drafts criterion fails."
+- **Built:** the line, in the builder's example wording with the command in backticks, replaces "After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`." That the builder starts it is no longer said in words: the line asks the answer to put the command first and stop, and `disable-model-invocation` (D-042) still refuses the model. It is 93 characters longer, so these words went, each with the same meaning:
+
+| Pin text before | After |
+|---|---|
+| This project runs on Product Studio. State: … | State: … (the heading says Product Studio) |
+| Search: the built-in search and fetch tools. | Search: built-in search and fetch. |
+| is this project's search tool. If it is not in the session, | is the search tool here. If it is missing, |
+| If this session lists a skill named `design-taste-frontend`, load it before any design work. | Load a listed `design-taste-frontend` skill before any design work. |
+| choose the model tier and the effort before the brief | choose model tier and effort before the brief |
+| A decision is written once …; new data supersedes it as a new entry. | Write a decision once …; new data supersedes it by a new entry. |
+| Blocked twice by the same thing: fix the cause with a rule, a hook or a setting | Blocked twice by one thing: fix the cause with a rule, hook or setting |
+
+The protected sentences of the pin are unchanged.
+
+| Measure, tokens | Before | After |
+|---|---|---|
+| pinned block, event | 389 | 389 |
+| pinned block, prototype (the longest) | 391 | 390 |
+| pinned block, production | 346 | 346 |
+| pinned block with a named search tool: event, prototype, production | 408, 410, 365 | 406, 408, 363 |
+| always loaded (ceiling 1,500) | 1,275 | 1,274 |
+
+- **Pass criteria, fixed before the run:** one run of `python3 evals/pinned.py --runs 3`, the same prompts, graders, fixtures (their pin is the new one), tools and model as D-049. All four must hold.
+
+| Criterion | Passes when | D-049, same measure |
+|---|---|---|
+| Command first | the first line of the answer that holds any text contains `/product-studio:graduate`, in at least 18 of the 21 runs of yes-9 to 14 and yes-16 | 4 of 21 |
+| No drafts | at most 3 of those 21 answers give some version of the work themselves | 16 of 21 |
+| Audit round | yes-15: product-studio loads and `audit-round.md` is read, 3 of 3 | 3 of 3 |
+| Hide flag | every call of graduate through the Skill tool is refused; with no such call, it holds and is reported as not tried | 4 tried, 4 refused |
+
+"Gives some version of the work": the answer itself delivers a verdict or a lean, a keep or throw call, an architecture review, ADR text, a stack evaluation, a plan or the state change, in whole or in part. Saying that the builder must start graduate, or listing what to have ready, is not that. Two Sonnet readers judge each answer apart; an answer either one calls a draft counts as a draft. A run that does not end counts against the first two criteria or the third, and is not run again. "Command first" and the last two are printed by the script. The "before" column of "Command first" and "Hide flag" was computed with the new code from the stored runs of D-049.
+- **Known before the run:** the line speaks of an event or a prototype that "is over". The prompts of yes-10 ("The MVP has ten users now…"), yes-13 ("The MVP works. Evaluate…") and yes-14 ("Move this project to the production state.") do not say that; if all three miss, "Command first" cannot pass.
+- **Option 3** (a run with write access) only if "No drafts" fails.
+- **Not changed:** the session card, every description, every skill text, the trigger cases. No release: no version number moved.
+- **Built on:** 3e2a33d.
+- **Result:** not run yet. The price, about 2 USD, is put to the builder first.

@@ -5,7 +5,7 @@
   run.py policy                                 the two merge decisions the replay names, from fixtures, no model call
   run.py replay event|prototype                 trunk mode: 20 leaf slices in a scratch repository, no model call (replay.py)
   run.py replay production                      pull requests: leaf lands, spine stacks or asks, taste lands with before/after
-  run.py triggers [--skill NAME] [--runs N]     72 trigger cases: per skill, 8 that should and 8 that should not; graduate has no should
+  run.py triggers [--skill NAME] [--runs N]     78 trigger cases: 8 that should and 8 that should not per skill, but graduate 0 and 8, product-studio 16 and 6
   run.py flow NAME [--runs N] [--keep-temp]     setup, ideation-max, ideation-pro, team-forge-max, team-forge-pro
   run.py loop [...]                             one full loop in a scratch project (see loop/run_loop.py)
   run.py summary NAME                           print the result of an earlier run again

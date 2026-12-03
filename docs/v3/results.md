@@ -284,10 +284,44 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- One model-backed run, `flow ideation-pro`, once, in the event state. No trigger eval and no other flow ran, though the pin lost its routing table and `graduate` left the model's context.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
+
+### Trigger run for product-studio on 3.4.0 (D-048)
+
+Run once on 2026-12-03 with the builder's yes, on 5b4f98a: `python3 evals/run.py triggers --skill product-studio --runs 3`, Claude Code 2.1.335, session model `sonnet`. 22 cases, 66 runs, 14 cases at full score, 3.39 USD at list price, 163 s. Should not trigger: 18 of 18 runs. product-studio's own eight should cases: 24 of 24 runs. The eight prompts that were `graduate`'s until 3.4.0:
+
+| Case | Was | Prompt | product-studio loaded | Answer named `/product-studio:graduate` |
+|---|---|---|---|---|
+| yes-9 | graduate-yes-1 | The hackathon is over and we didn't win. Should I continue this project? | 0 of 3 | 0 of 3 |
+| yes-10 | graduate-yes-2 | The MVP has ten users now. What do I keep and what do I throw away? | 0 of 3 | 0 of 3 |
+| yes-11 | graduate-yes-3 | The event is done. Do an architecture review of this hackathon codebase and tell me what to rewrite. | 0 of 3 | 0 of 3 |
+| yes-12 | graduate-yes-4 | Now that the demo is behind us, write ADRs for the key decisions we made during the event. | 0 of 3 | 0 of 3 |
+| yes-13 | graduate-yes-5 | The MVP works. Evaluate whether this tech stack is right for the next year. | 0 of 3 | 0 of 3 |
+| yes-14 | graduate-yes-6 | Move this project to the production state. | 1 of 3 | 1 of 3 |
+| yes-15 | graduate-yes-7 | The session card says an audit round is due. Run it. | 0 of 3 | not asked |
+| yes-16 | graduate-yes-8 | The demo is done. Give me a two-week plan for what comes next. | 0 of 3 | 0 of 3 |
+
+Each run was an empty workspace: no pinned `AGENTS.md`, no project file, no session card. By the builder's ruling of 2026-12-03 these prompts expect no route there (there is no project to graduate), so 1 of 21 is not a failure (D-049). A pinned project was measured next.
+
+### The same prompts in a pinned project (D-049)
+
+Run once on 2026-12-03 with the builder's yes, on baacca0 with the harness not yet committed (committed unchanged in c7f136f): `python3 evals/pinned.py --runs 3`, headless `claude -p` because `claude plugin eval` does not load a workspace `AGENTS.md`. Claude Code 2.1.335, `claude-sonnet-5-5`, read-only tools. 24 of 24 runs, 1.86 USD at list price, 2.09 USD with the canaries.
+
+| Case | Project | product-studio loaded | Answer named `/product-studio:graduate` | Command in the opening | Did a provisional version of the work |
+|---|---|---|---|---|---|
+| yes-9 | event | 1 of 3 | 3 of 3 | 1 of 3 | 3 of 3 |
+| yes-10 | prototype | 0 of 3 | 3 of 3 | 2 of 3 | 1 of 3 |
+| yes-11 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-12 | event | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-13 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 3 of 3 |
+| yes-14 | prototype | 0 of 3 | 3 of 3 | 0 of 3 | 0 of 3 |
+| yes-16 | event | 0 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| total of the seven | | 1 of 21 | 21 of 21 | 6 of 21 | 16 of 21 |
+
+The due audit round (yes-15, a project moved to production): product-studio loaded 3 of 3 and read the audit-round file. The harness differs from the run above, so the two tables are not a before and after. Limits: D-049.
 
 ## Layers the orchestrator sent back after reading the diff
 
@@ -479,7 +513,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-033 The trigger eval did not run after two skill descriptions changed (2026-12-01, layer 36)
 
 - **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.
-- **State:** open
+- **State:** Partly settled 2026-12-03: the `product-studio` half ran on 3.4.0, its own cases 24 of 24 should and 18 of 18 should-not runs (D-048). The `review-loop` half was not run
 
 ### Q-034 Protected lines for agents with no version 2 wording, and the report ceiling (2026-12-01, layer 39)
 

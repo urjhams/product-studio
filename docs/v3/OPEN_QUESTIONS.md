@@ -215,6 +215,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** `git diff c575844..HEAD -- skills/*/SKILL.md` shows two changed descriptions: `product-studio` (`mvp` became `prototype`) and `review-loop` (it now names trunk mode, landing a slice and a checkpoint). A changed description needs the trigger eval. It is a paid model run, so it was not started.
 - **Chosen for now:** the descriptions stay as the layers wrote them, and the context budget holds (always loaded 1481 of 1500 tokens).
 - **Settling act:** the builder runs `python3 evals/run.py triggers --skill product-studio --runs 3` and the same for `review-loop`, and reads the summary.
+- **Since:** 2026-12-03: the `product-studio` half ran on 3.4.0 (D-048). The `review-loop` half was not run.
 
 ## Q-034 Protected lines for agents with no version 2 wording, and the report ceiling (2026-12-01, layer 39)
 

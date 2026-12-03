@@ -33,15 +33,42 @@ class BundleTests(unittest.TestCase):
         for name in SKILLS:
             self.assertIn(f"| {name} |", done.stdout)
 
-    def test_every_trigger_case_has_a_grader_and_every_skill_the_model_may_start_has_sixteen(self):
+    def test_every_trigger_case_has_a_grader_and_every_skill_has_its_cases(self):
         cases = sorted(path.name for path in (ROOT / "evals/triggers").iterdir() if path.is_dir())
+        # (should, should not). D-042: only the builder starts graduate, so it has no case in which the model should. D-048:
+        # its eight former prompts are product-studio's, and the two near-misses that asked product-studio to stay quiet on
+        # two of them are gone.
+        counts = {"graduate": (0, 8), "product-studio": (16, 6)}
         for name in SKILLS:
-            # D-042: only the builder starts graduate, so it has no case in which the model should.
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 0 if name == "graduate" else 8, name)
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-no-")]), 8, name)
+            found = tuple(len([case for case in cases if case.startswith(f"{name}-{kind}-")]) for kind in ("yes", "no"))
+            self.assertEqual(found, counts.get(name, (8, 8)), name)
+        # A former graduate prompt is answered by telling the builder what to type; the audit round is product-studio's own.
+        for number in range(9, 17):
+            case = ROOT / f"evals/triggers/product-studio-yes-{number}"
+            asks = "audit round is due" in (case / "prompt.md").read_text()
+            self.assertEqual((case / "graders/tells.md").is_file(), not asks, case.name)
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
+
+    def test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders(self):
+        # D-049: evals/pinned.py is model-backed and run by hand; what it builds and grades by is checked here, free.
+        spec = importlib.util.spec_from_file_location("pinned", ROOT / "evals/pinned.py")
+        pinned = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pinned)
+        for number in pinned.CASES:
+            self.assertIn("fires", pinned.graders(number), number)
+            self.assertTrue(pinned.prompt(number), number)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "fixture.sh").write_text(pinned.fixture("audit-due"))
+            work = Path(folder) / "project"
+            work.mkdir()
+            subprocess.run(["bash", "../fixture.sh"], cwd=work, check=True, capture_output=True)
+            self.assertIn("/product-studio:graduate", (work / "AGENTS.md").read_text())
+            card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
+            self.assertIn("audit round is due", card.stdout)
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 
     def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
         # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.

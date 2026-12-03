@@ -507,3 +507,41 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** a lead who plans lanes in production no longer reads how a change is classed spine, taste or leaf, nor the done bar. The classification is computed by `merge_policy.py` whatever was read. A session in the build phase reads two files where it read one, about 100 tokens more (the two headers, the pointers and the longer SKILL.md rows).
 - **A reading, not the ruling:** the paragraph "Unchanged in every state: ..." at the end of the spine section moved with it; the pin and `house-rules.md` carry the same rules.
 - **Built on:** commit a7a3e22.
+
+## D-041 v3.4 item D: setup's writing and pin move to setup-write.md, read after the builder answers (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "D. Split setup.md: the discovery and the one message of questions stay; "Write and record" and "The pin" move to setup-write.md, read after the builder answers."
+- **Built (`v3.4`, on b6b46c8):** "3. Write and record", "4. The pin" and "5. Route" (which D-038 had added, and which runs after both) moved word for word to the new `references/setup-write.md`. `setup.md` keeps discovery, the questions, Event: the day before, Constraints, Growth loop and Changing an answer later, and gains "3. After the answers", which names the new file "after the builder answers". `validate_bundle.py`: `READ_LATER` lists `setup-write.md` from `setup.md` with those words; "why a pin" left the entry to `setup-more.md`, whose head line now names both files. The Reference map row names it. Tests: `SetupSplitTests`; the D-031 fixture adds its read under the new heading.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 2578 | 2589 | 6000 | 43.1 |
+| product-studio before work, prototype | 2475 | 2486 | 6000 | 41.4 |
+| product-studio before work, production | 3378 | 3389 | 6000 | 56.5 |
+| product-studio first run, event | 4430 | 3990 | 6000 | 66.5 |
+| product-studio first run, prototype | 4586 | 4146 | 6000 | 69.1 |
+| product-studio in build, event | 3698 | 3709 | 6000 | 61.8 |
+| product-studio in build, prototype | 3690 | 3701 | 6000 | 61.7 |
+| product-studio in build, production | 4611 | 4622 | 6000 | 77.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4883 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 5039 | 4588 | 6000 | 76.5 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3867 | 3416 | 6000 | 56.9 |
+| graduate first run, prototype | 4126 | 3675 | 6000 | 61.3 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py`: 61 passed, 103 subtests passed. `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** every first run that is set up still reads `setup-write.md` (515 tokens as characters / 4), only later. The first-run rows count what is read before the answers, so they fell by about 450 while a whole first run reads about 65 tokens more than before this item. The walk of D-031 does not read inside a file `READ_LATER` lists, so a new read added to `setup-write.md` is caught by no test.
+- **A reading, not the ruling:** Constraints and Growth loop stay in `setup.md`, since the order names two sections; Growth loop adds a question to the setup message, so it must be read before.
+- **Built on:** commit b6b46c8.

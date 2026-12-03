@@ -99,6 +99,19 @@ class ProductionSplitTests(unittest.TestCase):
             self.assertIn(kept, state)
 
 
+class SetupSplitTests(unittest.TestCase):
+    def test_discovery_and_questions_stay_and_writing_and_the_pin_are_read_after_the_answers(self):
+        setup = (ROOT / "skills/product-studio/references/setup.md").read_text()
+        write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
+        for kept in ("## 1. Discover before asking\n", "## 2. The one message of questions\n"):
+            self.assertIn(kept, setup)
+        for moved in ("## 3. Write and record\n", "## 4. The pin\n", "## 5. Route\n", "Commit the project file.", "Never offer it twice."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, write)
+                self.assertNotIn(moved, setup)
+        self.assertIn("Read `references/setup-write.md` after the builder answers", setup)
+
+
 class LedgerTests(unittest.TestCase):
     def test_the_readme_matrix_is_the_ledger(self):
         shown = script("validate_bundle.py", "--ledger").stdout.strip()
@@ -473,7 +486,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(sorted(found), ["first run, event", "first run, prototype"], done.stderr)
 
     def test_a_read_in_a_file_the_first_run_is_sent_to_fails_every_first_run_that_reads_that_file(self):
-        self.rewrite("skills/product-studio/references/setup.md", lambda text: text.replace("## 3. Write and record\n", "## 3. Write and record\n\nRead `references/friction.md` first.\n", 1))
+        self.rewrite("skills/product-studio/references/setup.md", lambda text: text.replace("## 3. After the answers\n", "## 3. After the answers\n\nRead `references/friction.md` first.\n", 1))
         done = self.validate()
         found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/setup\.md names product-studio/references/friction\.md", done.stderr)
         self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")))

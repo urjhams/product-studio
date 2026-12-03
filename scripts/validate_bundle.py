@@ -104,7 +104,8 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
-        ("is not connected", "in an empty repository", "in production", "changing an answer later", "why a pin"), ()),
+        ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+    ("product-studio/references/setup.md", "product-studio/references/setup-write.md"): (("after the builder answers",), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
     ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
     ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),

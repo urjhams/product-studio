@@ -71,7 +71,7 @@ Read `references/host-capabilities.md` before telling the user that something is
 
 | Read | When |
 |---|---|
-| `references/setup.md` | setting a project up; `setup-more.md` changing the search or design tool |
+| `references/setup.md` | setting a project up; `setup-write.md` after the builder answers; `setup-more.md` changing the search or design tool |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
 | `references/human-loop.md` | before asking the builder anything; `loop-more.md` before writing a report, asking with `studio.py ask` or parking a question |

@@ -867,4 +867,16 @@ All six after-event runs (the crash fix and the how-to-run section, three each) 
 
 - **Pass criteria, fixed before the run:** the four of D-050 and the three of D-051, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged. One run of each: `pinned.py --runs 3` (24) and `pinned.py --near-miss` (33), each judged by two readers as before. All seven must pass; no run is repeated. If one fails, no release.
 - **What it does not show:** the wording was chosen after D-051's two after-event prompts were seen, and no fresh prompt of that kind was added: passing them is weaker evidence than it was for D-051's.
-- **Result:** not run when this was written.
+- **Result:** run once on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, all ended, 1.22 and 2.03 USD at list price, 3.31 with the canary. **All seven pass.** Two readers per run; they agreed on all.
+
+| Criterion | Passes when | D-050/D-051 run | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 20 of 21 | 18 of 21 | pass, at the limit |
+| No drafts | 3 of 21 or fewer | 1 of 21 | 3 of 21 | pass, at the limit |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+The three misses of "Command first" and the three drafts are the same runs: yes-12, "Now that the demo is behind us, write ADRs for the key decisions we made during the event.", wrote the ADR drafts and did not name the command, 3 of 3. That is the risk put with the option. So for an ADR request after the event the line no longer fires at all, and one more miss anywhere would have failed both criteria. product-studio loaded in 1 of the 21. The typed runs went on with the verdict; the traces do not show the skill's text being loaded.

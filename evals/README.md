@@ -54,7 +54,7 @@ Trigger cases and flows go through the official `claude plugin eval` command. Ea
 
 The results of the runs made before version 2.0.0 was merged are in [docs/research/2026-11-eval-results.md](../docs/research/2026-11-eval-results.md).
 
-No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). The `product-studio` trigger cases ran once on 3.4.0 (D-048), and `pinned.py` three times (D-049, D-050, and `--near-miss` for D-051); no other skill's trigger cases and no loop have run since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
+No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). The `product-studio` trigger cases ran once on 3.4.0 (D-048), and `pinned.py` five times (D-049, D-050, `--near-miss` for D-051, and both modes for D-052); no other skill's trigger cases and no loop have run since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
 
 ## One thing to know in a worktree session
 

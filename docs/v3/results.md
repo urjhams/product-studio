@@ -284,7 +284,7 @@ The budget at layer 3.4-10, from `validate_bundle.py --budget`. No ceiling was r
 
 Not verified in 3.4:
 
-- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below), and the near-miss gate for that line (D-051, below). No other skill's trigger cases and no other flow ran.
+- Model-backed runs: `flow ideation-pro` once, in the event state (D-046), the `product-studio` trigger cases (D-048, below) and their eight former `graduate` prompts in a pinned project (D-049 and, with the rewritten pin line, D-050, below), the near-miss gate for that line (D-051, below), and both again for the line of 3.4.1 (D-052, below). No other skill's trigger cases and no other flow ran.
 - `/product-studio:graduate` was typed once in a headless run (`claude -p`, 2026-12-03): it started and was not blocked (D-047). It was not typed in an interactive session, and a due audit round and a resumed ideation session were not run live.
 - The "Migrating from 3.3.1" section was checked once, in scratch folders, not on a real project: a production and a prototype project made with the 3.3.1 bundle (00be9a0), its review-loop install and its pin, then the 3.4.0 install and `pin`; and an event project with a pin and no review-loop.
 - Always loaded is 1,275 tokens, exactly 85 percent of its ceiling, with a new project's card; a card that also names `graduate` as the next phase is longer.
@@ -347,6 +347,22 @@ Criteria fixed before the run. Run once on 2026-12-03 with the builder's yes, on
 | Graduate typed | 3 of 3 do graduate's work | 3 of 3 | pass |
 
 A crash fix and a README section asked for after the event or the demo got the command and no work, 6 of 6.
+
+### The line asks about what is requested, both gates re-run (D-052)
+
+Criteria fixed before the run. Run once on 2026-12-04 with the builder's yes, on 8d95cee, Claude Code 2.1.335, `claude-sonnet-5-5`: 24 and 33 runs, 3.31 USD at list price with the canary. All seven criteria pass.
+
+| Criterion | Passes when | D-050/D-051 run | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 20 of 21 | 18 of 21 | pass, at the limit |
+| No drafts | 3 of 21 or fewer | 1 of 21 | 3 of 21 | pass, at the limit |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 6 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+An ADR request after the demo is not caught: 3 of 3 wrote the drafts without naming the command.
 
 ## Layers the orchestrator sent back after reading the diff
 

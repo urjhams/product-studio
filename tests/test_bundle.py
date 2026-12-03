@@ -33,12 +33,20 @@ class BundleTests(unittest.TestCase):
         for name in SKILLS:
             self.assertIn(f"| {name} |", done.stdout)
 
-    def test_every_trigger_case_has_a_grader_and_every_skill_the_model_may_start_has_sixteen(self):
+    def test_every_trigger_case_has_a_grader_and_every_skill_has_its_cases(self):
         cases = sorted(path.name for path in (ROOT / "evals/triggers").iterdir() if path.is_dir())
+        # (should, should not). D-042: only the builder starts graduate, so it has no case in which the model should. D-048:
+        # its eight former prompts are product-studio's, and the two near-misses that asked product-studio to stay quiet on
+        # two of them are gone.
+        counts = {"graduate": (0, 8), "product-studio": (16, 6)}
         for name in SKILLS:
-            # D-042: only the builder starts graduate, so it has no case in which the model should.
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-yes-")]), 0 if name == "graduate" else 8, name)
-            self.assertEqual(len([case for case in cases if case.startswith(f"{name}-no-")]), 8, name)
+            found = tuple(len([case for case in cases if case.startswith(f"{name}-{kind}-")]) for kind in ("yes", "no"))
+            self.assertEqual(found, counts.get(name, (8, 8)), name)
+        # A former graduate prompt is answered by telling the builder what to type; the audit round is product-studio's own.
+        for number in range(9, 17):
+            case = ROOT / f"evals/triggers/product-studio-yes-{number}"
+            asks = "audit round is due" in (case / "prompt.md").read_text()
+            self.assertEqual((case / "graders/tells.md").is_file(), not asks, case.name)
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)

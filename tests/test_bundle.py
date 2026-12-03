@@ -63,6 +63,26 @@ class BundleTests(unittest.TestCase):
             self.assertIn(kept, state)
 
 
+class SetupMoveTests(unittest.TestCase):
+    def test_the_setup_section_moved_to_setup_md_and_one_line_sends_a_run_there(self):
+        # D-038: what only SKILL.md said is in the setup files word for word.
+        skill = (ROOT / "skills/product-studio/SKILL.md").read_text()
+        setup = "".join(path.read_text() for path in sorted((ROOT / "skills/product-studio/references").glob("setup*.md")))
+        self.assertNotIn("## Setup, once per project", skill)
+        self.assertIn("No project file: set the project up, once per project, as `references/setup.md` says.", skill)
+        for moved in ("Never claim a tool was used unless a call to it succeeded.",
+                      "The state is set before any brainstorming, because it decides how much rigor everything after it carries.",
+                      "If the user does not know, use `pro`. Never assume the large one.",
+                      "so later sessions and lanes need no plugin path.",
+                      "\"Pin Product Studio in this project's AGENTS.md?",
+                      "Never offer it twice.",
+                      "No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`.",
+                      "Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin."):
+            with self.subTest(text=moved[:40]):
+                self.assertIn(moved, setup)
+                self.assertNotIn(moved, skill)
+
+
 class LedgerTests(unittest.TestCase):
     def test_the_readme_matrix_is_the_ledger(self):
         shown = script("validate_bundle.py", "--ledger").stdout.strip()

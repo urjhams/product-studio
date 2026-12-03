@@ -30,24 +30,7 @@ In Claude Code with the plugin, a session hook prints the first lines for you at
    - `python3 scripts/studio/studio.py audit` says an audit round is due: the state changed, so `graduate` runs one audit round before other work.
    - `python3 scripts/studio/studio.py friction` lists repeats: something was blocked more than once. Read `references/friction.md` and fix the cause now.
    Then hand over to the skill the phase names. Do not repeat setup.
-3. **It does not exist.** Run setup, below.
-
-## Setup, once per project
-
-Read `references/setup.md` and follow it. In short:
-
-1. **Discover tools** before asking anything. Never claim a tool was used unless a call to it succeeded.
-2. **Ask one message of numbered questions**, each with your guess, and skip any the user already answered:
-   - **State**: `event` (a deadline with judges) or `prototype` (a quick proof of concept to validate with real users; people also call it an MVP). The state is set before any brainstorming, because it decides how much rigor everything after it carries.
-   - **Plan profile**: `max` or `pro`. If the user does not know, use `pro`. Never assume the large one.
-   - **Search tool** for this project: list the search servers you found, plus the built-in tool. The built-in tool is the default and always the fallback.
-   - **Design tool**: the ones you found, or none.
-3. **Write the project file**: `python3 scripts/studio.py --dir <project> init "<name>" --state <state> --plan <plan> --research <tool> --design <tool>`. This also copies `studio.py` into the project as `scripts/studio/studio.py`, so later sessions and lanes need no plugin path.
-4. **Record what was found**: `python3 scripts/studio/studio.py discover --write`.
-5. **Offer the pin, once.** "Pin Product Studio in this project's AGENTS.md? It adds about 25 lines that every session reads: the state, the budget, the search tool, and which skill to use when. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
-6. **Route.** No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`. Record it: `python3 scripts/studio/studio.py phase setup --next <skill>`.
-
-Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin.
+3. **It does not exist.** No project file: set the project up, once per project, as `references/setup.md` says.
 
 ## Project state
 

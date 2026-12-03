@@ -16,7 +16,7 @@ Run these, one command per call, and keep the output for the questions below.
 
 On a host that is not Claude Code, skip the first two and read the tool list instead.
 
-A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used.
+A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used. Never claim a tool was used unless a call to it succeeded.
 
 ## 2. The one message of questions
 
@@ -28,6 +28,10 @@ Ask once, numbered, each with your guess. Skip a question the user already answe
 3. Search tool for this project: 1) built-in search (default)  2) <server found>  3) another one (name it)
 4. Design tool: 1) <tool found>  2) <tool found>  3) none
 ```
+
+**State.** The state is set before any brainstorming, because it decides how much rigor everything after it carries.
+
+**Plan profile.** If the user does not know, use `pro`. Never assume the large one.
 
 **Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list). The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
 
@@ -48,6 +52,8 @@ python3 scripts/studio.py --dir <project> init "<name>" --state <event|prototype
 python3 scripts/studio/studio.py discover --write
 python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, search <tool>, design <tool>" --why "<the user's answers, in their words>"
 ```
+
+`init` also copies `studio.py` into the project as `scripts/studio/studio.py`, so later sessions and lanes need no plugin path.
 
 If the project has a test, build or format command, set it now so the hooks can use it:
 
@@ -72,7 +78,15 @@ In a prototype or production project, follow `references/growth-loop.md`: add th
 
 ## 4. The pin
 
-Offer it once, right after the project file exists. `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
+Offer it once, right after the project file exists: "Pin Product Studio in this project's AGENTS.md? It adds about 25 lines that every session reads: the state, the budget, the search tool, and which skill to use when. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
+
+`python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
+
+Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin.
+
+## 5. Route
+
+No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`. Record it: `python3 scripts/studio/studio.py phase setup --next <skill>`.
 
 ## Changing an answer later
 

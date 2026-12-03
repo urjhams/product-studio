@@ -397,3 +397,38 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** no row counts a step file (354, 209, 224, 89, 77, 106 and 209 tokens as characters / 4), so one can grow without failing the gate. A whole ideation run reads all seven, so it reads slightly more text than before, in seven more reads. A session that resumes at a later step reads that step's file only: a sentence of an earlier step, such as step 0's "when a UI decision comes up, read `references/taste-board.md` first", is then not in context, and the Reference map row for `taste-board.md` is what still says it. Whether a model reads each file before its step is not shown by any test: that is what the paid `flow ideation-pro` run is for.
 - **A reading, not the ruling:** (1) "The class test of D-031 and READ_LATER must cover every new file" is read as: the walk of D-031 must reach each new file, which needs "Steps" in `BEFORE_WORK`, and each is listed with the words that say when. The walk does not read inside a file `READ_LATER` lists, as before this item. (2) The names after the number are short forms of the step names.
 - **Built on:** commit 00be9a0.
+
+## D-038 v3.4 item A: product-studio's setup section moves into setup.md (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "A. Move product-studio SKILL.md's "Setup, once per project" section into references/setup.md; SKILL.md keeps one line that sends a run with no project file there. Remove any overlap the move exposes."
+- **Built (`v3.4`, on a991c41):** The section left `skills/product-studio/SKILL.md`. Step 3 of "Every session starts here" now reads "**It does not exist.** No project file: set the project up, once per project, as `references/setup.md` says." Overlap removed, because `setup.md` already said it: read and follow `setup.md`; discover before asking; one numbered message with a guess, skipping answered questions; the options of the four questions; the `init` command; `discover --write`; offering the pin once. What only SKILL.md said moved: "Never claim a tool was used unless a call to it succeeded." to section 1; "The state is set before any brainstorming, ..." and "If the user does not know, use `pro`. Never assume the large one." to section 2, each under a bold lead; the sentence on the copy of `studio.py` to section 3, its subject "This" now "`init`"; the words of the pin question, `pin --decline` and "Never offer it twice." to section 4; step 6, Route, to a new section 5; the "Why a pin" line to the end of section 4. `validate_bundle.py`: `BEFORE_WORK` no longer names the section; the `READ_LATER` entry from SKILL.md to `setup-more.md` is gone, and the one from `setup.md` also reads "why a pin". The head line of `setup-more.md` no longer names SKILL.md. Test: `SetupMoveTests` (`test_bundle.py`).
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 992 |  |  |
+| pinned block, the longest of the states | 437 | 437 |  |  |
+| session card | 52 | 52 |  |  |
+| always loaded | 1481 | 1481 | 1500 | 98.7 |
+| product-studio before work, event | 4066 | 3629 | 6000 | 60.5 |
+| product-studio before work, prototype | 4058 | 3621 | 6000 | 60.4 |
+| product-studio before work, production | 4894 | 4457 | 6000 | 74.3 |
+| product-studio first run, event | 5679 | 5481 | 6000 | 91.3 |
+| product-studio first run, prototype | 5930 | 5732 | 6000 | 95.5 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3441 | 3441 | 6000 | 57.4 |
+| ideation-lab first run, event | 4644 | 4883 | 6000 | 81.4 |
+| ideation-lab first run, prototype | 4800 | 5039 | 6000 | 84.0 |
+| team-forge before work, event | 5083 | 5083 | 6000 | 84.7 |
+| team-forge before work, prototype | 5075 | 5075 | 6000 | 84.6 |
+| team-forge before work, production | 5911 | 5911 | 6000 | 98.5 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2528 | 6000 | 42.1 |
+| graduate first run, event | 3628 | 3867 | 6000 | 64.5 |
+| graduate first run, prototype | 3887 | 4126 | 6000 | 68.8 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_studio.py tests/test_release.py`: 255 passed, 157 subtests passed (before the new test, which passes alone). `validate_bundle.py --budget` passes.
+- **Cost, said plainly:** a first run of ideation-lab or graduate reads `setup.md`, so it now reads what only product-studio read: those rows rose by 239 tokens here (items D and later lower them again). A session in a project that is set up reads 437 tokens less.
+- **A reading, not the ruling:** the line sits in step 3 of "Every session starts here", the one place a run with no project file passes.
+- **Built on:** commit a991c41.

@@ -1,6 +1,6 @@
 # Setup, the rest
 
-Read at the section of `setup.md` that names it, or where SKILL.md names it (Why a pin).
+Read at the section of `setup.md` that names it.
 
 ## Search tool
 

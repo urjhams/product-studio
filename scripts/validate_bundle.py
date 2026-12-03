@@ -69,7 +69,7 @@ FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/referenc
 # review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
 # project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
 # rows of a skill that has no first-run rows.
-BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per project", "Project state", "Plan profile and agents",
+BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", "Plan profile and agents",
                                   "Rules that hold in every state", "What is enforced, and where"),
                "ideation-lab": ("Before the first step", "Steps"), "team-forge": ("Inputs", "1. Research before generating"),
                "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
@@ -82,7 +82,6 @@ BEFORE_WORK = {"product-studio": ("Every session starts here", "Setup, once per 
 # it all the same.
 READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/friction.md"): (("lists repeats", "blocked twice"), ()),
-    ("product-studio/SKILL.md", "product-studio/references/setup-more.md"): (("why a pin",), ()),
     ("product-studio/SKILL.md", "product-studio/references/plan-profile.md"): (("before spawning",), ()),
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
@@ -96,7 +95,7 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
-        ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+        ("is not connected", "in an empty repository", "in production", "changing an answer later", "why a pin"), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
     ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
     ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),

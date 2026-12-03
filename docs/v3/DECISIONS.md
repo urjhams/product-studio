@@ -583,3 +583,76 @@ The bundle is not a studio project, so its decisions live here and not in a proj
 - **Cost, said plainly:** a request in plain words ("the hackathon is over, should I continue?") no longer starts the verdict. The model has no description of graduate, so what it says to that request depends on the pin, product-studio and the card; no eval shows it now says to type `/product-studio:graduate`. The audit round run from product-studio reads `audit-round.md` and not graduate's SKILL.md, so graduate's rules outside that file (sources with access dates, the budget of step 3) are not in that run. On a host other than Claude Code the key is ignored: the description is still listed there and the model may start the skill. A project pinned by an earlier version keeps the old table until `studio.py pin` is run again, and its project copy of `studio.py` prints the old card until the review-loop install refreshes it. Typing `/product-studio:graduate` with the key set was not tried in a session: the documentation says the user can still invoke it; a public issue (anthropics/claude-code 26251) reports a typed command being blocked, status not checked.
 - **A reading, not the ruling:** (1) "The audit round moves out of step 8" is read as the round: guardrails, licences, project CI, closing and the retro. The state change, the scaffold and the learning mission stay in graduate. (2) "product-studio ... tells the model to invoke graduate" is read to cover its references, so both build files and the production audit line changed too. (3) The five `routes` graders were not named in the ruling; each asked for something the key makes impossible.
 - **Built on:** commit d11c1dd.
+
+## D-043 v3.4 item F: the pinned block loses its skill routing table (2026-12-03)
+
+- **Question:** v3.4 budget order (2026-12-03): "One branch v3.4, one commit per item, record each as a D- entry with the before and after budget table. No ceiling is raised. Skill descriptions and when_to_use stay unchanged, except item E if the builder keeps it. No meaning is cut: every move is the same text read at a different time. Protected sentences stay word for word." "Target: every row at or below 85% of its ceiling."
+- **Ruling, word for word:** "F. Remove the skill routing table from the pinned block; the skill descriptions already route."
+- **Built (`v3.4`, on c412aaf):** `studio.py render_pin` no longer writes the table "Need | Skill"; D-042's line with `/product-studio:graduate` stays, since that skill has no description in context. The pin is 17 lines. The pin question in `setup-write.md` reads "about 17 lines ... the state, the budget, the search tool and the rules" (it said "about 25 lines" and "which skill to use when"); README and `docs/dry-run.md` follow. `RELEASED_STUDIO` holds the new sha of the bundle's `studio.py` in place of D-042's. Test: `test_the_pin_is_short_and_holds_no_routing_table`.
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 822 | 822 |  |  |
+| pinned block, the longest of the states | 448 | 391 |  |  |
+| session card | 55 | 55 |  |  |
+| always loaded | 1325 | 1268 | 1500 | 84.5 |
+| product-studio before work, event | 2638 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 2542 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 3438 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 4039 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 4202 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | 3765 | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | 3764 | 3764 | 6000 | 62.7 |
+| product-studio in build, production | 4679 | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 3544 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 3448 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 4432 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 4595 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5090 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5089 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 4763 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2152 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3040 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3299 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+The whole order, from 00be9a0 to this commit:
+
+| What | Before | After | Ceiling | After, % |
+|---|---|---|---|---|
+| skill descriptions | 992 | 822 |  |  |
+| pinned block, the longest of the states | 437 | 391 |  |  |
+| session card | 52 | 55 |  |  |
+| always loaded | 1481 | 1268 | 1500 | 84.5 |
+| product-studio before work, event | 4066 | 2638 | 6000 | 44.0 |
+| product-studio before work, prototype | 4058 | 2542 | 6000 | 42.4 |
+| product-studio before work, production | 4894 | 3438 | 6000 | 57.3 |
+| product-studio first run, event | 5679 | 4039 | 6000 | 67.3 |
+| product-studio first run, prototype | 5930 | 4202 | 6000 | 70.0 |
+| product-studio in build, event | - | 3765 | 6000 | 62.8 |
+| product-studio in build, prototype | - | 3764 | 6000 | 62.7 |
+| product-studio in build, production | - | 4679 | 6000 | 78.0 |
+| ideation-lab before work, event | 4660 | 3544 | 6000 | 59.1 |
+| ideation-lab before work, prototype | 4557 | 3448 | 6000 | 57.5 |
+| ideation-lab first run, event | 5760 | 4432 | 6000 | 73.9 |
+| ideation-lab first run, prototype | 5916 | 4595 | 6000 | 76.6 |
+| team-forge before work, event | 5083 | 5090 | 6000 | 84.8 |
+| team-forge before work, prototype | 5075 | 5089 | 6000 | 84.8 |
+| team-forge before work, production | 5911 | 4763 | 6000 | 79.4 |
+| review-loop before work | 4708 | 4708 | 6000 | 78.5 |
+| graduate before work | 2528 | 2152 | 6000 | 35.9 |
+| graduate first run, event | 3628 | 3040 | 6000 | 50.7 |
+| graduate first run, prototype | 3887 | 3299 | 6000 | 55.0 |
+| longest agent brief (lead), words | 386 | 386 | 400 | 96.5 |
+
+- **Gate:** `python3 -m pytest -q tests/test_bundle.py tests/test_studio.py tests/test_modules.py tests/test_release.py`: 314 passed, 363 subtests passed. `validate_bundle.py --budget` passes. The full gate is in D-045.
+- **Cost, said plainly:** every token row is now at or below 85 percent. Room left under that line is small in three rows: always loaded 7 tokens (1,268 of 1,275), team-forge before work 10 in event and 11 in prototype (of 5,100). A host that does not list skill descriptions, or that cuts them, loses its only routing; a project pinned earlier keeps the table until `studio.py pin` is run again. Whether the descriptions route as well without the table is shown by no run: the trigger eval was not run.
+- **Built on:** commit c412aaf.
+
+## D-044 v3.4: agent briefs: the 85 percent target does not cover them, and a brief at 90 percent does not grow (2026-12-03)
+
+- **Question:** The order's target, "every row at or below 85% of its ceiling", includes the row "longest agent brief (lead), words", 386 of 400 (96.5 percent). No item of the order touches a brief. Asked: leave the briefs and report the row, or add an item that trims the five briefs over 340 words.
+- **Ruling, word for word:** "Leave the agent briefs as they are in v3.4. The 85% target covers the token rows (always loaded, before work, first run), not brief words; the order was unclear on that. For briefs, from now on: a brief at or above 90% of its ceiling does not grow. A new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the 2026-12-07 removal review, also list the sentences in the briefs above 90% that serve a mechanism marked "none observed", so the builder can remove them together with the mechanism."
+- **Built:** nothing. No brief changed in v3.4. At this commit the briefs at or above 90 percent of 400 words are `lead.md` (386), `idea-critic.md` (377), `lens-taste.md` (374) and `lens-security-scope.md` (368). The rule holds from now on: such a brief does not grow, a new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the removal review after 2026-12-07, list the sentences of those briefs that serve a mechanism marked "none observed", so the builder can remove them with the mechanism.
+- **Cost, said plainly:** nothing checks the rule: the validator fails a brief over 400 words and warns at 90 percent, as before. The row stays above 85 percent.

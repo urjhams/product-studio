@@ -1276,13 +1276,6 @@ def render_pin(doc: dict[str, Any]) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- After the event or the prototype, the builder starts the verdict: `/product-studio:graduate`.",
         landing(profile),
-        "",
-        "| Need | Skill |",
-        "|---|---|",
-        "| Where am I, what is next | `product-studio` |",
-        "| No locked idea yet | `ideation-lab` |",
-        "| Lanes, contracts, agent roles, hooks | `team-forge` |",
-        "| Deliver a task: review, merge or stack | `review-loop` |",
         PIN_END,
     ])
 

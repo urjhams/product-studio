@@ -22,7 +22,7 @@ Commit the project file. Once review-loop is installed, it lands on the integrat
 
 ## 4. The pin
 
-Offer it once, right after the project file exists: "Pin Product Studio in this project's AGENTS.md? It adds about 25 lines that every session reads: the state, the budget, the search tool, and which skill to use when. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
+Offer it once, right after the project file exists: "Pin Product Studio in this project's AGENTS.md? It adds about 17 lines that every session reads: the state, the budget, the search tool and the rules. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
 
 `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
 

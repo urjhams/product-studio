@@ -1254,11 +1254,11 @@ def render_pin(doc: dict[str, Any]) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
     budget, research = caps["budget"], caps["research"]
     state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
-    if research["provider"] == "builtin":
-        search = "built-in search and fetch."
-    else:
-        search = (f"`mcp__{research['provider']}__*` is the search tool here. If it is missing, "
-                  "use the built-in search and say so.")
+    # What says only the default is not rendered (D-057): the Search line for built-in search, "Design tool: none".
+    search = [] if research["provider"] == "builtin" else [
+        f"- Search: `mcp__{research['provider']}__*` is the search tool here. If it is missing, use the built-in search and say so."]
+    taste = "Taste bar: `~/.product-studio/taste-board.md`. Load any `design-taste-frontend` skill before design work."
+    design = [f"- {taste}"] if one_line(caps["design"]["tool"]) == "none" else [f"- Design tool: {one_line(caps['design']['tool'])}. {taste}"]
     return "\n".join([
         PIN_START,
         "## Product Studio",
@@ -1268,13 +1268,13 @@ def render_pin(doc: dict[str, Any]) -> str:
         "",
         f"- State **{state}**, merge policy `{one_line(profile['merge_policy'])}`, guardrails `{one_line(profile['guardrails'])}`, judged by {rubric}.",
         f"- Plan profile **{one_line(budget['plan'])}**: at most {budget['concurrency']} agents at once; at {budget['guard_pct']}% usage window, stop fan-out, report.",
-        f"- Search: {search}",
-        f"- Design tool: {one_line(caps['design']['tool'])}. Taste bar: `~/.product-studio/taste-board.md`. Load any `design-taste-frontend` skill before design work.",
+        *search,
+        *design,
         "- Agents: choose model tier and effort before briefing (`studio.py show capabilities.budget.roles`).",
         "- Write a decision once (`studio.py decide`); new data supersedes it by a new entry.",
         "- Blocked twice by one thing: fix its cause by rule, hook or setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        "- When, outside graduate, the builder asks for a judgment or plan after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
+        "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
         PIN_END,
     ])

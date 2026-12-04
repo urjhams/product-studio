@@ -381,6 +381,24 @@ The budget at 3.4.1, from `validate_bundle.py --budget`: the pinned block is 390
 
 Not verified in 3.4.1: no fresh after-event prompt tested the final line beyond the two it was written against; an ADR request after the demo is not caught; no session with write access; no built-out project; the trigger cases `product-studio-yes-9` to `yes-16` still ask for a load in an empty workspace, which the builder ruled expects no route (D-049).
 
+## v3.5.0
+
+Seven layers on 2ea30ce, `dev` at 3.4.1. 3.5-01 to 3.5-06 came in through pull request #31 into `dev`; 3.5-07 through its own pull request. The decisions are D-054 to D-060. Paid runs: 4.37 USD at list price, one batch (D-054, D-055).
+
+| v3.5 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.5-01 | `2352114` | `evals/crowded.py`, 12 of 12 runs reach the right skill; D-054 | test_bundle: the crowded-listing tests |
+| 3.5-02 | `35e0f11` | both modes of `pinned.py`, all seven D-052 criteria; D-055 | test_studio: test_the_pin_is_short_and_holds_no_routing_table |
+| 3.5-03 | `c5fa36a` | the full suite; D-056 | test_bundle: test_the_budget_counts_real_tokens_and_the_whole_listing |
+| 3.5-04 | `e15f03b` | the full suite; every 6,000-token row at or below 85%; D-057 | test_bundle: CutToFitTests |
+| 3.5-05 | `c77f6ac` | docs only; D-058 | none: a rule for how the bundle is built |
+| 3.5-06 | `561e5f4`, `243a41b` | CI on #31; D-059 | test_bundle: test_the_always_loaded_row_is_frozen, test_a_brief_at_90_percent_is_frozen |
+| 3.5-07 | the commit of D-060 | the full gate; D-060 | test_release: test_all_three_manifests_say_3_5_0, test_the_readme_lists_what_a_3_4_1_project_must_change |
+
+The budget at 3.5.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,008 of 2,100, frozen at 5,997 characters (the listing 1,334, the longest pin 585, the card 89); the highest row with a 6,000 ceiling is product-studio's prototype first run, 5,099 (84%).
+
+Not verified in 3.5.0: the crowded-listing test ran once, on the builder's own configuration, and raised ideation-lab's and team-forge's usage counts, so that profile cannot be measured again there; running it with a separate configuration directory is a follow-up (D-059). `evals/run.py triggers` did not run after the agent-type descriptions changed (no skill description changed). Whether a model reads each step file before its step is not tested. The token ratios are the host's count for Claude Sonnet 5.5. No session with write access; no built-out project.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.
@@ -587,6 +605,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 
 - **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
 - **State:** Partly settled 2026-12-01 by the builder: D-018 (layer 3.1-15) in `docs/v3/DECISIONS.md` makes `docs/ATTRIBUTION.md` a spine path in production and keeps a landed risky row blocking until its removal has landed. The leverage map, a row classed wrong and an asset never listed stay as chosen.
+
+### Q-037 The always-loaded row is 2,008 real tokens against a ceiling of 1,500 (2026-12-04, 3.5.0 item 4)
+
+- **Settling act:** the builder picks one: a D- that raises the always-loaded ceiling to 2,100 real tokens, or trimmed skill descriptions that keep every trigger phrase, with a paid trigger run after.
+- **State:** Settled 2026-12-04 by the builder: D-059 in `docs/v3/DECISIONS.md`. The ceiling is 2,100 real tokens, a unit conversion of the old 1,500 at characters / 4, and the row is frozen at 5,997 characters (2,008 real tokens), in characters so a ratio refresh does not move it.
 
 ## Model-backed evals that were not run
 

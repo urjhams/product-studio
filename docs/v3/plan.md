@@ -155,6 +155,20 @@ Built on 56b9790, `main` at 3.4.0: the orders about the trigger evals for 3.4.0,
 | 3.4.1-05 | `pin-graduate-first-line` | The line fires on what is asked; both gates pass | D-052 |
 | 3.4.1-06 | `pin-graduate-first-line` | Version 3.4.1 in the three manifests, the README section "Migrating from 3.4.0", this plan and the results | D-053 |
 
+## v3.5.0 (2026-12-04)
+
+Built on 2ea30ce, the merge of pull request #29 into `dev`, which holds 3.4.1: the 3.5.0 order of 2026-12-04, items 1 to 6, the builder's ruling on Q-037 and its addendum, then the release. One commit per item on the branch `v3.5`, merged through pull request #31.
+
+| v3.5 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.5-01 | `v3.5` | Item 1: the crowded-listing test, measured before any change; item 2 not due | D-054 |
+| 3.5-02 | `v3.5` | Item 5: the pin's graduate line also catches ADRs after the event or prototype | D-055 |
+| 3.5-03 | `v3.5` | Item 3: the budget in real tokens, calibrated per kind of text | D-056 |
+| 3.5-04 | `v3.5` | Item 4: cut to fit, review-loop and team-forge split by step | D-057 |
+| 3.5-05 | `v3.5` | Item 6: one reviewer agent per paid gate or release | D-058 |
+| 3.5-06 | `v3.5` | Q-037: the always-loaded ceiling converted to 2,100 real tokens, the row frozen in characters; D-044 enforced | D-059, D-044 |
+| 3.5-07 | `release-3.5.0` | Version 3.5.0 in the three manifests, the README section "Migrating from 3.4.1", this plan and the results | D-060 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

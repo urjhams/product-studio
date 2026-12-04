@@ -73,3 +73,9 @@ Both are production only (spec P1-18).
 - A diff too large to review is a finding: name the split.
 - Reply under 250 words: verdict line, then `path:line severity: problem. fix.`
 - Enforcement: the verdict recording and the merge decision are `enforced` by scripts. What each lens looks at is `advisory`.
+
+## Running the lenses
+
+- **Which agents.** Read `studio.py show capabilities.budget.lens_groups` and `lens_run`. A group of one lens runs `lens-<name>`. A group of two runs the merged agent `lens-<a>-<b>`, which reads the diff once and records two verdicts. `max`: one agent per lens, in parallel. `pro`: two merged agents, one after the other. The taste, demo-impact and validation-impact lenses run as their own agents when they apply. Run only the lenses in `profile.review.lenses`: a prototype has no `tests` or `scope` lens, so skip that half of a merged agent.
+- **The brief.** The pull request number, its base branch, its head commit, and for the taste lens the screenshot paths. Nothing about how the code was written, and no opinion of yours.
+- **Model and effort** come from the generated agent files, which were filled from the plan profile. Do not raise them for one run.

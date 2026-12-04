@@ -1,0 +1,3 @@
+# Step 6. Verify, then fix
+
+**6. Verify, then fix.** When `studio.py show profile.review.verifier` is `medium`, spawn one fresh `verifier` per finding of medium severity or higher, with the lens, the finding's position, the finding and the head commit. It records `confirmed` or `refuted` for that commit; only confirmed leaf findings go to the fixer (spine: advice only). Details: `references/lenses.md`. Then, if a lens fails: `python3 scripts/studio/verdict.py round --pr <n>`. Exit 0 means a fixer round is allowed: spawn the `fixer` with the findings, push, and run the lenses again on the new commit. Exit 1 means the rounds are used up (two by default): stop fixing.

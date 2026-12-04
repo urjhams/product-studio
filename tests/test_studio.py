@@ -1106,8 +1106,16 @@ class PinTests(unittest.TestCase):
             self.assertNotIn(skill, block)
         self.assertIn("put `/product-studio:graduate` in the answer's first line and stop there", block)  # D-050
         self.assertIn("When, outside graduate,", block)  # and not while graduate itself runs
-        self.assertIn("the builder asks for a judgment or plan after the event or prototype", block)  # D-052: not on "over" alone
+        self.assertIn("the builder asks for a judgment, plan or ADRs after the event or prototype", block)  # D-052: not on "over" alone; D-055: ADRs
         self.assertIn("model tier and effort", block)
+        # D-057: the search and design lines are rendered only when they say more than the default.
+        self.assertNotIn("- Search:", block)
+        self.assertNotIn("- Design tool:", block)
+        self.assertIn("design-taste-frontend", block, "the taste rule holds with no design tool too")
+        studio.set_value(self.doc, "research", "exa")
+        studio.set_value(self.doc, "design", "Figma")
+        block = studio.render_pin(self.doc)
+        self.assertIn("- Search: `mcp__exa__*` is the search tool here.", block)
         self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
 
     def test_refreshing_replaces_the_block_and_keeps_what_a_person_wrote(self):

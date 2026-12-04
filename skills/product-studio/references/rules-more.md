@@ -1,6 +1,6 @@
 # House rules, the rest
 
-Read when a rule is in question. The safety floor is in `house-rules.md`.
+Read when a rule is in question. The safety floor is in `house-rules.md`. It holds: Isolation, Paid calls and private data, Decisions, Trust levels for loaded context, Evidence, Scope, Git and IDs.
 
 ## Isolation
 

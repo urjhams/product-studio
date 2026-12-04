@@ -16,10 +16,6 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 - Light hooks: format, verify on stop, secrets guard, git guard, merge guard. The git guard blocks a plain `git commit` on the integration branch and names `land.py commit`.
 - Work never happens on the default branch. It moves only when the builder runs `land.py promote`, and only forward to the last checkpoint tag. The checkpoint never moves it, so an overnight run cannot.
 
-## Overnight runs
-
-Research, ideation follow-ups and leaf lanes may run unattended while the builder sleeps. Nothing waits in a session: a slice lands through `land.py commit` or is refused with its reason, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it.
-
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
@@ -28,6 +24,17 @@ Research, ideation follow-ups and leaf lanes may run unattended while the builde
 - Growth loop: `off` until `graduate`.
 
 The safety floor stays: no secrets in the repository, validation where bad input crashes the demo path. The secret deny rules hold (`rules-more.md`, Isolation). The Bash sandbox is on (`profile.isolation.sandbox` is `on`): it warns and continues if it cannot start.
+
+## The state's rules for the build phase
+
+Moved from `event-state.md`; they apply while the project is in build.
+
+| Rule | What it says |
+|---|---|
+| Demo | A live talk while running the real product is the default pitch. No slides. A video is a recording of that live demo with voice, made only if the event requires one. |
+| Design | The design-polish lane starts at hour 0, in parallel with build. It is not a last-day pass. |
+| Default branch | Judges open the default branch. Work lands on the integration branch. Every checkpoint report asks the builder to promote, with a recommendation; the builder runs `scripts/studio/land.py promote`, whose permission prompt is the approval, and the default branch moves forward to the checkpoint tag. Run a checkpoint and promote before submitting, and again after any late fix. |
+| Checkpoint | Every 3 hours, plus the rehearsal on the evening of day 1. At each: integrate, one batch review, one report that asks to promote. |
 
 ## Done bar
 
@@ -38,7 +45,7 @@ The safety floor stays: no secrets in the repository, validation where bad input
 - The fallback for the live part exists and was rehearsed.
 - Tracks were re-read on the morning and the evening of day 1.
 - The default branch has the final work: the integration branch was promoted before submitting.
-- The submission checklist (`templates/submission/checklist.md`) is complete.
+- The submission checklist (`templates/submission/checklist.md`) is complete. `templates/submission/`, for an event submission: README skeleton, partner technology table, checklist.
 
 ## Exit
 

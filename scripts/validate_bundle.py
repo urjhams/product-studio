@@ -14,7 +14,8 @@ draws its boundary against the other four; every agent definition names a model 
 effort, has no temperature, and gives a judge no write tools; every module lists files that
 exist and wires hooks it installs; the manifests agree; no local path or address leaked in; the
 context budget holds its ceilings and counts every file a skill is told to read before work (D-031).
-Tokens are approximated as characters / 4, rounded up: the host's tokenizer is not available here.
+Tokens are real tokens, estimated per kind of text: characters / the ratio in scripts/token_ratios.json, rounded up. The
+ratios are measured with the host's own count by scripts/calibrate_tokens.py (D-056).
 Standard library only.
 """
 from __future__ import annotations
@@ -43,7 +44,16 @@ WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
 MIN_PYTHON = (3, 9)
 MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
-ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
+# The always-loaded ceiling is the old 1,500 at characters / 4 (about 6,000 characters) in real tokens (D-059).
+ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 2100, 6000, 400, 200
+# The always-loaded row is frozen (D-059): it may not grow. Counted in characters, so a ratio refresh moves nothing.
+# A new line replaces an existing one in the same pull request, and that pull request's D- entry names the replaced line.
+# When the row shrinks, the gate asks for this number to come down to the new count.
+ALWAYS_FROZEN_CHARS = 5997
+# D-044: a brief at or above 90% of AGENT_WORDS does not grow. Each one is frozen at its word count; the gate asks for a
+# number to come down when its brief shrinks, and for a brief that reaches 90% to be listed here at its count.
+FROZEN_BRIEFS = {"skills/team-forge/templates/agents/lead.md": 386, "skills/ideation-lab/agents/idea-critic.md": 377,
+                 "skills/review-loop/templates/agents/lens-taste.md": 374, "skills/review-loop/templates/agents/lens-security-scope.md": 368}
 STATES = ("event", "prototype", "production")
 # A state's reference is two files: <state>-state.md says what the state is and what changes for planning,
 # <state>-build.md holds the build phase (event and prototype: gates and review, what is off, the done bar, overnight runs,
@@ -72,14 +82,14 @@ FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/referenc
              "ideation-lab": SETUP, "graduate": SETUP}
 # Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
 # first step"; its "Steps" table is walked too, so that each step's file is counted or listed in READ_LATER (D-037). product-studio has no steps of its own: a session reads every section but the Reference map before it
-# hands over. team-forge reads its inputs and does step 1, graduate picks one of two entries and does step 1, and
-# review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
+# hands over. team-forge reads its inputs and walks its "Steps" table like ideation-lab (its four step files are in READ_LATER), graduate picks one of two entries and does step 1, and
+# review-loop installs once per project (its seven steps are the work; their table is walked too, like ideation-lab's). A heading or a sentence that says "once per
 # project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
 # rows of a skill that has no first-run rows.
 BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", "Plan profile and agents",
                                   "Rules that hold in every state", "What is enforced, and where"),
-               "ideation-lab": ("Before the first step", "Steps"), "team-forge": ("Inputs", "1. Research before generating"),
-               "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
+               "ideation-lab": ("Before the first step", "The agents", "Steps"), "team-forge": ("Inputs", "Steps"),
+               "review-loop": ("Install, once per project", "One task, seven steps"), "graduate": ("Two entries", "1. Start")}
 # A first-run branch that sends the run to another skill names a skill, not a file, and the walk does not see it:
 # team-forge's Inputs ("No project file: run setup with `product-studio` first.") and review-loop's install ("run
 # `product-studio` first if it is missing"). No row counts those first runs; D-031 gives their size and leaves them to the builder.
@@ -101,7 +111,16 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
     ("review-loop/SKILL.md", "review-loop/references/merge-policy.md"): (("if a merge is still refused",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/install.md"): (("read when installing",), ()),
     # Each step's detail, read before that step and not before work (D-037).
+    ("review-loop/SKILL.md", "review-loop/references/steps/1-branch.md"): (("read before step 1",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/2-implement.md"): (("read before step 2",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/3-local-gates.md"): (("read before step 3",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/4-open-pr.md"): (("read before step 4",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/5-review-lenses.md"): (("read before step 5",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/6-verify-and-fix.md"): (("read before step 6",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/7-decide.md"): (("read before step 7",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/agents.md"): (("before any agent is spawned",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"): (("read before step 0",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/1-diverge.md"): (("read before step 1",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/2-filter.md"): (("read before step 2",), ()),
@@ -109,21 +128,34 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/4-leverage-map.md"): (("read before step 4",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
+    # team-forge's four steps, the same way (item 4 of 3.5.0).
+    ("team-forge/SKILL.md", "team-forge/references/steps/1-research.md"): (("read before step 1",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/2-plan-the-lanes.md"): (("read before step 2",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/3-choose-the-mechanism.md"): (("read before step 3",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/4-generate.md"): (("read before step 4",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
-        ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+        ("is not connected",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-write.md"): (("after the builder answers",), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
     ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
     ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),
     # Setup asks its one message in the chat, not with studio.py ask, so a first run need not meet this.
     ("product-studio/references/human-loop.md", "product-studio/references/loop-more.md"): (("before writing a report",), ()),
-    ("product-studio/references/event-state.md", "product-studio/references/setup.md"): (("the day before",), ()),
+    # 3.5.0 item 4: the rest of a state, read when it applies, and the day before in setup-write.md.
+    ("product-studio/references/event-state.md", "product-studio/references/setup-write.md"): (("the day before",), ()),
+    ("product-studio/references/event-state.md", "product-studio/references/event-more.md"): (("when the demo script is written",), ()),
+    ("product-studio/references/prototype-state.md", "product-studio/references/prototype-more.md"): (("before a run is left overnight",), ()),
+    ("product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
+    ("product-studio/references/prototype-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
+    ("product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"): (("compares the two states",), ()),
+    ("team-forge/references/mechanisms.md", "team-forge/references/steps/3-choose-the-mechanism.md"): (("read before step 3",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/production-more.md"): (("before a release",), ()),
+    ("product-studio/references/production-build.md", "product-studio/references/production-more.md"): (("before a leaf with a doubt",), ()),
     ("product-studio/references/prototype-state.md", "product-studio/references/growth-more.md"): (("the report may offer",), ()),
     ("product-studio/references/event-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/event-build.md", "product-studio/templates/submission/checklist.md"): (("submission checklist",), ()),
-    ("product-studio/references/prototype-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/setup-more.md"): (("set once at setup",), ()),
-    ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
     ("product-studio/references/production-state.md", "product-studio/references/growth-more.md"): (("per report",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/production-build.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
@@ -228,8 +260,40 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
             problems.append(f"skills/{name}/{relative} is never named in SKILL.md, so nothing loads it")
 
 
-def tokens(text: str) -> int:
-    return math.ceil(len(text) / 4)
+RATIOS = json.loads((ROOT / "scripts/token_ratios.json").read_text())["ratios"]
+
+
+def tokens(text: str, kind: str) -> int:
+    """Real tokens of text, from the calibrated characters per token of its kind (D-056)."""
+    return math.ceil(len(text) / RATIOS[kind])
+
+
+def kind_of(path: Path) -> str:
+    return "skill" if path.name == "SKILL.md" else "template" if "templates" in path.relative_to(ROOT).parts else "reference"
+
+
+def kind_files() -> dict[str, list[Path]]:
+    """The markdown files of the bundle's skills by kind: what scripts/calibrate_tokens.py measures."""
+    found: dict[str, list[Path]] = {"skill": [], "reference": [], "template": []}
+    for path in sorted(ROOT.glob("skills/*/**/*.md")):
+        found[kind_of(path)].append(path)
+    return found
+
+
+def listing(problems: list[str]) -> str:
+    """What the plugin adds to every session's context: one listing line per skill the model may start, the wait-what
+    command, and the agent types, each as the host lists it (D-056)."""
+    lines = []
+    for name in SKILLS:
+        head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
+        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
+            lines.append(f"- product-studio:{name}: {head.get('description', '')}" + (f" - {head['when_to_use']}" if head.get("when_to_use") else ""))
+    for path in sorted((ROOT / "commands").glob("*.md")):
+        lines.append(f"- product-studio:{path.stem}: {frontmatter(path, problems).get('description', '')}")
+    for entry in json.loads((ROOT / ".claude-plugin/plugin.json").read_text()).get("agents", []):
+        head = frontmatter(ROOT / entry, problems)
+        lines.append(f"- product-studio:{head.get('name', '')}: {head.get('description', '')} (Tools: {head.get('tools', 'all')})")
+    return "\n".join(lines)
 
 
 def squash(text: str) -> str:
@@ -283,8 +347,16 @@ def check_protected(problems: list[str]) -> None:
 def check_agent(path: Path, problems: list[str]) -> None:
     label = path.relative_to(ROOT)
     head = frontmatter(path, problems)
-    if agent_words(path) > AGENT_WORDS:
-        problems.append(f"{label}: the brief has {agent_words(path)} words, the ceiling is {AGENT_WORDS}. Point to a file instead of pasting it")
+    words, frozen = agent_words(path), FROZEN_BRIEFS.get(label.as_posix())
+    if words > AGENT_WORDS:
+        problems.append(f"{label}: the brief has {words} words, the ceiling is {AGENT_WORDS}. Point to a file instead of pasting it")
+    elif frozen is not None and words > frozen:
+        problems.append(f"{label}: the brief grew to {words} words; it is frozen at {frozen} (D-044). A new sentence replaces an existing one "
+                        f"in the same pull request, and its D- entry names the sentence it replaced")
+    elif frozen is not None and words < frozen:
+        problems.append(f"{label}: the brief shrank to {words} words. Lower its number in FROZEN_BRIEFS from {frozen} to {words} (D-044)")
+    elif frozen is None and words * 100 >= AGENT_WORDS * 90:
+        problems.append(f"{label}: the brief is at {words} words, at or above 90% of {AGENT_WORDS}. List it in FROZEN_BRIEFS at {words} (D-044)")
     for key in ("name", "description", "model", "effort"):
         if not head.get(key):
             problems.append(f"{label}: no {key}. Every agent names its model tier and its effort")
@@ -584,20 +656,27 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     table = ["| What | Tokens | Ceiling |", "|---|---|---|"]
     warnings = [] if warnings is None else warnings
     studio = load_studio()
-    descriptions = 0
-    for name in SKILLS:
-        head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
-        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
-            descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
-    card = tokens(session_card(studio))
-    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan))) for state in STATES for plan in ("pro", "max"))
+    descriptions = tokens(listing(problems), "listing")
+    card_text = session_card(studio)
+    card = tokens(card_text, "card")
+    # The longest pin: a named search tool and a design tool each add a line (D-057).
+    pin_text = max((studio.render_pin(studio.new_project("budget", state, plan, research=research, design=design))
+                    for state in STATES for plan in ("pro", "max") for research in ("builtin", "exa") for design in ("none", "Figma")), key=len)
+    pin = tokens(pin_text, "pin")
     always = descriptions + pin + card
-    table += [f"| skill descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
-              f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS} |"]
-    warnings.append(ceiling_warning("always-loaded context", always, ALWAYS_TOKENS))
+    chars = len(listing([])) + len(pin_text) + len(card_text)
+    table += [f"| skill, command and agent descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
+              f"| session card | {card} | |", f"| **always loaded** | {always} ({chars} characters) | {ALWAYS_TOKENS}, frozen at {ALWAYS_FROZEN_CHARS} characters |"]
+    # No 90% warning on this row: the freeze replaces the headroom target (D-059).
+    parts = f"(descriptions {descriptions}, pinned block {pin}, session card {card})"
     if always > ALWAYS_TOKENS:
-        problems.append(f"budget: always-loaded context is {always} tokens (descriptions {descriptions}, pinned block {pin}, "
-                        f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
+        problems.append(f"budget: always-loaded context is {always} tokens {parts}, the ceiling is {ALWAYS_TOKENS}. "
+                        f"Shorten the pinned block first, then the descriptions")
+    if chars > ALWAYS_FROZEN_CHARS:
+        problems.append(f"budget: always-loaded context grew to {chars} characters {parts}; the row is frozen at {ALWAYS_FROZEN_CHARS} "
+                        f"characters (D-059). A new line replaces an existing one in the same pull request, and its D- entry names the replaced line")
+    elif chars < ALWAYS_FROZEN_CHARS:
+        problems.append(f"budget: always-loaded context shrank to {chars} characters. Lower ALWAYS_FROZEN_CHARS from {ALWAYS_FROZEN_CHARS} to {chars} (D-059)")
     met: set[tuple[str, str]] = set()
     for name in SKILLS:
         skill_text = ROOT / "skills" / name / "SKILL.md"
@@ -613,7 +692,7 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
             if missing:
                 problems.append(f"budget: {name} {step} reads {missing[0].relative_to(ROOT)}, which does not exist")
                 continue
-            count = sum(tokens(item.read_text()) for item in files)
+            count = sum(tokens(item.read_text(), kind_of(item)) for item in files)
             what = f"{name} {label}{f', {state}' if state else ''}"
             table.append(f"| {what} | {count} | {SKILL_TOKENS} |")
             warnings.append(ceiling_warning(what, count, SKILL_TOKENS))
@@ -635,7 +714,7 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     for path in agents:
         warnings.append(ceiling_warning(f"the {path.stem} brief (words)", agent_words(path), AGENT_WORDS))
     table.append(f"| longest agent brief ({longest.stem}), words | {agent_words(longest)} | {AGENT_WORDS} |")
-    table += ["", "Tokens are approximated as characters / 4, rounded up. The replay reports (at most 250 words and 3 questions) "
+    table += ["", "Tokens are real tokens: characters / the calibrated ratio of each kind (scripts/token_ratios.json), rounded up. The replay reports (at most 250 words and 3 questions) "
               "are asserted in tests/test_replay.py."]
     return table
 

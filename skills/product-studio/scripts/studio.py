@@ -1274,7 +1274,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "- Write a decision once (`studio.py decide`); new data supersedes it by a new entry.",
         "- Blocked twice by one thing: fix its cause by rule, hook or setting (`studio.py friction`).",
         "- Never install, download or add an MCP server without asking.",
-        "- When, outside graduate, the builder asks for a judgment or plan after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
+        "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
         PIN_END,
     ])

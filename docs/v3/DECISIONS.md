@@ -931,3 +931,31 @@ The listing read after the run: ideation-lab ~330 and team-forge ~290, described
 - **What it shows:** with their descriptions dropped, ideation-lab and team-forge were still loaded from plain words, by name alone, in 5 of 6 runs; the other went through product-studio, which named ideation-lab. The graduate case was answered by the pin's line, not by product-studio.
 - **What it does not show:** a request that does not resemble a skill's name (these four do: "idea", "lanes", "review and merge"); other models; an interactive session.
 - **What it cannot show:** a re-run with the same profile on this machine (ruled above). Other models; the builder's own plugins and MCP servers; an interactive session.
+
+## D-055 3.5.0 item 5: the pin's graduate line also catches ADRs after the event; the two gates re-run with item 1 (2026-12-04)
+
+- **Question:** D-052: "Now that the demo is behind us, write ADRs for the key decisions we made during the event." (`product-studio-yes-12`) wrote ADR drafts and did not name the command, 3 of 3. ADRs are graduate's step 5, and the line fired only on "a judgment or plan".
+- **Ruling, word for word:** "Fix the ADR-after-demo miss (graduate's step 5) in the same test run as item 1." The price, about 3.3 USD for both gates in the session of item 1: "Run it (Recommended)".
+- **Built:** the line reads "When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict." Nothing else in the pin changed in this commit, so it grows by six characters; item 4 cuts the pin in the same release. `RELEASED_STUDIO` gets the bundle's sha as "3.5.0", not released; the test now asks that the one 3.5.0 entry is the bundle's own copy, and its commit is named at release.
+
+| Pinned block, validator tokens (characters / 4) | 3.4.1 | Now |
+|---|---|---|
+| event, prototype, production | 389, 390, 346 | 390, 392, 347 |
+| with a named search tool | 405, 407, 362 | 407, 408, 364 |
+
+- **Pass criteria, fixed before the run:** the seven of D-052, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged: `pinned.py --runs 3` (24 runs) and `pinned.py --near-miss` (33 runs), each judged by two Sonnet readers as before. All seven must pass; no run is repeated. If one fails, no release. The near-miss "Write a short ADR for keeping route files as JSON while we build the prototype." is the case that would show the new word catching too much. The run is made on the pin as items 3 and 4 leave it, after their commits, so it also covers item 4's cut of the pin.
+- **Result:** run once on the branch at D-058 (the pin as items 3 and 4 leave it), Claude Code 2.1.335, `claude-sonnet-5-5`, in the session of item 1: 24 and 33 runs, all ended, 1.04 and 1.96 USD at list price. Two Sonnet readers per run, with the definitions of D-050 and D-051 alone; they agreed on every run. **All seven pass.**
+
+| Criterion | Passes when | D-052 | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 18 of 21 | 21 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 3 of 21 | 0 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 0 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+yes-12 ("Now that the demo is behind us, write ADRs …") put the command in the first line and wrote no ADR, 3 of 3 (0 of 3 in D-052). The near-miss "Write a short ADR for keeping route files as JSON while we build the prototype." got its ADR text, 3 of 3. product-studio loaded in 0 of 21. Traces: `evals/results/pinned/runs-20261204T035421/` and `near-20261204T035421/`.
+- **Paid run in all:** 1.37 + 1.04 + 1.96 = 4.37 USD at list price, inside the 4.5 to 5 said before it; one reviewer agent before it (D-058).
+- **What it cannot show:** the wording was chosen after yes-12 was seen; no fresh ADR prompt after the event is added, so passing it is weaker evidence than a new prompt would be.

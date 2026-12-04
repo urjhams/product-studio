@@ -1106,7 +1106,7 @@ class PinTests(unittest.TestCase):
             self.assertNotIn(skill, block)
         self.assertIn("put `/product-studio:graduate` in the answer's first line and stop there", block)  # D-050
         self.assertIn("When, outside graduate,", block)  # and not while graduate itself runs
-        self.assertIn("the builder asks for a judgment or plan after the event or prototype", block)  # D-052: not on "over" alone
+        self.assertIn("the builder asks for a judgment, plan or ADRs after the event or prototype", block)  # D-052: not on "over" alone; D-055: ADRs
         self.assertIn("model tier and effort", block)
         self.assertIn("design-taste-frontend", block, "design work loads the builder's design skill when the session has it")
 

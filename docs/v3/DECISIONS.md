@@ -1118,3 +1118,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 
 - **Total paid:** 13.84 USD at list price (check 0.16, crowded 1.27, triggers 12.41), inside the 14 said before.
 - **What it does not show:** an interactive session; another model; the builder's own plugins and MCP servers, which the folder does not have. `claude plugin eval` already ran each case in a session of its own, so the trigger cases never depended on the builder's counts; the folder makes that explicit and covers the runs that `plugin eval` does not start. Traces: `evals/results/crowded/runs-20261204T192301/`, `evals/results/triggers/` (git-ignored).
+
+## D-062 Version 3.5.1, with its tag and GitHub release (2026-12-04)
+
+- **Ruling, word for word:** "then merge and release, and then update to the lastest version of the skill on this machine", after pull request #34 (D-061) passed its checks.
+- **Why a patch:** nothing a project meets changed since 3.5.0: `git diff v3.5.0 dev` touches `evals/`, `tests/` and `docs/v3/` alone, so no skill, agent, template, pin line or field. `studio.py` is the 3.5.0 file, so `RELEASED_STUDIO` gets no entry.
+- **Built:** version 3.5.1 in the three manifests; README "## Migrating from 3.5.0" (a 3.5.0 project has nothing to do), the version line and the list of versions that load a version 2 project file; `docs/v3/plan.md` and `results.md` gain their 3.5.1 sections, the latter taking over D-061's section; `tests/test_release.py` checks 3.5.1. Then a pull request into `dev`, a release pull request into `main`, the annotated tag `v3.5.1` on its merge and the GitHub release.
+- **Review:** one reviewer agent (Claude Sonnet 5.5, high effort, read-only) read the release branch before the release pull request into `main` (D-058). Its one finding, fixed: `results.md` said the trigger eval's should-not-trigger runs passed 138 of 138, where D-061's table and `aggregate-result.json` give 114 of 114 (38 cases, 3 runs each); 138 had counted `product-studio-yes-9` to `yes-16` as well. The same wrong number was in the description of pull request #34. Everything else held: nothing under `skills/` changed since `v3.5.0`, `studio.py`'s sha256 equals the 3.5.0 entry, the commit ids, test names and costs are right.
+- **Gate:** the full gate on the release commit before the push; CI on both pull requests.

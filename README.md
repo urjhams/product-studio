@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.5.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.5.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -281,6 +281,10 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.5.0
+
+Version 3.5.1 changes nothing a project meets: no file it installs, no field, no line of the pin. It changes only how this repository's model-backed evals run: in a Claude Code configuration folder of their own, so a test neither reads nor changes the usage counts of the person who runs it (D-061). Update the plugin (`claude plugin update product-studio@urjhams`); a 3.5.0 project has nothing to do. A project on 3.4.1 or earlier follows the next sections.
+
 ## Migrating from 3.4.1
 
 Version 3.5.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.4.1 loads as it is. Most of 3.5.0 is inside the plugin: review-loop and team-forge read each step's detail from its own file before that step, and the context budget is counted in real tokens (D-056, D-057). Two things change in a pinned project. **A request for ADRs after the event or the prototype now gets `/product-studio:graduate` in the answer's first line and stops there**, as a judgment or a plan already did (D-055); an ADR asked for while the prototype is still being built is still written. **The pinned block says only what is not the default**: the Search line is gone when search is built in, and the design line drops the words "Design tool: none." when there is none, keeping the taste bar and the `design-taste-frontend` rule (D-057). Update the plugin first (`claude plugin update product-studio@urjhams`), then in each pinned project, from its root and in this order:
@@ -414,7 +418,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1 and 3.5.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0 and 3.5.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -25,6 +24,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -108,8 +110,7 @@ def session(label: str, project: str, text: str, model: str, budget: float, *, r
             card_needed: bool = True, turns: int = 6) -> dict:
     """One headless run in a fresh project folder. Returns what the graders need, and keeps the trace. script replaces
     the fixture of project; root is the checkout loaded as the plugin."""
-    keep = {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
-    env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith("CLAUDE")}  # nothing of a calling session
+    env = isolated.env()  # nothing of a calling session, and not the builder's configuration (D-061)
     command = ["claude", "-p", text, "--plugin-dir", str(root), "--setting-sources", "project", "--strict-mcp-config",
                "--model", model, "--permission-mode", "dontAsk", "--tools", TOOLS, "--allowedTools", TOOLS,
                "--max-turns", str(turns), "--max-budget-usd", str(budget), "--no-session-persistence",
@@ -291,7 +292,8 @@ def main() -> int:
     parser.add_argument("--ceiling", type=float, help="USD at list price; no run starts once it is reached (2.5, near-miss 4.5)")
     parser.add_argument("--claude-version", default="2.1.335", help="the Claude Code version the criteria name; empty allows any")
     args = parser.parse_args()
-    print(f"claude {claude_version(args.claude_version)}, model {args.model}", flush=True)
+    print(f"claude {claude_version(args.claude_version)}, model {args.model}, config {isolated.CONFIG}", flush=True)
+    isolated.signed_in()
     ceiling = args.ceiling if args.ceiling is not None else 4.5 if args.near_miss else 2.5
     OUT = OUT / f"{'canary' if args.canary else 'near' if args.near_miss else 'runs'}-{time.strftime('%Y%m%dT%H%M%S')}"
     OUT.mkdir(parents=True)  # a new folder each time: an earlier run's traces are evidence and stay

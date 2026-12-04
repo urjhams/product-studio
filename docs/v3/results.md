@@ -397,7 +397,11 @@ Seven layers on 2ea30ce, `dev` at 3.4.1. 3.5-01 to 3.5-06 came in through pull r
 
 The budget at 3.5.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,008 of 2,100, frozen at 5,997 characters (the listing 1,334, the longest pin 585, the card 89); the highest row with a 6,000 ceiling is product-studio's prototype first run, 5,099 (84%).
 
-Not verified in 3.5.0: the crowded-listing test ran once, on the builder's own configuration, and raised ideation-lab's and team-forge's usage counts, so that profile cannot be measured again there; running it with a separate configuration directory is a follow-up (D-059). `evals/run.py triggers` did not run after the agent-type descriptions changed (no skill description changed). Whether a model reads each step file before its step is not tested. The token ratios are the host's count for Claude Sonnet 5.5. No session with write access; no built-out project.
+Not verified in 3.5.0 at its release: the crowded-listing test ran once, on the builder's own configuration, and raised ideation-lab's and team-forge's usage counts, so that profile could not be measured again there; `evals/run.py triggers` did not run after the agent-type descriptions changed (no skill description changed). Both ran afterwards in the evals' own configuration folder (D-061). Whether a model reads each step file before its step is not tested. The token ratios are the host's count for Claude Sonnet 5.5. No session with write access; no built-out project.
+
+## After 3.5.0: the evals' own configuration folder (D-061)
+
+One commit on `dev` at 3.5.0, branch `isolated-config`. Every model-backed eval now runs with `CLAUDE_CONFIG_DIR` set to the repository's `.git/claude-eval-config`, never the builder's configuration; checked free and with two paid runs before it was relied on. Then, with the builder's yes: `crowded.py` on 3.5.0 with D-054's profile seeded, 12 of 12, pass, 1.27 USD; `run.py triggers --runs 3`, 234 runs, 68 of 78 cases at full score, should not trigger 138 of 138 runs, should trigger 94 of 96 runs outside `product-studio-yes-9` to `yes-16` (no route expected in an empty folder, D-049: 2 of 24), 12.41 USD. The builder's usage counts were unchanged after every run. Test: test_bundle: test_the_evals_run_in_their_own_configuration_folder.
 
 ## Layers the orchestrator sent back after reading the diff
 
@@ -615,7 +619,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.
 
-- `python3 evals/run.py triggers` (80 cases). Two skill descriptions changed since c575844 (see below).
+- `python3 evals/run.py triggers`: ran in full on 3.5.0, 78 cases at 3 runs each, in the evals' own configuration folder (D-061).
 - `python3 evals/run.py flow setup`, `flow ideation-pro`, `flow ideation-max` (Q-001), `flow team-forge-pro`, `flow team-forge-max`.
 - `python3 evals/run.py loop` (one full loop in a scratch project with real lens agents).
 

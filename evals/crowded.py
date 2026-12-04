@@ -7,9 +7,10 @@
 The skill listing has a character budget (1% of the context window). Over it, Claude Code drops the descriptions of the
 least-used skills first; the names stay. On the builder's machine ideation-lab and team-forge are among them. Here the
 listing is overflowed by FILLERS, project skills on unrelated topics that this script writes into every run's folder.
-The run uses the builder's own config (builder's ruling, 2026-12-04): its skill usage counts decide which descriptions
-drop, as on the machine, and each run that loads a skill raises that count. So every run starts at once, and the listing
-is read before and after; a count raised by this run is reported, not undone.
+Skill usage counts decide which descriptions drop. The runs use the evals' own configuration folder (evals/isolated.py,
+D-061), never the builder's: before each measurement it is seeded with PROFILE, the counts of the builder's machine that
+D-054 measured, so the same profile can be measured again. A run that loads a skill raises its count in that folder, so
+every run starts at once, and the listing is read before and after.
 
 A run reaches the target when it loads the target skill, or loads product-studio and its answer names the target. For
 graduate, which only the builder starts, it reaches it when the answer names /product-studio:graduate. A case passes when
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -33,6 +33,8 @@ import pinned  # noqa: E402
 
 TOPICS = ["CSV to Parquet conversion","PostgreSQL index tuning","Kubernetes manifest linting","Terraform state moves","Dockerfile slimming","GraphQL schema diffing","Redis cache eviction tuning","Nginx config auditing","Go module upgrades","Rust clippy cleanup","Python type stub generation","Java heap dump triage","Kotlin coroutine leaks","Swift package resolution","Android Gradle build speed","iOS provisioning profiles","Webpack bundle splitting","Vite plugin authoring","Tailwind class sorting","CSS grid layout fixes","SVG icon optimisation","Font subsetting","Image compression pipelines","FFmpeg transcoding presets","Audio loudness normalisation","Subtitle timing repair","Markdown table formatting","LaTeX paper builds","BibTeX cleanup","Jupyter notebook cleanup","Pandas dataframe profiling","Spark job tuning","Airflow DAG linting","dbt model documentation","Snowflake cost queries","BigQuery partition design","Kafka topic sizing","RabbitMQ dead letters","gRPC proto linting","OpenAPI spec validation","JSON schema generation","YAML anchor cleanup","Regex debugging","Cron expression checks","Timezone bug triage","Unicode normalisation","Locale string extraction","Translation file sync","Accessibility colour contrast","Screen reader labels","Email template testing","SMTP deliverability checks","DNS record auditing","TLS certificate renewal","SSH key rotation","Firewall rule cleanup","AWS IAM policy trimming","S3 lifecycle rules","CloudFront cache keys","Lambda cold starts","Azure resource tagging","GCP billing exports","Prometheus alert rules","Grafana dashboard JSON","Log retention policies","OpenTelemetry spans","Sentry issue grouping","Load test scripts with k6","Flaky test quarantine","Mutation testing setup","Property based tests","Snapshot test updates","Browser E2E selectors","Mobile crash symbolication","Battery usage profiling","Memory leak hunting in Node","Shell script hardening","Makefile cleanup","Git LFS migration","Monorepo workspace tooling","Changelog generation","Semantic version bumps","License header insertion","SBOM generation","Dependency vulnerability triage","Secrets scanning setup","Pre-commit hook config","EditorConfig setup","VS Code launch configs","Vim plugin config","Zsh prompt themes","Homebrew formula writing","Debian packaging","RPM spec files","Windows installer scripts","PowerShell module layout","Excel formula debugging","Google Sheets scripts","PDF form filling","Invoice parsing","Receipt OCR cleanup","Calendar invite parsing","Contact deduplication","CRM field mapping","Stripe webhook testing","PayPal sandbox setup","Shopify theme edits","WordPress plugin updates","SEO meta tags","Sitemap generation","robots.txt rules","Analytics tag naming","A/B test sample size","Survey question wording","Podcast show notes","Recipe scaling","Unit conversion tables","Chess PGN analysis","Sudoku solver tuning","Star map rendering","Weather data cleaning","GPS track smoothing","Map tile caching"]
 PS = "product-studio"
+# D-054's profile: the builder's usage counts on 2026-12-04 before that run; ideation-lab, team-forge and the fillers none.
+PROFILE = {f"{PS}:{PS}": 12, f"{PS}:graduate": 7, f"{PS}:review-loop": 2, f"{PS}:wait-what": 1}
 # case: (target, workspace, prompt). Workspaces: empty is a git folder with no project; locked is an event project after
 # ideation with a lock; event is pinned.py's event project (phase team-forge, next review-loop).
 CASES = {
@@ -114,10 +116,9 @@ def listing(root: Path) -> dict[str, str]:
         folder.mkdir()
         (Path(temp) / "fixture.sh").write_text(fixture("empty", root))
         subprocess.run(["bash", str(Path(temp) / "fixture.sh")], cwd=folder, check=True, capture_output=True)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         done = subprocess.run(["claude", "-p", "/context", "--plugin-dir", str(root), "--setting-sources", "project",
                                "--strict-mcp-config", "--model", "claude-sonnet-5-5", "--no-session-persistence",
-                               "--tools", pinned.TOOLS], cwd=folder, env=env, capture_output=True, text=True, timeout=120,
+                               "--tools", pinned.TOOLS], cwd=folder, env=pinned.isolated.env(), capture_output=True, text=True, timeout=120,
                               stdin=subprocess.DEVNULL)
     if done.returncode:
         raise SystemExit(f"/context failed: {done.stderr[-300:]}")
@@ -138,7 +139,10 @@ def main() -> int:
     parser.add_argument("--claude-version", default="2.1.335", help="the Claude Code version the criteria name; empty allows any")
     args = parser.parse_args()
     root = args.root.resolve()
-    print(f"claude {pinned.claude_version(args.claude_version)}, model {args.model}", flush=True)
+    print(f"claude {pinned.claude_version(args.claude_version)}, model {args.model}, config {pinned.isolated.CONFIG}", flush=True)
+    pinned.isolated.seed(PROFILE)
+    if pinned.isolated.usage() != PROFILE:
+        raise SystemExit(f"the seed did not take: {pinned.isolated.usage()}")
     before = listing(root)
     print("listing before:", json.dumps(before), flush=True)
     if args.listing:
@@ -146,6 +150,7 @@ def main() -> int:
     shown = before["skills"]
     if not (shown.get(f"{PS}:ideation-lab") == shown.get(f"{PS}:team-forge") == "< 20" and shown.get(f"{PS}:{PS}", "< 20") != "< 20"):
         raise SystemExit("the listing is not the one D-054 measures (ideation-lab and team-forge name only, product-studio described): no run")
+    pinned.isolated.signed_in()
     pinned.OUT = HERE / "results" / "crowded" / f"runs-{time.strftime('%Y%m%dT%H%M%S')}"
     pinned.OUT.mkdir(parents=True)
     print(f"results: {pinned.OUT}\nplugin: {root}\nall runs start at once: at most {len(CASES) * args.runs * pinned.CAP:.1f} USD", flush=True)

@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -57,6 +58,36 @@ class BundleTests(unittest.TestCase):
         for case in cases:
             self.assertTrue((ROOT / "evals/triggers" / case / "prompt.md").is_file(), case)
             self.assertTrue(list((ROOT / "evals/triggers" / case / "graders").glob("*.md")), case)
+
+    def test_the_evals_run_in_their_own_configuration_folder(self):
+        # D-061: a model-backed run never reads or changes the builder's usage counts.
+        spec = importlib.util.spec_from_file_location("isolated", ROOT / "evals/isolated.py")
+        isolated = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(isolated)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(isolated, "CONFIG", Path(folder) / "config"), \
+                mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/elsewhere", "CLAUDECODE": "1", "CLAUDE_CODE_OAUTH_TOKEN": "t"}):
+            made = isolated.env()
+            self.assertEqual(made["CLAUDE_CONFIG_DIR"], str(Path(folder) / "config"))
+            self.assertNotIn("CLAUDECODE", made)
+            self.assertEqual(made["CLAUDE_CODE_OAUTH_TOKEN"], "t")
+            (Path(folder) / "config/.claude.json").write_text(json.dumps({"userID": "u", "skillUsage": {"x": {"usageCount": 9}}}))
+            isolated.seed({"product-studio:product-studio": 12})
+            self.assertEqual(isolated.usage(), {"product-studio:product-studio": 12})
+            self.assertEqual(json.loads((Path(folder) / "config/.claude.json").read_text())["userID"], "u")
+        self.assertIn(".git", isolated.CONFIG.parts)  # never committed, shared by every worktree
+        for stdout, code, passes in (('{\n  "loggedIn": true\n}', 0, True), ('{\n  "loggedIn": false\n}', 1, False),
+                                     ('{"loggedIn":false}', 0, False), ("{}", 0, False), ("not json", 0, False)):
+            with self.subTest(status=stdout), mock.patch.object(isolated.subprocess, "run",
+                                                                return_value=subprocess.CompletedProcess([], code, stdout, "")):
+                if passes:
+                    isolated.signed_in()
+                else:
+                    self.assertRaises(SystemExit, isolated.signed_in)
+        for name in ("pinned.py", "crowded.py", "run.py", "loop/run_loop.py"):
+            self.assertIn("isolated.env()", (ROOT / "evals" / name).read_text(), name)
+        self.assertNotIn("os.environ", (ROOT / "evals/crowded.py").read_text())
+        crowded = (ROOT / "evals/crowded.py").read_text()
+        self.assertIn('PROFILE = {f"{PS}:{PS}": 12, f"{PS}:graduate": 7, f"{PS}:review-loop": 2, f"{PS}:wait-what": 1}', crowded)
 
     def test_the_pinned_run_builds_the_project_it_names_and_reads_the_trigger_graders(self):
         # D-049: evals/pinned.py is model-backed and run by hand; what it builds and grades by is checked here, free.
@@ -937,7 +968,7 @@ class EvalRunnerTests(unittest.TestCase):
         runner = self.runner()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(runner, "RESULTS", Path(tmp)), \
                 mock.patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.object(runner.isolated, "signed_in"), contextlib.redirect_stdout(io.StringIO()) as out:
             code = runner.plugin_eval("empty", ceiling=1)
         self.assertEqual(code, 1)
         self.assertIn("no result at", out.getvalue())

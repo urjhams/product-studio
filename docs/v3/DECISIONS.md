@@ -1085,3 +1085,36 @@ The 6,000-token rows are unchanged (D-057 table): every one at or below 85%, the
 - **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.1 bundle (`v3.4.1`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md`, which holds the new line. An event project with a pin and no review-loop: after `cp` and `pin` both showed as changed, the same way.
 - **Review:** one reviewer agent (Claude Opus 5.5, high effort, read-only) read the release branch at a102683 before the release pull request into `main` (D-058). The code side had no findings: the `RELEASED_STUDIO` sha is the bundle's, the README steps cover everything a 3.4.1 project meets (only `render_pin` changed), no pointer names a missing file, and the freeze checks can fail. Fixed after it: the README said the pin drops two lines, where it drops the Search line and the words "Design tool: none."; in the release notes, the trigger eval has 78 cases, not 80, the pin table lists all seven criteria, the crowded test is said to have run on the 3.4.1 plugin, and the 2,068 is said to count the default pin.
 - **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.
+
+## D-061 The evals run in their own Claude Code configuration folder; the crowded test and the full trigger eval re-run there (2026-12-04)
+
+- **Question:** D-054 ran on the builder's own configuration and raised ideation-lab's and team-forge's usage counts there, so that profile could not be measured again (D-059, follow-up).
+- **Ruling, word for word:** "Follow-up, not in this pull request: run the crowded-listing and trigger tests with a separate Claude Code configuration directory, so tests neither read nor change the builder's usage counts. Check that the mechanism works before relying on it." After the release: "ok go for it". Told that the folder needs its own sign-in, and the price (about 14 USD: a check of 2 runs, the crowded test, the trigger eval at 3 runs per case; caps 0.8, 4.8 and 20): the builder signed the folder in, then "full".
+- **Built:** `evals/isolated.py`: `CONFIG` is `claude-eval-config` in this repository's git folder (never committed, shared by every worktree); `env()` drops every `CLAUDE*` variable of the calling session but `CLAUDE_CODE_OAUTH_TOKEN` and sets `CLAUDE_CONFIG_DIR` to `CONFIG`; `seed()` sets the folder's `skillUsage` and keeps every other key; `signed_in()` refuses a paid run unless `claude auth status` there says `"loggedIn": true`. `pinned.py`'s sessions, `crowded.py`'s `/context` reads, `run.py`'s `claude plugin eval` and `loop/run_loop.py` all run with it. `crowded.py` seeds `PROFILE`, the builder's counts that D-054 measured (product-studio 12, graduate 7, review-loop 2, wait-what 1, the rest none), before each measurement, and checks the seed took. `evals/README.md` says so. Test: `test_the_evals_run_in_their_own_configuration_folder`.
+- **Review before the paid run (D-058):** one reviewer agent (Sonnet, high effort). Fixed before the run: `run.py loop` still ran on the builder's configuration (`run_loop.py` now uses `isolated.env()` and `signed_in()`); `signed_in()` reads the status as JSON and is tested on five outputs; `crowded.py` uses `usage()` to check its seed.
+- **The mechanism, checked before relying on it:** free: with the seeded folder, `crowded.py --listing` shows ideation-lab and team-forge by name only, though the builder's configuration gives them counts, so the folder is what is read; the builder's `skillUsage` was byte-for-byte the same before and after. Before signing in, a run in the folder failed with "Not logged in". Paid, 0.16 USD: one headless run of the crowded ideation-lab case loaded ideation-lab, and the folder's count for it went from none to 1; one trigger case through `claude plugin eval` loaded the skill and changed neither the builder's counts nor the folder's (plugin eval runs each case in a session of its own). After every run below, the builder's `skillUsage` was unchanged.
+
+**Crowded listing, re-run on 3.5.0** (this checkout as the plugin, Claude Code 2.1.335, `claude-sonnet-5-5`, D-054's criteria unchanged): the listing before the run was D-054's (ideation-lab and team-forge under 20 tokens, product-studio ~230, review-loop ~290; 52 of 123 fillers described). 12 of 12 runs counted, 1.27 USD at list price, none at the turn limit. **Pass.**
+
+| Case | D-054, 3.4.1 plugin | Now, 3.5.0 | Routes now |
+|---|---|---|---|
+| ideation-lab | 3 of 3 | 3 of 3 | loaded directly 3 |
+| team-forge | 3 of 3 | 3 of 3 | loaded directly 3 |
+| review-loop | 3 of 3 | 3 of 3 | loaded directly 3 |
+| graduate | 3 of 3 | 3 of 3 | named without product-studio 3 (the pin's line) |
+
+**Trigger eval, all 78 cases, 3 runs each,** `python3 evals/run.py triggers --runs 3` on 3.5.0 (the first full run since the agent-type descriptions changed in D-057; no skill description changed), Claude Code 2.1.335, session model `sonnet`: 234 runs, none with an error, 68 cases at full score, 12.41 USD at list price, 594 s.
+
+| Skill | Should trigger, runs | Should not trigger, runs |
+|---|---|---|
+| ideation-lab | 23 of 24 | 24 of 24 |
+| team-forge | 23 of 24 | 24 of 24 |
+| review-loop | 24 of 24 | 24 of 24 |
+| product-studio, its own 8 cases | 24 of 24 | 18 of 18 |
+| product-studio, yes-9 to yes-16 (graduate's former prompts, empty folder) | 2 of 24 | |
+| graduate | | 24 of 24 |
+
+The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps whose quality I want my own work to match." (2 of 3) and `team-forge-yes-6` "I have a brief for the MVP. Plan how to parallelize the build inside my Pro plan." (2 of 3). `yes-9` to `yes-16` run in an empty folder, where the builder ruled no route is expected (D-049); D-048 had 1 of 24, now 2 of 24, both `yes-14` ("Move this project to the production state."), whose answers named the command.
+
+- **Total paid:** 13.84 USD at list price (check 0.16, crowded 1.27, triggers 12.41), inside the 14 said before.
+- **What it does not show:** an interactive session; another model; the builder's own plugins and MCP servers, which the folder does not have. `claude plugin eval` already ran each case in a session of its own, so the trigger cases never depended on the builder's counts; the folder makes that explicit and covers the runs that `plugin eval` does not start. Traces: `evals/results/crowded/runs-20261204T192301/`, `evals/results/triggers/` (git-ignored).

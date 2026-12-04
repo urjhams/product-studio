@@ -18,6 +18,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import install  # noqa: E402
+import validate_bundle  # noqa: E402
+RATIOS = validate_bundle.RATIOS
+
+
+def added_tokens(path: str, characters: int = 2000) -> float:
+    """What characters more add to a row, in real tokens (D-056): the ratio of the file's kind."""
+    return characters / RATIOS[validate_bundle.kind_of(ROOT / path)]
 SKILLS = ["graduate", "ideation-lab", "product-studio", "review-loop", "team-forge"]
 
 
@@ -102,6 +109,25 @@ class BundleTests(unittest.TestCase):
         self.assertEqual((kept["cost"], kept["answer"], kept["error"]), (0.3, "x", "OSError: gone"))
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
+
+    def test_the_budget_counts_real_tokens_and_the_whole_listing(self):
+        # D-056: real tokens per kind of text, from ratios the host measured; the plugin's agents and wait-what are listed too.
+        import calibrate_tokens
+        import validate_bundle
+        self.assertEqual(set(validate_bundle.RATIOS), {"skill", "reference", "template", "pin", "card", "listing"})
+        self.assertTrue(all(2 <= ratio <= 4 for ratio in validate_bundle.RATIOS.values()), validate_bundle.RATIOS)
+        self.assertEqual(validate_bundle.tokens("x" * 100, "pin"), math.ceil(100 / validate_bundle.RATIOS["pin"]))
+        self.assertEqual(validate_bundle.kind_of(ROOT / "skills/review-loop/SKILL.md"), "skill")
+        self.assertEqual(validate_bundle.kind_of(ROOT / "skills/graduate/templates/ADR.md"), "template")
+        self.assertEqual(validate_bundle.kind_of(ROOT / "skills/graduate/references/adr.md"), "reference")
+        listed = validate_bundle.listing([])
+        for name in ("product-studio", "ideation-lab", "team-forge", "review-loop", "wait-what", "idea-diverger", "idea-critic", "idea-completer"):
+            self.assertIn(f"- product-studio:{name}: ", listed, name)
+        self.assertNotIn("product-studio:graduate", listed)  # D-042: only the builder starts it, so the host does not list it
+        text = "word " * 2000 + "\n" + "line\n" * 900
+        cut = calibrate_tokens.pieces(text)
+        self.assertEqual("".join(cut), text)
+        self.assertTrue(all(len(piece) <= 1500 for piece in cut), [len(piece) for piece in cut])
 
     def test_the_crowded_run_builds_its_folders_and_grades_the_routes(self):
         # 3.5.0 item 1: evals/crowded.py is model-backed and run by hand; its folders and its grading are checked here, free.
@@ -266,10 +292,10 @@ class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
         head = (ROOT / "skills/graduate/SKILL.md").read_text().split("\n---\n", 1)[0]
         self.assertIn("\ndisable-model-invocation: true", head)
         shown = script("validate_bundle.py", "--budget").stdout
-        counted = int(re.search(r"\| skill descriptions \| (\d+) \|", shown).group(1))
-        described = sum(math.ceil(len(re.search(r"^description: (.*)$", (ROOT / "skills" / name / "SKILL.md").read_text(), re.M).group(1)) / 4)
-                        for name in SKILLS if name != "graduate")
-        self.assertEqual(counted, described)
+        counted = int(re.search(r"\| skill, command and agent descriptions \| (\d+) \|", shown).group(1))
+        import validate_bundle  # D-056: the listing as the host writes it, in real tokens; graduate is not in it
+        self.assertEqual(counted, validate_bundle.tokens(validate_bundle.listing([]), "listing"))
+        self.assertNotIn("product-studio:graduate", validate_bundle.listing([]))
 
     def test_only_graduate_may_carry_the_key(self):
         copy = Path(tempfile.mkdtemp())
@@ -420,7 +446,7 @@ class ValidatorFailureTests(unittest.TestCase):
     def test_the_budget_table_names_every_ceiling_and_the_approximation(self):
         done = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--budget"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        for needle in ("always loaded", "ideation-lab before work, prototype", "longest agent brief", "characters / 4, rounded up"):
+        for needle in ("always loaded", "ideation-lab before work, prototype", "longest agent brief", "the calibrated ratio of each kind"):
             self.assertIn(needle, done.stdout)
 
     def test_an_always_loaded_sum_over_1500_tokens_fails(self):
@@ -573,10 +599,11 @@ class ValidatorFailureTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.setUp()
                 before = shown()
-                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 2,000 characters, 500 tokens
+                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 2,000 characters
                 after = shown()
-                self.assertEqual(after["product-studio first run, event"] - before["product-studio first run, event"], 500 if event else 0)
-                self.assertEqual(after["product-studio first run, prototype"] - before["product-studio first run, prototype"], 500)
+                grown = added_tokens(f"skills/product-studio/{name}")
+                self.assertAlmostEqual(after["product-studio first run, event"] - before["product-studio first run, event"], grown if event else 0, delta=1)
+                self.assertAlmostEqual(after["product-studio first run, prototype"] - before["product-studio first run, prototype"], grown, delta=1)
                 for row in rows[2:]:
                     self.assertEqual(after[row], before[row], row)
 
@@ -719,10 +746,10 @@ class ValidatorFailureTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.setUp()
                 before = self.rows()
-                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 500 tokens
+                self.rewrite(f"skills/product-studio/{name}", lambda text: text + "word " * 400)  # 2,000 characters
                 after = self.rows()
                 for row in firsts:
-                    self.assertEqual(after[row] - before[row], 500 if event or row.endswith("prototype") else 0, row)
+                    self.assertAlmostEqual(after[row] - before[row], added_tokens(f"skills/product-studio/{name}") if event or row.endswith("prototype") else 0, delta=1, msg=row)
                 for row in ("ideation-lab before work, event", "ideation-lab before work, prototype", "graduate before work"):
                     self.assertEqual(after[row], before[row], row)
         self.setUp()
@@ -732,7 +759,9 @@ class ValidatorFailureTests(unittest.TestCase):
         # One token over 6000 on the prototype first run: that row fails, and the event first run, which reads less, does not.
         skill = self.copy / "skills/ideation-lab/SKILL.md"
         room = 6000 - shown["ideation-lab first run, prototype"]
-        skill.write_text(skill.read_text() + "x" * (4 * (-(-len(skill.read_text()) // 4) + room) + 1 - len(skill.read_text())))
+        ratio, size = RATIOS["skill"], len(skill.read_text())
+        wanted = math.ceil(size / ratio) + room + 1  # the file's tokens once the row is one over (D-056: real tokens)
+        skill.write_text(skill.read_text() + "x" * (math.floor((wanted - 1) * ratio) + 1 - size))
         self.assertEqual(self.rows()["ideation-lab first run, prototype"], 6001)
         done = self.validate()
         self.assertIn("ideation-lab loads", done.stderr)

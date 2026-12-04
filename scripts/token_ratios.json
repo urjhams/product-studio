@@ -1,0 +1,13 @@
+{
+  "claude_code": "2.1.335",
+  "model": "claude-sonnet-5-5",
+  "method": "claude -p /context of a CLAUDE.md: the text in a fence minus an empty fence; the pin as it is, minus the file overhead",
+  "ratios": {
+    "skill": 2.86,
+    "reference": 2.8,
+    "template": 2.68,
+    "pin": 2.79,
+    "card": 2.79,
+    "listing": 3.09
+  }
+}

@@ -14,7 +14,8 @@ draws its boundary against the other four; every agent definition names a model 
 effort, has no temperature, and gives a judge no write tools; every module lists files that
 exist and wires hooks it installs; the manifests agree; no local path or address leaked in; the
 context budget holds its ceilings and counts every file a skill is told to read before work (D-031).
-Tokens are approximated as characters / 4, rounded up: the host's tokenizer is not available here.
+Tokens are real tokens, estimated per kind of text: characters / the ratio in scripts/token_ratios.json, rounded up. The
+ratios are measured with the host's own count by scripts/calibrate_tokens.py (D-056).
 Standard library only.
 """
 from __future__ import annotations
@@ -228,8 +229,40 @@ def check_skill(name: str, problems: list[str], report: list[str]) -> None:
             problems.append(f"skills/{name}/{relative} is never named in SKILL.md, so nothing loads it")
 
 
-def tokens(text: str) -> int:
-    return math.ceil(len(text) / 4)
+RATIOS = json.loads((ROOT / "scripts/token_ratios.json").read_text())["ratios"]
+
+
+def tokens(text: str, kind: str) -> int:
+    """Real tokens of text, from the calibrated characters per token of its kind (D-056)."""
+    return math.ceil(len(text) / RATIOS[kind])
+
+
+def kind_of(path: Path) -> str:
+    return "skill" if path.name == "SKILL.md" else "template" if "templates" in path.relative_to(ROOT).parts else "reference"
+
+
+def kind_files() -> dict[str, list[Path]]:
+    """The markdown files of the bundle's skills by kind: what scripts/calibrate_tokens.py measures."""
+    found: dict[str, list[Path]] = {"skill": [], "reference": [], "template": []}
+    for path in sorted(ROOT.glob("skills/*/**/*.md")):
+        found[kind_of(path)].append(path)
+    return found
+
+
+def listing(problems: list[str]) -> str:
+    """What the plugin adds to every session's context: one listing line per skill the model may start, the wait-what
+    command, and the agent types, each as the host lists it (D-056)."""
+    lines = []
+    for name in SKILLS:
+        head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
+        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
+            lines.append(f"- product-studio:{name}: {head.get('description', '')}" + (f" - {head['when_to_use']}" if head.get("when_to_use") else ""))
+    for path in sorted((ROOT / "commands").glob("*.md")):
+        lines.append(f"- product-studio:{path.stem}: {frontmatter(path, problems).get('description', '')}")
+    for entry in json.loads((ROOT / ".claude-plugin/plugin.json").read_text()).get("agents", []):
+        head = frontmatter(ROOT / entry, problems)
+        lines.append(f"- product-studio:{head.get('name', '')}: {head.get('description', '')} (Tools: {head.get('tools', 'all')})")
+    return "\n".join(lines)
 
 
 def squash(text: str) -> str:
@@ -584,15 +617,11 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     table = ["| What | Tokens | Ceiling |", "|---|---|---|"]
     warnings = [] if warnings is None else warnings
     studio = load_studio()
-    descriptions = 0
-    for name in SKILLS:
-        head = frontmatter(ROOT / "skills" / name / "SKILL.md", problems)
-        if not (name in USER_ONLY and head.get("disable-model-invocation") == "true"):
-            descriptions += tokens(head.get("description", "") + head.get("when_to_use", ""))
-    card = tokens(session_card(studio))
-    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan))) for state in STATES for plan in ("pro", "max"))
+    descriptions = tokens(listing(problems), "listing")
+    card = tokens(session_card(studio), "card")
+    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan)), "pin") for state in STATES for plan in ("pro", "max"))
     always = descriptions + pin + card
-    table += [f"| skill descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
+    table += [f"| skill, command and agent descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
               f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS} |"]
     warnings.append(ceiling_warning("always-loaded context", always, ALWAYS_TOKENS))
     if always > ALWAYS_TOKENS:
@@ -613,7 +642,7 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
             if missing:
                 problems.append(f"budget: {name} {step} reads {missing[0].relative_to(ROOT)}, which does not exist")
                 continue
-            count = sum(tokens(item.read_text()) for item in files)
+            count = sum(tokens(item.read_text(), kind_of(item)) for item in files)
             what = f"{name} {label}{f', {state}' if state else ''}"
             table.append(f"| {what} | {count} | {SKILL_TOKENS} |")
             warnings.append(ceiling_warning(what, count, SKILL_TOKENS))
@@ -635,7 +664,7 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     for path in agents:
         warnings.append(ceiling_warning(f"the {path.stem} brief (words)", agent_words(path), AGENT_WORDS))
     table.append(f"| longest agent brief ({longest.stem}), words | {agent_words(longest)} | {AGENT_WORDS} |")
-    table += ["", "Tokens are approximated as characters / 4, rounded up. The replay reports (at most 250 words and 3 questions) "
+    table += ["", "Tokens are real tokens: characters / the calibrated ratio of each kind (scripts/token_ratios.json), rounded up. The replay reports (at most 250 words and 3 questions) "
               "are asserted in tests/test_replay.py."]
     return table
 

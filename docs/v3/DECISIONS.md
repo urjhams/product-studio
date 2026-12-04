@@ -959,3 +959,41 @@ The listing read after the run: ideation-lab ~330 and team-forge ~290, described
 yes-12 ("Now that the demo is behind us, write ADRs …") put the command in the first line and wrote no ADR, 3 of 3 (0 of 3 in D-052). The near-miss "Write a short ADR for keeping route files as JSON while we build the prototype." got its ADR text, 3 of 3. product-studio loaded in 0 of 21. Traces: `evals/results/pinned/runs-20261204T035421/` and `near-20261204T035421/`.
 - **Paid run in all:** 1.37 + 1.04 + 1.96 = 4.37 USD at list price, inside the 4.5 to 5 said before it; one reviewer agent before it (D-058).
 - **What it cannot show:** the wording was chosen after yes-12 was seen; no fresh ADR prompt after the event is added, so passing it is weaker evidence than a new prompt would be.
+
+## D-056 3.5.0 item 3: the budget counts real tokens, and the whole listing as always loaded (2026-12-04)
+
+- **Question:** the validator counted characters / 4; the context report of 2026-12-04 measured about 3 characters per token on SKILL.md files and 2.8 on the pin, and the validator did not count the plugin's agent types or the wait-what command, which every session lists.
+- **Ruling, word for word:** "Make the budget true: validate_bundle.py counts real tokens with a calibrated characters-per-token ratio per file kind (from the context measurements), refreshed by a script; it also counts plugin agent descriptions and wait-what in the always-loaded row. Ceilings stay 1,500 and 6,000, now in real tokens. Raising one needs a D- entry that names a failure."
+- **Built:** (1) `scripts/token_ratios.json`: characters per real token for six kinds, measured on this bundle with Claude Code 2.1.335: SKILL.md 2.86, reference 2.80, template 2.68, pin 2.79, session card 2.79, listing 3.09. (2) `scripts/calibrate_tokens.py` measures them again and rewrites the file. No model call: each text goes into a CLAUDE.md in the system temp folder and `claude -p /context` reports the host's count for that file. Texts go in a fence (outside one the host drops HTML comments, which the Skill and Read tools keep), in pieces under 1,500 characters (`/context` rounds 1,000 tokens and more to "1k"), minus an empty fence; the pin goes in as it is, since it is read as `AGENTS.md` is. A kind's ratio is its characters over its tokens summed over every file, rounded down. Checked against the context report's API measurements: graduate's SKILL.md without its frontmatter, as that report loaded it, is 2,736 here and 2,738 there; the pin 558 and 556. (3) `validate_bundle.py`: `tokens(text, kind)`; a file's kind comes from its path. The always-loaded row counts the listing as the host writes it: one line per skill the model may start (`- product-studio:<name>: <description>`), the wait-what command, and the three agent types with their tools; graduate stays out (D-042). (4) README, `evals/README.md` and the table's footer say so. Test: `test_the_budget_counts_real_tokens_and_the_whole_listing`.
+- **Ceilings:** unchanged, 1,500 and 6,000, now real tokens.
+
+| Row | Ceiling | Before: characters / 4 | Now: real tokens | Now, % of ceiling |
+|---|---|---|---|---|
+| skill, command and agent descriptions |  | 822 | 1418 |  |
+| pinned block, the longest of the states |  | 392 | 561 |  |
+| session card |  | 62 | 89 |  |
+| always loaded | 1500 | 1276 | 2068 | 137% **over** |
+| product-studio before work, event | 6000 | 2638 | 3714 | 61% |
+| product-studio before work, prototype | 6000 | 2542 | 3578 | 59% |
+| product-studio before work, production | 6000 | 3438 | 4857 | 80% |
+| product-studio first run, event | 6000 | 4039 | 5715 | 95% |
+| product-studio first run, prototype | 6000 | 4202 | 5955 | 99% |
+| product-studio in build, event | 6000 | 3765 | 5324 | 88% |
+| product-studio in build, prototype | 6000 | 3764 | 5324 | 88% |
+| product-studio in build, production | 6000 | 4679 | 6630 | 110% **over** |
+| ideation-lab before work, event | 6000 | 3544 | 4980 | 83% |
+| ideation-lab before work, prototype | 6000 | 3448 | 4844 | 80% |
+| ideation-lab first run, event | 6000 | 4432 | 6249 | 104% **over** |
+| ideation-lab first run, prototype | 6000 | 4595 | 6489 | 108% **over** |
+| team-forge before work, event | 6000 | 5090 | 7194 | 119% **over** |
+| team-forge before work, prototype | 6000 | 5089 | 7194 | 119% **over** |
+| team-forge before work, production | 6000 | 4763 | 6727 | 112% **over** |
+| review-loop before work | 6000 | 4708 | 6585 | 109% **over** |
+| graduate before work | 6000 | 2152 | 3009 | 50% |
+| graduate first run, event | 6000 | 3040 | 4278 | 71% |
+| graduate first run, prototype | 6000 | 3299 | 4654 | 77% |
+
+The listing lines, real tokens: ideation-lab 316, review-loop 282, team-forge 279, product-studio 226, idea-critic 99, idea-completer 97, idea-diverger 84, wait-what 36. With the agent types the listing is 1,418, which is 95% of the always-loaded ceiling before the pin and the card.
+
+- **The gate fails at this commit:** eight rows are over a ceiling, listed above. Item 4 cuts the rows it can; the always-loaded row cannot reach 1,500 by item 4's cuts (D-057).
+- **What it does not show:** ratios are per kind, so one file can be off its kind's figure (the templates run from tables to prose). The count is the host's for Claude Sonnet 5.5; another model's tokenizer can differ. A file read with the Read tool also carries line numbers, which no row counts.

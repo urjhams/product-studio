@@ -382,7 +382,7 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 python3 -m venv /tmp/gate-venv && /tmp/gate-venv/bin/python -m pip install -r requirements-dev.txt   # pytest 9.0.3, as CI pins it; it needs Python 3.10 or later
 /tmp/gate-venv/bin/python -m pytest -q          # every script and hook, about 12 minutes
 python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
-python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
+python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (real tokens, calibrated per kind of text)
 python3 evals/run.py replay event               # the no-model replays and the policy table
 python3 evals/run.py replay production
 python3 evals/run.py policy

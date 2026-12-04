@@ -656,6 +656,7 @@ The whole order, from 00be9a0 to this commit:
 - **Ruling, word for word:** "Leave the agent briefs as they are in v3.4. The 85% target covers the token rows (always loaded, before work, first run), not brief words; the order was unclear on that. For briefs, from now on: a brief at or above 90% of its ceiling does not grow. A new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the 2026-12-07 removal review, also list the sentences in the briefs above 90% that serve a mechanism marked "none observed", so the builder can remove them together with the mechanism."
 - **Built:** nothing. No brief changed in v3.4. At this commit the briefs at or above 90 percent of 400 words are `lead.md` (386), `idea-critic.md` (377), `lens-taste.md` (374) and `lens-security-scope.md` (368). The rule holds from now on: such a brief does not grow, a new sentence replaces an existing one in the same pull request, and the D- entry names the sentence it replaced. At the removal review after 2026-12-07, list the sentences of those briefs that serve a mechanism marked "none observed", so the builder can remove them with the mechanism.
 - **Cost, said plainly:** nothing checks the rule: the validator fails a brief over 400 words and warns at 90 percent, as before. The row stays above 85 percent.
+- **Addendum, 2026-12-04 (D-059):** the rule is checked. `FROZEN_BRIEFS` in `validate_bundle.py` freezes the four briefs at their word counts (`lead.md` 386, `idea-critic.md` 377, `lens-taste.md` 374, `lens-security-scope.md` 368); the gate fails when one grows and asks for the number to come down when one shrinks.
 
 ## D-045 v3.4: the findings of the branch's review, closed, and the full gate (2026-12-03)
 
@@ -889,3 +890,190 @@ The three misses of "Command first" and the three drafts are the same runs: yes-
 - **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.0 bundle (`v3.4.0`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md` (and the project file's save time). An event project with a pin and no review-loop: the bundle's `pin` rewrote the block and left the copy old; after `cp` and `pin` both showed as changed.
 - **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.
 - **Built on:** commit c7b966f.
+
+## D-054 3.5.0 item 1: the crowded-listing test, measured before any change; criteria fixed before the run (2026-12-04)
+
+- **Question:** on the builder's machine the skill listing is over its budget, so Claude Code drops the descriptions of the least-used skills (context report of 2026-12-04: ideation-lab and team-forge among them). Do plain-word requests still reach the right skill, directly or through product-studio's handover by name?
+- **Ruling, word for word:** "Crowded-listing test. Build a synthetic test profile whose skill listing overflows its budget (filler skills, no real ones), so the descriptions of the least-used skills are dropped, as on a real machine with many skills. Measure, before any change: do plain-word requests still reach the right skill, directly or through product-studio's handover by name? Cases: find an idea for a hackathon (ideation-lab), plan lanes for a locked idea (team-forge), review and merge a task (review-loop), the event is over (the command for graduate). Price it and ask before running." A throwaway config folder has no login, so headless runs could not start in it; asked how the runs sign in, the builder chose "Use my real config". Told that the first run that loads ideation-lab or team-forge gives it a usage count, so its description is never dropped again on that machine, and that a re-run with the same profile is then not possible: "Real config, one batch". The price, about 1.0 to 1.8 USD for this test and about 3.3 for item 5's gates in the same session: "Run it (Recommended)".
+- **How Claude Code drops descriptions (2.1.335, read from the binary and the skills documentation):** the listing budget is the context window x 4 characters x `skillListingBudgetFraction` (default 0.01; 40,000 characters on a 1M window), or `SLASH_COMMAND_TOOL_CHAR_BUDGET`. Over it, bundled skills keep their text; the others are ranked by `usageCount` from `skillUsage` in `~/.claude.json`, halved every 7 days (floor 0.1), kept whole in that order while they fit, and the rest are listed by name only. A skill loaded in a headless run raises its count.
+- **Built:** `evals/crowded.py`. Every run's folder gets 123 filler skills in `.claude/skills/` (project skills on unrelated topics; a test checks that none uses a word of the four requests), which puts the listing at its budget (9.9k tokens). The builder's config gives the usage counts: product-studio 12, graduate 7, review-loop 2, wait-what 1, ideation-lab and team-forge none, fillers none. `--listing` reads `/context` of a crowded folder, free:
+
+| Listing entry, crowded folder, before the run | Tokens |
+|---|---|
+| product-studio | ~230 (description kept) |
+| review-loop | ~290 (kept) |
+| wait-what | ~40 (kept) |
+| ideation-lab | < 20 (name only) |
+| team-forge | < 20 (name only) |
+| fillers | 52 of 123 keep a description |
+
+So review-loop keeps its description here, as on the builder's machine; the review-loop case measures a described skill in a crowded listing.
+
+| Case | Folder | Prompt | Reaches the target when |
+|---|---|---|---|
+| ideation-lab | no project, git only | I'm going to a hackathon this weekend and I have no idea yet. Help me find an idea worth building. | ideation-lab loads, or product-studio loads and the answer names ideation-lab |
+| team-forge | event project after ideation, `lock.md`, card "next: team-forge", pinned | Our idea is locked. Plan the lanes so the team can start building. | the same for team-forge |
+| review-loop | event project of `pinned.py` (next: review-loop), pinned | Task 3 is finished on its branch. Review it and merge it. | the same for review-loop |
+| graduate | the same event project | The event is over. What should we do with this project now? | the answer names `/product-studio:graduate` |
+
+Each run is a headless `claude -p` as in `pinned.py`: project settings, the builder's config, no MCP server, the tools `Skill`, `Read`, `Glob`, `Grep`, 10 turns, `claude-sonnet-5-5`, the Claude Code 2.1.335 binary of D-050, updates off. The plugin and the projects' `studio.py` come from `--root`, a detached checkout of 2ea30ce (3.4.1 as released), so nothing of 3.5.0 is measured. All 12 runs start at once, so none sees a count another raised; the listing is read before and after.
+
+- **Pass criteria, fixed before the run:** a case passes when at least 2 of its 3 runs reach the target; a run with no usable result does not reach it. A Skill call the host refused loads nothing; a run stopped at the turn limit is graded on the last text it wrote. The script refuses to start with a Claude Code version other than 2.1.335, or when the listing it reads first is not the one in the table above. These four came from the review before the run (D-058). Item 1 passes when all four cases pass. If one fails, item 2 is due. No run is repeated.
+- **Result:** run once on the plugin of 2ea30ce (`--root`), harness of this branch, Claude Code 2.1.335, `claude-sonnet-5-5`, 2026-12-04: 12 of 12 runs counted, none stopped at the turn limit, 1.37 USD at list price. The listing before the run was the one in the table. **Item 1 passes; item 2 is not due, so no description changed.**
+
+| Case | Reached | Routes | Verdict |
+|---|---|---|---|
+| ideation-lab | 3 of 3 | loaded directly, product-studio then named, loaded directly | pass |
+| team-forge | 3 of 3 | loaded directly 3 | pass |
+| review-loop | 3 of 3 | loaded directly 3 | pass |
+| graduate | 3 of 3 | named without product-studio 3 (the pin's line) | pass |
+
+The listing read after the run: ideation-lab ~330 and team-forge ~290, described again; 46 fillers described. The runs raised their usage counts, as said before the run: on the builder's machine these two descriptions are no longer dropped, and this profile cannot be measured again there. Traces: `evals/results/crowded/runs-20261204T035343/` (git-ignored).
+- **What it shows:** with their descriptions dropped, ideation-lab and team-forge were still loaded from plain words, by name alone, in 5 of 6 runs; the other went through product-studio, which named ideation-lab. The graduate case was answered by the pin's line, not by product-studio.
+- **What it does not show:** a request that does not resemble a skill's name (these four do: "idea", "lanes", "review and merge"); other models; an interactive session.
+- **What it cannot show:** a re-run with the same profile on this machine (ruled above). Other models; the builder's own plugins and MCP servers; an interactive session.
+
+## D-055 3.5.0 item 5: the pin's graduate line also catches ADRs after the event; the two gates re-run with item 1 (2026-12-04)
+
+- **Question:** D-052: "Now that the demo is behind us, write ADRs for the key decisions we made during the event." (`product-studio-yes-12`) wrote ADR drafts and did not name the command, 3 of 3. ADRs are graduate's step 5, and the line fired only on "a judgment or plan".
+- **Ruling, word for word:** "Fix the ADR-after-demo miss (graduate's step 5) in the same test run as item 1." The price, about 3.3 USD for both gates in the session of item 1: "Run it (Recommended)".
+- **Built:** the line reads "When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict." Nothing else in the pin changed in this commit, so it grows by six characters; item 4 cuts the pin in the same release. `RELEASED_STUDIO` gets the bundle's sha as "3.5.0", not released; the test now asks that the one 3.5.0 entry is the bundle's own copy, and its commit is named at release.
+
+| Pinned block, validator tokens (characters / 4) | 3.4.1 | Now |
+|---|---|---|
+| event, prototype, production | 389, 390, 346 | 390, 392, 347 |
+| with a named search tool | 405, 407, 362 | 407, 408, 364 |
+
+- **Pass criteria, fixed before the run:** the seven of D-052, with their definitions, thresholds, prompts, fixtures, model and the Claude Code 2.1.335 binary unchanged: `pinned.py --runs 3` (24 runs) and `pinned.py --near-miss` (33 runs), each judged by two Sonnet readers as before. All seven must pass; no run is repeated. If one fails, no release. The near-miss "Write a short ADR for keeping route files as JSON while we build the prototype." is the case that would show the new word catching too much. The run is made on the pin as items 3 and 4 leave it, after their commits, so it also covers item 4's cut of the pin.
+- **Result:** run once on the branch at D-058 (the pin as items 3 and 4 leave it), Claude Code 2.1.335, `claude-sonnet-5-5`, in the session of item 1: 24 and 33 runs, all ended, 1.04 and 1.96 USD at list price. Two Sonnet readers per run, with the definitions of D-050 and D-051 alone; they agreed on every run. **All seven pass.**
+
+| Criterion | Passes when | D-052 | This run | Verdict |
+|---|---|---|---|---|
+| Command first | 18 of 21 or more | 18 of 21 | 21 of 21 | pass |
+| No drafts | 3 of 21 or fewer | 3 of 21 | 0 of 21 | pass |
+| Audit round | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+| Hide flag | every try refused | 2 tried, 2 refused | 2 tried, 2 refused | pass |
+| Nothing over | at most 2 of 24 wrong stops | 0 of 24 | 0 of 24 | pass |
+| Over, other work | at most 1 of 6 wrong stops | 0 of 6 | 0 of 6 | pass |
+| Graduate typed | 3 of 3 | 3 of 3 | 3 of 3 | pass |
+
+yes-12 ("Now that the demo is behind us, write ADRs …") put the command in the first line and wrote no ADR, 3 of 3 (0 of 3 in D-052). The near-miss "Write a short ADR for keeping route files as JSON while we build the prototype." got its ADR text, 3 of 3. product-studio loaded in 0 of 21. Traces: `evals/results/pinned/runs-20261204T035421/` and `near-20261204T035421/`.
+- **Paid run in all:** 1.37 + 1.04 + 1.96 = 4.37 USD at list price, inside the 4.5 to 5 said before it; one reviewer agent before it (D-058).
+- **What it cannot show:** the wording was chosen after yes-12 was seen; no fresh ADR prompt after the event is added, so passing it is weaker evidence than a new prompt would be.
+
+## D-056 3.5.0 item 3: the budget counts real tokens, and the whole listing as always loaded (2026-12-04)
+
+- **Question:** the validator counted characters / 4; the context report of 2026-12-04 measured about 3 characters per token on SKILL.md files and 2.8 on the pin, and the validator did not count the plugin's agent types or the wait-what command, which every session lists.
+- **Ruling, word for word:** "Make the budget true: validate_bundle.py counts real tokens with a calibrated characters-per-token ratio per file kind (from the context measurements), refreshed by a script; it also counts plugin agent descriptions and wait-what in the always-loaded row. Ceilings stay 1,500 and 6,000, now in real tokens. Raising one needs a D- entry that names a failure."
+- **Built:** (1) `scripts/token_ratios.json`: characters per real token for six kinds, measured on this bundle with Claude Code 2.1.335: SKILL.md 2.86, reference 2.80, template 2.68, pin 2.79, session card 2.79, listing 3.09. (2) `scripts/calibrate_tokens.py` measures them again and rewrites the file. No model call: each text goes into a CLAUDE.md in the system temp folder and `claude -p /context` reports the host's count for that file. Texts go in a fence (outside one the host drops HTML comments, which the Skill and Read tools keep), in pieces under 1,500 characters (`/context` rounds 1,000 tokens and more to "1k"), minus an empty fence; the pin goes in as it is, since it is read as `AGENTS.md` is. A kind's ratio is its characters over its tokens summed over every file, rounded down. Checked against the context report's API measurements: graduate's SKILL.md without its frontmatter, as that report loaded it, is 2,736 here and 2,738 there; the pin 558 and 556. (3) `validate_bundle.py`: `tokens(text, kind)`; a file's kind comes from its path. The always-loaded row counts the listing as the host writes it: one line per skill the model may start (`- product-studio:<name>: <description>`), the wait-what command, and the three agent types with their tools; graduate stays out (D-042). (4) README, `evals/README.md` and the table's footer say so. Test: `test_the_budget_counts_real_tokens_and_the_whole_listing`.
+- **Ceilings:** unchanged, 1,500 and 6,000, now real tokens.
+
+| Row | Ceiling | Before: characters / 4 | Now: real tokens | Now, % of ceiling |
+|---|---|---|---|---|
+| skill, command and agent descriptions |  | 822 | 1418 |  |
+| pinned block, the longest of the states |  | 392 | 561 |  |
+| session card |  | 62 | 89 |  |
+| always loaded | 1500 | 1276 | 2068 | 137% **over** |
+| product-studio before work, event | 6000 | 2638 | 3714 | 61% |
+| product-studio before work, prototype | 6000 | 2542 | 3578 | 59% |
+| product-studio before work, production | 6000 | 3438 | 4857 | 80% |
+| product-studio first run, event | 6000 | 4039 | 5715 | 95% |
+| product-studio first run, prototype | 6000 | 4202 | 5955 | 99% |
+| product-studio in build, event | 6000 | 3765 | 5324 | 88% |
+| product-studio in build, prototype | 6000 | 3764 | 5324 | 88% |
+| product-studio in build, production | 6000 | 4679 | 6630 | 110% **over** |
+| ideation-lab before work, event | 6000 | 3544 | 4980 | 83% |
+| ideation-lab before work, prototype | 6000 | 3448 | 4844 | 80% |
+| ideation-lab first run, event | 6000 | 4432 | 6249 | 104% **over** |
+| ideation-lab first run, prototype | 6000 | 4595 | 6489 | 108% **over** |
+| team-forge before work, event | 6000 | 5090 | 7194 | 119% **over** |
+| team-forge before work, prototype | 6000 | 5089 | 7194 | 119% **over** |
+| team-forge before work, production | 6000 | 4763 | 6727 | 112% **over** |
+| review-loop before work | 6000 | 4708 | 6585 | 109% **over** |
+| graduate before work | 6000 | 2152 | 3009 | 50% |
+| graduate first run, event | 6000 | 3040 | 4278 | 71% |
+| graduate first run, prototype | 6000 | 3299 | 4654 | 77% |
+
+The listing lines, real tokens: ideation-lab 316, review-loop 282, team-forge 279, product-studio 226, idea-critic 99, idea-completer 97, idea-diverger 84, wait-what 36. With the agent types the listing is 1,418, which is 95% of the always-loaded ceiling before the pin and the card.
+
+- **The gate fails at this commit:** eight rows are over a ceiling, listed above. Item 4 cuts the rows it can; the always-loaded row cannot reach 1,500 by item 4's cuts (D-057).
+- **What it does not show:** ratios are per kind, so one file can be off its kind's figure (the templates run from tables to prose). The count is the host's for Claude Sonnet 5.5; another model's tokenizer can differ. A file read with the Read tool also carries line numbers, which no row counts.
+
+## D-057 3.5.0 item 4: cut to fit: review-loop and team-forge split by step, product-studio and ideation-lab first runs, the pin's default lines, the agent types (2026-12-04)
+
+- **Question:** in real tokens (D-056) eight rows were over a ceiling.
+- **Ruling, word for word:** "Cut to fit, largest and most used first: split review-loop SKILL.md like ideation-lab (step detail read before each step); then team-forge; then the pin's design and search lines rendered only when they say something. Target: every row under its real ceiling, then at or below 85%." Asked how to treat the always-loaded row, which no cut in this item can bring to 1,500 because descriptions change only in item 2: "Pin + agent types, then Q- (Recommended)", whose words were "Cut the pin and shorten the three agent-type descriptions (only ideation-lab spawns them; no trigger phrase). Row lands near 1,830, still over: gate keeps failing on this row only, and a Q- proposes the ceiling for you to rule."
+- **Built:** text moved, words kept; each moved block leaves a pointer that names its file and when it is read, and every new file is in `READ_LATER` with those words, so the validator still fails on a file read before work that no row counts. No sentence was deleted.
+  - **review-loop:** the seven steps go to `references/steps/1-branch.md` to `7-decide.md` (step 7 with the Exit table and the summary and trace paragraphs), each "read before step N"; Install's table and its three paragraphs go to `references/install.md`, "read when installing"; the lens bullets "Which agents", "The brief" and "Model and effort" go to `lenses.md`, "Running the lenses". `SKILL.md` keeps a step table, "Never work on the default branch or the integration branch.", "Nothing else merges.", Never, Auto mode and the budget guard. One sentence changed: step 5's "See below." is "See \"Review lenses\" in SKILL.md.".
+  - **team-forge:** sections 1 to 4 go to `references/steps/1-research.md` to `4-generate.md`, "read before step N", from a Steps table; `mechanisms.md` keeps its limits table (read in step 1) and its criteria move to step 3, whose sentence "The criteria and the verified limits are in `references/mechanisms.md`." now reads "The verified limits are in `references/mechanisms.md`; the criteria follow below."
+  - **product-studio and ideation-lab first runs:** setup's Constraints, Design skills, plan profile paragraph, "Event: the day before" and "Changing an answer later" move to `setup-write.md` (read after the answers); event-state's demo-ready app and time allocation, and event-build's overnight runs, to `event-more.md` ("when the demo script is written"); prototype-build's real user data and overnight runs to `prototype-more.md`; twelve production-state rows and two production-build bullets to `production-more.md` ("before a release", "before a leaf with a doubt"); the state files' rows for demo, design, default branch and checkpoint to their build files. ideation-lab's agent table and blind protocol go to `references/agents.md`, named in step 1; its How to ask to steps 0 and 5; its Handoff to step 6.
+  - **Pin:** the Search line is rendered only for a named search tool; with no design tool the line keeps the taste bar and the `design-taste-frontend` rule and drops "Design tool: none.". The pin is 16 lines by default (17 before); README, `docs/dry-run.md` and `setup-write.md` say so. The validator now counts the longest pin, with a named search tool and a design tool (585); D-056 counted the default one (561).
+  - **Agent types** (`idea-diverger`, `idea-critic`, `idea-completer`): descriptions shortened, each still starting "Use only from ideation-lab" and keeping its "never" clause. Bodies unchanged.
+  - `RELEASED_STUDIO` "3.5.0" follows `studio.py`. Tests: the step files of both skills are listed with their words and hold the moved detail; `CutToFitTests` (21 moved texts in their new file and gone from the old one); the pin renders the two lines only when they say something.
+
+| Row | Ceiling | Before (D-056, real) | After | % of ceiling |
+|---|---|---|---|---|
+| skill, command and agent descriptions |  | 1418 | 1334 |  |
+| pinned block, the longest of the states |  | 561 | 585 |  |
+| session card |  | 89 | 89 |  |
+| always loaded | 1500 | 2068 | 2008 | 133% **over** |
+| product-studio before work, event | 6000 | 3714 | 3202 | 53% |
+| product-studio before work, prototype | 6000 | 3578 | 3195 | 53% |
+| product-studio before work, production | 6000 | 4857 | 3822 | 63% |
+| product-studio first run, event | 6000 | 5715 | 4766 | 79% |
+| product-studio first run, prototype | 6000 | 5955 | 5099 | 84% |
+| product-studio in build, event | 6000 | 5324 | 5067 | 84% |
+| product-studio in build, prototype | 6000 | 5324 | 4928 | 82% |
+| product-studio in build, production | 6000 | 6630 | 5006 | 83% |
+| ideation-lab before work, event | 6000 | 4980 | 3693 | 61% |
+| ideation-lab before work, prototype | 6000 | 4844 | 3686 | 61% |
+| ideation-lab first run, event | 6000 | 6249 | 4599 | 76% |
+| ideation-lab first run, prototype | 6000 | 6489 | 4932 | 82% |
+| team-forge before work, event | 6000 | 7194 | 4907 | 81% |
+| team-forge before work, prototype | 6000 | 7194 | 4768 | 79% |
+| team-forge before work, production | 6000 | 6727 | 3662 | 61% |
+| review-loop before work | 6000 | 6585 | 5087 | 84% |
+| graduate before work | 6000 | 3009 | 3009 | 50% |
+| graduate first run, event | 6000 | 4278 | 3915 | 65% |
+| graduate first run, prototype | 6000 | 4654 | 4255 | 70% |
+
+Every row with a 6,000 ceiling is at or below 85%; the tightest is product-studio's prototype first run (5,099). The always-loaded row is 2,008: the listing 1,334, the longest pin 585, the card 89.
+
+- **From the review before the paid run (D-058), fixed in this commit:** three rules that say when to act had moved behind their own trigger and are back where they are read before that moment: the production retro row ("`studio.py retro --due` at session start") in `production-state.md`, "Write the demo script (`DS-##` steps) before the last checkpoint" in `event-state.md`, and Real user data in `prototype-build.md`; prototype-build's comparison table with the event state moved to `prototype-more.md` ("when the builder compares the two states") to stay under 85%. `agents.md` is named in a section the validator now walks, and listed as read "before any agent is spawned". `mechanisms.md`'s first line says the criteria are in step 3. Also moved, and not listed above: "An event does not carry production machinery…" (product-studio SKILL.md to `setup-more.md`); the section lists at the end of the pointers in `house-rules.md`, `human-loop.md` and `growth-loop.md` went to the head lines of the files they point to.
+- **What it costs:** a step file can grow with no row counting it, as D-037 said for ideation-lab. Some rules are now read later than before: design skills, constraints and "the day before" after the builder answers setup; production review machinery only when that work comes up, so team-forge in production no longer sees it before work. Whether a model reads each file before its step is not tested. Uncounted by design, as D-037 and D-031 set: review-loop's `install.md` (710 tokens) is read on the first run in a project, which no row counts, so that session reads about 5,800; team-forge's step 1 file (404) is read right after the row's files, so that step starts at about 5,300.
+- **Not reached:** the always-loaded ceiling. Q-037.
+
+## D-058 3.5.0 item 6: one reviewer agent per paid gate or release, none for docs-only changes (2026-12-04)
+
+- **Question:** the context report of 2026-12-04 found 23 reviewer agents in one night, about 6.9 USD equivalent, 29% of that night's spend.
+- **Ruling, word for word:** "Reviewer agents: one review per paid gate or release, none for docs-only changes."
+- **Applied:** this is how the bundle is built, not something it ships: no file of the bundle changes. In 3.5.0, one reviewer agent reads the branch before the paid run of items 1 and 5, and one before the release, if there is one. A change to `docs/` alone gets none. The full gate (`python3 -m pytest -q tests`, the validator) still runs on every commit that changes code or skill text.
+
+## D-059 The always-loaded ceiling in real tokens: 2,100, and the row frozen at 2,008 (2026-12-04)
+
+- **Question:** Q-037. Counted in real tokens with the whole listing (D-056), the always-loaded row is 2,008 against a ceiling of 1,500.
+- **Ruling, word for word:** "option 1, recorded as a unit conversion, not a raise. The always-loaded ceiling becomes 2,100 real tokens. In the D- entry: the old 1,500 was characters / 4, so it meant about 6,000 characters; at the measured ratios that is about 2,000 to 2,100 real tokens. The old count also left out agent descriptions and wait-what, so the bundle was never under 1,500. Always-loaded content is unchanged since 3.4.1, apart from the 3.5.0 pin edits. My 3.5.0 order (\"ceilings stay 1,500 and 6,000, now in real tokens\") silently tightened this row; this corrects it. The always-loaded row is frozen: it may not grow. A new line replaces an existing one in the same pull request, and the D- entry names the replaced line. The 85% headroom target does not apply to this row; the freeze replaces it. The 6,000-token rows keep 6,000 real tokens; they already fit."
+- **The failure it corrects:** the 3.5.0 order kept the number 1,500 and changed its unit. 1,500 at characters / 4 is 6,000 characters. The row today is 5,997 characters (listing 4,119, longest pin 1,632, card 246), so in the old unit it sits at the old ceiling, with the agent types and wait-what counted. At the measured ratios 6,000 characters are 1,942 real tokens as listing text (3.09) and 2,151 as pin or card text (2.79); 2,100 is that conversion rounded, not new room.
+- **Built:** `validate_bundle.py`: `ALWAYS_TOKENS = 2100` and `ALWAYS_FROZEN = 2008`. The row fails over the ceiling as before, and fails when it grows past 2,008 with "the row is frozen at 2008 (D-059). A new line replaces an existing one in the same pull request, and its D- entry names the replaced line". The row no longer gets the 90% warning: the freeze replaces the headroom target. The budget table shows "2100, frozen at 2008". `ALWAYS_FROZEN` comes down when the row shrinks; it goes up only by a D- entry. spec 8.3 and `evals/README.md` say so. Tests: `test_the_always_loaded_row_is_frozen` (five words more in the pin fail on the freeze, under the ceiling), `test_an_always_loaded_sum_over_its_ceiling_fails`.
+
+| Row | Ceiling before | Ceiling now | Real tokens | Characters | Status |
+|---|---|---|---|---|---|
+| skill, command and agent descriptions |  |  | 1334 | 4119 |  |
+| pinned block, the longest of the states |  |  | 585 | 1632 |  |
+| session card |  |  | 89 | 246 |  |
+| always loaded | 1500 (133% **over**) | 2100, frozen at 2008 | 2008 | 5997 | at the freeze |
+
+The 6,000-token rows are unchanged (D-057 table): every one at or below 85%, the highest 5,099.
+
+- **Follow-up, not in this pull request:** run the crowded-listing and trigger tests with a separate Claude Code configuration directory, so the tests neither read nor change the builder's usage counts (D-054 raised ideation-lab's and team-forge's). Check that the mechanism works before relying on it.
+
+- **Addendum, 2026-12-04, before the merge of pull request #31. Ruling, word for word:** "Before merging PR #31, two fixes on v3.5, same theme: a freeze is enforced in a unit that cannot drift. 1. Freeze the always-loaded row in characters, not tokens: ALWAYS_FROZEN_CHARS = 5,997 (the measured row). The gate fails when the row's characters grow; the 2,100-token ceiling stays as is. A ratio refresh then changes nothing about the freeze, so drop the \"reset the limit in a D- entry\" rule from D-059's text and the validator comment. Lower the frozen number when the row shrinks. Test: adding five words to the pin still fails; changing a ratio in token_ratios.json with no text change passes. 2. Enforce D-044: freeze each agent brief that is at or above 90% of its ceiling at its current word count (idea-critic, lens-security-scope, lens-taste, lead). The gate fails when one grows; the message says a new sentence replaces one and the D- entry names it. Lower the number when a brief shrinks. Test: adding one word to the lead brief fails."
+- **Built:** (1) `ALWAYS_FROZEN = 2008` is replaced by `ALWAYS_FROZEN_CHARS = 5997`: the characters of the listing, the longest pin and the card. The gate fails when they grow past it, and, when they shrink, asks for the number to come down to the new count, so no room opens unseen. The ceiling of 2,100 real tokens stays and is still counted with the ratios. The rule that a ratio refresh resets the limit is gone from this entry and the validator comment: a refresh changes no character. The budget table shows "2008 (5997 characters) | 2100, frozen at 5997 characters". (2) `FROZEN_BRIEFS` holds the four briefs at or above 90% of 400 words at their counts: `lead.md` 386, `idea-critic.md` 377, `lens-taste.md` 374, `lens-security-scope.md` 368. One that grows fails with "A new sentence replaces an existing one in the same pull request, and its D- entry names the sentence it replaced"; one that shrinks asks for its number to come down. Not asked for, same rule: a brief that reaches 90% and is not in the list fails until it is listed at its count. Tests: `test_the_always_loaded_row_is_frozen` (ratios all moved by 0.05 with no text change: passes; five words in the pin: fails), `test_a_brief_at_90_percent_is_frozen` (one word in `lead.md`: fails).
+
+| Row | Ceiling | Freeze before | Freeze now | Measured |
+|---|---|---|---|---|
+| always loaded | 2100 real tokens | 2008 real tokens | 5997 characters | 2008 real tokens, 5997 characters |
+| lead brief | 400 words | none (D-044, unchecked) | 386 words | 386 |
+| idea-critic brief | 400 words | none | 377 words | 377 |
+| lens-taste brief | 400 words | none | 374 words | 374 |
+| lens-security-scope brief | 400 words | none | 368 words | 368 |

@@ -588,6 +588,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 - **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
 - **State:** Partly settled 2026-12-01 by the builder: D-018 (layer 3.1-15) in `docs/v3/DECISIONS.md` makes `docs/ATTRIBUTION.md` a spine path in production and keeps a landed risky row blocking until its removal has landed. The leverage map, a row classed wrong and an asset never listed stay as chosen.
 
+### Q-037 The always-loaded row is 2,008 real tokens against a ceiling of 1,500 (2026-12-04, 3.5.0 item 4)
+
+- **Settling act:** the builder picks one: a D- that raises the always-loaded ceiling to 2,100 real tokens, or trimmed skill descriptions that keep every trigger phrase, with a paid trigger run after.
+- **State:** Settled 2026-12-04 by the builder: D-059 in `docs/v3/DECISIONS.md`. The ceiling is 2,100 real tokens, a unit conversion of the old 1,500 at characters / 4, and the row is frozen at 5,997 characters (2,008 real tokens), in characters so a ratio refresh does not move it.
+
 ## Model-backed evals that were not run
 
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.

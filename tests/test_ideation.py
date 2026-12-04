@@ -899,7 +899,7 @@ MOVED_SENTENCES = (
     ("enforced", "Generators running in fresh contexts is advisory, weaker on a host without subagents."),
 )
 STEP_OF = {"expert-forge": "0", "taste-board": "0", "enforced": "2", "design-tools": "0", "past-winners": "0", "library-bank": "0",
-           "blind-protocol": "1", "divergence": "1", "repair-round": "2"}
+           "blind-protocol": "1", "divergence": "1", "repair-round": "2", "agents": "1"}
 MOVED_SECTIONS = ("## The field expert", "## The taste board", "## What is enforced")
 
 

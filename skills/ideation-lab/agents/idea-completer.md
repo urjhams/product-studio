@@ -1,6 +1,6 @@
 ---
 name: idea-completer
-description: Writes the ceiling sheet and the leverage map for one finalist idea and fills the gaps the critic named. Use only from the ideation-lab skill, one instance per finalist. Researches libraries and tools with sources. Never changes which idea it was given.
+description: Use only from ideation-lab, one per finalist. Writes its ceiling sheet and leverage map and fills the critic's gaps. Never changes the idea.
 disallowedTools: Edit, Write, NotebookEdit, Agent, Bash
 model: sonnet
 effort: medium

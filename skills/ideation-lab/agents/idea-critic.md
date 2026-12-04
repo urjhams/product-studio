@@ -1,6 +1,6 @@
 ---
 name: idea-critic
-description: Applies the four hard gates to every idea from the blind generators and argues the strongest case against each finalist. Use only from the ideation-lab skill, after all generator lists exist. Read-only. Never generates, merges or improves an idea.
+description: Use only from ideation-lab, after all generator lists exist. Applies the four hard gates and argues against each finalist. Read-only; never adds or improves an idea.
 tools: Read, Grep, Glob
 model: opus
 effort: high

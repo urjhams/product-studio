@@ -1,5 +1,7 @@
 # Host capabilities
 
+On a host that is not Claude Code, name the skill: "Use ideation-lab to find an idea for this hackathon."
+
 The Markdown in this bundle is portable. The mechanisms that enforce it are not. This file says what each rule costs on each host, so a rule that nothing checks is never described as if it blocks.
 
 - **enforced**: a bundled or generated Python script exits non-zero. Works wherever `python3` runs.

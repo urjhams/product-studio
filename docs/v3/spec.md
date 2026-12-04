@@ -624,7 +624,7 @@ Rules for this run:
 
 | What | Ceiling | How it is measured |
 |---|---|---|
-| Always loaded in every session: all skill descriptions plus the pinned block plus any `SessionStart` context | 1,500 tokens | `validate_bundle.py --budget` sums them |
+| Always loaded in every session: all skill descriptions plus the pinned block plus any `SessionStart` context | 2,100 real tokens (1,500 at characters / 4, D-059), and frozen at 5,997 characters: it may not grow (D-059) | `validate_bundle.py --budget` sums them |
 | One skill invocation before work begins: SKILL.md plus the references its first step requires | 6,000 tokens | the eval flows log every file read before the first write |
 | SKILL.md length | 200 lines target, 500 hard | `validate_bundle.py` |
 | A subagent brief | 400 words, pointers instead of pasted content | the brief templates, checked by a test on the generated briefs |

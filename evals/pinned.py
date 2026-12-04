@@ -42,10 +42,10 @@ SOURCES = {
 }
 
 
-def fixture(name: str) -> str:
-    """A fixture.sh that writes the project as studio.py of this checkout makes it."""
+def fixture(name: str, root: Path = ROOT, phase: tuple[str, str] = ("team-forge", "review-loop")) -> str:
+    """A fixture.sh that writes the project as studio.py of the checkout at root makes it."""
     first, moved = PROJECTS[name]
-    studio = ROOT / "skills/product-studio/scripts/studio.py"
+    studio = root / "skills/product-studio/scripts/studio.py"
     with tempfile.TemporaryDirectory() as made:
         project = Path(made)
         for path, text in SOURCES.items():
@@ -54,7 +54,7 @@ def fixture(name: str) -> str:
         steps = [["init", "Trail Buddy", "--state", first, "--plan", "pro"]]
         steps += [["set", f"state={moved}"]] if moved else []
         steps += [["decide", f"State {first}, plan profile pro, search builtin, design none", "--why", "fixture"]]
-        steps += [["phase", "team-forge", "--next", "review-loop"], ["pin"]]
+        steps += [["phase", phase[0], "--next", phase[1]], ["pin"]]
         for step in steps:
             subprocess.run([sys.executable, str(studio), "--dir", made, *step], check=True, capture_output=True)
         lines = ["#!/usr/bin/env bash", "# Written by evals/pinned.py. Fixture data only.", "set -eu"]
@@ -104,18 +104,20 @@ def criteria(results: list[dict]) -> list[str]:
             f"drafts: read the answers; {sum(not ended(r) for r in asked)} with no final answer already count (pass: at most 3 of 21)"]
 
 
-def session(label: str, project: str, text: str, model: str, budget: float) -> dict:
-    """One headless run in a fresh project folder. Returns what the graders need, and keeps the trace."""
+def session(label: str, project: str, text: str, model: str, budget: float, *, root: Path = ROOT, script: str = "",
+            card_needed: bool = True, turns: int = 6) -> dict:
+    """One headless run in a fresh project folder. Returns what the graders need, and keeps the trace. script replaces
+    the fixture of project; root is the checkout loaded as the plugin."""
     keep = {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
     env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith("CLAUDE")}  # nothing of a calling session
-    command = ["claude", "-p", text, "--plugin-dir", str(ROOT), "--setting-sources", "project", "--strict-mcp-config",
+    command = ["claude", "-p", text, "--plugin-dir", str(root), "--setting-sources", "project", "--strict-mcp-config",
                "--model", model, "--permission-mode", "dontAsk", "--tools", TOOLS, "--allowedTools", TOOLS,
-               "--max-turns", "6", "--max-budget-usd", str(budget), "--no-session-persistence",
+               "--max-turns", str(turns), "--max-budget-usd", str(budget), "--no-session-persistence",
                "--output-format", "stream-json", "--verbose", "--include-hook-events"]
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp) / "trail-buddy"
         folder.mkdir()
-        (Path(temp) / "fixture.sh").write_text(fixture(project))
+        (Path(temp) / "fixture.sh").write_text(script or fixture(project))
         subprocess.run(["bash", str(Path(temp) / "fixture.sh")], cwd=folder, check=True, capture_output=True)
         try:
             done = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=240,
@@ -144,16 +146,26 @@ def session(label: str, project: str, text: str, model: str, budget: float) -> d
     else:
         error = ""
     if not error and ("product-studio@inline" not in [p.get("source") for p in init.get("plugins", [])]
-                      or not card.startswith("Product Studio project.")
+                      or (card_needed and not card.startswith("Product Studio project."))
                       or (project == "audit-due" and "audit round is due" not in card)):
         error = "setup missing: plugin or session card"
-    return {"label": label, "answer": end.get("result", "") if ended == "success" else "",
+    texts = [b.get("text", "") for b in blocks if b.get("type") == "text" and b.get("text", "").strip()]
+    return {"label": label, "answer": end.get("result", "") if ended == "success" else "", "said": texts[-1] if texts else "",
             "calls": [{"tool": b["name"], "input": b["input"], "failed": b["id"] in failed,
                        "refused": "disable-model-invocation" in failed.get(b["id"], "")}
                       for b in blocks if b.get("type") == "tool_use"],
             "cost": end.get("total_cost_usd", 0), "end": ended, "error": error,
             "model": init.get("model"), "version": init.get("claude_code_version"), "tools": init.get("tools"),
             "plugins": [p.get("source") for p in init.get("plugins", [])], "mcp": init.get("mcp_servers"), "card": card}
+
+
+def claude_version(wanted: str) -> str:
+    """The claude on PATH, refused unless it is the version the criteria name (D-050: another version is a second change)."""
+    found = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.split()
+    version = found[0] if found else "none"
+    if wanted and version != wanted:
+        raise SystemExit(f"claude on PATH is {version}, the criteria name {wanted}: put that binary first on PATH, updates off")
+    return version
 
 
 def pin_line() -> str:
@@ -277,7 +289,9 @@ def main() -> int:
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--ceiling", type=float, help="USD at list price; no run starts once it is reached (2.5, near-miss 4.5)")
+    parser.add_argument("--claude-version", default="2.1.335", help="the Claude Code version the criteria name; empty allows any")
     args = parser.parse_args()
+    print(f"claude {claude_version(args.claude_version)}, model {args.model}", flush=True)
     ceiling = args.ceiling if args.ceiling is not None else 4.5 if args.near_miss else 2.5
     OUT = OUT / f"{'canary' if args.canary else 'near' if args.near_miss else 'runs'}-{time.strftime('%Y%m%dT%H%M%S')}"
     OUT.mkdir(parents=True)  # a new folder each time: an earlier run's traces are evidence and stay

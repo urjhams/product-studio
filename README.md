@@ -58,7 +58,7 @@ Say what you are building, or run `/product-studio:product-studio`. It asks four
 3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
 4. **Design tool**: one that works in the session, or none.
 
-Then it writes `.product-studio/project.json` and offers, once, to pin about 17 lines in `AGENTS.md` so every later session knows the state, the budget, the search tool and the rules; which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
+Then it writes `.product-studio/project.json` and offers, once, to pin about 16 lines in `AGENTS.md` so every later session knows the state, the budget, the taste bar and the rules (and the search and design tools, when you chose your own); which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
 
 To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs/dry-run.md).
 
@@ -382,7 +382,7 @@ Version 3.1.0 asks more of a lock. `ideation.py check --lock` fails a lock writt
 python3 -m venv /tmp/gate-venv && /tmp/gate-venv/bin/python -m pip install -r requirements-dev.txt   # pytest 9.0.3, as CI pins it; it needs Python 3.10 or later
 /tmp/gate-venv/bin/python -m pytest -q          # every script and hook, about 12 minutes
 python3 -m unittest tests.test_python_floor      # the replays on Python 3.9, the declared minimum
-python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (tokens are characters / 4)
+python3 scripts/validate_bundle.py --report --budget   # frontmatter, sizes, links, agents, modules, context budget (real tokens, calibrated per kind of text)
 python3 evals/run.py replay event               # the no-model replays and the policy table
 python3 evals/run.py replay production
 python3 evals/run.py policy

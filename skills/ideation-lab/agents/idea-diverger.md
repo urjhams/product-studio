@@ -1,6 +1,6 @@
 ---
 name: idea-diverger
-description: Generates ideas for an event or MVP through ONE assigned lens, blind to every other generator. Use only from the ideation-lab skill, one instance per lens, each in a fresh context. Never judges, ranks or filters.
+description: Use only from ideation-lab, one per lens, in a fresh context. Generates ideas through that lens, blind to other generators. Never judges or ranks.
 tools: Read
 model: sonnet
 effort: medium

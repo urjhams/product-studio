@@ -1,6 +1,6 @@
 # The human loop, the rest
 
-Read before writing a report, asking with `studio.py ask` or parking a question. The part read before asking the builder anything is in `human-loop.md`.
+Read before writing a report, asking with `studio.py ask` or parking a question. The part read before asking the builder anything is in `human-loop.md`. It holds: Five touchpoints, Report rhythm, Interrupt classes, Parking, Push right, The brief and Answers.
 
 ## Five touchpoints, nothing else
 

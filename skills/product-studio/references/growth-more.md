@@ -1,6 +1,6 @@
 # Growth loop, the rest
 
-Read when a spine ruling is tagged, a report offers an explain-back or a lesson, or `studio.py signal` or `learning` runs. The learning mission, written at setup, is in `growth-loop.md`.
+Read when a spine ruling is tagged, a report offers an explain-back or a lesson, or `studio.py signal` or `learning` runs. The learning mission, written at setup, is in `growth-loop.md`. It holds its goal, On or off, Teach-back on a marked concept, the other pieces, Signals and Writing a lesson.
 
 The builder learns with the project. The goal: the builder can explain every spine decision afterwards. Delegating the work must not mean losing the understanding (spec P1-15). The loop is budgeted, so growth never becomes a new source of overload, and it never adds a blocking question.
 

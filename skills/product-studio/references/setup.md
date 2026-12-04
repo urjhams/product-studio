@@ -31,37 +31,17 @@ Ask once, numbered, each with your guess. Skip a question the user already answe
 
 **State.** The state is set before any brainstorming, because it decides how much rigor everything after it carries.
 
-**Plan profile.** If the user does not know, use `pro`. Never assume the large one.
-
-**Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list). The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
+**Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list).
 
 If the user names a search server that is not connected, or asks how the choice is enforced, read `references/setup-more.md`, Search tool.
 
-**Design tool.** Offer only tools that work in this session. A tool that needs an install or an account is named as an option to set up later, never installed. With no tool, design work is written as prompts and judged from screenshots.
-
-**Design skills.** Look at the skills this session lists. If `design-taste-frontend` is there, say so: every design step loads it first, and so does any use of a general `design` skill. The pinned block carries this rule into later sessions.
-
-## Event: the day before
-
-In an empty repository, read `references/setup-more.md`, Event: the day before.
+**Design tool.** Offer only tools that work in this session. A tool that needs an install or an account is named as an option to set up later, never installed.
 
 ## 3. After the answers
 
-Read `references/setup-write.md` after the builder answers: it writes and records the project file, offers the pin and routes.
-
-## Constraints (P1-13)
-
-| State | What you run |
-|---|---|
-| event | nothing: no constraints file |
-| prototype | `python3 scripts/studio/studio.py constraints init --floor`: the defaults, no question, no `Q-` |
-
-In production, and for `--set` and a number with no check command, read `references/setup-more.md`, Constraints (P1-13), the rest.
+Read `references/setup-write.md` after the builder answers: it writes and records the project file, offers the pin and routes, and holds the design skills, the constraints, the event's day before and changing an answer later.
 
 ## Growth loop
 
 In a prototype or production project, follow `references/growth-loop.md`: add the learning mission as one optional question to the setup message and write `docs/learning/MISSION.md`. An event skips it.
 
-## Changing an answer later
-
-Read `references/setup-more.md`, Changing an answer later.

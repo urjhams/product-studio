@@ -1,4 +1,4 @@
-"""Version 3.5.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.5.1: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_5_0(self):
+    def test_all_three_manifests_say_3_5_1(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.5.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.5.1"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -98,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.5.0)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.5.1)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -136,6 +136,15 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_says_a_3_5_0_project_has_nothing_to_do(self):
+        # D-062: 3.5.1 changes only how the evals run, before the 3.4.1 section.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.5.0"), readme.index("## Migrating from 3.4.1"))
+        section = readme[readme.index("## Migrating from 3.5.0"):readme.index("## Migrating from 3.4.1")]
+        for words in ("changes nothing a project meets", "claude plugin update product-studio@urjhams",
+                      "a 3.5.0 project has nothing to do", "D-061"):
+            self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_4_1_project_must_change(self):
         # D-060: the 3.5.0 changes a project meets, before the 3.4.0 section.

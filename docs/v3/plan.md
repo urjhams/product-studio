@@ -169,6 +169,15 @@ Built on 2ea30ce, the merge of pull request #29 into `dev`, which holds 3.4.1: t
 | 3.5-06 | `v3.5` | Q-037: the always-loaded ceiling converted to 2,100 real tokens, the row frozen in characters; D-044 enforced | D-059, D-044 |
 | 3.5-07 | `release-3.5.0` | Version 3.5.0 in the three manifests, the README section "Migrating from 3.4.1", this plan and the results | D-060 |
 
+## v3.5.1 (2026-12-04)
+
+Built on 45f5562, `dev` at 3.5.0: the follow-up of D-059, then the release. Merged through pull request #34 and the release pull request.
+
+| v3.5.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.5.1-01 | `isolated-config` | The model-backed evals run in their own Claude Code configuration folder; the crowded test and the trigger eval re-run there | D-061 |
+| 3.5.1-02 | `release-3.5.1` | Version 3.5.1 in the three manifests, the README section "Migrating from 3.5.0", this plan and the results | D-062 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

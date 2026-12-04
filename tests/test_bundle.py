@@ -520,9 +520,21 @@ class ValidatorFailureTests(unittest.TestCase):
         # D-059: under the ceiling, the row still may not grow; a new line has to replace one.
         module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_frozen", ROOT / "scripts/validate_bundle.py"))
         module.__spec__.loader.exec_module(module)
-        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN), (2100, 2008))
+        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN_CHARS), (2100, 5997))
+        ratios = self.copy / "scripts/token_ratios.json"
+        before = ratios.read_text()
+        data = json.loads(before)
+        data["ratios"] = {kind: value + 0.05 for kind, value in data["ratios"].items()}
+        ratios.write_text(json.dumps(data))  # a ratio refresh with no text change moves nothing the freeze counts
+        self.assertEqual(self.validate().returncode, 0, self.validate().stderr)
+        ratios.write_text(before)
         self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 5,', 1))
-        self.assert_fails("the row is frozen at 2008 (D-059)")
+        self.assert_fails("the row is frozen at 5997 characters (D-059)")
+
+    def test_a_brief_at_90_percent_is_frozen(self):
+        # D-044, enforced by D-059's addendum: one word more in the lead brief fails, under the 400-word ceiling.
+        self.rewrite("skills/team-forge/templates/agents/lead.md", lambda text: text + " word")
+        self.assert_fails("frozen at 386 (D-044)")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
@@ -578,6 +590,8 @@ class ValidatorFailureTests(unittest.TestCase):
         spec.loader.exec_module(module)
         module.ROOT = self.copy
         room = module.AGENT_WORDS - module.agent_words(path)
+        # The brief is frozen (D-044); this test measures the ceiling, so its copy lifts the freeze.
+        self.rewrite("scripts/validate_bundle.py", lambda text: text.replace('"skills/ideation-lab/agents/idea-critic.md": 377', '"skills/ideation-lab/agents/idea-critic.md": 400'))
         path.write_text(path.read_text() + "word " * room)  # exactly at the ceiling: passes, because the sentence is exempt
         self.assertGreater(len(path.read_text().split("\n---\n", 1)[-1].split()), module.AGENT_WORDS)
         self.assertEqual(self.validate().returncode, 0, self.validate().stderr)

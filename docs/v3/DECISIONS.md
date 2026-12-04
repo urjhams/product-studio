@@ -1077,3 +1077,11 @@ The 6,000-token rows are unchanged (D-057 table): every one at or below 85%, the
 | idea-critic brief | 400 words | none | 377 words | 377 |
 | lens-taste brief | 400 words | none | 374 words | 374 |
 | lens-security-scope brief | 400 words | none | 368 words | 368 |
+
+## D-060 Version 3.5.0, with its tag and GitHub release (2026-12-04)
+
+- **Ruling, word for word:** "After the merge: release 3.5.0 (version bump, dev → main, tag, release notes) with one reviewer agent, as for any release." Then, after pull request #31 passed its checks: "ok merge then release".
+- **Built:** version 3.5.0 in the three manifests; README "## Migrating from 3.4.1", the version line and the list of versions that load a version 2 project file; `RELEASED_STUDIO` names e15f03b's `studio.py` as 3.5.0; `docs/v3/plan.md` and `results.md` gain their 3.5.0 sections; `tests/test_release.py` checks 3.5.0. Then a pull request into `dev`, a release pull request into `main`, the annotated tag `v3.5.0` on its merge and the GitHub release.
+- **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.1 bundle (`v3.4.1`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md`, which holds the new line. An event project with a pin and no review-loop: after `cp` and `pin` both showed as changed, the same way.
+- **Review:** one reviewer agent reads the release branch before the release pull request into `main` (D-058).
+- **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.

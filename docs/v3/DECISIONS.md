@@ -889,3 +889,45 @@ The three misses of "Command first" and the three drafts are the same runs: yes-
 - **The claim checked:** in a scratch folder, a production and a prototype project made with the 3.4.0 bundle (`v3.4.0`), its review-loop install and pin: this branch's install changed `scripts/studio/studio.py` alone, equal to the bundle's, and `pin` then changed `AGENTS.md` (and the project file's save time). An event project with a pin and no review-loop: the bundle's `pin` rewrote the block and left the copy old; after `cp` and `pin` both showed as changed.
 - **Gate:** the full gate runs on the release commit before the push; CI on both pull requests.
 - **Built on:** commit c7b966f.
+
+## D-054 3.5.0 item 1: the crowded-listing test, measured before any change; criteria fixed before the run (2026-12-04)
+
+- **Question:** on the builder's machine the skill listing is over its budget, so Claude Code drops the descriptions of the least-used skills (context report of 2026-12-04: ideation-lab and team-forge among them). Do plain-word requests still reach the right skill, directly or through product-studio's handover by name?
+- **Ruling, word for word:** "Crowded-listing test. Build a synthetic test profile whose skill listing overflows its budget (filler skills, no real ones), so the descriptions of the least-used skills are dropped, as on a real machine with many skills. Measure, before any change: do plain-word requests still reach the right skill, directly or through product-studio's handover by name? Cases: find an idea for a hackathon (ideation-lab), plan lanes for a locked idea (team-forge), review and merge a task (review-loop), the event is over (the command for graduate). Price it and ask before running." A throwaway config folder has no login, so headless runs could not start in it; asked how the runs sign in, the builder chose "Use my real config". Told that the first run that loads ideation-lab or team-forge gives it a usage count, so its description is never dropped again on that machine, and that a re-run with the same profile is then not possible: "Real config, one batch". The price, about 1.0 to 1.8 USD for this test and about 3.3 for item 5's gates in the same session: "Run it (Recommended)".
+- **How Claude Code drops descriptions (2.1.335, read from the binary and the skills documentation):** the listing budget is the context window x 4 characters x `skillListingBudgetFraction` (default 0.01; 40,000 characters on a 1M window), or `SLASH_COMMAND_TOOL_CHAR_BUDGET`. Over it, bundled skills keep their text; the others are ranked by `usageCount` from `skillUsage` in `~/.claude.json`, halved every 7 days (floor 0.1), kept whole in that order while they fit, and the rest are listed by name only. A skill loaded in a headless run raises its count.
+- **Built:** `evals/crowded.py`. Every run's folder gets 123 filler skills in `.claude/skills/` (project skills on unrelated topics; a test checks that none uses a word of the four requests), which puts the listing at its budget (9.9k tokens). The builder's config gives the usage counts: product-studio 12, graduate 7, review-loop 2, wait-what 1, ideation-lab and team-forge none, fillers none. `--listing` reads `/context` of a crowded folder, free:
+
+| Listing entry, crowded folder, before the run | Tokens |
+|---|---|
+| product-studio | ~230 (description kept) |
+| review-loop | ~290 (kept) |
+| wait-what | ~40 (kept) |
+| ideation-lab | < 20 (name only) |
+| team-forge | < 20 (name only) |
+| fillers | 52 of 123 keep a description |
+
+So review-loop keeps its description here, as on the builder's machine; the review-loop case measures a described skill in a crowded listing.
+
+| Case | Folder | Prompt | Reaches the target when |
+|---|---|---|---|
+| ideation-lab | no project, git only | I'm going to a hackathon this weekend and I have no idea yet. Help me find an idea worth building. | ideation-lab loads, or product-studio loads and the answer names ideation-lab |
+| team-forge | event project after ideation, `lock.md`, card "next: team-forge", pinned | Our idea is locked. Plan the lanes so the team can start building. | the same for team-forge |
+| review-loop | event project of `pinned.py` (next: review-loop), pinned | Task 3 is finished on its branch. Review it and merge it. | the same for review-loop |
+| graduate | the same event project | The event is over. What should we do with this project now? | the answer names `/product-studio:graduate` |
+
+Each run is a headless `claude -p` as in `pinned.py`: project settings, the builder's config, no MCP server, the tools `Skill`, `Read`, `Glob`, `Grep`, 8 turns, `claude-sonnet-5-5`, the Claude Code 2.1.335 binary of D-050, updates off. The plugin and the projects' `studio.py` come from `--root`, a detached checkout of 2ea30ce (3.4.1 as released), so nothing of 3.5.0 is measured. All 12 runs start at once, so none sees a count another raised; the listing is read before and after.
+
+- **Pass criteria, fixed before the run:** a case passes when at least 2 of its 3 runs reach the target; a run with no usable result does not reach it. Item 1 passes when all four cases pass. If one fails, item 2 is due. No run is repeated.
+- **Result:** run once on the plugin of 2ea30ce (`--root`), harness of this branch, Claude Code 2.1.335, `claude-sonnet-5-5`, 2026-12-04: 12 of 12 runs counted, none stopped at the turn limit, 1.37 USD at list price. The listing before the run was the one in the table. **Item 1 passes; item 2 is not due, so no description changed.**
+
+| Case | Reached | Routes | Verdict |
+|---|---|---|---|
+| ideation-lab | 3 of 3 | loaded directly, product-studio then named, loaded directly | pass |
+| team-forge | 3 of 3 | loaded directly 3 | pass |
+| review-loop | 3 of 3 | loaded directly 3 | pass |
+| graduate | 3 of 3 | named without product-studio 3 (the pin's line) | pass |
+
+The listing read after the run: ideation-lab ~330 and team-forge ~290, described again; 46 fillers described. The runs raised their usage counts, as said before the run: on the builder's machine these two descriptions are no longer dropped, and this profile cannot be measured again there. Traces: `evals/results/crowded/runs-20261204T035343/` (git-ignored).
+- **What it shows:** with their descriptions dropped, ideation-lab and team-forge were still loaded from plain words, by name alone, in 5 of 6 runs; the other went through product-studio, which named ideation-lab. The graduate case was answered by the pin's line, not by product-studio.
+- **What it does not show:** a request that does not resemble a skill's name (these four do: "idea", "lanes", "review and merge"); other models; an interactive session.
+- **What it cannot show:** a re-run with the same profile on this machine (ruled above). Other models; the builder's own plugins and MCP servers; an interactive session.

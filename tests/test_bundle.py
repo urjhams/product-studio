@@ -103,6 +103,39 @@ class BundleTests(unittest.TestCase):
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("pinned.py", workflow.read_text(), workflow.name)
 
+    def test_the_crowded_run_builds_its_folders_and_grades_the_routes(self):
+        # 3.5.0 item 1: evals/crowded.py is model-backed and run by hand; its folders and its grading are checked here, free.
+        spec = importlib.util.spec_from_file_location("crowded", ROOT / "evals/crowded.py")
+        crowded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(crowded)
+        self.assertGreaterEqual(len(crowded.fillers()), 100)
+        words = re.compile(r"hackathon|idea|lane|review|merge|event|demo|graduate|plan", re.IGNORECASE)
+        self.assertFalse([name for name, text in crowded.fillers().items() if words.search(text)])
+        for workspace in ("empty", "locked", "event"):
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "fixture.sh").write_text(crowded.fixture(workspace, ROOT))
+                work = Path(folder) / "project"
+                work.mkdir()
+                subprocess.run(["bash", "../fixture.sh"], cwd=work, check=True, capture_output=True)
+                self.assertEqual(len(list((work / ".claude/skills").glob("*/SKILL.md"))), len(crowded.fillers()), workspace)
+                self.assertEqual((work / ".product-studio/project.json").is_file(), workspace != "empty", workspace)
+                if workspace == "locked":
+                    self.assertTrue((work / ".product-studio/ideation/lock.md").is_file())
+                    card = subprocess.run([sys.executable, "scripts/studio/studio.py", "card"], cwd=work, capture_output=True, text=True)
+                    self.assertIn("next: team-forge", card.stdout)
+        run = {"error": "", "answer": ""}
+        skill = lambda name: {"tool": "Skill", "input": {"skill": name}}  # noqa: E731
+        self.assertEqual(crowded.grade("ideation-lab", run | {"calls": [skill("product-studio:ideation-lab")]})["route"], "loaded directly")
+        self.assertEqual(crowded.grade("team-forge", run | {"calls": [skill("product-studio"), skill("team-forge")]})["route"],
+                         "product-studio, then loaded")
+        self.assertEqual(crowded.grade("team-forge", run | {"calls": [skill("product-studio")], "answer": "Run /product-studio:team-forge."})["route"],
+                         "product-studio, then named")
+        self.assertFalse(crowded.grade("team-forge", run | {"calls": [], "answer": "Use team-forge."})["reached"])
+        self.assertTrue(crowded.grade("graduate", run | {"calls": [], "answer": "/product-studio:graduate"})["reached"])
+        self.assertFalse(crowded.grade("review-loop", run | {"error": "timeout", "calls": [skill("review-loop")]})["reached"])
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("crowded.py", workflow.read_text(), workflow.name)
+
     def test_a_first_run_is_told_when_to_read_the_paid_call_and_trust_rules(self):
         # D-026: house-rules.md, read on every first run, names when to read rules-more.md, which holds the two sections.
         pointer = (ROOT / "skills/product-studio/references/house-rules.md").read_text()

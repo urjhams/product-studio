@@ -13,6 +13,8 @@ python3 evals/run.py replay production      # pull requests: leaf, spine, taste 
 python3 evals/run.py triggers               # 78 trigger cases, one run each
 python3 evals/run.py triggers --skill ideation-lab --runs 3
 python3 evals/pinned.py                     # graduate's former prompts in a pinned project, headless claude -p, 3 runs each
+python3 evals/crowded.py --listing          # free: which descriptions a crowded skill listing drops (/context, no model call)
+python3 evals/crowded.py                    # 4 plain-word requests in a crowded listing, 3 runs each, all at once
 python3 evals/run.py flow setup             # first-time setup in an empty folder
 python3 evals/run.py flow ideation-max      # Big Berlin Hack replay, from no idea to a lock, max plan profile
 python3 evals/run.py flow ideation-pro      # the same on the pro plan profile

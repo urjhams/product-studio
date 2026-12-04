@@ -23,6 +23,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import isolated  # noqa: E402
 RESULTS = HERE / "results"
 SKILLS = ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate")
 WRITE = ["Bash", "Write", "Edit"]
@@ -52,8 +54,9 @@ def plugin_eval(name: str, *, tag: str = "", case: str = "", runs: int = 1, ceil
         command += ["--tag", tag]
     if tools:
         command += ["--allow-tools", *tools]
-    print(f"ceiling: {ceiling} USD at list price\n$ {' '.join(command)}", flush=True)
-    code = subprocess.run(command, cwd=ROOT).returncode
+    isolated.signed_in()
+    print(f"ceiling: {ceiling} USD at list price, config {isolated.CONFIG}\n$ {' '.join(command)}", flush=True)
+    code = subprocess.run(command, cwd=ROOT, env=isolated.env()).returncode  # never the builder's configuration (D-061)
     found = summary(name)  # a run that wrote no result must not end in 0
     return code or found
 

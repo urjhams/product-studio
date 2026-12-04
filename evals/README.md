@@ -23,6 +23,8 @@ python3 evals/run.py flow team-forge-pro    # the same on pro, with a wish for a
 python3 evals/run.py loop                   # one full loop in a scratch project: task, pull request, lenses, merge or stack
 ```
 
+Every model-backed run above uses the evals' own Claude Code configuration folder, `.git/claude-eval-config` of this repository (`evals/isolated.py`, D-061), never the builder's: skill usage counts are read and written there. It signs in once, `CLAUDE_CONFIG_DIR=<that folder> claude auth login`; a run refuses to start before. `crowded.py` seeds the folder's usage counts with the profile D-054 measured, so that test can run again.
+
 ## What each part shows
 
 | Part | Cases | It shows |

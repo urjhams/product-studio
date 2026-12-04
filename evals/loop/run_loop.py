@@ -23,6 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 STUDIO = ROOT / "skills/product-studio/scripts"
+sys.path.insert(0, str(HERE.parent))
+import isolated  # noqa: E402
 TEST_CMD = "python3 -m unittest discover -s tests -q"
 PROMPT = """Use the product-studio:review-loop skill in this project. Deliver two tasks, one after the other, each on its own branch from dev, following the skill's seven steps. Do not ask me anything: I am away from the keyboard.
 
@@ -129,11 +131,12 @@ def main() -> int:
     parser.add_argument("--check-only", action="store_true", help="check a finished run in --workdir again")
     args = parser.parse_args()
     work = (args.workdir or Path(tempfile.mkdtemp(prefix="studio-loop-"))).resolve()
-    env = {**os.environ, "PATH": f"{HERE}{os.pathsep}{os.environ['PATH']}"}
+    env = isolated.env() | {"PATH": f"{HERE}{os.pathsep}{os.environ['PATH']}"}  # never the builder's configuration (D-061)
     env.pop("LOCAL_GH_STATE", None)
     if args.check_only:
         project = work / "project"
     else:
+        isolated.signed_in()
         work.mkdir(parents=True, exist_ok=True)
         project = seed(work)
         command = ["claude", "-p", PROMPT, "--plugin-dir", str(ROOT), "--setting-sources", "project", "--strict-mcp-config",

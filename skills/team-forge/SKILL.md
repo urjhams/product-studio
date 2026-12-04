@@ -20,72 +20,16 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 | The plan profile and the budget | `python3 scripts/studio/studio.py show capabilities.budget` | No project file: run setup with `product-studio` first. |
 | The state | `studio.py show state`, then its reference in `../product-studio/references/`: `<state>-state.md`, and `<state>-build.md` for `event` and `prototype` | The same. |
 
-## 1. Research before generating
+## Steps
 
-This step is required. The mechanisms below are young and change between versions.
+Each step's detail is in its own file: read it before the step.
 
-1. **The host.** Run `claude --version`. Check whether agent teams are on (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` in the environment or in settings) and whether dynamic workflows are available in this session. Read `references/mechanisms.md` for the limits that were verified, and check anything this plan depends on against the current documentation. On a host that is not Claude Code, only subagents or separate sessions apply, and the hooks are advisory.
-2. **The repository.** Find the stack, the test command, the build command, the formatter, whether CI exists, the default branch, and whether the integration branch exists. Set what you find: `python3 scripts/studio/studio.py set "profile.gates.test_cmd=<cmd>" "profile.gates.build_cmd=<cmd>" "profile.gates.format_cmd=<cmd> {file}"`.
-3. **Tools.** `python3 scripts/studio/studio.py discover --write`. Never install anything to make a plan work: name it and ask.
-4. **Record it**: `studio.py decide "<what was found and chosen>" --why "<evidence>"`.
-
-## 2. Plan the lanes
-
-A lane is a slice of the work with one owner and its own files.
-
-- Cut lanes from the leverage map (what is built), the completion bar (the states of the hero flow) and the live demo steps. A borrowed component is a task inside a lane, not a lane.
-- **No two lanes own the same files.** An owned path is one exact file or a whole directory (`dir/**`). A shared file, such as a dependency manifest or the project file, belongs to exactly one lane, usually the lead's.
-- **The design-polish lane starts at hour 0.** It owns the visual layer, the completion bar and the live demo path, with the project's design tool, and with the `design-taste-frontend` skill whenever the session has it. It is not a last-day pass.
-- **Spike first.** Start with one or two agents on the riskiest assumption from the lock. The pass rule is written before the spike runs. Its result goes in `leverage-map.md`, never in lock.md. Fan out only after it passes.
-- **Time allocation** from the lock, as clock times: 60% build, 15% eval, 25% demo polish and rehearsal by default.
-- **Task admission**: which step of the live demo does this task improve? If none, it goes to the backlog.
-- **People.** With people on the roster, read `references/roles.md`, section "A team of people", before cutting lanes.
-
-Write the plan to `.product-studio/team.json`, in the format in `references/plan-and-hooks.md`, section "The plan file". The scripts and the hooks read this file.
-
-## 3. Choose the mechanism for each lane
-
-| Mechanism | Choose it when | Plan profile |
+| Step | What | Detail |
 |---|---|---|
-| Subagents | focused work where only the result matters; each builder in its own worktree | `max` and `pro` |
-| An agent team | teammates must discuss and challenge each other; interactive sessions only | `max`, when the flag is on |
-| A dynamic workflow | a large fan-out planned in code, or cross-checked work | `max`; on `pro` only with the builder's approval for one high-value task |
-| Separate sessions in git worktrees | long-lived independent lanes, or one lane per person | `max` and `pro` |
-| Inline, in sequence | gated work, or anything over budget | always |
-
-The criteria and the verified limits are in `references/mechanisms.md`. Write the mechanism and the one-line reason for it in the Parallelism table of `TEAM.md`.
-
-**The budget is a hard input.** Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report. When a workflow or a team is unavailable or over budget, use the `pro` column and record it: `studio.py decide "Ran <lane> with subagents in batches" --why "<what was unavailable>"`.
-
-## 4. Generate
-
-Run these in order, from the project root. Each one fills its templates from the project file, never overwrites a file it did not write, and can be run again after a change.
-
-If a command stops with "cannot write" on a path under `.claude/`, the host or its sandbox protects that folder. Do not generate the files somewhere else and do not copy them in by another route: give the builder the exact command to run in their own terminal, and go on with what does not depend on it.
-
-A lane name is lower-case letters, digits and hyphens: the lane step puts it into file paths. The plan check validates the lane names and the owned paths, so it runs as soon as the team module is installed, before any lane is scaffolded.
-
-```sh
-python3 ../product-studio/scripts/scaffold.py --dest . --module ../review-loop/templates
-python3 ../product-studio/scripts/scaffold.py --dest . --module templates
-python3 scripts/studio/team_check.py
-# once per lane an agent builds:
-python3 ../product-studio/scripts/scaffold.py --dest . --module templates/lane --set LANE=<name> --set "LANE_PATHS=<paths>" --set "LANE_TEST_CMD=<command>"
-# only when a lane uses an agent team:
-python3 ../product-studio/scripts/scaffold.py --dest . --module templates/agent-team
-# the final check:
-python3 scripts/studio/team_check.py
-```
-
-What each command generates is in `references/plan-and-hooks.md`, section "What is generated".
-
-The roles, each with its model tier and effort, are in `references/roles.md`, section "Roles": read it before writing a brief.
-
-Then fill what a script cannot: the tables in `TEAM.md` (lanes, parallelism, checkpoints as clock times, time allocation), the contracts with their fixtures, and the behaviors from the completion bar. Run `python3 scripts/studio/team_check.py` again: it also checks that `TEAM.md` lists the same lanes as the plan.
-
-The hooks and settings to generate are in `references/plan-and-hooks.md`, section "Hooks and settings".
-
-The generated agents, hooks and settings reach the integration branch through a pull request the builder approves, as in `../review-loop/SKILL.md` ("Install, once per project").
+| 1. Research before generating | required: the host, the repository, the tools, a recorded decision | `references/steps/1-research.md`, read before step 1 |
+| 2. Plan the lanes | lanes from the leverage map, spike first, `.product-studio/team.json` | `references/steps/2-plan-the-lanes.md`, read before step 2 |
+| 3. Choose the mechanism for each lane | one mechanism per lane, inside the budget | `references/steps/3-choose-the-mechanism.md`, read before step 3 |
+| 4. Generate | the scaffolds, `team_check.py`, the tables of `TEAM.md` | `references/steps/4-generate.md`, read before step 4 |
 
 ## Protocols
 

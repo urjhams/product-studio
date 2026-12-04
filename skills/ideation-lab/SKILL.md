@@ -43,20 +43,7 @@ Paths that start with `references/`, `scripts/`, `templates/` or `agents/` are i
 
 Generating and judging are separate jobs done by separate agents. The same agent never generates and judges in one pass, and that includes this session: it writes briefs, saves answers as written and talks with the builder. It adds no idea to a list and changes no verdict.
 
-| Agent | Job | Never |
-|---|---|---|
-| `idea-diverger` | One instance per lens. Five to seven one-line ideas, each with its problem row, its 10-second demo sentence and a named visual layer. | Sees another generator's ideas. Ranks or filters. |
-| `idea-critic` | Reads every list. Applies the four gates and L2 to L5. Counts distinct domains. | Adds, merges or improves an idea. |
-| `idea-completer` | One instance per finalist. Writes the ceiling sheet and the leverage map and answers the critic's objection. | Replaces the idea it was given. |
-| `expert-<slug>` | A field expert forged for this project. Researches the field and gives a sourced verdict on the finalists. | Adds an idea. States a claim without a source. |
-
-In Claude Code with the plugin, the first three are `product-studio:idea-diverger`, `idea-critic` and `idea-completer`. On another host, give the body of the file in `agents/` to a fresh context as the brief.
-
-**Model and effort are chosen before the brief is written.** Read them from `studio.py show capabilities.budget.roles` and set both on every spawn. The bundled definitions carry the `pro` values, so nothing runs on a strong model by accident.
-
-### The blind protocol
-
-Seal the builder's rough idea first: `ideation.py log` refuses a generator until the seal exists. Write every brief before any generator runs, log each run before it starts, run each generator in a fresh context, save each answer exactly as returned, and only then run the critic. Lenses: `user-pain`, `tech-leverage`, `cross-domain`, `visible-first`; on `pro`, run `user-pain` then `tech-leverage`. The full protocol, with the log command and the rerun naming, is in `references/blind-protocol.md`: read it before writing the briefs.
+The agents, the model and effort rule and the blind protocol are in `references/agents.md`: read it before any agent is spawned.
 
 ## Steps
 
@@ -84,20 +71,6 @@ Each step has a timebox; the whole run takes about two hours. When one ends, dec
 | Track re-checks (L8) | morning and evening of day 1 | none |
 
 **Re-checks.** In the `event` state, every session opens the re-check log in `track-brief.md` first. If a planned time has passed with no entry, read the event pages again now. A new or changed track means the N2 gate is asked again for the locked idea, and the builder hears about it in one line.
-
-## How to ask
-
-In prep, one question at a time, with numbered choices and your guess. The builder answers with a number.
-
-The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-more reference).
-
-## Handoff
-
-`lock.md` is the handoff document. Its Handoff section lists what `team-forge` reads: the lock, the leverage map, the completion bar, the taste board, the roster and the time left.
-
-1. `python3 scripts/ideation.py check --lock` passes.
-2. `python3 scripts/studio/studio.py phase ideation-lab --next team-forge`.
-3. Tell the builder in three lines: the idea, the spike with its pass rule, and that `team-forge` is next. Then stop. This skill does not start the next phase.
 
 ## Reference map
 

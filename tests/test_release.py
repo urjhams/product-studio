@@ -209,7 +209,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("- Result: not run yet", read("skills/ideation-lab/templates/lock.md"))
         self.assertIn("Spike, Result", read("README.md"))
         self.assertIn("leverage-map.md, Spike, Result", read("skills/ideation-lab/templates/lock.md"))
-        self.assertIn("Its result goes in `leverage-map.md`, never in lock.md.", read("skills/team-forge/SKILL.md"))
+        self.assertIn("Its result goes in `leverage-map.md`, never in lock.md.", read("skills/team-forge/references/steps/2-plan-the-lanes.md"))
         self.assertIn("| Result | not run yet |", read("skills/ideation-lab/templates/leverage-map.md"))
         self.assertIn("lock.md keeps", read("skills/ideation-lab/templates/leverage-map.md"))
 

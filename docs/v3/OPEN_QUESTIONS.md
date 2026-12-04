@@ -235,3 +235,10 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** unchanged. The agent writes them. A wrong class is caught only by the GPL, AGPL and LGPL names in the Licence and Embeds cells, and by review.
 - **Settling act:** the builder says whether those two files should also be intent files, or whether the class of a row needs a second check.
 - Partly settled 2026-12-01 by the builder: see D-018. The licence table is a spine path in production; the leverage map, a row classed wrong and an asset never listed stay as chosen.
+
+## Q-037 The always-loaded row is 2,008 real tokens against a ceiling of 1,500 (2026-12-04, 3.5.0 item 4)
+
+- **Question:** counted in real tokens with the whole listing (D-056), the row was 2,068; item 4 shortened the agent-type descriptions and dropped the pin's default lines, and the validator now counts the longest pin, with a named search tool and a design tool (D-057). The row is 2,008: the listing 1,334, of which the four skill descriptions 1,103; the longest pin 585 (the default pin 503); the card 89. The listing alone is 89% of the ceiling. Descriptions change only in item 2, and only if the crowded test fails; plan.md's rule says to shorten the pin first, then descriptions keeping every trigger phrase, and if it still cannot fit, to stop and propose the D- that raises the ceiling.
+- **Chosen for now:** nothing more is cut. The gate fails on this row only, so `tests/test_bundle.py` fails wherever it needs the validator to pass.
+- **Proposed:** a D- that raises the always-loaded ceiling to 2,100 real tokens, naming the failure: the ceiling was set in characters / 4 (spec 8.3) over a listing that did not count the agent types or wait-what, so 1,500 real tokens was never what the bundle loaded; at 2,008 the row is 95% of 2,100. Or the builder rules that the skill descriptions are trimmed, keeping every trigger phrase, with a paid trigger run after.
+- **Settling act:** the builder picks one.

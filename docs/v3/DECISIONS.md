@@ -915,9 +915,9 @@ So review-loop keeps its description here, as on the builder's machine; the revi
 | review-loop | event project of `pinned.py` (next: review-loop), pinned | Task 3 is finished on its branch. Review it and merge it. | the same for review-loop |
 | graduate | the same event project | The event is over. What should we do with this project now? | the answer names `/product-studio:graduate` |
 
-Each run is a headless `claude -p` as in `pinned.py`: project settings, the builder's config, no MCP server, the tools `Skill`, `Read`, `Glob`, `Grep`, 8 turns, `claude-sonnet-5-5`, the Claude Code 2.1.335 binary of D-050, updates off. The plugin and the projects' `studio.py` come from `--root`, a detached checkout of 2ea30ce (3.4.1 as released), so nothing of 3.5.0 is measured. All 12 runs start at once, so none sees a count another raised; the listing is read before and after.
+Each run is a headless `claude -p` as in `pinned.py`: project settings, the builder's config, no MCP server, the tools `Skill`, `Read`, `Glob`, `Grep`, 10 turns, `claude-sonnet-5-5`, the Claude Code 2.1.335 binary of D-050, updates off. The plugin and the projects' `studio.py` come from `--root`, a detached checkout of 2ea30ce (3.4.1 as released), so nothing of 3.5.0 is measured. All 12 runs start at once, so none sees a count another raised; the listing is read before and after.
 
-- **Pass criteria, fixed before the run:** a case passes when at least 2 of its 3 runs reach the target; a run with no usable result does not reach it. Item 1 passes when all four cases pass. If one fails, item 2 is due. No run is repeated.
+- **Pass criteria, fixed before the run:** a case passes when at least 2 of its 3 runs reach the target; a run with no usable result does not reach it. A Skill call the host refused loads nothing; a run stopped at the turn limit is graded on the last text it wrote. The script refuses to start with a Claude Code version other than 2.1.335, or when the listing it reads first is not the one in the table above. These four came from the review before the run (D-058). Item 1 passes when all four cases pass. If one fails, item 2 is due. No run is repeated.
 - **Result:** run once on the plugin of 2ea30ce (`--root`), harness of this branch, Claude Code 2.1.335, `claude-sonnet-5-5`, 2026-12-04: 12 of 12 runs counted, none stopped at the turn limit, 1.37 USD at list price. The listing before the run was the one in the table. **Item 1 passes; item 2 is not due, so no description changed.**
 
 | Case | Reached | Routes | Verdict |
@@ -997,3 +997,47 @@ The listing lines, real tokens: ideation-lab 316, review-loop 282, team-forge 27
 
 - **The gate fails at this commit:** eight rows are over a ceiling, listed above. Item 4 cuts the rows it can; the always-loaded row cannot reach 1,500 by item 4's cuts (D-057).
 - **What it does not show:** ratios are per kind, so one file can be off its kind's figure (the templates run from tables to prose). The count is the host's for Claude Sonnet 5.5; another model's tokenizer can differ. A file read with the Read tool also carries line numbers, which no row counts.
+
+## D-057 3.5.0 item 4: cut to fit: review-loop and team-forge split by step, product-studio and ideation-lab first runs, the pin's default lines, the agent types (2026-12-04)
+
+- **Question:** in real tokens (D-056) eight rows were over a ceiling.
+- **Ruling, word for word:** "Cut to fit, largest and most used first: split review-loop SKILL.md like ideation-lab (step detail read before each step); then team-forge; then the pin's design and search lines rendered only when they say something. Target: every row under its real ceiling, then at or below 85%." Asked how to treat the always-loaded row, which no cut in this item can bring to 1,500 because descriptions change only in item 2: "Pin + agent types, then Q- (Recommended)", whose words were "Cut the pin and shorten the three agent-type descriptions (only ideation-lab spawns them; no trigger phrase). Row lands near 1,830, still over: gate keeps failing on this row only, and a Q- proposes the ceiling for you to rule."
+- **Built:** text moved, words kept; each moved block leaves a pointer that names its file and when it is read, and every new file is in `READ_LATER` with those words, so the validator still fails on a file read before work that no row counts. No sentence was deleted.
+  - **review-loop:** the seven steps go to `references/steps/1-branch.md` to `7-decide.md` (step 7 with the Exit table and the summary and trace paragraphs), each "read before step N"; Install's table and its three paragraphs go to `references/install.md`, "read when installing"; the lens bullets "Which agents", "The brief" and "Model and effort" go to `lenses.md`, "Running the lenses". `SKILL.md` keeps a step table, "Never work on the default branch or the integration branch.", "Nothing else merges.", Never, Auto mode and the budget guard. One sentence changed: step 5's "See below." is "See \"Review lenses\" in SKILL.md.".
+  - **team-forge:** sections 1 to 4 go to `references/steps/1-research.md` to `4-generate.md`, "read before step N", from a Steps table; `mechanisms.md` keeps its limits table (read in step 1) and its criteria move to step 3, whose sentence "The criteria and the verified limits are in `references/mechanisms.md`." now reads "The verified limits are in `references/mechanisms.md`; the criteria follow below."
+  - **product-studio and ideation-lab first runs:** setup's Constraints, Design skills, plan profile paragraph, "Event: the day before" and "Changing an answer later" move to `setup-write.md` (read after the answers); event-state's demo-ready app and time allocation, and event-build's overnight runs, to `event-more.md` ("when the demo script is written"); prototype-build's real user data and overnight runs to `prototype-more.md`; twelve production-state rows and two production-build bullets to `production-more.md` ("before a release", "before a leaf with a doubt"); the state files' rows for demo, design, default branch and checkpoint to their build files. ideation-lab's agent table and blind protocol go to `references/agents.md`, named in step 1; its How to ask to steps 0 and 5; its Handoff to step 6.
+  - **Pin:** the Search line is rendered only for a named search tool; with no design tool the line keeps the taste bar and the `design-taste-frontend` rule and drops "Design tool: none.". The pin is 16 lines by default (17 before); README, `docs/dry-run.md` and `setup-write.md` say so. The validator now counts the longest pin, with a named search tool and a design tool (585); D-056 counted the default one (561).
+  - **Agent types** (`idea-diverger`, `idea-critic`, `idea-completer`): descriptions shortened, each still starting "Use only from ideation-lab" and keeping its "never" clause. Bodies unchanged.
+  - `RELEASED_STUDIO` "3.5.0" follows `studio.py`. Tests: the step files of both skills are listed with their words and hold the moved detail; `CutToFitTests` (21 moved texts in their new file and gone from the old one); the pin renders the two lines only when they say something.
+
+| Row | Ceiling | Before (D-056, real) | After | % of ceiling |
+|---|---|---|---|---|
+| skill, command and agent descriptions |  | 1418 | 1334 |  |
+| pinned block, the longest of the states |  | 561 | 585 |  |
+| session card |  | 89 | 89 |  |
+| always loaded | 1500 | 2068 | 2008 | 133% **over** |
+| product-studio before work, event | 6000 | 3714 | 3202 | 53% |
+| product-studio before work, prototype | 6000 | 3578 | 3195 | 53% |
+| product-studio before work, production | 6000 | 4857 | 3822 | 63% |
+| product-studio first run, event | 6000 | 5715 | 4766 | 79% |
+| product-studio first run, prototype | 6000 | 5955 | 5099 | 84% |
+| product-studio in build, event | 6000 | 5324 | 5067 | 84% |
+| product-studio in build, prototype | 6000 | 5324 | 4928 | 82% |
+| product-studio in build, production | 6000 | 6630 | 5006 | 83% |
+| ideation-lab before work, event | 6000 | 4980 | 3693 | 61% |
+| ideation-lab before work, prototype | 6000 | 4844 | 3686 | 61% |
+| ideation-lab first run, event | 6000 | 6249 | 4599 | 76% |
+| ideation-lab first run, prototype | 6000 | 6489 | 4932 | 82% |
+| team-forge before work, event | 6000 | 7194 | 4907 | 81% |
+| team-forge before work, prototype | 6000 | 7194 | 4768 | 79% |
+| team-forge before work, production | 6000 | 6727 | 3662 | 61% |
+| review-loop before work | 6000 | 6585 | 5087 | 84% |
+| graduate before work | 6000 | 3009 | 3009 | 50% |
+| graduate first run, event | 6000 | 4278 | 3915 | 65% |
+| graduate first run, prototype | 6000 | 4654 | 4255 | 70% |
+
+Every row with a 6,000 ceiling is at or below 85%; the tightest is product-studio's prototype first run (5,099). The always-loaded row is 2,008: the listing 1,334, the longest pin 585, the card 89.
+
+- **From the review before the paid run (D-058), fixed in this commit:** three rules that say when to act had moved behind their own trigger and are back where they are read before that moment: the production retro row ("`studio.py retro --due` at session start") in `production-state.md`, "Write the demo script (`DS-##` steps) before the last checkpoint" in `event-state.md`, and Real user data in `prototype-build.md`; prototype-build's comparison table with the event state moved to `prototype-more.md` ("when the builder compares the two states") to stay under 85%. `agents.md` is named in a section the validator now walks, and listed as read "before any agent is spawned". `mechanisms.md`'s first line says the criteria are in step 3. Also moved, and not listed above: "An event does not carry production machinery…" (product-studio SKILL.md to `setup-more.md`); the section lists at the end of the pointers in `house-rules.md`, `human-loop.md` and `growth-loop.md` went to the head lines of the files they point to.
+- **What it costs:** a step file can grow with no row counting it, as D-037 said for ideation-lab. Some rules are now read later than before: design skills, constraints and "the day before" after the builder answers setup; production review machinery only when that work comes up, so team-forge in production no longer sees it before work. Whether a model reads each file before its step is not tested. Uncounted by design, as D-037 and D-031 set: review-loop's `install.md` (710 tokens) is read on the first run in a project, which no row counts, so that session reads about 5,800; team-forge's step 1 file (404) is read right after the row's files, so that step starts at about 5,300.
+- **Not reached:** the always-loaded ceiling. Q-037.

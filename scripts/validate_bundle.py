@@ -73,14 +73,14 @@ FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/referenc
              "ideation-lab": SETUP, "graduate": SETUP}
 # Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
 # first step"; its "Steps" table is walked too, so that each step's file is counted or listed in READ_LATER (D-037). product-studio has no steps of its own: a session reads every section but the Reference map before it
-# hands over. team-forge reads its inputs and does step 1, graduate picks one of two entries and does step 1, and
-# review-loop installs once per project (its seven steps are the work). A heading or a sentence that says "once per
+# hands over. team-forge reads its inputs and walks its "Steps" table like ideation-lab (its four step files are in READ_LATER), graduate picks one of two entries and does step 1, and
+# review-loop installs once per project (its seven steps are the work; their table is walked too, like ideation-lab's). A heading or a sentence that says "once per
 # project" or "no project file" is the first-run branch: what it names is counted by FIRST_RUN, or by the before-work
 # rows of a skill that has no first-run rows.
 BEFORE_WORK = {"product-studio": ("Every session starts here", "Project state", "Plan profile and agents",
                                   "Rules that hold in every state", "What is enforced, and where"),
-               "ideation-lab": ("Before the first step", "Steps"), "team-forge": ("Inputs", "1. Research before generating"),
-               "review-loop": ("Install, once per project",), "graduate": ("Two entries", "1. Start")}
+               "ideation-lab": ("Before the first step", "The agents", "Steps"), "team-forge": ("Inputs", "Steps"),
+               "review-loop": ("Install, once per project", "One task, seven steps"), "graduate": ("Two entries", "1. Start")}
 # A first-run branch that sends the run to another skill names a skill, not a file, and the walk does not see it:
 # team-forge's Inputs ("No project file: run setup with `product-studio` first.") and review-loop's install ("run
 # `product-studio` first if it is missing"). No row counts those first runs; D-031 gives their size and leaves them to the builder.
@@ -102,7 +102,16 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("product-studio/SKILL.md", "product-studio/references/rules-more.md"): (("details in",), ()),
     ("product-studio/SKILL.md", "product-studio/references/host-capabilities.md"): (("before telling the user",), ()),
     ("review-loop/SKILL.md", "review-loop/references/merge-policy.md"): (("if a merge is still refused",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/install.md"): (("read when installing",), ()),
     # Each step's detail, read before that step and not before work (D-037).
+    ("review-loop/SKILL.md", "review-loop/references/steps/1-branch.md"): (("read before step 1",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/2-implement.md"): (("read before step 2",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/3-local-gates.md"): (("read before step 3",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/4-open-pr.md"): (("read before step 4",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/5-review-lenses.md"): (("read before step 5",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/6-verify-and-fix.md"): (("read before step 6",), ()),
+    ("review-loop/SKILL.md", "review-loop/references/steps/7-decide.md"): (("read before step 7",), ()),
+    ("ideation-lab/SKILL.md", "ideation-lab/references/agents.md"): (("before any agent is spawned",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"): (("read before step 0",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/1-diverge.md"): (("read before step 1",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/2-filter.md"): (("read before step 2",), ()),
@@ -110,21 +119,34 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/4-leverage-map.md"): (("read before step 4",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"): (("read before step 5",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"): (("read before step 6",), ()),
+    # team-forge's four steps, the same way (item 4 of 3.5.0).
+    ("team-forge/SKILL.md", "team-forge/references/steps/1-research.md"): (("read before step 1",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/2-plan-the-lanes.md"): (("read before step 2",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/3-choose-the-mechanism.md"): (("read before step 3",), ()),
+    ("team-forge/SKILL.md", "team-forge/references/steps/4-generate.md"): (("read before step 4",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-more.md"): (
-        ("is not connected", "in an empty repository", "in production", "changing an answer later"), ()),
+        ("is not connected",), ()),
     ("product-studio/references/setup.md", "product-studio/references/setup-write.md"): (("after the builder answers",), ()),
     ("product-studio/references/setup.md", "product-studio/references/growth-loop.md"): (("in a prototype or production project",), ("prototype",)),
     ("product-studio/references/growth-loop.md", "product-studio/references/growth-more.md"): (("the rest of the loop",), ()),
     ("product-studio/references/house-rules.md", "product-studio/references/rules-more.md"): (("read before a paid call",), ()),
     # Setup asks its one message in the chat, not with studio.py ask, so a first run need not meet this.
     ("product-studio/references/human-loop.md", "product-studio/references/loop-more.md"): (("before writing a report",), ()),
-    ("product-studio/references/event-state.md", "product-studio/references/setup.md"): (("the day before",), ()),
+    # 3.5.0 item 4: the rest of a state, read when it applies, and the day before in setup-write.md.
+    ("product-studio/references/event-state.md", "product-studio/references/setup-write.md"): (("the day before",), ()),
+    ("product-studio/references/event-state.md", "product-studio/references/event-more.md"): (("when the demo script is written",), ()),
+    ("product-studio/references/prototype-state.md", "product-studio/references/prototype-more.md"): (("before a run is left overnight",), ()),
+    ("product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"): (("build or later",), ()),
+    ("product-studio/references/prototype-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
+    ("product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"): (("compares the two states",), ()),
+    ("team-forge/references/mechanisms.md", "team-forge/references/steps/3-choose-the-mechanism.md"): (("read before step 3",), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
+    ("product-studio/references/production-state.md", "product-studio/references/production-more.md"): (("before a release",), ()),
+    ("product-studio/references/production-build.md", "product-studio/references/production-more.md"): (("before a leaf with a doubt",), ()),
     ("product-studio/references/prototype-state.md", "product-studio/references/growth-more.md"): (("the report may offer",), ()),
     ("product-studio/references/event-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/event-build.md", "product-studio/templates/submission/checklist.md"): (("submission checklist",), ()),
-    ("product-studio/references/prototype-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/setup-more.md"): (("set once at setup",), ()),
-    ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
     ("product-studio/references/production-state.md", "product-studio/references/growth-more.md"): (("per report",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/production-build.md", "review-loop/references/merge-policy.md"): (("the rules and the tag convention",), ()),
@@ -619,7 +641,9 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
     studio = load_studio()
     descriptions = tokens(listing(problems), "listing")
     card = tokens(session_card(studio), "card")
-    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan)), "pin") for state in STATES for plan in ("pro", "max"))
+    # The longest pin: a named search tool and a design tool each add a line (D-057).
+    pin = max(tokens(studio.render_pin(studio.new_project("budget", state, plan, research=research, design=design)), "pin")
+              for state in STATES for plan in ("pro", "max") for research in ("builtin", "exa") for design in ("none", "Figma"))
     always = descriptions + pin + card
     table += [f"| skill, command and agent descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
               f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS} |"]

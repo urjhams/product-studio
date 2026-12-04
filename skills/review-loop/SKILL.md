@@ -18,24 +18,9 @@ python3 ../product-studio/scripts/scaffold.py --dest . --module templates
 python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile.gates.build_cmd=<command>" "profile.gates.format_cmd=<command> {file}"
 ```
 
-| Installed | What it is |
-|---|---|
-| `scripts/studio/land.py`, `merge_policy.py`, `verdict.py` | the one way to merge, the decision as a pure function, and the verdict record |
-| `.claude/hooks/studio/` | `guard_git`, `guard_merge`, `guard_secrets`, `guard_search`, `format`, `verify_on_stop`, `friction_log` |
-| `.claude/agents/` | six lens agents, two merged lens agents for the `pro` plan profile, the `fixer`, the `verifier` when `profile.review.verifier` is not `off`, and `lens-doubt` (a plan-time agent, not a lens) when `profile.review.doubt` is `spine` |
-| `.claude/settings.json` | the hooks, a deny rule for `gh pr merge`, deny rules for reading and editing secret files (`.env`, keys, keychains), the Bash sandbox and its network allowlist where the state applies it (`profile.isolation`), allow rules for the project's own read-only scripts, one allow rule for `scripts/studio/land.py auto` when the merge policy merges on its own, and in trunk mode allow rules for `land.py commit` and `land.py checkpoint` and an ask rule for `land.py promote` |
-| `docs/agent/pr-body.md` | the pull request body |
-| `docs/agent/release.md` | production only: rollback plan, flags, stages and the crash-free thresholds that `land.py promote` requires filled |
+What is installed, the integration branch and landing the generated files: `references/install.md`, read when installing.
 
 Run the scaffold again after `studio.py set` changes the state, the plan or the merge policy. It never overwrites a file it did not write. If it stops with "cannot write" on a path under `.claude/`, the host protects that folder: give the builder the exact command to run in their own terminal, and do not write those files anywhere else.
-
-Create the integration branch if it does not exist: `git branch <integration> <default>`, then `git push -u origin <integration>`. Its name is `studio.py show profile.merge.integration_branch` (`dev` by default).
-
-Then land the generated files themselves:
-
-1. Commit `.product-studio/`, `scripts/studio/`, `.claude/`, `docs/agent/` and `AGENTS.md` (if pinned) on a branch, open a pull request into the integration branch, and ask the builder to approve it. It lands with `scripts/studio/land.py approved <n>`.
-
-The policy is read from the base branch, so until this lands every pull request is stacked. A later change to these files lands the same way.
 
 **Auto mode.** Claude Code's auto mode blocks merging a pull request no person approved. The allow rule for `scripts/studio/land.py auto` is resolved before that check, so the policy script runs. The script, not the session, decides. Every other merge path stays blocked. If a merge is still refused, print the snippet in `references/merge-policy.md` for the builder to add to their own user settings. Never write user settings yourself: auto mode reads its rules from user or managed settings only, by design.
 
@@ -54,27 +39,17 @@ Send the checkpoint report as it is: it asks at most 3 questions. Details: `refe
 
 ## One task, seven steps
 
-In trunk mode these steps are for a sensitive or spine change only.
+In trunk mode these steps are for a sensitive or spine change only. A step's detail is in its own file: read it before the step.
 
-1. **Branch.** Never work on the default branch or the integration branch. `git switch -c <task> <integration>`, or a worktree. A task that builds on a stacked pull request branches from that pull request's branch. Label: ci-enforced by `guard_git`.
-2. **Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog.
-3. **Local gates.** The hooks run on their own: format after each edit, secrets guard before each write, and build plus tests when the turn ends (`verify_on_stop`, which skips itself on a second stop so it cannot loop). On a host without hooks, run the build and test commands yourself before going on.
-4. **Push and open the pull request.** Base: the integration branch, or the branch below in a stack. Body: `docs/agent/pr-body.md`, filled, with before and after screenshots for a UI change.
-5. **Review lenses.** See below. Each lens records its own verdict for the exact head commit.
-6. **Verify, then fix.** When `studio.py show profile.review.verifier` is `medium`, spawn one fresh `verifier` per finding of medium severity or higher, with the lens, the finding's position, the finding and the head commit. It records `confirmed` or `refuted` for that commit; only confirmed leaf findings go to the fixer (spine: advice only). Details: `references/lenses.md`. Then, if a lens fails: `python3 scripts/studio/verdict.py round --pr <n>`. Exit 0 means a fixer round is allowed: spawn the `fixer` with the findings, push, and run the lenses again on the new commit. Exit 1 means the rounds are used up (two by default): stop fixing.
-7. **Decide.** `scripts/studio/land.py auto <n>`. Nothing else merges.
-
-| Exit | Meaning | Next |
+| Step | Output | Detail |
 |---|---|---|
-| 0 | merged into its base | next task |
-| 10 | stacked: labelled `needs-human`, the body says why and how to run it | next independent task; tell the person once, at the end |
-| 11 | held: the policy does not merge on its own, or the label is there | next independent task |
-| 12 | waiting for checks | come back later; do not poll in a tight loop |
-| 13 | fix: a leaf whose only doubt is a lens finding, when `profile.review.leaf_doubt` is `verifier_fixer` | step 6, then step 7 again; never stack it |
-
-When the run ends, or when a stack is ready: `scripts/studio/land.py summary`. It prints one message with every waiting pull request and the command to check out the tail. Send that one message, not one per pull request.
-
-Every `auto`, `approved`, `commit` and `checkpoint` decision appends one line to `.product-studio/runs.jsonl` (outcome, class, verdicts, commit, rework rounds), a git-ignored file. The auto-land rate of the report reads it. `studio.py runs --last n` prints it.
+| 1. Branch | Never work on the default branch or the integration branch. | `references/steps/1-branch.md`, read before step 1 |
+| 2. Implement | code that cites a `BH-###`, a `DS-##` or a contract | `references/steps/2-implement.md`, read before step 2 |
+| 3. Local gates | format, secrets, build and tests pass | `references/steps/3-local-gates.md`, read before step 3 |
+| 4. Push and open the pull request | an open pull request | `references/steps/4-open-pr.md`, read before step 4 |
+| 5. Review lenses | one verdict per lens for the exact head commit | `references/steps/5-review-lenses.md`, read before step 5 |
+| 6. Verify, then fix | findings confirmed or refuted, fixer rounds | `references/steps/6-verify-and-fix.md`, read before step 6 |
+| 7. Decide | `scripts/studio/land.py auto <n>`. Nothing else merges. | `references/steps/7-decide.md`, read before step 7 |
 
 ## Review lenses
 
@@ -90,9 +65,7 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
 | `validation-impact` | does the change serve the validation question and its kill metric | `prototype` state |
 
-- **Which agents.** Read `studio.py show capabilities.budget.lens_groups` and `lens_run`. A group of one lens runs `lens-<name>`. A group of two runs the merged agent `lens-<a>-<b>`, which reads the diff once and records two verdicts. `max`: one agent per lens, in parallel. `pro`: two merged agents, one after the other. The taste, demo-impact and validation-impact lenses run as their own agents when they apply. Run only the lenses in `profile.review.lenses`: a prototype has no `tests` or `scope` lens, so skip that half of a merged agent.
-- **The brief.** The pull request number, its base branch, its head commit, and for the taste lens the screenshot paths. Nothing about how the code was written, and no opinion of yours.
-- **Model and effort** come from the generated agent files, which were filled from the plan profile. Do not raise them for one run.
+- **Which agents, the brief, model and effort.** `references/lenses.md` ("Running the lenses"), read before briefing a lens.
 - **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings <file>`. A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
 - **No lens agents on this host.** Then the review is a self-review. Say so, record no verdict, and let the policy stack the pull request.
 

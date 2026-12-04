@@ -10,7 +10,7 @@ If the user names a search server that is not connected:
 - Do not run it. Adding an MCP server is the user's action.
 - Record the built-in tool for now. Switch later with `python3 scripts/studio/studio.py set research=<server>`.
 
-How the choice is enforced: the `guard_search` hook blocks the built-in search when the project's server is configured on the machine, and lets it through when it is not. Research agents get the project's tools in their `tools` line. Label: `ci-enforced` in Claude Code, `advisory` elsewhere.
+How the choice is enforced: the `guard_search` hook blocks the built-in search when the project's server is configured on the machine, and lets it through when it is not. Research agents get the project's tools in their `tools` line. Label: `ci-enforced` in Claude Code, `advisory` elsewhere. The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
 
 ## Event: the day before
 
@@ -27,6 +27,8 @@ Detect first: `constraints init` reads the stack, test runner, linters and CI an
 `constraints init` writes a number only with a check command. A default it cannot check for the stack is written as `not set` (and `--floor` parks a `Q-`); `--set` needs a `--check` with it, or the number `none`: the builder's ruling that the row has no bar. `--force` keeps every row the call does not name. In production, `promote` and `release` stop while a `block` row is `not set`. `constraints check` runs each command and prints pass, warn or block. A row with no number and no command is unchecked, a note. A row with a number and no command fails the check: `no check for <id>: add its check command or remove the number`. `land.py` puts the result in the merge facts: a block or a number with no check is a floor reason, a warn is a note. Commit the file; a later change to it is a spine change.
 
 ## Changing an answer later
+
+An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
 
 `python3 scripts/studio/studio.py set state=<state>`, `plan=<plan>`, `research=<tool>`, `design=<tool>`. Each change is a decision: record it with `decide --supersedes <id>`. A state change makes one audit round due.
 

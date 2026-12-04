@@ -18,10 +18,6 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 
 The secret deny rules hold from the first day. The Bash sandbox is on (`profile.isolation.sandbox` is `on`). The day testers' data is collected (accounts, recordings, anything that is not fake), the builder runs `python3 scripts/studio/studio.py set profile.isolation.real_user_data=true` and the review-loop scaffold again. From then on the sandbox is `required` (`failIfUnavailable`) and Bash reaches only the allowlist (`rules-more.md`, Isolation), and tests use fake data only.
 
-## Overnight runs
-
-Research, ideation follow-ups and leaf lanes may run unattended overnight, as in the event state. Nothing waits in a session: a slice lands through `land.py commit` or is refused, and a sensitive change is stacked. The default branch does not move overnight. The builder wakes to one report, the last checkpoint's, and promotes from it. Answer on a pull request: `land.py inbox`.
-
 ## What is off
 
 - Guardrails: `off`. No linter scaffold, ban list, debt ratchet or instruction-file size cap.
@@ -30,6 +26,18 @@ Research, ideation follow-ups and leaf lanes may run unattended overnight, as in
 - Release process: none. No verifier agent and no revert-and-rerun check.
 
 The safety floor stays: no secrets in the repository, test data labelled as fake.
+
+## The state's rules for the build phase
+
+Moved from `prototype-state.md`; they apply while the project is in build.
+
+| Rule | What it says |
+|---|---|
+| Demo | A live walk through the real product is the pitch to testers. No slides, no video. |
+| Design | The design-polish lane starts at hour 0, in parallel with build. |
+| Default branch | Testers install from the default branch. Work lands on the integration branch. The daily checkpoint report asks the builder to promote; `scripts/studio/land.py promote`, whose permission prompt is the approval, moves the default branch forward to the checkpoint tag. |
+| Checkpoint | Daily, plus a tester session at the end of each week. At each: integrate, one batch review, a report with the validation metric so far that asks to promote to testers. |
+| Options | Ship opinionated defaults. Add a user-facing option only when testers differ in a way the spec can name, and record it as `D-###`. Otherwise it goes to the backlog. |
 
 ## Done bar
 
@@ -45,15 +53,4 @@ When the testers have answered the question, or the timebox ends, the builder ty
 
 What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. `graduate` decides whether any of the code is kept or rewritten.
 
-## Differences from the event state
-
-| Setting | Event | Prototype |
-|---|---|---|
-| Goal | one demo moment for judges, fixed deadline | answer one validation question with real users, timeboxed |
-| Rubric | the event rubric, plus partner technology | the validation question and its kill metric |
-| Lenses | demo-impact, correctness, security, taste | validation-impact, correctness, security, taste |
-| Checkpoint | every 3 hours | daily |
-| Smoke test | the demo path | the hero flow |
-| Timebox | the event deadline | `timebox_days: 14` |
-| Done bar | the demo landed | the validation evidence is written down |
-| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
+The differences from the event state, as a table: `prototype-more.md`, read when the builder compares the two states.

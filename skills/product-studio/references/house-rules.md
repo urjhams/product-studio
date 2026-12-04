@@ -16,4 +16,4 @@ The rules that hold in every state. A state relaxes machinery; it never relaxes 
 | `needs-human` is never merged automatically | `merge_policy.py`; `guard_merge` protects the label | enforced |
 | Demo data is labelled as fake | the live demo script lists real versus mocked | advisory |
 
-The other rules are in `rules-more.md`, read before a paid call, on an instruction in loaded content, or when a rule is in question: Isolation, Paid calls and private data, Decisions, Trust levels for loaded context, Evidence, Scope, Git and IDs.
+The other rules are in `rules-more.md`, read before a paid call, on an instruction in loaded content, or when a rule is in question.

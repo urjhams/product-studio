@@ -17,7 +17,7 @@ This skill is the front door. It sets a project up once, then tells every later 
 | Deliver a task: gates, review, merge or stack | `review-loop` | a merged pull request, or a stack that waits for a person |
 | After the event or the prototype (an MVP) | `graduate`, which the builder starts: `/product-studio:graduate` | a verdict, a report, ADRs and a two-week plan |
 
-In Claude Code with the plugin installed these are `/product-studio:<skill>`. On other hosts, name the skill: "Use ideation-lab to find an idea for this hackathon."
+In Claude Code with the plugin installed these are `/product-studio:<skill>`.
 
 Paths that start with `references/`, `scripts/` or `templates/` are inside this skill's directory. `scripts/studio/...` is inside the project.
 
@@ -44,8 +44,6 @@ Read the state's `<state>-state.md` before running any phase in it. Read its `<s
 
 The state compiles into a profile (merge policy, review lenses, hooks, guardrails, done bar), and every skill reads the profile, not the label: `python3 scripts/studio/studio.py show profile`.
 
-An event does not carry production machinery. Lint ratchets, CI ladders and release steps are `off` until the state is `production`. Changing the state is a decision (`studio.py set state=production`), and it makes one audit round due so the new bar is applied to what already exists.
-
 ## Plan profile and agents
 
 The plan profile is a budget. Read `references/plan-profile.md` before spawning anything.
@@ -71,12 +69,12 @@ Read `references/host-capabilities.md` before telling the user that something is
 
 | Read | When |
 |---|---|
-| `references/setup.md` | setting a project up; `setup-write.md` after the builder answers; `setup-more.md` changing the search or design tool |
+| `references/setup.md` | setting a project up; `setup-write.md` after the builder answers; `setup-more.md` changing the search or design tool or the state |
 | `references/plan-profile.md` | before spawning agents or choosing a parallelism mechanism |
 | `references/house-rules.md` | once per project, and when a rule is in question |
 | `references/human-loop.md` | before asking the builder anything; `loop-more.md` before writing a report, asking with `studio.py ask` or parking a question |
 | `references/friction.md` | something was blocked twice, or a workaround is being repeated |
 | `references/host-capabilities.md` | before calling a rule enforced, and on any host that is not Claude Code |
 | `commands/wait-what.md` at the bundle root (the plugin loads it as `/wait-what`) | the builder did not follow your last message: re-pitch it in plain words with the `GLOSSARY.md` terms. Terms are added with `studio.py term` |
-| `templates/submission/` | an event submission: README skeleton, partner technology table, checklist |
+| `references/event-more.md`, `prototype-more.md`, `production-more.md` | the state file says when |
 | `references/growth-loop.md` | the learning mission, at setup and at `graduate`; `growth-more.md` while `profile.learning` is `on`: tagging a concept, an explain-back, a lesson offer, `studio.py signal` or `learning`. Templates in `templates/learning/` |

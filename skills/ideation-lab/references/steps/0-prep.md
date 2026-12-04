@@ -7,3 +7,7 @@
 - *Library bank.* `references/library-bank.md` is the starting list. Verify any entry before relying on it.
 - *Field expert.* Ask once: "Which field is this for?" with your guess and "no expert" as a choice, and again whenever the builder asks. Unless the answer is "no expert", read `references/expert-forge.md` first.
 - *Taste board.* When `ideation.py start` reports it empty, and when a UI decision comes up, read `references/taste-board.md` first; `references/design-tools.md` helps choose a design tool.
+
+## How to ask
+
+In prep, one question at a time, with numbered choices and your guess. The builder answers with a number.

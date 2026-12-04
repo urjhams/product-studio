@@ -159,6 +159,9 @@ class BundleTests(unittest.TestCase):
         self.assertFalse(crowded.grade("team-forge", run | {"calls": [], "answer": "Use team-forge."})["reached"])
         self.assertTrue(crowded.grade("graduate", run | {"calls": [], "answer": "/product-studio:graduate"})["reached"])
         self.assertFalse(crowded.grade("review-loop", run | {"error": "timeout", "calls": [skill("review-loop")]})["reached"])
+        self.assertFalse(crowded.grade("team-forge", run | {"calls": [skill("team-forge") | {"failed": True}]})["reached"])  # refused
+        self.assertEqual(crowded.grade("review-loop", run | {"calls": [skill("/product-studio:review-loop")]})["route"], "loaded directly")
+        self.assertTrue(crowded.grade("ideation-lab", run | {"calls": [skill("product-studio")], "said": "Next: ideation-lab."})["reached"])
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             self.assertNotIn("crowded.py", workflow.read_text(), workflow.name)
 
@@ -173,6 +176,7 @@ class BundleTests(unittest.TestCase):
     def test_the_prototype_comparison_and_what_it_leaves_moved_to_the_build_file_word_for_word(self):
         state = (ROOT / "skills/product-studio/references/prototype-state.md").read_text()
         build = (ROOT / "skills/product-studio/references/prototype-build.md").read_text()
+        build += (ROOT / "skills/product-studio/references/prototype-more.md").read_text()  # D-057: the comparison table moved on
         for moved in ("## Differences from the event state\n", "| Smoke test | the demo path | the hero flow |",
                       "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |",
                       "What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board "
@@ -204,6 +208,65 @@ class SetupMoveTests(unittest.TestCase):
                 self.assertNotIn(moved, skill)
 
 
+class CutToFitTests(unittest.TestCase):
+    """3.5.0 item 4: detail that is not needed before work moved word for word into files read at the time it applies."""
+
+    MOVES = (
+        # (what moved, the file that held it, the file that holds it now)
+        ("## The blind protocol\n", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
+        ("**Model and effort are chosen before the brief is written.**", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
+        ("In prep, one question at a time, with numbered choices and your guess.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"),
+        ("The decisions at score and lock run as grill rounds", "ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"),
+        ("`lock.md` is the handoff document.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"),
+        ("## Constraints (P1-13)\n", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
+        ("**Design skills.**", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
+        ("## Changing an answer later\n", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
+        ("An event does not carry production machinery.", "product-studio/SKILL.md", "product-studio/references/setup-more.md"),
+        ("## Demo-ready app\n", "product-studio/references/event-state.md", "product-studio/references/event-more.md"),
+        ("## Time allocation\n", "product-studio/references/event-state.md", "product-studio/references/event-more.md"),
+        ("## Overnight runs\n", "product-studio/references/event-build.md", "product-studio/references/event-more.md"),
+        ("| Default branch | Judges open the default branch.", "product-studio/references/event-state.md", "product-studio/references/event-build.md"),
+        ("## Overnight runs\n", "product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"),
+        ("## Differences from the event state\n", "product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"),
+        ("| Default branch | Testers install from the default branch.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
+        ("| Options | Ship opinionated defaults.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
+        ("| Instruction audit | on a model change", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
+        ("| Release gate | `land.py promote` refuses", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
+        ("- Revert-and-rerun proves a test pins a spine change.", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
+        ("- A leaf whose only doubt is a failed lens or an open finding", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
+    )
+
+    def test_each_moved_text_is_in_its_new_file_and_gone_from_the_old_one(self):
+        for text, old, new in self.MOVES:
+            with self.subTest(text=text[:40], new=new):
+                self.assertIn(text, (ROOT / "skills" / new).read_text())
+                self.assertNotIn(text, (ROOT / "skills" / old).read_text())
+
+    def test_every_new_file_is_listed_to_be_read_when_it_applies(self):
+        module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("validate_cut", ROOT / "scripts/validate_bundle.py"))
+        spec.loader.exec_module(module)
+        for source, target in (("event-state", "event-more"), ("prototype-state", "prototype-more"), ("production-state", "production-more"),
+                               ("production-build", "production-more"), ("event-state", "setup-write")):
+            pair = (f"product-studio/references/{source}.md", f"product-studio/references/{target}.md")
+            with self.subTest(pair=pair):
+                words, states = module.READ_LATER[pair]
+                self.assertTrue(words and states == ())
+                self.assertTrue(any(word in (ROOT / "skills" / pair[0]).read_text().lower() for word in words))
+
+    def test_what_says_when_to_act_stays_where_it_is_read_before_that_moment(self):
+        # Review of D-057: these say when to act, so they stay in files read before that moment, not behind their own trigger.
+        for text, path in (("`studio.py retro --due` at session start", "production-state.md"),
+                           ("Write the demo script (`DS-##` steps) before the last checkpoint", "event-state.md"),
+                           ("## Real user data\n", "prototype-build.md")):
+            with self.subTest(text=text):
+                self.assertIn(text, (ROOT / "skills/product-studio/references" / path).read_text())
+
+    def test_the_agents_file_is_named_before_any_agent_is_spawned_and_at_step_1(self):
+        skill = (ROOT / "skills/ideation-lab/SKILL.md").read_text()
+        self.assertIn("`references/agents.md`: read it before any agent is spawned.", skill)
+        self.assertIn("`references/agents.md`", (ROOT / "skills/ideation-lab/references/steps/1-diverge.md").read_text())
+
+
 class ProductionSplitTests(unittest.TestCase):
     def test_the_production_build_sections_moved_word_for_word_and_team_forge_keeps_the_sandbox_paragraph(self):
         state = (ROOT / "skills/product-studio/references/production-state.md").read_text()
@@ -223,7 +286,7 @@ class ProductionSplitTests(unittest.TestCase):
 class SetupSplitTests(unittest.TestCase):
     def test_what_needs_the_project_file_is_done_before_the_pin_and_the_route(self):
         write = (ROOT / "skills/product-studio/references/setup-write.md").read_text()
-        back = write.index("Then do Constraints (P1-13) and Growth loop in `setup.md`, before the pin.")
+        back = write.index("Then do Constraints (P1-13), below, and Growth loop in `setup.md`, before the pin.")
         self.assertLess(write.index("## 3. Write and record"), back)
         self.assertLess(back, write.index("## 4. The pin"))
 
@@ -719,6 +782,79 @@ class ValidatorFailureTests(unittest.TestCase):
         self.rewrite("skills/ideation-lab/SKILL.md", lambda text: text.replace("## States\n", "## States\n\n", 1).replace(
             "| 6. Lock |", "| 7. After | `references/steps/7-after.md`, read before step 7 |\n| 6. Lock |", 1))
         self.assert_fails("does not count a file it reads: ideation-lab/SKILL.md names ideation-lab/references/steps/7-after.md")
+
+    def test_every_step_file_and_the_install_file_of_review_loop_is_listed_to_be_read_when_it_is(self):
+        # The step files of review-loop and its install file (moved out of SKILL.md to fit the budget): the sections that name them are walked.
+        module = self.module()
+        found = sorted(path.stem for path in (self.copy / "skills/review-loop/references/steps").glob("*.md"))
+        self.assertEqual(len(found), 7)
+        for name in found:
+            number = name.split("-")[0]
+            pair = ("review-loop/SKILL.md", f"review-loop/references/steps/{name}.md")
+            with self.subTest(file=name):
+                self.assertEqual(module.READ_LATER[pair], ((f"read before step {number}",), ()))
+                self.setUp()
+                self.rewrite("skills/review-loop/SKILL.md", lambda text: text.replace(f"read before step {number} |", "read at will |", 1))
+                self.assert_fails(f"review-loop/SKILL.md names {pair[1]} on a line that no longer says when it is read")
+        self.setUp()
+        pair = ("review-loop/SKILL.md", "review-loop/references/install.md")
+        self.assertEqual(module.READ_LATER[pair], (("read when installing",), ()))
+        self.rewrite("skills/review-loop/SKILL.md", lambda text: text.replace("read when installing", "read at will", 1))
+        self.assert_fails(f"review-loop/SKILL.md names {pair[1]} on a line that no longer says when it is read")
+        self.setUp()
+        (self.copy / "skills/review-loop/references/steps/8-after.md").write_text("# Step 8\n")
+        self.assert_fails("skills/review-loop/references/steps/8-after.md is never named in SKILL.md")
+        self.rewrite("skills/review-loop/SKILL.md", lambda text: text.replace(
+            "| 7. Decide |", "| 8. After | none | `references/steps/8-after.md`, read before step 8 |\n| 7. Decide |", 1))
+        self.assert_fails("does not count a file it reads: review-loop/SKILL.md names review-loop/references/steps/8-after.md")
+
+    def test_the_moved_detail_of_review_loop_is_in_its_files_and_gone_from_skill_md(self):
+        skill = (ROOT / "skills/review-loop/SKILL.md").read_text()
+        steps = ROOT / "skills/review-loop/references/steps"
+        for number, words in (("1", "Never work on the default branch or the integration branch. `git switch -c <task> <integration>`"),
+                              ("3", "`verify_on_stop`, which skips itself on a second stop so it cannot loop"),
+                              ("6", "Exit 1 means the rounds are used up (two by default): stop fixing."),
+                              ("7", "| 13 | fix: a leaf whose only doubt is a lens finding"),
+                              ("7", "Send that one message, not one per pull request.")):
+            with self.subTest(step=number, words=words):
+                self.assertIn(words, next(steps.glob(f"{number}-*.md")).read_text())
+                self.assertNotIn(words, skill)
+        install = (ROOT / "skills/review-loop/references/install.md").read_text()
+        for words in ("| `.claude/settings.json` |", "git branch <integration> <default>", "It lands with `scripts/studio/land.py approved <n>`."):
+            with self.subTest(words=words):
+                self.assertIn(words, install)
+                self.assertNotIn(words, skill)
+        self.assertIn("Never work on the default branch or the integration branch.", skill)
+        self.assertIn("Nothing else merges.", skill)
+        self.assertIn("**Which agents.**", (ROOT / "skills/review-loop/references/lenses.md").read_text())
+
+    def test_every_step_file_of_team_forge_is_listed_to_be_read_before_its_step_and_holds_the_moved_detail(self):
+        # 3.5.0 item 4: team-forge's Steps table is walked like ideation-lab's (D-037), so each step file is listed in READ_LATER.
+        module = self.module()
+        steps = self.copy / "skills/team-forge/references/steps"
+        found = sorted(path.stem for path in steps.glob("*.md"))
+        self.assertEqual(len(found), 4)
+        for name in found:
+            number = name.split("-")[0]
+            pair = ("team-forge/SKILL.md", f"team-forge/references/steps/{name}.md")
+            with self.subTest(file=name):
+                self.assertEqual(module.READ_LATER[pair], ((f"read before step {number}",), ()))
+                self.setUp()
+                self.rewrite("skills/team-forge/SKILL.md", lambda text: text.replace(f"read before step {number} |", "read at will |", 1))
+                self.assert_fails(f"team-forge/SKILL.md names {pair[1]} on a line that no longer says when it is read")
+        self.setUp()
+        steps = self.copy / "skills/team-forge/references/steps"
+        skill = (self.copy / "skills/team-forge/SKILL.md").read_text()
+        for number, (name, moved) in enumerate((("1-research", "Run `claude --version`."), ("2-plan-the-lanes", "No two lanes own the same files."),
+                                                ("3-choose-the-mechanism", "**The budget is a hard input.**"),
+                                                ("4-generate", "scaffold.py --dest . --module templates/agent-team")), 1):
+            with self.subTest(step=number):
+                self.assertIn(moved, (steps / f"{name}.md").read_text())
+                self.assertNotIn(moved, skill)
+        self.assertIn("## Three questions\n", (steps / "3-choose-the-mechanism.md").read_text())
+        self.assertNotIn("## Three questions\n", (self.copy / "skills/team-forge/references/mechanisms.md").read_text())
+        (steps / "5-after.md").write_text("# Step 5\n")
+        self.assert_fails("skills/team-forge/references/steps/5-after.md is never named in SKILL.md")
 
     def test_without_its_first_run_rows_the_setup_read_of_ideation_lab_and_graduate_fails(self):
         # The uncounted read D-026 found: ideation-lab, and graduate, send a run with no project file to setup.md.

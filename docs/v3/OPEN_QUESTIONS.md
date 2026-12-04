@@ -242,3 +242,4 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** nothing more is cut. The gate fails on this row only, so `tests/test_bundle.py` fails wherever it needs the validator to pass.
 - **Proposed:** a D- that raises the always-loaded ceiling to 2,100 real tokens, naming the failure: the ceiling was set in characters / 4 (spec 8.3) over a listing that did not count the agent types or wait-what, so 1,500 real tokens was never what the bundle loaded; at 2,008 the row is 95% of 2,100. Or the builder rules that the skill descriptions are trimmed, keeping every trigger phrase, with a paid trigger run after.
 - **Settling act:** the builder picks one.
+- **Settled 2026-12-04 by the builder:** see D-059. The ceiling is 2,100 real tokens, the old 1,500 at characters / 4 converted, and the row is frozen at 2,008.

@@ -512,9 +512,17 @@ class ValidatorFailureTests(unittest.TestCase):
         for needle in ("always loaded", "ideation-lab before work, prototype", "longest agent brief", "the calibrated ratio of each kind"):
             self.assertIn(needle, done.stdout)
 
-    def test_an_always_loaded_sum_over_1500_tokens_fails(self):
+    def test_an_always_loaded_sum_over_its_ceiling_fails(self):
         self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 200,', 1))
         self.assert_fails("always-loaded context is")
+
+    def test_the_always_loaded_row_is_frozen(self):
+        # D-059: under the ceiling, the row still may not grow; a new line has to replace one.
+        module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_frozen", ROOT / "scripts/validate_bundle.py"))
+        module.__spec__.loader.exec_module(module)
+        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN), (2100, 2008))
+        self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 5,', 1))
+        self.assert_fails("the row is frozen at 2008 (D-059)")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)

@@ -1047,3 +1047,21 @@ Every row with a 6,000 ceiling is at or below 85%; the tightest is product-studi
 - **Question:** the context report of 2026-12-04 found 23 reviewer agents in one night, about 6.9 USD equivalent, 29% of that night's spend.
 - **Ruling, word for word:** "Reviewer agents: one review per paid gate or release, none for docs-only changes."
 - **Applied:** this is how the bundle is built, not something it ships: no file of the bundle changes. In 3.5.0, one reviewer agent reads the branch before the paid run of items 1 and 5, and one before the release, if there is one. A change to `docs/` alone gets none. The full gate (`python3 -m pytest -q tests`, the validator) still runs on every commit that changes code or skill text.
+
+## D-059 The always-loaded ceiling in real tokens: 2,100, and the row frozen at 2,008 (2026-12-04)
+
+- **Question:** Q-037. Counted in real tokens with the whole listing (D-056), the always-loaded row is 2,008 against a ceiling of 1,500.
+- **Ruling, word for word:** "option 1, recorded as a unit conversion, not a raise. The always-loaded ceiling becomes 2,100 real tokens. In the D- entry: the old 1,500 was characters / 4, so it meant about 6,000 characters; at the measured ratios that is about 2,000 to 2,100 real tokens. The old count also left out agent descriptions and wait-what, so the bundle was never under 1,500. Always-loaded content is unchanged since 3.4.1, apart from the 3.5.0 pin edits. My 3.5.0 order (\"ceilings stay 1,500 and 6,000, now in real tokens\") silently tightened this row; this corrects it. The always-loaded row is frozen: it may not grow. A new line replaces an existing one in the same pull request, and the D- entry names the replaced line. The 85% headroom target does not apply to this row; the freeze replaces it. The 6,000-token rows keep 6,000 real tokens; they already fit."
+- **The failure it corrects:** the 3.5.0 order kept the number 1,500 and changed its unit. 1,500 at characters / 4 is 6,000 characters. The row today is 5,997 characters (listing 4,119, longest pin 1,632, card 246), so in the old unit it sits at the old ceiling, with the agent types and wait-what counted. At the measured ratios 6,000 characters are 1,942 real tokens as listing text (3.09) and 2,151 as pin or card text (2.79); 2,100 is that conversion rounded, not new room.
+- **Built:** `validate_bundle.py`: `ALWAYS_TOKENS = 2100` and `ALWAYS_FROZEN = 2008`. The row fails over the ceiling as before, and fails when it grows past 2,008 with "the row is frozen at 2008 (D-059). A new line replaces an existing one in the same pull request, and its D- entry names the replaced line". The row no longer gets the 90% warning: the freeze replaces the headroom target. The budget table shows "2100, frozen at 2008". `ALWAYS_FROZEN` comes down when the row shrinks; it goes up only by a D- entry. A recalibration of `token_ratios.json` that moves the count either way resets `ALWAYS_FROZEN` to the new count in a D- entry that says no text changed: up, so the gate does not fail on text that did not grow; down, so the new count leaves no hidden room. spec 8.3 and `evals/README.md` say so. Tests: `test_the_always_loaded_row_is_frozen` (five words more in the pin fail on the freeze, under the ceiling), `test_an_always_loaded_sum_over_its_ceiling_fails`.
+
+| Row | Ceiling before | Ceiling now | Real tokens | Characters | Status |
+|---|---|---|---|---|---|
+| skill, command and agent descriptions |  |  | 1334 | 4119 |  |
+| pinned block, the longest of the states |  |  | 585 | 1632 |  |
+| session card |  |  | 89 | 246 |  |
+| always loaded | 1500 (133% **over**) | 2100, frozen at 2008 | 2008 | 5997 | at the freeze |
+
+The 6,000-token rows are unchanged (D-057 table): every one at or below 85%, the highest 5,099.
+
+- **Follow-up, not in this pull request:** run the crowded-listing and trigger tests with a separate Claude Code configuration directory, so the tests neither read nor change the builder's usage counts (D-054 raised ideation-lab's and team-forge's). Check that the mechanism works before relying on it.

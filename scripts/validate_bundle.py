@@ -44,7 +44,12 @@ WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "Agent"}
 MIN_PYTHON = (3, 9)
 MAX_LINES, MAX_DESCRIPTION, MAX_LISTING = 500, 1024, 1536
 # Context budget (spec 8.3). A change that breaks a ceiling fails the gate; a ceiling is raised only by a D- entry.
-ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 1500, 6000, 400, 200
+# The always-loaded ceiling is the old 1,500 at characters / 4 (about 6,000 characters) in real tokens (D-059).
+ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 2100, 6000, 400, 200
+# The always-loaded row is frozen (D-059): it may not grow. A new line replaces an existing one in the same pull request,
+# and that pull request's D- entry names the replaced line. Lowered when the row shrinks; raised only by a D- entry. A ratio
+# refresh (calibrate_tokens.py) that moves the count either way resets this to the new count in a D- entry.
+ALWAYS_FROZEN = 2008
 STATES = ("event", "prototype", "production")
 # A state's reference is two files: <state>-state.md says what the state is and what changes for planning,
 # <state>-build.md holds the build phase (event and prototype: gates and review, what is off, the done bar, overnight runs,
@@ -646,11 +651,15 @@ def check_budget(problems: list[str], warnings: list[str] | None = None) -> list
               for state in STATES for plan in ("pro", "max") for research in ("builtin", "exa") for design in ("none", "Figma"))
     always = descriptions + pin + card
     table += [f"| skill, command and agent descriptions | {descriptions} | |", f"| pinned block, the longest of the states | {pin} | |",
-              f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS} |"]
-    warnings.append(ceiling_warning("always-loaded context", always, ALWAYS_TOKENS))
+              f"| session card | {card} | |", f"| **always loaded** | {always} | {ALWAYS_TOKENS}, frozen at {ALWAYS_FROZEN} |"]
+    # No 90% warning on this row: the freeze replaces the headroom target (D-059).
+    parts = f"(descriptions {descriptions}, pinned block {pin}, session card {card})"
     if always > ALWAYS_TOKENS:
-        problems.append(f"budget: always-loaded context is {always} tokens (descriptions {descriptions}, pinned block {pin}, "
-                        f"session card {card}), the ceiling is {ALWAYS_TOKENS}. Shorten the pinned block first, then the descriptions")
+        problems.append(f"budget: always-loaded context is {always} tokens {parts}, the ceiling is {ALWAYS_TOKENS}. "
+                        f"Shorten the pinned block first, then the descriptions")
+    elif always > ALWAYS_FROZEN:
+        problems.append(f"budget: always-loaded context grew to {always} tokens {parts}; the row is frozen at {ALWAYS_FROZEN} (D-059). "
+                        f"A new line replaces an existing one in the same pull request, and its D- entry names the replaced line")
     met: set[tuple[str, str]] = set()
     for name in SKILLS:
         skill_text = ROOT / "skills" / name / "SKILL.md"

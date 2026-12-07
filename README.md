@@ -97,7 +97,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |
 | Pitch | live demo, no slides; a video only if required | live walk-through, no video | none |
-| Exit | `graduate` | `graduate` with the validation evidence: Continue, Redirect, Cut or Stop | none |
+| Exit | `graduate` | `graduate` with the validation evidence: Continue, Measure first, Redirect, Cut or Stop | none |
 
 An event does not carry production machinery. Light gates stay on in every state, because agents run them: they cost tokens, not your time.
 

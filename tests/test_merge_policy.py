@@ -636,22 +636,29 @@ class MergePolicyTests(unittest.TestCase):
             "**/migrations/**": "db/migrations/1.sql", "**/*migration*.*": "a/Migration001.swift",
             "**/*.xcdatamodeld/**": "App/Model.xcdatamodeld/contents", ".github/**": ".github/workflows/ci.yml",
             ".gitlab-ci.yml": ".gitlab-ci.yml", ".circleci/**": ".circleci/config.yml", "**/ci_scripts/**": "ci_scripts/ci_post_clone.sh",
-            "fastlane/**": "fastlane/Fastfile", "**/.env*": "web/.env.production", "**/*.pem": "certs/a.pem", "**/*.p8": "AuthKey.p8",
+            "**/fastlane/**": "ios/fastlane/Fastfile", "**/.env*": "web/.env.production", "**/*.pem": "certs/a.pem", "**/*.p8": "AuthKey.p8",
             "**/*.p12": "a/dist.p12", "**/*.mobileprovision": "a/x.mobileprovision", "**/*secret*": "config/secrets.yml",
-            "**/*credential*": "a/credentials.json", "Package.swift": "Package.swift", "Package.resolved": "Package.resolved",
+            "**/*credential*": "a/credentials.json", "**/Package.swift": "Packages/Core/Package.swift",
+            "**/Package.resolved": "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
             "**/Podfile*": "ios/Podfile.lock", "**/package.json": "web/package.json", "**/package-lock.json": "package-lock.json",
             "**/pnpm-lock.yaml": "pnpm-lock.yaml", "**/yarn.lock": "web/yarn.lock", "**/requirements*.txt": "ml/requirements-dev.txt",
             "**/pyproject.toml": "pyproject.toml", "**/Cargo.toml": "core/Cargo.toml", "**/Cargo.lock": "Cargo.lock",
             "**/go.mod": "go.mod", "**/go.sum": "svc/go.sum", "**/Gemfile*": "Gemfile.lock", "**/build.gradle*": "app/build.gradle.kts",
             "**/project.pbxproj": "App.xcodeproj/project.pbxproj", "**/Dockerfile*": "Dockerfile.dev", "**/docker-compose*": "docker-compose.yml",
             "**/*.tf": "infra/main.tf", "**/infra/**": "infra/readme.md", "**/*.entitlements": "App/App.entitlements",
-            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", ".claude/**": ".claude/settings.json",
+            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", "**/.claude/**": "tools/.claude/skills/x/SKILL.md",
             ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
-            ".product-studio/project.json": ".product-studio/project.json", "AGENTS.md": "AGENTS.md", "CLAUDE.md": "CLAUDE.md",
+            ".product-studio/project.json": ".product-studio/project.json", "**/AGENTS.md": "web/AGENTS.md", "**/CLAUDE.md": "ios/CLAUDE.md",
         }
         self.assertEqual(sorted(samples), sorted(studio.SENSITIVE_PATHS))
         for pattern, path in samples.items():
             self.assertTrue(merge_policy.glob_match(path, pattern), f"{pattern} should match {path}")
+
+    def test_nested_manifests_and_agent_files_are_sensitive(self):
+        nested = ("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "Packages/Core/Package.swift",
+                  "ios/fastlane/Fastfile", "pkg/CLAUDE.md", "pkg/AGENTS.md", "pkg/.claude/skills/x/SKILL.md")
+        for path in nested + ("Package.swift", "fastlane/Fastfile", "CLAUDE.md", ".claude/settings.json"):
+            self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [path], path)
 
     def test_ordinary_source_is_not_sensitive(self):
         for path in ("App/Logic/Score.swift", "Tests/ScoreTests.swift", "README.md", "docs/agent/TEAM.md", "web/src/list.ts"):

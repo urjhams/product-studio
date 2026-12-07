@@ -46,13 +46,14 @@ Fix the rule before reading the code, so the code cannot argue for itself.
 | Verdict | It means | It needs |
 |---|---|---|
 | **Continue** | the idea and the core hold; build the next slice | a lived problem confirmed by someone outside the team, and a hero flow that worked |
+| **Measure first** | the hero flow worked; the problem is not confirmed yet | a named measurement, a pass mark and a date; Continue waits for the result |
 | **Redirect** | the problem is real, the solution or the fit missed | evidence of the problem, and a named reason the solution missed: track fit, invisible value, the wrong user |
 | **Cut** | one part is worth keeping, the product is not | the part, named, with who would use it |
 | **Stop** | no confirmed problem, or no path worth two more weeks | the missing evidence, stated plainly |
 
-**From a prototype**, the verdict cites the validation evidence: the validation question and the kill metric written at lock, what the testers did, and the number against the target. Continue means start production. Redirect, Cut and Stop read as above. The evidence has to exist before the verdict does: a prototype with no measurement gets a measurement first, not a verdict. What production keeps is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. The architecture review in step 4 decides which code, if any, is kept.
+**From a prototype**, the verdict cites the validation evidence: the validation question and the kill metric written at lock, what the testers did, and the number against the target. Continue means start production. Redirect, Cut and Stop read as above. The evidence has to exist before the verdict does: a prototype with no measurement gets **Measure first**, not Continue. What production keeps is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. The architecture review in step 4 decides which code, if any, is kept.
 
-Give your verdict with the three facts that drove it, and let the builder decide. Record it: `studio.py decide "Verdict: <verdict>" --why "<the three facts>"`. On **Stop**, write the report's first two sections and end there.
+Give your verdict with the three facts that drove it, and let the builder decide. Record it: `studio.py decide "Recommended: <x>. Builder chose: <y>." --why "<the three facts>; <one line on why they differ, when they do>"`. On **Stop**, write the report's first two sections and end there.
 
 ## 4. Architecture review
 

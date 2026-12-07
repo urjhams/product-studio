@@ -2,7 +2,7 @@
 
 Ten working days that follow the graduation verdict.
 
-Verdict: <Continue | Redirect | Cut | Stop>. Top risk: <risk from the report>.
+Verdict: <Continue | Measure first | Redirect | Cut | Stop>. Top risk: <risk from the report>.
 
 ## Days 1 to 3: retire the top risk
 

@@ -4,7 +4,9 @@ The verdict and the evidence behind it, written after the event or the MVP.
 
 ## Verdict
 
-<Continue | Redirect | Cut | Stop>
+Recommended: <Continue | Measure first | Redirect | Cut | Stop>. Builder chose: <same list>.
+
+Why they differ, when they do: <one line>
 
 Evidence that drove it:
 

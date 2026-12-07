@@ -581,7 +581,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_the_gates_themselves_are_sensitive_paths(self):
         paths = studio.compile_profile("prototype")["merge"]["sensitive_paths"]
-        for pattern in (".claude/**", "scripts/studio/**", ".product-studio/project.json"):
+        for pattern in ("**/.claude/**", "scripts/studio/**", ".product-studio/project.json"):
             self.assertIn(pattern, paths)
 
     def test_invalid_values_are_refused(self):
@@ -648,7 +648,7 @@ class IsolationTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             loaded = studio.load(root)
         self.assertEqual(loaded["profile"]["isolation"]["sandbox"], "required")
-        self.assertIn("Package.resolved", loaded["profile"]["merge"]["spine_paths"])
+        self.assertIn("**/Package.resolved", loaded["profile"]["merge"]["spine_paths"])
 
 
     def test_a_project_file_from_before_layer_41_loads_with_the_sandbox_on(self):

@@ -723,10 +723,10 @@ class StudioCopyTests(ModuleCase):
         # The bundle's own copy is recorded, so a project that takes it today is refreshed by the next release.
         self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
-                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0"])
-        # 3.5.0 is not released (D-055): its one entry is the bundle's own copy, and its commit is named at release.
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.5.0"], [scaffold.sha(self.BUNDLE)])
+                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0"}
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0"])
+        # 3.6.0 is not released: its one entry is the bundle's own copy, and its commit is named at release.
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.6.0"], [scaffold.sha(self.BUNDLE)])
         self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases) + 1)
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})

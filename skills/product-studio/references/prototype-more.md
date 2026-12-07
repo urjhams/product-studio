@@ -19,4 +19,4 @@ Research, ideation follow-ups and leaf lanes may run unattended overnight, as in
 | Smoke test | the demo path | the hero flow |
 | Timebox | the event deadline | `timebox_days: 14` |
 | Done bar | the demo landed | the validation evidence is written down |
-| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |
+| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Measure first, Redirect, Cut or Stop |

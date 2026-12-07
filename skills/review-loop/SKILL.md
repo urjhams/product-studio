@@ -33,7 +33,7 @@ When `studio.py show profile.integration.mode` is `trunk`, a leaf slice needs no
 3. **Promote.** Only when the builder says yes: `scripts/studio/land.py promote`. In trunk mode it is not pre-approved: its permission prompt is the approval, and it fast-forwards the default branch to the last checkpoint tag.
 4. **Fix slices.** Each is a leaf slice for the next period. Land it like any other.
 
-Send the checkpoint report as it is: it asks at most 3 questions. Details: `references/merge-policy.md`.
+Send the checkpoint report as is: at most 3 questions (`../product-studio/references/human-loop.md`).
 
 ## One task, seven steps
 

@@ -1,6 +1,6 @@
 # Plan profile
 
-The plan profile is the parallelism and model budget. It is asked once, stored as `capabilities.plan_profile`, and compiled into `capabilities.budget`. Every skill reads the compiled numbers. An unknown plan is `pro`.
+The plan profile is the parallelism and model budget. It is asked once (never again when the project file has it), stored as `capabilities.plan_profile`, and compiled into `capabilities.budget`. Every skill reads the compiled numbers. With no stored answer on this machine nothing is guessed; `prepare`, which cannot ask, uses `pro`.
 
 | | `max` | `pro` |
 |---|---|---|

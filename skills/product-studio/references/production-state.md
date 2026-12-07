@@ -1,6 +1,6 @@
 # Production state
 
-This file explains the `production` project state: a product with real users that needs stricter rigor. Read it before any phase when `python3 scripts/studio/studio.py show state` returns `production`.
+This file explains the `production` project state: a product with real users that needs stricter rigor.
 
 ## How a project gets here
 

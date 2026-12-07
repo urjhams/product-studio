@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -2017,6 +2018,42 @@ class BenchTests(unittest.TestCase):
         self.assertIn("money", done.stdout)
         self.assertEqual((root / ".product-studio/project.json").read_text(), before)
         self.assertFalse((root / "docs/agent/budget_ledger.md").exists())
+
+class PlanDefaultTests(unittest.TestCase):
+    """3.6.0 item 4: the last plan answer is this machine's default; with none stored, nothing is guessed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.home = Path(tmp.name) / "project", Path(tmp.name) / "home"
+        self.root.mkdir()
+        self.env = {**os.environ, "STUDIO_HOME": str(self.home)}
+
+    def init(self, *plan: str) -> subprocess.CompletedProcess[str]:
+        return run("init", "Demo", "--state", "prototype", *plan, cwd=self.root, env=self.env)
+
+    def test_no_stored_default_means_no_guess(self):
+        done = self.init()
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("Ask the builder", done.stderr)
+        self.assertFalse((self.root / ".product-studio/project.json").exists())
+
+    def test_set_plan_writes_the_default_and_init_reads_it(self):
+        self.assertEqual(self.init("--plan", "max").returncode, 0)
+        self.assertEqual(json.loads((self.home / "defaults.json").read_text()), {"plan": "max"})
+        self.assertEqual(run("set", "plan=pro", cwd=self.root, env=self.env).returncode, 0)
+        self.assertEqual(json.loads((self.home / "defaults.json").read_text()), {"plan": "pro"})
+        other = self.root.parent / "other"
+        other.mkdir()
+        self.assertEqual(run("init", "Two", "--state", "event", cwd=other, env=self.env).returncode, 0)
+        self.assertEqual(json.loads((other / ".product-studio/project.json").read_text())["capabilities"]["plan_profile"], "pro")
+
+    def test_a_home_that_cannot_be_written_warns_and_the_command_goes_on(self):
+        self.home.write_text("a file, not a folder")
+        done = self.init("--plan", "pro")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("warning", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

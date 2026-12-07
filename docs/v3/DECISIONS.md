@@ -1182,3 +1182,23 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 | team-forge before work, event | 4,907 | 4,689 |
 | tests | 796 | 738 |
 | lines | | −2,316, +314 |
+
+## D-066 3.6.0 PR 4: one standard for questions in every skill; the pin offer in setup; the plan default per machine (2026-12-07)
+
+- **Order, word for word (3.6.0 plan, PR 4):** "1. Replace "one question at a time" ... with: every question knowable before work goes in one batch at the start (at most 2 AskUserQuestion calls of up to 4); mid-run questions only for decisions that depend on results; each question says what it decides, what each option changes (time, cost, quality) and why the default; no internal IDs in text shown to the builder. 2. Move the AGENTS.md pin offer out of ideation-lab into product-studio setup, asked once per project. 3. Plan profile: setup's default is the builder's last answer, stored per machine ... not "pro". Setup says in one line that `studio.py set plan=pro|max` switches it ... Nothing new in the always-loaded row. 4. Write this standard once in a shared reference that every skill points to."
+- **Builder's ruling at the start of the plan:** a machine with no stored answer gets no guess; setup asks max or pro.
+- **Failures it answers (2026-12-07, ideation-lab test):** 3 stops; a question asked at 12:39 was knowable at 12:29; questions named internal ids (L1, sealed idea, visual layer, lenses) and the builder took the defaults without understanding them; the plan was asked again and guessed "pro"; the pin question came at lock time.
+- **Built:** the standard is the "Questions" section of `product-studio/references/human-loop.md` (three bullets, already read before any question); every SKILL.md and setup and ideation prep point to it. "One question at a time" is gone from graduate, team-forge, ideation prep and decision-map; ideation prep asks the lived moments, the field and the rough idea in one batch, and the demo sentence and the look of the product come up front. Setup's one message: state, plan, search, design, and the pin as question 5 (`pin.offered` recorded, never offered twice; the offer was never in ideation-lab's files, it came late because setup asked it after the project file was written). The plan question says what each option changes and defaults to the last answer in `~/.product-studio/defaults.json` (`$STUDIO_HOME` when set), written by `init --plan` and `set plan=`; a failed write warns and goes on; with none stored `init` without `--plan` exits 2 and asks. `prepare`, which cannot ask, uses the stored answer or `pro`. One line in setup: `studio.py set plan=pro|max` switches it on an account change. `tests/conftest.py` points `STUDIO_HOME` at a temporary folder, so no test writes the real home.
+- **Replaced, not added:** "If the user does not know, use pro. Never assume the large one." (setup-write.md); "Guess: pro unless you tell me otherwise" (setup.md); "An unknown plan is pro." (plan-profile.md); the "How to ask" section of 0-prep.md; the opening line and three paragraphs of setup.md; "Read it before any phase when ..." in the three state files.
+- **Growth, named:** ideation-lab first run +53 tokens and graduate first run +133: both now read the standard (the 12-07 failures above). Everything else fell. The always-loaded row did not move.
+- **Tests:** `QuestionStandardTests` (the standard exists and every SKILL.md points to it; "one question at a time" appears nowhere; the pin is in setup and not in ideation-lab), `PlanDefaultTests` (no stored default means no guess; `set plan` writes it and `init` reads it; an unwritable home warns and goes on).
+
+| Measure | Before | After |
+|---|---|---|
+| mechanisms | 27 | 27 |
+| words, SKILL.md and references | 39,070 | 38,934 (−136) |
+| always loaded | 5,982 characters | 5,982 |
+| largest budget row | 5,099 (product-studio first run, prototype) | 5,041 |
+| ideation-lab first run, prototype | 4,932 | 4,975 |
+| graduate first run, prototype | 4,331 | 4,455 |
+| tests | 738 | 744 |

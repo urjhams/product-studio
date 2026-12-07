@@ -1,6 +1,6 @@
 # Prototype state
 
-This file explains the `prototype` project state: a quick proof of concept, built to answer one validation question with real users. Read it before any phase when `python3 scripts/studio/studio.py show state` returns `prototype`.
+This file explains the `prototype` project state: a quick proof of concept, built to answer one validation question with real users.
 
 A prototype is not the first version of the product. It starts from the event model: one flow, a short timebox, light gates, no CI.
 

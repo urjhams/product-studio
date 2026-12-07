@@ -14,14 +14,14 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 
 | The builder says | Do |
 |---|---|
-| "The event is over", "the MVP is out", "should I continue", "what do I keep" | the whole path below, steps 1 to 8 |
+| "The event is over", "should I continue" | the whole path below, steps 1 to 8 |
 | "An audit round is due", or the session card says so | only the audit round: `references/audit-round.md` |
 
 ## 1. Start
 
-1. Read the project: `python3 scripts/studio/studio.py show`. No project file: ask the state and the plan profile first (`../product-studio/references/setup.md`). An existing repository that never used the studio can still graduate: run setup, then go on.
-2. **Discover tools**: which search and fetch tools this session has, against `studio.py show capabilities.research`. Every outside claim in this phase needs a source with its access date. What could not be opened is written as not verified.
-3. **Read the budget**: `studio.py show capabilities.budget`. Research and review here are done by small batches of subagents on the mid tier, at low or medium effort. One strong-tier read is worth paying for: the verdict.
+1. Read the project: `python3 scripts/studio/studio.py show`. No project file: ask the state and the plan profile first (`../product-studio/references/setup.md`). A repository that never used the studio runs setup, then goes on.
+2. **Discover tools**: which search and fetch tools this session has, against `studio.py show capabilities.research`. Every outside claim needs a source and its access date, or is written as not verified.
+3. **Read the budget**: `studio.py show capabilities.budget`. Research and review run in small batches of mid-tier subagents at low or medium effort; the verdict is the one read worth the strong tier.
 4. If `ideation-lab` created a field expert, it can answer one question here: what the field needs before a real launch.
 
 ## 2. Gather the evidence
@@ -37,7 +37,7 @@ Write it down before judging. Nothing here is opinion.
 | What kept blocking | `python3 scripts/studio/studio.py friction` |
 | What is still stacked | `scripts/studio/land.py summary` |
 
-Ask the builder what they do not have yet, one question at a time, with your guess.
+Ask the builder what they do not have yet in one batch, as `../product-studio/references/human-loop.md`, Questions, says.
 
 ## 3. The verdict
 

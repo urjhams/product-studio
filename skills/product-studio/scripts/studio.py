@@ -446,6 +446,33 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
+def defaults_path() -> Path:
+    return Path(os.environ.get("STUDIO_HOME") or Path.home() / ".product-studio") / "defaults.json"  # STUDIO_HOME: tests only
+
+
+def stored_plan() -> str | None:
+    """The builder's last answer on this machine. None when there is none: nothing guesses it."""
+    try:
+        plan = json.loads(defaults_path().read_text()).get("plan")
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return None
+    return plan if plan in PLANS else None
+
+
+def remember_plan(plan: str) -> None:
+    """Keep the answer as the next default. A home that cannot be written warns and the command goes on."""
+    try:
+        path = defaults_path()
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**(data if isinstance(data, dict) else {}), "plan": plan}, indent=2) + "\n")
+    except (OSError, RuntimeError) as error:
+        print(f"warning: the plan was not stored as this machine's default: {error}", file=sys.stderr)
+
+
 def new_project(name: str, state_name: str, plan: str, *, research: str = "builtin", design: str = "none") -> dict[str, Any]:
     state_name = STATE_ALIASES.get(state_name, state_name)
     stamp = now()
@@ -2196,7 +2223,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name")
     p.add_argument("--state", required=True, choices=sorted(PRESETS) + sorted(STATE_ALIASES),
                    help="how much rigor the project carries (mvp is the old name of prototype)")
-    p.add_argument("--plan", required=True, choices=sorted(PLANS))
+    p.add_argument("--plan", choices=sorted(PLANS), help="max or pro; left out, this machine's last answer (defaults.json), and none stored is an error")
     p.add_argument("--research", default="builtin", help="builtin, or the name of an MCP search server")
     p.add_argument("--design", default="none")
     p.add_argument("--force", action="store_true", help="replace an existing state file")
@@ -2286,7 +2313,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")
     p.add_argument("--event", action="store_true", required=True)
     p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
-    p.add_argument("--plan", default="pro", choices=sorted(PLANS))
+    p.add_argument("--plan", choices=sorted(PLANS), help="left out: this machine's last answer, else pro (this command cannot ask)")
     p = sub.add_parser("signal", help="log one growth-loop event on a concept a spine decision rests on")
     p.add_argument("event", choices=SIGNAL_EVENTS)
     p.add_argument("--concept", required=True, help="a short tag, for example quantization")
@@ -2324,16 +2351,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init":
             if (root / STATE).exists() and not args.force:
                 raise ValueError(f"{STATE} exists: use `set` to change it, or --force to replace it")
-            doc = new_project(args.name, args.state, args.plan, research=args.research, design=args.design)
+            plan = args.plan or stored_plan()
+            if not plan:
+                raise ValueError("no plan profile: none was given and none is stored on this machine. Ask the builder, then pass --plan max or --plan pro")
+            doc = new_project(args.name, args.state, plan, research=args.research, design=args.design)
             save(root, doc)
+            remember_plan(plan)
             local = root / "scripts/studio/studio.py"
             if Path(__file__).resolve() != local.resolve():
                 local.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(Path(__file__).resolve(), local)
-            print(f"created {STATE} (state {doc['state']}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            print(f"created {STATE} (state {doc['state']}, plan {plan}); project copy at scripts/studio/studio.py")
             return 0
         if args.command == "prepare":
-            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan)))
+            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan or stored_plan() or "pro")))
+            if args.plan:
+                remember_plan(args.plan)
             return 0
         if args.command == "decide":
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",
@@ -2518,6 +2551,8 @@ def main(argv: list[str] | None = None) -> int:
                     set_value(doc, key, raw)
                 except (TypeError, KeyError, AttributeError) as error:
                     raise ValueError(f"cannot set {key}: the value does not fit its place ({error!r})") from error
+                if key == "plan":
+                    remember_plan(doc["capabilities"]["plan_profile"])
             if (root / ".product-studio/scaffold.json").is_file():
                 print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
                       "for each installed module, and `studio.py pin` if the project is pinned.")

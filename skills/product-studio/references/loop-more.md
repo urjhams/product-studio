@@ -39,7 +39,7 @@ A decision you cannot make and the builder has not made stops one branch, not th
 
 ## Push right
 
-Defer every checkpoint as far as it will go. Do all the work that does not need the builder first, so they are asked once, late, with everything prepared.
+Defer every checkpoint as far as it will go. Do all the work that does not need the builder first, so a checkpoint asks once, with everything prepared: what was knowable before work was asked in the first batch.
 
 ## The brief
 

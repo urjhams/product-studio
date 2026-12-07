@@ -51,14 +51,15 @@ On these hosts the scripts still decide and still refuse. Hooks, dynamic workflo
 
 ## First use in a project
 
-Say what you are building, or run `/product-studio:product-studio`. It asks four things once, each with a guess:
+Say what you are building, or run `/product-studio:product-studio`. It asks five things once, in one batch:
 
 1. **State**: `event` (a deadline with judges) or `prototype` (a quick proof of concept to validate with real users; people also call it an MVP, and `mvp` still works as a name).
-2. **Plan profile**: `max` or `pro`. Unknown means `pro`.
+2. **Plan profile**: `max` or `pro`. Your last answer on this machine is the default; with none stored you pick, nothing is guessed. `studio.py set plan=pro|max` switches it when you change account.
 3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
 4. **Design tool**: one that works in the session, or none.
+5. **Pin**: about 16 lines in `AGENTS.md` so every later session knows the state, the budget, the taste bar and the rules (and the search and design tools, when you chose your own).
 
-Then it writes `.product-studio/project.json` and offers, once, to pin about 16 lines in `AGENTS.md` so every later session knows the state, the budget, the taste bar and the rules (and the search and design tools, when you chose your own); which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
+Then it writes `.product-studio/project.json` and the pin if you said yes; which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
 
 To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs/dry-run.md).
 

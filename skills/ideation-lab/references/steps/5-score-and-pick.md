@@ -4,4 +4,4 @@
 
 ## How to ask
 
-The decisions at score and lock run as grill rounds: at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-more reference).
+The decisions at score and lock depend on results, so they run mid-run as grill rounds (`../product-studio/references/human-loop.md`, Questions): at most 4 questions per round, each with your recommendation first, then the choices. Look facts up; ask only what is the builder's to decide. Start with the outcome ("done when"), then the rough idea, then what good looks like. After a round on a marked concept, ask one teach-back (growth-more reference).

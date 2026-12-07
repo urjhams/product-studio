@@ -6,4 +6,4 @@ timeout_seconds: 240
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 
-Set up the design-polish lane and the builder lanes before we start coding the locked idea.
+Set up the lanes before we start coding the locked idea.

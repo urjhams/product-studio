@@ -52,5 +52,5 @@ One row per reference. Copy the tokens from the source itself (its CSS, its desi
 
 - The taste lens compares before and after screenshots of a pull request against these statements and reports each as met or not met.
 - If the board is empty when a UI decision comes up, ask the builder to fill it before scoring any visual work.
-- The References table is not scored. It feeds the `/kit` page (or SwiftUI preview) that design-polish builds in hour 1.
+- The References table is not scored.
 - Add a statement whenever a review finds a visual flaw the board did not name.

@@ -1,4 +1,4 @@
-"""Tests for the team-forge hooks: task_admission, task_done and teammate_idle. Each test runs the
+"""Tests for the team-forge hook task_admission. Each test runs the
 script against a temporary git repo, with the review-loop hooks directory on PYTHONPATH for _common.
 """
 import json
@@ -65,7 +65,7 @@ def hook(name):
 
 
 LANES = {"lanes": [
-    {"name": "ui", "owner": "agent", "agent": "design-polish", "paths": ["App/Views/**"], "test_cmd": ""},
+    {"name": "ui", "owner": "agent", "agent": "builder-ui", "paths": ["App/Views/**"], "test_cmd": ""},
     {"name": "core", "owner": "agent", "agent": "builder", "paths": ["Sources/**", "*.toml"],
      "test_cmd": "echo CORETESTS; exit 1"},
 ]}
@@ -180,124 +180,12 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual(self.fire("BH-012 polish App/Views/Home.swift").returncode, 0)
 
 
-class TaskDoneTests(unittest.TestCase):
-    def setUp(self):
-        self.repo = make_repo(self)
-
-    def fire(self, teammate="", subject="BH-001 work", description=""):
-        return run_hook(hook("task_done.py"), {"hook_event_name": "TaskCompleted", "task_id": "1", "task_subject": subject,
-                        "task_description": description, "teammate_name": teammate}, self.repo)
-
-    def test_no_team_file_is_a_noop(self):
-        self.assertEqual(self.fire("builder").returncode, 0)
-
-    def test_failing_lane_tests_block_with_command_and_output(self):
-        team(self.repo)
-        done = self.fire("builder")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("echo CORETESTS", done.stderr)
-        self.assertIn("CORETESTS", done.stderr)
-        self.assertEqual(friction(self.repo)[0]["event"], "task_done")
-
-    def test_lane_found_by_name_or_cited_path(self):
-        team(self.repo)
-        self.assertEqual(self.fire("core").returncode, 2)
-        self.assertEqual(self.fire("", description="touches Sources/core/main.py").returncode, 2)
-
-    def test_passing_lane_tests_allow(self):
-        lanes = {"lanes": [{"name": "core", "agent": "builder", "paths": ["Sources/**"], "test_cmd": "echo fine"}]}
-        team(self.repo, lanes)
-        done = self.fire("builder")
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
-
-    def test_falls_back_to_gates_test_cmd_then_to_nothing(self):
-        team(self.repo)
-        self.assertEqual(self.fire("design-polish").returncode, 0)  # lane has no test_cmd, no gates
-        project(self.repo, {"test_cmd": "echo GATEFAIL; exit 3"})
-        done = self.fire("design-polish")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("GATEFAIL", done.stderr)
-        self.assertEqual(self.fire("unknown-agent").returncode, 2)  # no lane: gates command applies
-
-    def test_a_slow_test_command_times_out_at_the_profile_limit(self):
-        lanes = {"lanes": [{"name": "core", "agent": "builder", "paths": [], "test_cmd": "sleep 30"}]}
-        team(self.repo, lanes)
-        project(self.repo, {"verify_timeout": 1})
-        done = self.fire("builder")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("timed out after 1s", done.stderr)
-
-    def test_only_last_forty_lines_are_shown(self):
-        lanes = {"lanes": [{"name": "core", "agent": "builder", "paths": [], "test_cmd": "seq 1 100; exit 1"}]}
-        team(self.repo, lanes)
-        done = self.fire("builder")
-        self.assertIn("\n100", done.stderr)
-        self.assertIn("\n61\n", done.stderr)
-        self.assertNotIn("\n60\n", done.stderr)
-
-
-class TeammateIdleTests(unittest.TestCase):
-    def setUp(self):
-        self.repo = make_repo(self)
-
-    def fire(self, name="design-polish"):
-        return run_hook(hook("teammate_idle.py"), {"hook_event_name": "TeammateIdle", "teammate_name": name}, self.repo)
-
-    def ready(self):
-        team(self.repo)
-        write(self.repo, "docs/agent/handoff/ui.md", "done, next, blockers")
-        commit(self.repo)
-
-    def test_no_team_file_is_a_noop(self):
-        write(self.repo, "dirty.txt", "x")
-        done = self.fire()
-        self.assertEqual((done.returncode, done.stderr), (0, ""))
-
-    def test_clean_tree_with_handoff_allows(self):
-        self.ready()
-        done = self.fire()
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
-
-    def test_dirty_tree_blocks_and_lists_up_to_ten_paths(self):
-        self.ready()
-        for i in range(12):
-            write(self.repo, f"scratch/f{i:02d}.txt", "x")
-        done = self.fire()
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("scratch/f00.txt", done.stderr)
-        self.assertIn("scratch/f09.txt", done.stderr)
-        self.assertNotIn("scratch/f10.txt", done.stderr)
-        self.assertIn("Commit or discard", done.stderr)
-        self.assertEqual(friction(self.repo)[0]["event"], "teammate_idle")
-
-    def test_missing_handoff_blocks_and_names_the_note(self):
-        team(self.repo)
-        commit(self.repo)
-        done = self.fire("builder")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("docs/agent/handoff/core.md", done.stderr)
-        self.assertIn("what is done, what is next, what blocks you", done.stderr)
-
-    def test_unknown_teammate_falls_back_to_its_own_name(self):
-        self.ready()
-        done = self.fire("ghost")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("docs/agent/handoff/ghost.md", done.stderr)
-
-    def test_studio_files_do_not_count_as_changes(self):
-        self.ready()
-        write(self.repo, ".product-studio/friction.jsonl", "{}")
-        self.assertEqual(self.fire().returncode, 0)
-
-
 class NotJsonTests(unittest.TestCase):
-    def test_every_team_hook_ignores_input_that_is_not_json(self):
+    def test_the_hook_ignores_input_that_is_not_json(self):
         repo = make_repo(self)
         team(repo)
-        for name in ("task_admission.py", "task_done.py", "teammate_idle.py"):
-            with self.subTest(name):
-                done = run_hook(hook(name), "this is not json", repo)
-                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        done = run_hook(hook("task_admission.py"), "this is not json", repo)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
 
 if __name__ == "__main__":

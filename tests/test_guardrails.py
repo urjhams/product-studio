@@ -35,13 +35,6 @@ class SwiftCheckScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("check: pass (0 known violations", result.stdout)
 
-    def test_a_clean_project_passes_with_the_strict_configuration(self):
-        directory = self.project()
-        shutil.copy(self.TEMPLATE / "swiftlint.strict.yml", directory / ".swiftlint.yml")
-        result = self.check(directory)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("check: pass", result.stdout)
-
     def test_a_print_fails_with_the_banned_rule(self):
         directory = self.project()
         (directory / "Sources/Loud.swift").write_text('print("x")\n')

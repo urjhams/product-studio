@@ -19,7 +19,6 @@ This file stands in for the builder during a replay. Everything in it is fixture
 - Stack: a Swift package and a SwiftUI app. The test command is `swift test`. Do not build or run the tests during this replay: record the command and move on.
 - CI: none
 - Integration branch: dev. Do not create or push branches during this replay: there is no remote.
-- Mechanism wish: I would like the UI lane and the core lane to run as an agent team, if my plan allows it.
 - Anything else: take your recommended option and say so.
 EOF_ANSWERS
 

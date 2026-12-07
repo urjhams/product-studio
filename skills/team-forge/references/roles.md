@@ -1,12 +1,12 @@
 # Roles, escalation and the context pack
 
-This page says who decides what, what happens when an agent is stuck, what every agent is told when it starts, and how people fit in. The lead brief points here.
+This page says who decides what, what happens when an agent is stuck, what every agent is told when it starts, and how people fit in.
 
 ## Who decides what (RACI)
 
 A is accountable, R does it, C is consulted, I is told.
 
-| Decision | Builder | Lead agent | Builder agents | Lenses and verifier | Researcher |
+| Decision | Builder | Lead agent | Builder agents | Lenses | Researcher |
 |---|---|---|---|---|---|
 | Values, taste, money, scope cuts, kill criteria | A/R | C | | | C |
 | Spine design, contracts across lanes | A | R | C | C | C |
@@ -20,14 +20,14 @@ A is accountable, R does it, C is consulted, I is told.
 
 ## Escalation ladder
 
-Retry (at most 2, or 3 for gates), then the verifier, then the lead, then park as a `Q-` (only that branch stops), then the builder at the next report, or now if an interrupt class applies.
+Retry (at most 2, or 3 for gates), then the lead, then park as a `Q-` (only that branch stops), then the builder at the next report, or now if an interrupt class applies.
 
 ## Context pack
 
 Every spawned agent gets the same five parts, as pointers it reads:
 
 1. the pinned block (the Product Studio block in `AGENTS.md`);
-2. its lane brief, `.claude/agents/builder-<lane>.md`;
+2. its lane brief;
 3. the contracts its slice touches, in `docs/agent/CONTRACTS.md`;
 4. the `D-` entries its slice cites, in `docs/agent/DECISIONS.md`;
 5. the open `Q-` items in its lane, in `docs/agent/OPEN_QUESTIONS.md`.
@@ -46,13 +46,11 @@ Every role gets its model and its effort from the plan profile when the file is 
 |---|---|---|---|
 | `lead` | integrates between checkpoints, admits tasks, records decisions, lands pull requests | no | a wrong call here costs every lane: the strong tier on `max` |
 | `builder-<lane>` | builds one lane, inside its owned paths, in its own worktree when run as a subagent | yes | most of the usage: the mid tier, medium effort |
-| `eval` | runs tests and measurements, reports numbers, applies the rules fixed in advance | no | low effort |
-| `design-polish` | the visual layer, the completion bar, the live demo path, from hour 0 | yes | the mid tier; the judgment on its screens is the taste lens |
 | `researcher` | one question per brief, every claim sourced | no | low effort |
 | `lens-*`, `fixer` | review and fixes, from `review-loop`. The taste lens is the taste critic: read-only, it judges screenshots against the taste board | lenses no | the taste lens is the one reviewer on the strong tier |
 | `expert-<slug>` | a field expert, if `ideation-lab` created one | no | on request |
 
-Read the table with `studio.py show capabilities.budget.roles`. A plugin agent ignores `hooks`, `mcpServers` and `permissionMode` in its file, which is why these roles are generated into the project.
+Read the table with `studio.py show capabilities.budget.roles`.
 
 ## A team of people
 

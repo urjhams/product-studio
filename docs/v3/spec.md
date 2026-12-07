@@ -43,7 +43,7 @@ Rules for this work:
 | Diaphana | The demo runs with no partner keys; fixed demo credentials (D-039); a free check that every partner key works | README, `tools/check_keys.mjs` |
 | glendonize | Trust pyramid: a rule lives in the cheapest layer that can hold it; a prose rule broken once moves up into a check | SKILL.md L.20 |
 | glendonize | Review moved from commit time to push time | commit-time review: median 49 s, up to 502 s, 4.81 review rounds per landed commit |
-| glendonize | Spine and leaf: a leaf finding goes verifier, then fixer, and never reaches the human; a spine finding reaches the human one per message, with the verdict as advice | L.8, L.16 |
+| glendonize | Spine and leaf: a leaf finding goes to the fixer and never reaches the human; a spine finding reaches the human one per message, with the verdict as advice | L.8, L.16 |
 | glendonize | Revert-and-rerun proves a test pins a spine change | L.13 |
 | glendonize | Mechanisms that answered no observed failure were removed the same day | "Trunk report: removed 2026-10-21" |
 | glendonize | Full mode for real projects, Yolo mode for hackathons | Setup table |
@@ -82,9 +82,9 @@ Rules for this work:
 | CV-3 | Written once: every decision is a `D-`, every unknown a `Q-` with its settling act, every ruling stored verbatim and never re-asked. | `studio.py decide / park / rule` |
 | CV-4 | Trust pyramid: a rule lives in the cheapest layer that can hold it. A prose rule broken once moves up into a check. A mechanism that answers no observed failure is removed. | the mechanism ledger (P1-10), `friction.md` |
 | CV-5 | One owner per path. Lanes talk only through contracts. Change protocol by blast radius. | `team_check.py`, `protocols.md` |
-| CV-6 | A subagent's report is a claim. It is accepted on a green gate and a read of the diff by the integrator, never on its summary. | lead brief, `verify_on_stop` |
+| CV-6 | A subagent's report is a claim. It is accepted on a green gate and a read of the diff by the integrator, never on its summary. | `land.py` gates |
 | CV-7 | Safety floor: no secrets in the repository, no force push to a shared branch, the default branch moves only with the builder, no irreversible or paid action outside its budget rule. | guards, the merge-policy floor |
-| CV-8 | Usage is a budget: the plan profile caps concurrency and model tier. | `budget_guard`, the plan profile |
+| CV-8 | Usage is a budget: the plan profile caps concurrency and model tier. | the plan profile |
 | CV-9 | Remove the builder from the **waiting** path, never from the **decision** path. Runs proceed asynchronously; decisions wait for the builder. | §3, §4.8 |
 | CV-10 | Security by isolation, not by trust. Irreversible actions and secrets are held by deterministic deny rules and the sandbox, not by a model's judgment (a classifier still misses some). | P0-6 |
 
@@ -111,10 +111,9 @@ Values are the defaults written into `.product-studio/project.json` by `studio.p
 | `integration.mode` | `trunk`: commit to the integration branch after the free gate; no PR per task | `trunk` | `pr` |
 | PR required for | spine or sensitive paths only | spine (intent files) or sensitive paths only | every slice |
 | `review.timing` | `checkpoint`: lenses review the range since the last checkpoint tag | `checkpoint`, daily | `per_pr` |
-| Lenses | demo-impact, correctness, security; taste on UI at the checkpoint | validation-impact (does it serve the validation question), correctness, security; taste on UI | all six |
-| Verifier between finding and fixer | off: the lead triages the batch | off: the lead triages the batch | on; advice only on spine |
+| Lenses | demo-impact, correctness, security; taste on UI at the checkpoint | correctness, security; taste on UI | correctness, tests, security, scope, taste |
 | `merge.policy` | `trunk_gate` (new) | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
-| Leaf doubt | fix task in the next slice | fix task in the next slice | verifier, then fixer; no human |
+| Leaf doubt | fix task in the next slice | fix task in the next slice | fixer; no human |
 | Spine change | PR, human ruling at the checkpoint | PR, human ruling at the checkpoint | stacked, one finding per message, plus revert-and-rerun |
 | UI proof on the simulator (P1-21) | off | **on for the hero flow**: real users see it | on |
 | Revert-and-rerun | off | off | spine, required |
@@ -171,7 +170,7 @@ The factory-engineering thesis (async runs, isolation, deterministic verificatio
 | Isolation | **secret deny rules only** (the floor); sandbox recommended | deny rules; sandbox and allowlist once real user data exists | sandbox required, allowlist, injected credentials |
 | Deterministic verification | **the demo-path smoke test** is the one gate that matters, plus the free gate | the hero-flow smoke test, UI proof for the hero flow, checkpoint lenses | everything, plus revert-and-rerun and UI proof |
 | Multi-model routing | plan-profile defaults only | defaults | defaults, then the trace bench (P2-17) |
-| Self-improving factory | no: one retro at `graduate` | no: one retro at `graduate` | everything in P1-20, P1-22, P1-23 |
+| Self-improving factory | no: one retro at `graduate` | no: one retro at `graduate` | everything in P1-20, P1-23 |
 
 Loading follows the same split. Production-only machinery lives in `references/production-*.md` and its own modules. It is never loaded in an `event` session, which keeps the event inside the context budget (§8.3).
 
@@ -197,7 +196,6 @@ Loading follows the same split. Production-only machinery lives in `references/p
   - staged rollout (iOS: TestFlight groups, then phased release) with numeric advance, hold and rollback thresholds for crash-free sessions and key metrics.
 
   The builder approves each stage advance with one answer. The thresholds decide the default answer.
-- **Doubt pass at plan time.** Before a slice touching the spine is built, one fresh-context agent tries to disprove the plan (CLAIM, EXTRACT, DOUBT, RECONCILE, at most 3 cycles). It is not for mechanical work. The surviving objections go into the slice's brief, not to the builder.
 - **Source-driven framework code.** Framework-specific code (SwiftUI, App Intents, StoreKit and the like) is checked against the official docs for the deployment target's version, cited in the PR body. The correctness lens fails an uncited framework pattern that the docs contradict.
 
 ---
@@ -294,7 +292,7 @@ Rules:
 
 ### 4.1 Who decides what (RACI)
 
-| Decision | Builder | Lead agent | Builder agents | Lenses and verifier | Researcher |
+| Decision | Builder | Lead agent | Builder agents | Lenses | Researcher |
 |---|---|---|---|---|---|
 | Values, taste, money, scope cuts, kill criteria | A/R | C | | | C |
 | Spine design, contracts across lanes | A | R | C | C | C |
@@ -320,7 +318,7 @@ Rules (`team-forge`, checked by `team_check.py`):
 
 ### 4.4 Escalation ladder
 
-retry (at most 2, or 3 for gates) → verifier → lead → park as `Q-` (only that branch stops) → the builder at the next report, or now if an interrupt class applies.
+retry (at most 2, or 3 for gates) → lead → park as `Q-` (only that branch stops) → the builder at the next report, or now if an interrupt class applies.
 
 ### 4.5 Context pack (onboarding every agent the same way)
 
@@ -423,7 +421,7 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
   - Test: the event replay lands 20 slices with zero PRs, one batch review per checkpoint, at most 3 questions per report.
 - **P0-2 Spine and leaf.**
   - `TEAM.md` and `project.json` declare `spine_paths`. Classes that are large-radius and irreversible (schema, migration, cache key, the auth model) are spine wherever they live.
-  - `merge_policy.py`: a leaf doubt goes to the verifier and then the fixer, never to the stack; a spine change always stacks with one finding per message.
+  - `merge_policy.py`: a leaf doubt goes to the fixer, never to the stack; a spine change always stacks with one finding per message.
   - Production default becomes `stack_on_doubt` with spine.
   - Table-driven tests for every class.
 - **P0-3 Human loop.**
@@ -459,11 +457,10 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
     - UI proof for the hero flow;
     - the data guard when real user data appears.
   - In `ideation-lab`, the prototype track brief replaces "the user and the first 10 customers" with the validation question, the testers, and the kill metric.
-  - Tests: an old `mvp` project loads as `prototype`; the prototype scaffold installs no verifier, no revert-and-rerun and no CI.
+  - Tests: an old `mvp` project loads as `prototype`; the prototype scaffold installs no revert-and-rerun and no CI.
 
 ### P1
 
-- **P1-5 Verifier agent.** One fresh read-only agent per finding of medium or higher (`production`). Only a confirmed finding reaches the fixer. On spine the verifier is advice: it never filters.
 - **P1-6 Revert-and-rerun.** `mutation_check.py` for spine ranges, ported from the glendonize design. Required in `production`; off in `event` and `prototype`. Statuses: `pinned`, `unpinned`, `no_drill`, `skipped`; `unpinned` asks the builder.
 - **P1-7 Citation check.** A gate script: an id in code (`(D-012)`, `(BH-004)`) must resolve in the registers, otherwise the gate fails with a message that says what to do. Scope by state as in §2.
 - **P1-8 Slicing and WIP.** Fields in `team.json` (`slices[].check`, `est_min`, `owner`), with the §4.2 rules in `team_check.py`.
@@ -501,8 +498,7 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
   - `docs/agent/FACTORY.md` with the five answers per task.
   - The triage states as GitHub labels.
   - `ready-for-human` always carries a brief.
-- **P1-18 Doubt pass and source-driven check (§2.2).**
-  - A `lens-doubt` agent runs at plan time for spine slices, at most 3 cycles.
+- **P1-18 Source-driven check (§2.2).**
   - The correctness lens requires a cited official doc for framework-specific code in `production`.
 - **P1-19 Trust ramp and release gate (§2.2).**
   - `studio.py trust` per task type, with the leaf audit sample at 1 in 5, then 1 in 10, reset on an escaped defect.
@@ -517,10 +513,6 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
   - it attaches a screenshot or short recording as the PR's proof.
 
   The taste lens judges that proof, not a description. It runs on the macOS runner (§4.11).
-- **P1-22 Instruction audit on model change.**
-  - When the model changes (the `PostModelSwitch` hook, or a different model id in `runs.jsonl`), one audit task lists every instruction, hook and lens with its `answers` field and the last date its failure occurred.
-  - Instructions whose failure has not recurred since the previous model are proposed for removal in one brief.
-  - Rationale: harness assumptions go stale as models improve, and context files that restate what the code shows add cost without adding success.
 - **P1-23 The factory patches itself, through the stack.**
   - A retro or a scorer that finds a recurring failure opens a PR against the project's `.claude/` or against the product-studio bundle repo. It never edits in place.
   - Such PRs are always a sensitive path, so they stack for the builder.
@@ -535,7 +527,6 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
   - Needs at least 30 recorded slices.
 - **P2-13 Taste recipes.**
   - Taste board rows gain `source`, `what we take`, and extracted tokens (colour, type, radius, motion), verified from the source with a date.
-  - The design-polish lane ships a `/kit` (or SwiftUI preview) page of those tokens in hour 1.
 - **P2-14 Attribution.**
   - The leverage map writes `docs/ATTRIBUTION.md`: asset, licence class (`permissive | attribution | NC | research-only`), source, what was changed.
   - The `graduate` audit blocks `NC` and `research-only` for `production`.
@@ -611,7 +602,7 @@ The builder is the first and only user and wants to test tonight, so all of v3 i
 | 1 | P0-1 to P0-7 (the parts of P0-3 not built in order 0), plus the `runs.jsonl` trace from §4.12 | the event replay, the production replay and the spine classifier fixtures pass |
 | 2 | Context budget eval (§8.3) | the budget passes on the P0 layer |
 | 3 | P1 items testable in one evening: P1-5, P1-6, P1-7, P1-8, P1-13, P1-14, P1-16, P1-17, P1-18, P1-21 | their tests pass; the replays still pass; the budget still passes |
-| 4 | P1 items that need time to show anything: P1-9 metrics, P1-10 ledger, P1-11, P1-12, P1-15 growth loop, P1-19 trust ramp and release gate, P1-20 retro sampling, P1-22 instruction audit, P1-23 factory patches | unit tests on synthetic logs pass (a replayed `signals.jsonl`, 20 synthetic leaf PRs, a dry-run release) |
+| 4 | P1 items that need time to show anything: P1-9 metrics, P1-10 ledger, P1-11, P1-12, P1-15 growth loop, P1-19 trust ramp and release gate, P1-20 retro sampling, P1-23 factory patches | unit tests on synthetic logs pass (a replayed `signals.jsonl`, 20 synthetic leaf PRs, a dry-run release) |
 | 5 | P2-13 to P2-17 (P2-17 ships the command; it refuses to run before 30 recorded slices) | unit tests pass |
 
 Rules for this run:
@@ -624,7 +615,7 @@ Rules for this run:
 
 | What | Ceiling | How it is measured |
 |---|---|---|
-| Always loaded in every session: all skill descriptions plus the pinned block plus any `SessionStart` context | 2,100 real tokens (1,500 at characters / 4, D-059), and frozen at 5,997 characters: it may not grow (D-059) | `validate_bundle.py --budget` sums them |
+| Always loaded in every session: all skill descriptions plus the pinned block plus any `SessionStart` context | 2,100 real tokens (1,500 at characters / 4, D-059), and frozen at 5,982 characters: it may not grow (D-059) | `validate_bundle.py --budget` sums them |
 | One skill invocation before work begins: SKILL.md plus the references its first step requires | 6,000 tokens | the eval flows log every file read before the first write |
 | SKILL.md length | 200 lines target, 500 hard | `validate_bundle.py` |
 | A subagent brief | 400 words, pointers instead of pasted content | the brief templates, checked by a test on the generated briefs |

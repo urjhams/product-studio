@@ -7,7 +7,7 @@ request, every write through `gh api` (an agent reads through it), and changing 
 labels that carry a person's decision (`needs-human` and `human-approved`).
 
 The policy reads review verdicts, so those are guarded too: only a lens agent
-(`agent_type` starting with `lens-`) may run `verdict.py record`, only the verifier agent may run `verdict.py verify`, and nothing
+(`agent_type` starting with `lens-`) may run `verdict.py record`, and nothing
 touches the verdict store directly, not even by asking git where its directory is or by working from inside it. A session that could record its own pass
 would be reviewing its own work.
 
@@ -23,16 +23,14 @@ from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, 
                      reads_stdin_shell, segments)
 
 HUMAN_LABELS = ("needs-human", "human-approved")
-STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked|verifications)\b")
+STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked)\b")
 GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
-STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked|verifications)(?![\w.-])")
+STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked)(?![\w.-])")
 WRITING_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
 READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET with no fields) and changes "
              "pull requests only through gh pr commands and scripts/studio/land.py")
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
              "Spawn the lens agent (lens-<name>) and let it record its own.")
-VERIFIER_ONLY = ("Blocked by the merge guard: only the verifier agent records a verifier result, for the commit it checked. "
-                 "Spawn the verifier agent and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
 DECIDES = {"auto", "approved", "status"}
 
@@ -65,11 +63,6 @@ def records_a_verdict(words: list[str]) -> bool:
     """`record` beside a word that names the verdict script or store, glob spellings included."""
     return "record" in words and any(
         "verd" in word.lower() or ("studio/" in word and re.search(r"[*?\[]", word)) for word in words)
-
-
-def verifies(words: list[str]) -> bool:
-    """`verify` right after a word that names the verdict script."""
-    return any(word == "verify" and "verd" in words[index - 1].lower() for index, word in enumerate(words) if index)
 
 
 def check(words: list[str]) -> str:
@@ -128,7 +121,6 @@ def main() -> None:
               "Read it with `python3 scripts/studio/verdict.py show`.", root=root, tool=tool, key="verdict store")
     # A plugin agent reports `plugin:name`; the name is what counts.
     is_lens = str(data.get("agent_type") or "").rsplit(":", 1)[-1].startswith("lens-")
-    is_verifier = str(data.get("agent_type") or "").rsplit(":", 1)[-1] == "verifier"
     parsed = segments(command)
     if parsed is None:
         if re.search(r"\bgh\s+pr\s+(merge|review)\b|/pulls/\d+/merge", command):
@@ -136,14 +128,10 @@ def main() -> None:
                   root=root, tool="Bash", key=command_key(command))
         if re.search(r"verdict\.py\s+record\b", command) and not is_lens:
             block(LENS_ONLY, root=root, tool="Bash", key="verdict.py record")
-        if re.search(r"verdict\.py\s+verify\b", command) and not is_verifier:
-            block(VERIFIER_ONLY, root=root, tool="Bash", key="verdict.py verify")
         return
     for words in parsed:
         if records_a_verdict(words) and not is_lens:
             block(LENS_ONLY, root=root, tool="Bash", key="verdict.py record")
-        if verifies(words) and not is_verifier:
-            block(VERIFIER_ONLY, root=root, tool="Bash", key="verdict.py verify")
         reason = check(words)
         if reason:
             block(f"Blocked by the merge guard: {reason}. {ADVICE}", root=root, tool="Bash", key=command_key(" ".join(words)))

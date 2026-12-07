@@ -32,7 +32,6 @@ These came from real sessions. They are in the pinned block or the generated bri
 | zsh expanded `?` in a URL or an API path and the command died with "no matches found" | Quote any argument containing `?`, `*` or `[` |
 | A field name guessed for `gh ... --json` did not exist | Ask the tool what it has (the error lists the fields), or use `gh api` and read the response |
 | Pages refused a fetch (403, a login wall, content built by JavaScript) | Use the raw file, the publisher's API or an open index instead. Say the source is secondary. Never cite a page that was not opened |
-| With agent teams on, every subagent given a name started as a background teammate, and its result never came back inline | Name a subagent only when a teammate is wanted. Otherwise spawn it unnamed, or expect to collect its result from a file |
 | Skills installed as links to a working copy went live in every session while half built | Develop in a worktree and load it with `claude --plugin-dir`. Install releases from the marketplace |
 | Auto mode refused to merge a pull request no person had approved | Merges go through `scripts/studio/land.py`, which is the one pre-approved command. See `review-loop` |
 | A setting changed a value's type (`true` meant as a command became a boolean) | Commands are text. `studio.py set` keeps any `*_cmd` value as written |

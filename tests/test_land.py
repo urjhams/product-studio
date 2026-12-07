@@ -635,21 +635,10 @@ class LandTests(LandCase):
 
     def leaf_doubt_goes_to_the_fixer(self) -> None:
         """Production's setting on the base branch, where the policy is read."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
-        self.assertEqual(self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "confirmed", "--reason", "x").returncode, 0)
-
-    def test_a_hand_edited_fixer_with_no_verifier_stacks(self):
-        """D-004: the project file is read as it is, so the policy stacks the pair compile_profile refuses."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="off"))
-        self.pr()
-        self.record("correctness", "tests", "security")
-        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
-        done = self.script("land.py", "auto", "7")
-        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
-        self.assertIn("only after the verifier confirms it", done.stdout)
 
     def test_a_leaf_doubt_goes_to_the_fixer_and_is_never_stacked(self):
         self.leaf_doubt_goes_to_the_fixer()
@@ -657,7 +646,7 @@ class LandTests(LandCase):
         self.assertEqual(done.returncode, 13, done.stdout + done.stderr)
         self.assertIn('"decision": "fix"', done.stdout)
         self.assertIn('"class": "leaf"', done.stdout)
-        self.assertIn("the verifier checks each finding, then the fixer", done.stdout)
+        self.assertIn("the fixer fixes the findings", done.stdout)
         self.assertEqual((self.called("pr", "edit"), self.called("pr", "merge")), ([], []))
 
     def test_a_leaf_doubt_left_after_the_fixer_rounds_is_held_to_be_parked(self):
@@ -698,7 +687,7 @@ class LandTests(LandCase):
 
     def test_a_low_finding_goes_to_the_retro_log_once_per_commit(self):
         """D-004: a low finding never reaches the fixer; land.py logs it for the retro."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift", "line": 1}])
@@ -730,7 +719,7 @@ class LandTests(LandCase):
 
     def test_a_finding_outside_the_diff_becomes_a_ticket_and_the_command_is_printed_not_run(self):
         """D-004: a finding outside the pull request's own diff is a new ticket, never a fix in this pull request."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the parser drops a field", "path": "App/Parser.swift", "line": 9}])
@@ -998,7 +987,7 @@ class ReportTests(LandCase):
         self.assertRegex(done.stdout, r"oldest stacked PR: [\d.]+ d")
 
     def test_a_production_spine_finding_adds_a_question(self):
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
         self.pr(files=[{"path": "db/schema.sql"}])
         self.record("security", findings=[{"severity": "low", "summary": "a column without an index", "path": "db/schema.sql", "line": 4}])
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
@@ -1011,7 +1000,7 @@ class ReportTests(LandCase):
         self.assertIn('"a column without an index" (security, low, db/schema.sql:4)', done.stdout)
 
     def test_the_report_offers_one_lesson_and_one_explain_back_on_the_spine_question(self):
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer"))
+        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
         self.pr(files=[{"path": "db/schema.sql"}])
         self.record("security")
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
@@ -1493,7 +1482,7 @@ class TrunkTests(LandCase):
         self.assertIn("Checkpoint 1:", done.stdout)
 
     def review(self, findings: list | None = None) -> None:
-        self.record("validation-impact", "correctness")
+        self.record("correctness")
         self.record("security", verdict="fail" if findings else "pass", findings=findings)
 
     def test_a_checkpoint_asks_for_one_batch_review_then_tags_promotes_and_reports(self):
@@ -1503,7 +1492,7 @@ class TrunkTests(LandCase):
         first = self.script("land.py", "checkpoint")
         self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
         self.assertIn(f"One batch review of the range origin/main...{head[:12]}", first.stdout)
-        self.assertIn("validation-impact, correctness, security, taste", first.stdout, "taste joins on a UI change")
+        self.assertIn("correctness, security, taste", first.stdout, "taste joins on a UI change")
         self.review([{"severity": "medium", "summary": "the score is not validated", "path": "Score.swift", "line": 1}])
         self.record("taste")
         main = self.remote("main")
@@ -1615,24 +1604,6 @@ class VerdictTests(LandCase):
         self.assertEqual((shown[0]["lens"], shown[0]["sha"]), ("tests", self.head))
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
 
-    def test_a_verifier_result_is_recorded_for_the_commit_and_read_by_the_policy(self):
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="verifier_fixer", verifier="medium"))
-        self.pr()
-        self.record("correctness", "security", "tests")
-        self.record("scope", verdict="fail", findings=[{"severity": "high", "summary": "the score ignores ties"}])
-        waiting = self.script("land.py", "auto", "7")
-        self.assertEqual(waiting.returncode, 12, waiting.stdout + waiting.stderr)
-        self.assertIn("the verifier has not checked these findings yet", waiting.stdout)
-        bad = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "3", "--result", "confirmed", "--reason", "x")
-        self.assertNotEqual(bad.returncode, 0)
-        self.assertIn("has 1 finding(s)", bad.stderr)
-        done = self.script("verdict.py", "verify", "--lens", "scope", "--finding", "0", "--result", "refuted", "--reason", "ties are handled")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("refuted", done.stdout)
-        refuted = self.script("land.py", "auto", "7")
-        self.assertEqual(refuted.returncode, 0, refuted.stdout + refuted.stderr)
-        self.assertIn('"decision": "merge"', refuted.stdout)
-
     def test_fixer_rounds_stop_at_the_limit(self):
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
         self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
@@ -1643,7 +1614,7 @@ class VerdictTests(LandCase):
 
 class ReleaseGateTests(LandCase):
     """The release gate (spec P1-19): promote needs a filled release plan in production, and release answers from its numbers."""
-    MODE = LandCase.MODE + (("profile.review.verifier", "medium"), ("profile.review.leaf_doubt", "verifier_fixer"))
+    MODE = LandCase.MODE + (("profile.review.leaf_doubt", "fixer"),)
     FILLED = (ROOT / "skills/review-loop/templates/release.md").read_text()
 
     def fill(self, advance: str = "99.5", rollback: str = "99.0") -> None:

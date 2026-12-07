@@ -18,7 +18,6 @@ An agent treats the codebase as its source of truth. Every anti-pattern, dead br
 |---|---|---|
 | `off` | `event`, `prototype` | Nothing. No linter, no ban list, no size cap. |
 | `standard` | `production` | Lint with hazard bans, an empty or baselined debt ratchet, an `AGENTS.md` cap of 100 lines, a golden-reference pointer, lint in CI. |
-| `strict` | by override only | Standard plus tighter size and complexity limits, property-based tests on pure logic, state-machine tests on critical flows, a command-query-separation review axis. |
 
 A demo is not asked to carry machinery it will never maintain. A product that will be maintained is asked for it once, in one round.
 
@@ -27,13 +26,12 @@ A demo is not asked to carry machinery it will never maintain. A product that wi
 1. **The codebase is the context.** One folder convention, no duplicated logic, no dead code. Comments say why, never what. Name one or two golden reference files as copy targets.
 2. **Checks over prompts.** Keep `AGENTS.md` under 100 lines. Every formatting, naming, import and architecture rule becomes a lint rule, a formatter setting or a type check. A rule an agent can break without a failing command does not exist.
 3. **A pit of success.** Commands mutate, queries return data. Small typed units with a file-length cap. Ban hazards by name in the linter config.
-4. **Verification is most of the work.** A test for every logic change. Strict adds property-based and state-machine tests.
-5. **Order of work on an existing repo** (below).
+4. **Verification is most of the work.** A test for every logic change.5. **Order of work on an existing repo** (below).
 
 ## Order of work
 
 1. **Audit** the top three to five weaknesses, with numbers (counts per rule, longest files, duplicated blocks). Use `architecture-review.md`.
-2. **Add the guardrails with today's debt recorded, not fixed.** Install the stack's module (today: `swift`) with `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift`. It writes `scripts/check.sh`, the linter configuration for the level, an empty ratchet file and `docs/agent/ANTI-SLOP.md`. Then run `scripts/check.sh --baseline` once and review the ratchet diff before committing. The module refuses while guardrails are `off`. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
+2. **Add the guardrails with today's debt recorded, not fixed.** Install the stack's module (today: `swift`) with `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/guardrails/swift`. It writes `scripts/check.sh`, the linter configuration for the level and an empty ratchet file. Then run `scripts/check.sh --baseline` once and review the ratchet diff before committing. The module refuses while guardrails are `off`. The check needs `swiftlint`. If it is missing, name it and ask. Never install it yourself.
 3. **Pay it down in small pull requests** that each stay green. Each one records its fall with `scripts/check.sh --update`.
 
 A stack with no template gets the written rules and nothing else; add its template after a real repository has run it.

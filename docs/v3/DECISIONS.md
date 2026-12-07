@@ -1161,3 +1161,24 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 | always loaded | 5,997 characters | 5,997 |
 | largest budget row | 5,099 | 5,099 |
 | tests | 792 | 796 |
+
+## D-065 3.6.0 PR 3: the removal review; 15 convenience mechanisms with no observed use are removed (2026-12-07)
+
+- **Order, word for word (3.6.0 plan, PR 3):** "First write a table: mechanism | kind | evidence | what it does | files | tests | references | tokens saved | proposal. ... Show the table to the builder in one question. Then delete what is approved ... Any convenience mechanism kept gets a new review date chosen by the builder."
+- **Ruling, word for word:** "All as proposed (Recommended)", to the 17-row table shown on 2026-12-07. Review date for kept convenience, chosen at the start of the plan: 2027-02-07.
+- **Removed:** ANTI-SLOP.md; guard_search.py (the search choice is advisory); format.py (land.py still formats at landing); lens-scope.md (Max production runs lens-security-scope as Pro does; its brief says "A broken standard is a finding." in place of a longer sentence, 368 to 366 words); the lane builder agent and its test command rule (the lane module keeps only the handoff note); the agent-team path (lead.md, eval.md, teammate_idle.py, the team check allow rule, the agent-team module and its flag, `agent_teams` in the plans, `agent-team` in team_check.py); task_done.py; swiftlint.strict.yml and the `strict` guardrails value; the budget module (budget_guard.py, usage_statusline.py, its rule; `guard_pct` stays the advisory threshold); verify_on_stop.py (land.py runs build and tests before every landing); audit_model.py, the instruction-audit rule and `studio.py audit-instructions` with the answers copy in scaffold.json that only it read; lens-validation-impact.md; verifier.md (step 6 is "Fix": every finding of medium or higher inside the diff goes to the fixer; low ones to the retro log, outside ones to a ticket; a missing required verdict still stacks, so nothing that stacked before merges now); lens-doubt.md; design-polish.md.
+- **Kept:** task_admission.py (seen in the bundle; it fires on any session's task list and enforces parked questions), now in a settings entry of its own; swiftlint.standard.yml and swiftlint.ratchet with check.sh, reviewed again on 2027-02-07 (no project reached production, so no use could be observed). `NO_FAILURE` and the ledger name 2027-02-07.
+- **Old project files load:** `guardrails: strict` reads as `standard`; `review.verifier`, `review.doubt`, the `validation-impact` lens and `gates.verify_on_stop` are dropped or ignored; `leaf_doubt: verifier_fixer` reads as `fixer` (also in merge_policy, which reads the committed file). Nothing deletes files in a project; README "Migrating from 3.5.1" lists the copies a project may delete with their settings entries.
+- **Freezes:** `ALWAYS_FROZEN_CHARS` 5,997 to 5,982 (the team-forge description lost "an agent team, "); `FROZEN_BRIEFS` loses lead.md; lens-security-scope 366.
+- **Tests:** 58 fewer (796 to 738): the deleted mechanisms' own tests; generic tests that used a removed mechanism as an example now use one that stays; added: old project files with the removed keys still load, Max `lens_groups`.
+
+| Measure | Before | After |
+|---|---|---|
+| mechanisms | 49 (safety 13, convenience 36) | 27 (safety 13, convenience 14) |
+| words, SKILL.md and references | 40,683 | 39,070 (−1,613) |
+| always loaded | 2,008 tokens, 5,997 characters | 2,003 tokens, 5,982 characters |
+| largest budget row | 5,099 (product-studio first run, prototype) | 5,099 |
+| review-loop before work | 5,087 | 4,945 |
+| team-forge before work, event | 4,907 | 4,689 |
+| tests | 796 | 738 |
+| lines | | −2,316, +314 |

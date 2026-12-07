@@ -11,9 +11,7 @@ python3 ../product-studio/scripts/scaffold.py --dest . --module ../review-loop/t
 python3 ../product-studio/scripts/scaffold.py --dest . --module templates
 python3 scripts/studio/team_check.py
 # once per lane an agent builds:
-python3 ../product-studio/scripts/scaffold.py --dest . --module templates/lane --set LANE=<name> --set "LANE_PATHS=<paths>" --set "LANE_TEST_CMD=<command>"
-# only when a lane uses an agent team:
-python3 ../product-studio/scripts/scaffold.py --dest . --module templates/agent-team
+python3 ../product-studio/scripts/scaffold.py --dest . --module templates/lane --set LANE=<name>
 # the final check:
 python3 scripts/studio/team_check.py
 ```

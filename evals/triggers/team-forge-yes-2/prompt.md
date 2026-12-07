@@ -6,4 +6,4 @@ timeout_seconds: 240
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 
-For this build, should I use an agent team, subagents or separate worktree sessions? Decide per lane.
+For this build, should I use subagents or separate worktree sessions? Decide per lane.

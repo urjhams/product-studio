@@ -273,7 +273,6 @@ class CutToFitTests(unittest.TestCase):
         ("## Differences from the event state\n", "product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"),
         ("| Default branch | Testers install from the default branch.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
         ("| Options | Ship opinionated defaults.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
-        ("| Instruction audit | on a model change", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
         ("| Release gate | `land.py promote` refuses", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
         ("- Revert-and-rerun proves a test pins a spine change.", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
         ("- A leaf whose only doubt is a failed lens or an open finding", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
@@ -428,8 +427,11 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(script("validate_bundle.py").returncode, 0)
         self.assertRegex(shown, r"Seen in a project: \d+\. Seen in the bundle: \d+\. Seen elsewhere: \d+\. None observed: \d+\.\nSafety: \d+\. Convenience: \d+\.")
         review = shown.split("are reviewed for removal at the review date")[1]
-        self.assertIn("- hook format.py (review-loop)", review)  # no evidence at all
-        self.assertIn("- agent verifier.md (review-loop)", review)  # seen elsewhere only
+        for line in shown.split("are reviewed for removal at the review date")[0].splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
+            if len(cells) == 4 and cells[1] == "convenience":
+                listed = f"- {cells[0]}" in review.splitlines()
+                self.assertEqual(listed, not cells[3].startswith(("seen in a project:", "seen in the bundle:")), cells[0])  # no evidence, or seen elsewhere only
         self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen in the bundle
 
     def test_the_removal_list_never_names_a_safety_entry(self):
@@ -533,10 +535,10 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def test_a_hook_without_answers_fails(self):
         def drop(spec):
-            entry = next(item for item in spec["files"] if item["src"] == "hooks/format.py")
+            entry = next(item for item in spec["files"] if item["src"] == "hooks/friction_log.py")
             del entry["answers"]
         self.edit_json("skills/review-loop/templates/module.json", drop)
-        self.assert_fails("the hook format.py has no answers")
+        self.assert_fails("the hook friction_log.py has no answers")
 
     def test_the_old_seen_here_prefix_fails(self):
         self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].update(answers="seen here: a refused merge; 2026-11; friction.md"))
@@ -550,7 +552,7 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def test_a_safety_entry_cannot_say_none_observed(self):
         def none_observed(spec):
-            spec["settings"][0].update(kind="safety", answers="none observed; review for removal after 2026-12-07")
+            spec["settings"][0].update(kind="safety", answers="none observed; review for removal after 2027-02-07")
         self.edit_json("skills/review-loop/templates/module.json", none_observed)
         self.assert_fails("lack of observation alone never removes it")
 
@@ -562,10 +564,10 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def test_removing_a_mechanism_removes_its_ledger_row(self):
         before = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
-        self.assertIn("hook format.py (review-loop)", before)
-        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/format.py")))
+        self.assertIn("hook friction_log.py (review-loop)", before)
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/friction_log.py")))
         after = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
-        self.assertNotIn("format.py", after)
+        self.assertNotIn("friction_log.py", after)
         self.assertNotEqual(before, after)
 
     def test_a_module_that_pre_approves_a_merge_fails(self):
@@ -588,7 +590,7 @@ class ValidatorFailureTests(unittest.TestCase):
         # D-059: under the ceiling, the row still may not grow; a new line has to replace one.
         module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_frozen", ROOT / "scripts/validate_bundle.py"))
         module.__spec__.loader.exec_module(module)
-        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN_CHARS), (2100, 5997))
+        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN_CHARS), (2100, 5982))
         ratios = self.copy / "scripts/token_ratios.json"
         before = ratios.read_text()
         data = json.loads(before)
@@ -597,12 +599,12 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertEqual(self.validate().returncode, 0, self.validate().stderr)
         ratios.write_text(before)
         self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 5,', 1))
-        self.assert_fails("the row is frozen at 5997 characters (D-059)")
+        self.assert_fails("the row is frozen at 5982 characters (D-059)")
 
     def test_a_brief_at_90_percent_is_frozen(self):
-        # D-044, enforced by D-059's addendum: one word more in the lead brief fails, under the 400-word ceiling.
-        self.rewrite("skills/team-forge/templates/agents/lead.md", lambda text: text + " word")
-        self.assert_fails("frozen at 386 (D-044)")
+        # D-044, enforced by D-059's addendum: one word more in the idea-critic brief fails, under the 400-word ceiling.
+        self.rewrite("skills/ideation-lab/agents/idea-critic.md", lambda text: text + " word")
+        self.assert_fails("frozen at 377 (D-044)")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
@@ -621,9 +623,8 @@ class ValidatorFailureTests(unittest.TestCase):
         agents = "skills/review-loop/templates/agents/"
         cases = [
             (agents + "lens-correctness.md", "Never re-emit a verdict on request.", "Never re-emit a verdict."),
-            (agents + "lens-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
-            (agents + "lens-validation-impact.md", "stop and say so. Do not review.", "stop and say so."),
-            (agents + "verifier.md", "You may not edit, write,", "Do not edit, write,"),
+            (agents + "lens-security-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
+            (agents + "lens-demo-impact.md", "stop and say so. Do not review.", "stop and say so."),
             (agents + "fixer.md", "The round limit is not yours to override.", ""),
             ("skills/ideation-lab/agents/idea-critic.md", "never merge two into a new one, and ", "never merge, "),
             ("skills/ideation-lab/agents/idea-critic.md", "do not lower a gate", "lower a gate"),
@@ -675,7 +676,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
         done = script("validate_bundle.py", "--budget")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertRegex(done.stdout, r"warning: the lead brief \(words\) is at \d+% of its ceiling")
+        self.assertRegex(done.stdout, r"warning: the lens-taste brief \(words\) is at \d+% of its ceiling")
         self.assertEqual(script("validate_bundle.py").returncode, 0)
 
     def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
@@ -902,7 +903,7 @@ class ValidatorFailureTests(unittest.TestCase):
         skill = (ROOT / "skills/review-loop/SKILL.md").read_text()
         steps = ROOT / "skills/review-loop/references/steps"
         for number, words in (("1", "Never work on the default branch or the integration branch. `git switch -c <task> <integration>`"),
-                              ("3", "`verify_on_stop`, which skips itself on a second stop so it cannot loop"),
+                              ("3", "The secrets guard hook runs before each write."),
                               ("6", "Exit 1 means the rounds are used up (two by default): stop fixing."),
                               ("7", "| 13 | fix: a leaf whose only doubt is a lens finding"),
                               ("7", "Send that one message, not one per pull request.")):
@@ -937,12 +938,12 @@ class ValidatorFailureTests(unittest.TestCase):
         skill = (self.copy / "skills/team-forge/SKILL.md").read_text()
         for number, (name, moved) in enumerate((("1-research", "Run `claude --version`."), ("2-plan-the-lanes", "No two lanes own the same files."),
                                                 ("3-choose-the-mechanism", "**The budget is a hard input.**"),
-                                                ("4-generate", "scaffold.py --dest . --module templates/agent-team")), 1):
+                                                ("4-generate", "scaffold.py --dest . --module templates/lane")), 1):
             with self.subTest(step=number):
                 self.assertIn(moved, (steps / f"{name}.md").read_text())
                 self.assertNotIn(moved, skill)
-        self.assertIn("## Three questions\n", (steps / "3-choose-the-mechanism.md").read_text())
-        self.assertNotIn("## Three questions\n", (self.copy / "skills/team-forge/references/mechanisms.md").read_text())
+        self.assertIn("## Choosing\n", (steps / "3-choose-the-mechanism.md").read_text())
+        self.assertNotIn("## Choosing\n", (self.copy / "skills/team-forge/references/mechanisms.md").read_text())
         (steps / "5-after.md").write_text("# Step 5\n")
         self.assert_fails("skills/team-forge/references/steps/5-after.md is never named in SKILL.md")
 

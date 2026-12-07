@@ -24,8 +24,6 @@ Run the scaffold again after `studio.py set` changes the state, the plan or the 
 
 **Auto mode.** Claude Code's auto mode blocks merging a pull request no person approved. The allow rule for `scripts/studio/land.py auto` is resolved before that check, so the policy script runs. The script, not the session, decides. Every other merge path stays blocked. If a merge is still refused, print the snippet in `references/merge-policy.md` for the builder to add to their own user settings. Never write user settings yourself: auto mode reads its rules from user or managed settings only, by design.
 
-**Optional: the budget guard.** `python3 ../product-studio/scripts/scaffold.py --dest . --module templates/budget` blocks new agent spawns at the plan profile's guard percentage. It sets the project's status line, so ask the builder first.
-
 ## Trunk mode: event and prototype
 
 When `studio.py show profile.integration.mode` is `trunk`, a leaf slice needs no pull request. Review moves to the checkpoint (`profile.review.timing` is `checkpoint`).
@@ -48,7 +46,7 @@ In trunk mode these steps are for a sensitive or spine change only. A step's det
 | 3. Local gates | format, secrets, build and tests pass | `references/steps/3-local-gates.md`, read before step 3 |
 | 4. Push and open the pull request | an open pull request | `references/steps/4-open-pr.md`, read before step 4 |
 | 5. Review lenses | one verdict per lens for the exact head commit | `references/steps/5-review-lenses.md`, read before step 5 |
-| 6. Verify, then fix | findings confirmed or refuted, fixer rounds | `references/steps/6-verify-and-fix.md`, read before step 6 |
+| 6. Fix | fixer rounds | `references/steps/6-fix.md`, read before step 6 |
 | 7. Decide | `scripts/studio/land.py auto <n>`. Nothing else merges. | `references/steps/7-decide.md`, read before step 7 |
 
 ## Review lenses
@@ -63,7 +61,6 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | `scope` | is it as small as the task allows | `production` |
 | `taste` | do the before and after screenshots meet the taste board and the completion bar | a pull request or a checkpoint range that touches UI |
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
-| `validation-impact` | does the change serve the validation question and its kill metric | `prototype` state |
 
 - **Which agents, the brief, model and effort.** `references/lenses.md` ("Running the lenses"), read before briefing a lens.
 - **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings <file>`. A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.

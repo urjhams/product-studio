@@ -1202,3 +1202,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 | ideation-lab first run, prototype | 4,932 | 4,975 |
 | graduate first run, prototype | 4,331 | 4,455 |
 | tests | 738 | 744 |
+
+## D-067 3.6.0 PR 5: the delivery half is frozen until a real project uses it; the decision half gets the investment (2026-12-07)
+
+- **Order, word for word (3.6.0 plan, PR 5):** "A D- entry: the delivery half (review-loop, team-forge, land.py and merge policy, the Pro orchestration) is frozen: safety and bug fixes only, no new features, until a real project uses it. The decision half (ideation-lab, graduate, setup, the decision log, the completion bar) gets the investment."
+- **Evidence:** on 2026-12-05 (WonderBook) the bundle was not used: three people built on their own branches with their own prompts and merged at 16:21, so review-loop, team-forge and land.py never ran. On 2026-12-07 ideation-lab (lock in 23 minutes, 5 of 6 real decisions recovered) and graduate (real findings on a real project) were used. No real project has yet run the delivery half; the bundle's own runs are all it has.
+- **What it means:** in review-loop, team-forge, land.py, merge_policy.py and the Pro orchestration, a change is a safety fix or a bug fix, named as such in its D- entry. A new feature there waits for a real project's use, recorded as "seen in a project:" evidence. Removal (D-065) is not a feature: cutting stays allowed. Ideation-lab, graduate, setup, the decision log and the completion bar take new work.
+- **Built:** nothing. Open questions Q-038 to Q-043 record what this plan left open.

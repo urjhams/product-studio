@@ -527,7 +527,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-018 Verifier: unchecked findings, the taste lens and the severity cut (2026-11-30, layer 16)
 
 - **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.
-- **State:** open
+- **State:** Settled 2026-12-07: the verifier was removed (D-065)
 
 ### Q-019 What counts as a test file for revert-and-rerun (2026-11-30, layer 17)
 
@@ -567,7 +567,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-026 Where the doubt pass is switched on, and how the lens reads the doc (2026-11-30, layer 23)
 
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
-- **State:** open
+- **State:** Partly settled 2026-12-07: the doubt lens was removed (D-065); the sources half stays open
 
 ### Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
 
@@ -623,6 +623,36 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 
 - **Settling act:** the builder picks one: a D- that raises the always-loaded ceiling to 2,100 real tokens, or trimmed skill descriptions that keep every trigger phrase, with a paid trigger run after.
 - **State:** Settled 2026-12-04 by the builder: D-059 in `docs/v3/DECISIONS.md`. The ceiling is 2,100 real tokens, a unit conversion of the old 1,500 at characters / 4, and the row is frozen at 5,997 characters (2,008 real tokens), in characters so a ratio refresh does not move it.
+
+### Q-038 Questions from subagents and workflows (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says whether to build it, after the next real project.
+- **State:** open
+
+### Q-039 A short decision brief at each decision point (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says yes or no.
+- **State:** open
+
+### Q-040 The ADR folder when the builder limits where files may be written (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder names the case, or a project hits it.
+- **State:** open
+
+### Q-041 Teams of several people with their own agents and branches (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** a real team project uses the bundle, or the builder asks.
+- **State:** open
+
+### Q-042 The safety floor outside a studio project (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says yes, with the line it replaces, or no.
+- **State:** open
+
+### Q-043 Max without Ultracode: which orchestrator runs? (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** one Max session with Ultracode off, run by the builder.
+- **State:** open
 
 ## Model-backed evals that were not run
 

@@ -1142,3 +1142,22 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 | largest budget row | 5,099 (product-studio first run, prototype) | 5,099 |
 | graduate before work | 3,009 | 3,085 |
 | tests | 790 | 792 |
+
+## D-064 3.6.0 PR 2: evidence is seen in a project, in the bundle or elsewhere, and every mechanism has a kind (2026-12-07)
+
+- **Order, word for word (3.6.0 plan, PR 2):** "1. Split "seen here:" into "seen in a project:" (a real product project: name it, with the date) and "seen in the bundle:" (the bundle's own runs, evals and reviews). Reclassify every existing entry honestly; most are "in the bundle". 2. Add "kind": "safety" | "convenience" to every mechanism in every module.json, enforced by validate_bundle.py. ... 3. Add the 12-05 and 12-07 evidence above where a mechanism would really have caught the failure. Only then. 4. The README matrix shows the new counts per source and per kind."
+- **Reclassified:** of the 21 "seen here", 17 are the bundle's own stack review, independent review, evals or friction while building it: "seen in the bundle". 4 are "seen in a project": lens-taste and lens-demo-impact (the lost hackathon of the README's first paragraph is Hold On, Big Berlin Hack 2026, 2026-11-29, named in docs/research/2026-11-skillset-research.md R6), and lens-security and lens-security-scope (WonderBook, 2026-12-07: the deployed server had no auth, which these lenses check; no lens ran, because the bundle was not used during the build). Elsewhere 18 and none 10 are unchanged in text.
+- **New evidence applied, and not:** 2026-12-05 (WonderBook, three people merged at 16:21, no setup): not applied. The bundle was not installed, and whether people or agents did the merge is not known; the guards bind only agent sessions in a set-up project. That gap is PR 5's open question on the safety floor outside a studio project. 2026-12-07 ideation test: no mechanism in a module.json covers questions; PR 4 fixes it in prose. 2026-12-07 graduate: only the auth finding maps to a mechanism; the spending cap, the under-18 ban and the illustrator consent map to none.
+- **Kind:** safety 13 (guard_git, guard_merge, guard_secrets, guard_paid_run, guard_private_paths, lens-security, lens-security-scope, the secret and merge deny rules, the paid script rule, the private data rule, both sandbox rules, the trunk-mode land rules); convenience 36. Close calls, made convenience: budget_guard (the usage window resets; no money is spent), lens-doubt (advisory), the auto-land and promote allow rules (they remove a prompt; land.py holds the check).
+- **Doubt kept in view:** five "seen elsewhere" cite only the bundle's own spec (guard_paid_run, the paid script rule, guard_private_paths, the private data rule: spec P2-15, CV-7; lens-validation-impact: spec P0-7). Four are safety and stay by rule; lens-validation-impact goes to the removal review.
+- **Built:** `validate_bundle.py`: `EVIDENCE` is the three prefixes ("seen here:" fails); `kind` must be safety or convenience; a safety entry may not say "none observed". The ledger has a Kind column, counts per source and per kind, and lists for removal only convenience entries with no observed use (24 of 36); a safety entry is never listed. README's ledger paragraph is rewritten in place (its last sentence, "Removing a mechanism removes its row.", is dropped). `friction.md`'s line on evidence uses the new prefixes.
+- **Not changed:** `studio.py audit-instructions` still proposes any installed mechanism without a recent failure, whatever its kind, because `scaffold.json` does not record kind. It belongs to the instruction-audit mechanism that PR 3 puts to the builder.
+- **Tests:** `test_the_old_seen_here_prefix_fails`, `test_a_missing_or_wrong_kind_fails`, `test_a_safety_entry_cannot_say_none_observed`, `test_the_removal_list_never_names_a_safety_entry`, and the ledger tests on the new text.
+
+| Measure | Before | After |
+|---|---|---|
+| mechanisms | 49 | 49 (project 4, bundle 17, elsewhere 18, none 10; safety 13, convenience 36) |
+| words, SKILL.md and references | 40,668 | 40,683 (+15: friction.md names the three prefixes) |
+| always loaded | 5,997 characters | 5,997 |
+| largest budget row | 5,099 | 5,099 |
+| tests | 792 | 796 |

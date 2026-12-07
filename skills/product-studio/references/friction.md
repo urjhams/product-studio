@@ -54,7 +54,7 @@ A failure that recurs is fixed in the project's own loop through a pull request,
 
 ## Mechanisms that answer nothing
 
-A hook, lens, agent or rule stays only while it answers an observed failure. Each one names that failure in `answers` in its `module.json`, as "seen here" (this bundle's own runs) or "seen elsewhere" (a source of the spec); `validate_bundle.py --ledger` lists them, and the README shows the list. A prose rule broken once moves up into a check. One whose failure has not recurred is removed at the retro.
+A convenience hook, lens, agent or rule stays only while it answers an observed failure; a safety one stays on a named threat. Each names it in `answers` in its `module.json`, as "seen in a project", "seen in the bundle" or "seen elsewhere" (an outside source); `validate_bundle.py --ledger` lists the convenience ones with no observed use, and the README shows the list. A prose rule broken once moves up into a check. A convenience mechanism whose failure has not recurred is removed at the retro.
 
 ## What is never a fix
 

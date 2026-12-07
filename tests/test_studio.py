@@ -1214,7 +1214,7 @@ class InstructionAuditTests(unittest.TestCase):
         state = self.root / ".product-studio"
         state.mkdir()
         (state / "scaffold.json").write_text(json.dumps({"modules": {"review-loop": {"answers": {
-            ".claude/hooks/studio/guard_git.py": "seen here: a shared branch was pushed plainly; 2026-11-29; friction.md",
+            ".claude/hooks/studio/guard_git.py": "seen in the bundle: a shared branch was pushed plainly; 2026-11-29; friction.md",
             ".claude/hooks/studio/format.py": "none observed; review for removal after 2026-12-07"}}}}))
 
     def trace(self, *rows: tuple[str, str]) -> None:

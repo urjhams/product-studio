@@ -426,11 +426,20 @@ class LedgerTests(unittest.TestCase):
     def test_every_mechanism_has_an_answer_and_the_unanswered_are_listed(self):
         shown = script("validate_bundle.py", "--ledger").stdout
         self.assertEqual(script("validate_bundle.py").returncode, 0)
-        self.assertRegex(shown, r"Seen here: \d+\. Seen elsewhere: \d+\. None observed: \d+\.")
-        review = shown.split("to review for removal after 2026-12-07 (")[1]
+        self.assertRegex(shown, r"Seen in a project: \d+\. Seen in the bundle: \d+\. Seen elsewhere: \d+\. None observed: \d+\.\nSafety: \d+\. Convenience: \d+\.")
+        review = shown.split("are reviewed for removal at the review date")[1]
         self.assertIn("- hook format.py (review-loop)", review)  # no evidence at all
         self.assertIn("- agent verifier.md (review-loop)", review)  # seen elsewhere only
-        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen here
+        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen in the bundle
+
+    def test_the_removal_list_never_names_a_safety_entry(self):
+        shown = script("validate_bundle.py", "--ledger").stdout
+        review = shown.split("are reviewed for removal at the review date")[1]
+        self.assertIn("| hook guard_paid_run.py (review-loop) | safety |", shown)
+        self.assertIn("seen elsewhere:", shown.split("| hook guard_paid_run.py (review-loop) | safety |")[1].splitlines()[0])
+        for line in shown.splitlines():
+            if "| safety |" in line:
+                self.assertNotIn("- " + line.split(" | ")[0].lstrip("| "), review)
 
     def test_an_answer_without_a_kind_of_evidence_fails(self):
         copy = Path(tempfile.mkdtemp())
@@ -443,7 +452,7 @@ class LedgerTests(unittest.TestCase):
         path.write_text(json.dumps(spec))
         done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
         self.assertEqual(done.returncode, 1)
-        self.assertIn("must start with 'seen here:' or 'seen elsewhere:'", done.stderr)
+        self.assertIn("must start with 'seen in a project:', 'seen in the bundle:' or 'seen elsewhere:'", done.stderr)
 
 
 class ValidatorFailureTests(unittest.TestCase):
@@ -528,6 +537,22 @@ class ValidatorFailureTests(unittest.TestCase):
             del entry["answers"]
         self.edit_json("skills/review-loop/templates/module.json", drop)
         self.assert_fails("the hook format.py has no answers")
+
+    def test_the_old_seen_here_prefix_fails(self):
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].update(answers="seen here: a refused merge; 2026-11; friction.md"))
+        self.assert_fails("must start with 'seen in a project:', 'seen in the bundle:' or 'seen elsewhere:'")
+
+    def test_a_missing_or_wrong_kind_fails(self):
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].pop("kind"))
+        self.assert_fails("has kind None, expected one of safety, convenience")
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].update(kind="optional"))
+        self.assert_fails("has kind 'optional', expected one of safety, convenience")
+
+    def test_a_safety_entry_cannot_say_none_observed(self):
+        def none_observed(spec):
+            spec["settings"][0].update(kind="safety", answers="none observed; review for removal after 2026-12-07")
+        self.edit_json("skills/review-loop/templates/module.json", none_observed)
+        self.assert_fails("lack of observation alone never removes it")
 
     def test_an_empty_answers_on_a_settings_rule_fails(self):
         def blank(spec):

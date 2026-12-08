@@ -14,7 +14,7 @@ Research, ideation follow-ups and leaf lanes may run unattended overnight, as in
 |---|---|---|
 | Goal | one demo moment for judges, fixed deadline | answer one validation question with real users, timeboxed |
 | Rubric | the event rubric, plus partner technology | the validation question and its kill metric |
-| Lenses | demo-impact, correctness, security, taste | validation-impact, correctness, security, taste |
+| Lenses | demo-impact, correctness, security, taste | correctness, security, taste |
 | Checkpoint | every 3 hours | daily |
 | Smoke test | the demo path | the hero flow |
 | Timebox | the event deadline | `timebox_days: 14` |

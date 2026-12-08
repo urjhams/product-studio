@@ -237,7 +237,7 @@ Gate before the next order: unit tests and the validator pass, and the anchoring
 - **Branch:** `v3/06-taste-recipes`
 - **Implements:** P2-13
 - **Spec slice:** `docs/v3/spec.md` lines 536-538, 35-70
-- **Start from:** skills/ideation-lab/templates/taste-board.md; skills/ideation-lab/scripts/ideation.py (check()); skills/ideation-lab/references/design-tools.md; skills/team-forge/templates/agents/design-polish.md; skills/review-loop/templates/agents/lens-taste.md; tests/test_ideation.py
+- **Start from:** skills/ideation-lab/templates/taste-board.md; skills/ideation-lab/scripts/ideation.py (check()); skills/ideation-lab/references/design-tools.md; skills/review-loop/templates/agents/lens-taste.md; tests/test_ideation.py
 - **Decided by the orchestrator, so the layer needs no question:** Keep the yes/no statements the taste lens already reads. Add a references table: `source | what we take | tokens (colour, type, radius, motion) | verified on`. `ideation.py check --lock` fails a reference row with no "what we take" or no date; a row whose tokens could not be read from the source says `not verified`. The design-polish agent brief gains one first-hour task: a `/kit` page (web) or a SwiftUI preview that renders exactly those tokens.
 
 ### Layer 07: Attribution from the leverage map
@@ -353,7 +353,7 @@ Gate before the next order: their tests pass; the replays still pass; the budget
 - **Branch:** `v3/19-slicing-wip`
 - **Implements:** P1-8
 - **Spec slice:** `docs/v3/spec.md` lines 469, 295-304, 305-313, 321-324, 325-335, 345-348, 209-215, 78-89
-- **Start from:** skills/team-forge/templates/scripts/team_check.py (check()); skills/team-forge/templates/hooks/task_admission.py; skills/team-forge/templates/agents/lead.md, builder.md; skills/team-forge/templates/docs/TEAM.md; skills/team-forge/SKILL.md, references/protocols.md; tests/test_team_check.py, tests/test_hooks_team.py
+- **Start from:** skills/team-forge/templates/scripts/team_check.py (check()); skills/team-forge/templates/hooks/task_admission.py; skills/team-forge/templates/docs/TEAM.md; skills/team-forge/SKILL.md, references/protocols.md; tests/test_team_check.py, tests/test_hooks_team.py
 - **Decided by the orchestrator, so the layer needs no question:** `team.json` gains `slices[]` with `id`, `behaviour` (one sentence), `check`, `est_min`, `owner`, `depends_on`, `kept_by_builder`. `team_check.py` fails: a slice without a check, `est_min` outside 10-40, more than 10 slices under one feature, an owner that is no lane, two active slices for one builder agent. Warn when the first slice is not the one marked `riskiest`. The WIP cap of 5 stacked pull requests per lane is read from a count passed in (`--stacked lane=n`), not fetched. A slice with `gate_failures >= 3` is refused by task admission with "back to Decide: attack the premise". RACI, the escalation ladder, the context pack and the human-teams rule go in one new reference page the lead brief points at; the lead brief lists the five context-pack parts as pointers.
 
 ### Layer 20: CONSTRAINTS.md: the quality bar as numbers
@@ -414,7 +414,7 @@ Gate before the next order: unit tests on synthetic logs pass (a replayed `signa
 - **Implements:** P1-10
 - **Spec slice:** `docs/v3/spec.md` lines 471-474, 78-89, 570, 33-73
 - **Start from:** every skills/**/module.json (hooks, agents, rules); scripts/validate_bundle.py (check_module()); README.md; skills/product-studio/references/friction.md; docs/research/2026-11-eval-results.md and docs/research/evidence/ (v2 failures with dates); tests/test_bundle.py, tests/test_modules.py
-- **Decided by the orchestrator, so the layer needs no question:** This layer may read the whole §0 evidence table: it is the source of the `answers` values. Every hook, lens, agent and rule entry in every module.json gets `answers: "<observed failure, date, source>"`; where the bundle has no observed failure for a mechanism, write `answers: "none observed; review for removal after 2026-12-07"` and list those in the README matrix. `validate_bundle.py` fails on a missing or empty `answers`. `validate_bundle.py --ledger` prints the matrix (mechanism, layer of the trust pyramid, answers); the README section is generated from it and a test fails when they differ, so removing a mechanism updates the matrix.
+- **Decided by the orchestrator, so the layer needs no question:** This layer may read the whole §0 evidence table: it is the source of the `answers` values. Every hook, lens, agent and rule entry in every module.json gets `answers: "<observed failure, date, source>"`; where the bundle has no observed failure for a mechanism, write `answers: "none observed; review for removal after 2027-02-07"` and list those in the README matrix. `validate_bundle.py` fails on a missing or empty `answers`. `validate_bundle.py --ledger` prints the matrix (mechanism, layer of the trust pyramid, answers); the README section is generated from it and a test fails when they differ, so removing a mechanism updates the matrix.
 
 ### Layer 27: Event kit: prepare the day before
 

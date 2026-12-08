@@ -14,7 +14,7 @@ python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, sea
 
 `init` also copies `studio.py` into the project as `scripts/studio/studio.py`, so later sessions and lanes need no plugin path.
 
-If the project has a test, build or format command, set it now so the hooks can use it:
+If the project has a test, build or format command, set it now so the gates can use it:
 
 ```sh
 python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile.gates.build_cmd=<command>" "profile.gates.format_cmd=<command> {file}"

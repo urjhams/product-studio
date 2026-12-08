@@ -11,7 +11,7 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Field | Value |
 |---|---|
 | Merge policy | `stack_on_doubt` with spine (version 2 used `ask`; a project that ran on `ask` keeps it, and `ask` stays a valid policy) |
-| Leaf doubt (`review.leaf_doubt`) | `verifier_fixer`: the verifier, then the fixer; no person |
+| Leaf doubt (`review.leaf_doubt`) | `fixer`: the fixer; no person |
 | Spine change (an intent file, a `BH-` tagged test, an irreversible class) | stacked, one finding per message, the lens verdicts as advice, plus the revert-and-rerun status; `unpinned` asks the builder |
 | Pull request for | every slice |
 | CI | required |
@@ -20,11 +20,11 @@ Only through the `graduate` skill, after a verdict on an event or MVP project. N
 | Isolation (`profile.isolation.sandbox`) | `required`: the Bash sandbox with `failIfUnavailable` and the network allowlist; the scaffold stops when the sandbox cannot start |
 | Retro (`profile.retro`) | `sampled`: `studio.py retro --due` at session start; about 1 session in 5, friction first; one change per checkpoint (`friction.md`, The retro) |
 | Constraints (`profile.constraints`) | `interview`: `CONSTRAINTS.md`, set once at setup (`setup-more.md`); a failing `block` row stops the merge, a `warn` is a note; a number with no check command stops it too |
-| Review lenses | five: correctness, tests, security, scope, taste. Demo impact and validation impact are event and prototype only |
+| Review lenses | five: correctness, tests, security, scope, taste. Demo impact is event only |
 | Dependency manifests | spine as well as sensitive: a new package waits for the builder |
 | Growth loop (`profile.learning`) | `on`: at most one lesson offer and one explain-back per report (`references/growth-more.md`); `studio.py learning off` stops it |
 
-The rows for the review machinery, paid calls, the trust ramp, the retro, the release gate, the instruction audit and self-patch are in `production-more.md`: read it before a release, a retro, a model change, a paid call or a doubted change lands.
+The rows for the review machinery, paid calls, the trust ramp, the retro, the release gate and self-patch are in `production-more.md`: read it before a release, a retro, a paid call or a doubted change lands.
 
 ## Factory
 

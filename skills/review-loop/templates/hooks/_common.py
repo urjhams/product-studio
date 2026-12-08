@@ -70,15 +70,13 @@ def matches_any(path: str, patterns: list[str]) -> bool:
     return any(glob_match(path, pattern) for pattern in patterns)
 
 
-def log_friction(root: Path, event: str, tool: str, key: str, reason: str, hook: str = "") -> None:
+def log_friction(root: Path, event: str, tool: str, key: str, reason: str) -> None:
     """Append one line. A repeated block is a rule that is missing, and `studio.py friction` finds it."""
     try:
         path = root / FRICTION_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         entry = {"ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "event": event,
                  "tool": tool, "key": " ".join(key.split())[:80], "reason": " ".join(reason.split())[:300]}
-        if hook:
-            entry["hook"] = hook  # which hook blocked: the instruction audit reads the last day each one fired
         with path.open("a") as handle:
             handle.write(json.dumps(entry) + "\n")
     except OSError:
@@ -87,7 +85,7 @@ def log_friction(root: Path, event: str, tool: str, key: str, reason: str, hook:
 
 def block(reason: str, *, root: Path | None = None, tool: str = "", key: str = "", event: str = "hook-block") -> None:
     if root is not None:
-        log_friction(root, event, tool, key, reason, hook=Path(sys.argv[0]).stem)
+        log_friction(root, event, tool, key, reason)
     print(reason, file=sys.stderr)
     raise SystemExit(2)
 

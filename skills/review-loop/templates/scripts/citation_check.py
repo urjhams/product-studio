@@ -7,7 +7,7 @@ An id written in parentheses (D, A, BH or Q, a dash, then digits) in a tracked f
 `## <id>` heading in docs/agent/DECISIONS.md (D- and A-), BEHAVIORS.md (BH-) or OPEN_QUESTIONS.md (Q-). Markdown
 files are not scanned: they are prose and the registers themselves. Exit 0 when all resolve or when
 `profile.gates.citations` is `off`; exit 1 and name each file, id and fix otherwise. Standard library only.
-verify_on_stop.py and land.py run it when the profile says `all` (production).
+land.py runs it when the profile says `all` (production).
 
 Answers: code that cites a decision which was never logged, or a typo in its number, reads as a reason and is not one
 (Diaphana: boundary_check.py fails on an id that does not resolve).

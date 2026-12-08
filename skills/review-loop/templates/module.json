@@ -81,50 +81,12 @@
       }
     },
     {
-      "src": "hooks/guard_search.py",
-      "dst": ".claude/hooks/studio/guard_search.py",
-      "exec": true,
-      "fill": false,
-      "answers": "none observed; review for removal after 2026-12-07",
-      "kind": "convenience"
-    },
-    {
-      "src": "hooks/format.py",
-      "dst": ".claude/hooks/studio/format.py",
-      "exec": true,
-      "fill": false,
-      "answers": "none observed; review for removal after 2026-12-07",
-      "kind": "convenience"
-    },
-    {
-      "src": "hooks/verify_on_stop.py",
-      "dst": ".claude/hooks/studio/verify_on_stop.py",
-      "exec": true,
-      "fill": false,
-      "answers": "seen elsewhere: Diaphana won with a free local gate and no CI or review hook, so the gate must run where the work ends; 2026-11-30; spec section 0 (Diaphana, D-004, D-007)",
-      "kind": "convenience"
-    },
-    {
       "src": "hooks/friction_log.py",
       "dst": ".claude/hooks/studio/friction_log.py",
       "exec": true,
       "fill": false,
       "answers": "seen in the bundle: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known",
       "kind": "convenience"
-    },
-    {
-      "src": "hooks/audit_model.py",
-      "dst": ".claude/hooks/studio/audit_model.py",
-      "exec": true,
-      "fill": false,
-      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
-      "kind": "convenience",
-      "when": {
-        "field": "profile.retro",
-        "in": [
-          "sampled"
-        ]
-      }
     },
     {
       "src": "scripts/merge_policy.py",
@@ -186,12 +148,6 @@
       "kind": "safety"
     },
     {
-      "src": "agents/lens-scope.md",
-      "dst": ".claude/agents/lens-scope.md",
-      "answers": "none observed; review for removal after 2026-12-07",
-      "kind": "convenience"
-    },
-    {
       "src": "agents/lens-taste.md",
       "dst": ".claude/agents/lens-taste.md",
       "answers": "seen in a project: the lost hackathon (Big Berlin Hack 2026, Hold On) had a product whose value was invisible and whose track fit was weak, and nothing judged the screens; 2026-11-29; README.md, first paragraph, and docs/research/2026-11-skillset-research.md R6",
@@ -201,12 +157,6 @@
       "src": "agents/lens-demo-impact.md",
       "dst": ".claude/agents/lens-demo-impact.md",
       "answers": "seen in a project: the lost hackathon (Big Berlin Hack 2026, Hold On) gave the demo story two hours at the end; 2026-11-29; README.md, first paragraph, and docs/research/2026-11-skillset-research.md R6",
-      "kind": "convenience"
-    },
-    {
-      "src": "agents/lens-validation-impact.md",
-      "dst": ".claude/agents/lens-validation-impact.md",
-      "answers": "seen elsewhere: a prototype timebox spent on work that does not help answer the validation question; 2026-11-30; spec P0-7 (the prototype column of section 2)",
       "kind": "convenience"
     },
     {
@@ -220,30 +170,6 @@
       "dst": ".claude/agents/lens-security-scope.md",
       "answers": "seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8",
       "kind": "safety"
-    },
-    {
-      "src": "agents/verifier.md",
-      "dst": ".claude/agents/verifier.md",
-      "when": {
-        "field": "profile.review.verifier",
-        "in": [
-          "medium"
-        ]
-      },
-      "answers": "seen elsewhere: a wrong lens finding sends the fixer to change good code and costs a fixer round and a new review; 2026-11-30; spec P1-5, glendonize L.8 and L.16",
-      "kind": "convenience"
-    },
-    {
-      "src": "agents/lens-doubt.md",
-      "dst": ".claude/agents/lens-doubt.md",
-      "when": {
-        "field": "profile.review.doubt",
-        "in": [
-          "spine"
-        ]
-      },
-      "answers": "seen elsewhere: a plan for a change git revert cannot undo is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18)",
-      "kind": "convenience"
     },
     {
       "src": "agents/fixer.md",
@@ -263,7 +189,7 @@
       "when": {
         "field": "profile.review.leaf_doubt",
         "in": [
-          "verifier_fixer"
+          "fixer"
         ]
       },
       "answers": "seen elsewhere: a release with no written way back, no flag on its risky parts and no numbers to stop on is judged by feel; 2026-11-30; addy shipping-and-launch (spec P1-19)"
@@ -346,49 +272,6 @@
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_merge.py"
                 }
               ]
-            },
-            {
-              "matcher": "WebSearch",
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/guard_search.py"
-                }
-              ]
-            }
-          ],
-          "PostToolUse": [
-            {
-              "matcher": "Write|Edit|MultiEdit",
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/format.py",
-                  "timeout": 60
-                }
-              ]
-            }
-          ],
-          "Stop": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/verify_on_stop.py",
-                  "timeout": 900
-                }
-              ]
-            }
-          ],
-          "SubagentStop": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/verify_on_stop.py",
-                  "timeout": 900
-                }
-              ]
             }
           ],
           "PermissionRequest": [
@@ -420,32 +303,6 @@
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
                   "timeout": 10
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    {
-      "name": "instruction audit on model change",
-      "answers": "seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22",
-      "kind": "convenience",
-      "when": {
-        "field": "profile.retro",
-        "in": [
-          "sampled"
-        ]
-      },
-      "add": {
-        "hooks": {
-          "PostModelSwitch": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/audit_model.py",
-                  "timeout": 30
                 }
               ]
             }

@@ -24,8 +24,7 @@ PLAN = {
     "lanes": [
         {"name": "core", "owner": "agent", "agent": "builder-core", "paths": ["Sources/Core/**", "Package.swift"],
          "test_cmd": "swift test", "mechanism": "subagent"},
-        {"name": "ui", "owner": "agent", "agent": "design-polish", "paths": ["App/Views/**"], "mechanism": "subagent",
-         "starts_at_hour": 0},
+        {"name": "ui", "owner": "agent", "agent": "builder-ui", "paths": ["App/Views/**"], "mechanism": "subagent"},
     ],
 }
 
@@ -106,21 +105,11 @@ class TeamCheckTests(unittest.TestCase):
         self.assert_problem(lambda plan: plan["lanes"].append(dict(plan["lanes"][0], paths=["Other/**"])), "listed twice")
 
     def test_the_plan_profile_limits_the_mechanisms(self):
-        team = lambda plan: plan["lanes"][0].update(mechanism="agent-team")
         flow = lambda plan: plan["lanes"][0].update(mechanism="workflow")
-        self.assertEqual(self.problems(team), [])
         self.assertEqual(self.problems(flow), [])
         self.project("pro")
-        self.assert_problem(team, "outside this plan profile")
         self.assert_problem(flow, "needs the builder's approval")
         self.assertEqual(self.problems(lambda plan: plan["lanes"][0].update(mechanism="workflow", approved="D-004")), [])
-
-    def test_design_polish_starts_at_hour_zero(self):
-        self.assert_problem(lambda plan: plan["lanes"].pop(), "no design-polish lane")
-        self.assert_problem(lambda plan: plan["lanes"][1].update(starts_at_hour=16), "starts at hour 0")
-        self.assert_problem(lambda plan: plan["lanes"][1].pop("starts_at_hour"), "starts at hour 0")
-        no_ui = lambda plan: (plan["lanes"].pop(), plan.update(no_ui_reason="a command-line tool"))
-        self.assertEqual(self.problems(no_ui), [])
 
     def test_the_spike_is_named_before_anything_fans_out(self):
         self.assert_problem(lambda plan: plan["spike"].update(pass_rule=""), "pass_rule")
@@ -159,7 +148,7 @@ class TeamCheckTests(unittest.TestCase):
         self.assertEqual(self.run_main()[0], 0)
         code, text = self.run_main("--fan-out")
         self.assertEqual(code, 1)
-        self.assertIn("only the spike lanes (core) and design-polish run", text)
+        self.assertIn("only the spike lanes (core) run", text)
         self.problems(lambda plan: plan["spike"].update(status="passed"))
         self.assertEqual(self.run_main("--fan-out")[0], 0)
 

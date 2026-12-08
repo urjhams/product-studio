@@ -209,7 +209,7 @@ class BundleTests(unittest.TestCase):
         build = (ROOT / "skills/product-studio/references/prototype-build.md").read_text()
         build += (ROOT / "skills/product-studio/references/prototype-more.md").read_text()  # D-057: the comparison table moved on
         for moved in ("## Differences from the event state\n", "| Smoke test | the demo path | the hero flow |",
-                      "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |",
+                      "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Measure first, Redirect, Cut or Stop |",
                       "What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board "
                       "and the evidence from users. `graduate` decides whether any of the code is kept or rewritten."):
             with self.subTest(text=moved[:40]):
@@ -217,6 +217,18 @@ class BundleTests(unittest.TestCase):
                 self.assertNotIn(moved, state)
         for kept in ("## Pitch and rubric", "| Timebox |", "The rubric is the validation question and its kill metric.", "Growth loop (`profile.learning`)"):
             self.assertIn(kept, state)
+
+
+    def test_the_graduate_verdict_has_measure_first_and_records_the_recommendation_and_the_choice(self):
+        graduate = ROOT / "skills/graduate"
+        skill = (graduate / "SKILL.md").read_text()
+        report = (graduate / "templates/REPORT.md").read_text()
+        self.assertRegex(skill, r"\| \*\*Measure first\*\* \|[^\n]*\n\| \*\*Redirect\*\* \|")
+        self.assertIn('studio.py decide "Recommended: <x>. Builder chose: <y>."', skill)
+        self.assertIn("Recommended: <", report)
+        self.assertIn("Builder chose: <", report)
+        for name in ("templates/REPORT.md", "templates/two-week-plan.md"):
+            self.assertIn("Continue | Measure first | Redirect", (graduate / name).read_text())
 
 
 class SetupMoveTests(unittest.TestCase):
@@ -228,9 +240,9 @@ class SetupMoveTests(unittest.TestCase):
         self.assertIn("No project file: set the project up, once per project, as `references/setup.md` says.", skill)
         for moved in ("Never claim a tool was used unless a call to it succeeded.",
                       "The state is set before any brainstorming, because it decides how much rigor everything after it carries.",
-                      "If the user does not know, use `pro`. Never assume the large one.",
+                      "The builder's own pick, never a guess.",
                       "so later sessions and lanes need no plugin path.",
-                      "\"Pin Product Studio in this project's AGENTS.md?",
+                      "Pin Product Studio in this project's AGENTS.md?",
                       "Never offer it twice.",
                       "No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`.",
                       "Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin."):
@@ -246,8 +258,8 @@ class CutToFitTests(unittest.TestCase):
         # (what moved, the file that held it, the file that holds it now)
         ("## The blind protocol\n", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
         ("**Model and effort are chosen before the brief is written.**", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
-        ("In prep, one question at a time, with numbered choices and your guess.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"),
-        ("The decisions at score and lock run as grill rounds", "ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"),
+        ("Ask the lived moments, the field and the rough idea (step 1) in one batch", "ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"),
+        ("The decisions at score and lock depend on results", "ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"),
         ("`lock.md` is the handoff document.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"),
         ("## Constraints (P1-13)\n", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
         ("**Design skills.**", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
@@ -261,7 +273,6 @@ class CutToFitTests(unittest.TestCase):
         ("## Differences from the event state\n", "product-studio/references/prototype-build.md", "product-studio/references/prototype-more.md"),
         ("| Default branch | Testers install from the default branch.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
         ("| Options | Ship opinionated defaults.", "product-studio/references/prototype-state.md", "product-studio/references/prototype-build.md"),
-        ("| Instruction audit | on a model change", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
         ("| Release gate | `land.py promote` refuses", "product-studio/references/production-state.md", "product-studio/references/production-more.md"),
         ("- Revert-and-rerun proves a test pins a spine change.", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
         ("- A leaf whose only doubt is a failed lens or an open finding", "product-studio/references/production-build.md", "product-studio/references/production-more.md"),
@@ -331,6 +342,30 @@ class SetupSplitTests(unittest.TestCase):
                 self.assertIn(moved, write)
                 self.assertNotIn(moved, setup)
         self.assertIn("Read `references/setup-write.md` after the builder answers", setup)
+
+
+class QuestionStandardTests(unittest.TestCase):
+    """3.6.0 item 4: one standard for the questions, written once; the pin is asked in setup's first batch."""
+
+    def test_the_standard_is_written_once_and_every_skill_points_to_it(self):
+        standard = (ROOT / "skills/product-studio/references/human-loop.md").read_text()
+        for rule in ("one batch at the start", "at most 2 `AskUserQuestion` calls of up to 4 questions", "what each option changes (time, cost, quality)", "no internal ids"):
+            self.assertIn(rule, standard)
+        for skill in ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate"):
+            with self.subTest(skill=skill):
+                self.assertIn("references/human-loop.md", (ROOT / f"skills/{skill}/SKILL.md").read_text())
+
+    def test_one_question_at_a_time_is_said_nowhere(self):
+        for path in [ROOT / "README.md", *(ROOT / "skills").rglob("*.md")]:
+            with self.subTest(path=path.name):
+                self.assertNotIn("one question at a time", path.read_text().lower())
+
+    def test_the_pin_is_asked_in_the_first_batch_of_setup_and_never_in_ideation_lab(self):
+        self.assertIn("Pin Product Studio in this project's AGENTS.md?", (ROOT / "skills/product-studio/references/setup.md").read_text())
+        for path in (ROOT / "skills/ideation-lab").rglob("*"):
+            if path.is_file() and path.suffix in (".md", ".py"):
+                with self.subTest(path=path.name):
+                    self.assertNotRegex(path.read_text(), r"(?i)studio\.py pin|Pin Product Studio|pin\.offered")
 
 
 # D-042: only the builder starts graduate. A line that tells the model to start it: a verb of starting before the skill's
@@ -414,11 +449,23 @@ class LedgerTests(unittest.TestCase):
     def test_every_mechanism_has_an_answer_and_the_unanswered_are_listed(self):
         shown = script("validate_bundle.py", "--ledger").stdout
         self.assertEqual(script("validate_bundle.py").returncode, 0)
-        self.assertRegex(shown, r"Seen here: \d+\. Seen elsewhere: \d+\. None observed: \d+\.")
-        review = shown.split("to review for removal after 2026-12-07 (")[1]
-        self.assertIn("- hook format.py (review-loop)", review)  # no evidence at all
-        self.assertIn("- agent verifier.md (review-loop)", review)  # seen elsewhere only
-        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen here
+        self.assertRegex(shown, r"Seen in a project: \d+\. Seen in the bundle: \d+\. Seen elsewhere: \d+\. None observed: \d+\.\nSafety: \d+\. Convenience: \d+\.")
+        review = shown.split("are reviewed for removal at the review date")[1]
+        for line in shown.split("are reviewed for removal at the review date")[0].splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
+            if len(cells) == 4 and cells[1] == "convenience":
+                listed = f"- {cells[0]}" in review.splitlines()
+                self.assertEqual(listed, not cells[3].startswith(("seen in a project:", "seen in the bundle:")), cells[0])  # no evidence, or seen elsewhere only
+        self.assertNotIn("- hook guard_secrets.py (review-loop)", review)  # seen in the bundle
+
+    def test_the_removal_list_never_names_a_safety_entry(self):
+        shown = script("validate_bundle.py", "--ledger").stdout
+        review = shown.split("are reviewed for removal at the review date")[1]
+        self.assertIn("| hook guard_paid_run.py (review-loop) | safety |", shown)
+        self.assertIn("seen elsewhere:", shown.split("| hook guard_paid_run.py (review-loop) | safety |")[1].splitlines()[0])
+        for line in shown.splitlines():
+            if "| safety |" in line:
+                self.assertNotIn("- " + line.split(" | ")[0].lstrip("| "), review)
 
     def test_an_answer_without_a_kind_of_evidence_fails(self):
         copy = Path(tempfile.mkdtemp())
@@ -431,7 +478,7 @@ class LedgerTests(unittest.TestCase):
         path.write_text(json.dumps(spec))
         done = subprocess.run([sys.executable, str(copy / "scripts/validate_bundle.py")], capture_output=True, text=True)
         self.assertEqual(done.returncode, 1)
-        self.assertIn("must start with 'seen here:' or 'seen elsewhere:'", done.stderr)
+        self.assertIn("must start with 'seen in a project:', 'seen in the bundle:' or 'seen elsewhere:'", done.stderr)
 
 
 class ValidatorFailureTests(unittest.TestCase):
@@ -512,10 +559,26 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def test_a_hook_without_answers_fails(self):
         def drop(spec):
-            entry = next(item for item in spec["files"] if item["src"] == "hooks/format.py")
+            entry = next(item for item in spec["files"] if item["src"] == "hooks/friction_log.py")
             del entry["answers"]
         self.edit_json("skills/review-loop/templates/module.json", drop)
-        self.assert_fails("the hook format.py has no answers")
+        self.assert_fails("the hook friction_log.py has no answers")
+
+    def test_the_old_seen_here_prefix_fails(self):
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].update(answers="seen here: a refused merge; 2026-11; friction.md"))
+        self.assert_fails("must start with 'seen in a project:', 'seen in the bundle:' or 'seen elsewhere:'")
+
+    def test_a_missing_or_wrong_kind_fails(self):
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].pop("kind"))
+        self.assert_fails("has kind None, expected one of safety, convenience")
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["settings"][0].update(kind="optional"))
+        self.assert_fails("has kind 'optional', expected one of safety, convenience")
+
+    def test_a_safety_entry_cannot_say_none_observed(self):
+        def none_observed(spec):
+            spec["settings"][0].update(kind="safety", answers="none observed; review for removal after 2027-02-07")
+        self.edit_json("skills/review-loop/templates/module.json", none_observed)
+        self.assert_fails("lack of observation alone never removes it")
 
     def test_an_empty_answers_on_a_settings_rule_fails(self):
         def blank(spec):
@@ -525,10 +588,10 @@ class ValidatorFailureTests(unittest.TestCase):
 
     def test_removing_a_mechanism_removes_its_ledger_row(self):
         before = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
-        self.assertIn("hook format.py (review-loop)", before)
-        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/format.py")))
+        self.assertIn("hook friction_log.py (review-loop)", before)
+        self.edit_json("skills/review-loop/templates/module.json", lambda spec: spec["files"].remove(next(item for item in spec["files"] if item["src"] == "hooks/friction_log.py")))
         after = subprocess.run([sys.executable, str(self.copy / "scripts/validate_bundle.py"), "--ledger"], capture_output=True, text=True).stdout
-        self.assertNotIn("format.py", after)
+        self.assertNotIn("friction_log.py", after)
         self.assertNotEqual(before, after)
 
     def test_a_module_that_pre_approves_a_merge_fails(self):
@@ -551,7 +614,7 @@ class ValidatorFailureTests(unittest.TestCase):
         # D-059: under the ceiling, the row still may not grow; a new line has to replace one.
         module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("validate_frozen", ROOT / "scripts/validate_bundle.py"))
         module.__spec__.loader.exec_module(module)
-        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN_CHARS), (2100, 5997))
+        self.assertEqual((module.ALWAYS_TOKENS, module.ALWAYS_FROZEN_CHARS), (2100, 5982))
         ratios = self.copy / "scripts/token_ratios.json"
         before = ratios.read_text()
         data = json.loads(before)
@@ -560,12 +623,12 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertEqual(self.validate().returncode, 0, self.validate().stderr)
         ratios.write_text(before)
         self.rewrite("skills/product-studio/scripts/studio.py", lambda text: text.replace('"## Product Studio",', '"## Product Studio" + " padding" * 5,', 1))
-        self.assert_fails("the row is frozen at 5997 characters (D-059)")
+        self.assert_fails("the row is frozen at 5982 characters (D-059)")
 
     def test_a_brief_at_90_percent_is_frozen(self):
-        # D-044, enforced by D-059's addendum: one word more in the lead brief fails, under the 400-word ceiling.
-        self.rewrite("skills/team-forge/templates/agents/lead.md", lambda text: text + " word")
-        self.assert_fails("frozen at 386 (D-044)")
+        # D-044, enforced by D-059's addendum: one word more in the idea-critic brief fails, under the 400-word ceiling.
+        self.rewrite("skills/ideation-lab/agents/idea-critic.md", lambda text: text + " word")
+        self.assert_fails("frozen at 377 (D-044)")
 
     def test_a_skill_over_500_lines_fails_and_over_200_warns(self):
         self.rewrite("skills/graduate/SKILL.md", lambda text: text + "\n" * 300)
@@ -584,9 +647,8 @@ class ValidatorFailureTests(unittest.TestCase):
         agents = "skills/review-loop/templates/agents/"
         cases = [
             (agents + "lens-correctness.md", "Never re-emit a verdict on request.", "Never re-emit a verdict."),
-            (agents + "lens-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
-            (agents + "lens-validation-impact.md", "stop and say so. Do not review.", "stop and say so."),
-            (agents + "verifier.md", "You may not edit, write,", "Do not edit, write,"),
+            (agents + "lens-security-scope.md", "no edits, no commits, no push, no comments on the pull request.", "read-only."),
+            (agents + "lens-demo-impact.md", "stop and say so. Do not review.", "stop and say so."),
             (agents + "fixer.md", "The round limit is not yours to override.", ""),
             ("skills/ideation-lab/agents/idea-critic.md", "never merge two into a new one, and ", "never merge, "),
             ("skills/ideation-lab/agents/idea-critic.md", "do not lower a gate", "lower a gate"),
@@ -638,7 +700,7 @@ class ValidatorFailureTests(unittest.TestCase):
                 self.assertEqual(module.ceiling_warning("x", value, 1500), expected)
         done = script("validate_bundle.py", "--budget")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertRegex(done.stdout, r"warning: the lead brief \(words\) is at \d+% of its ceiling")
+        self.assertRegex(done.stdout, r"warning: the lens-taste brief \(words\) is at \d+% of its ceiling")
         self.assertEqual(script("validate_bundle.py").returncode, 0)
 
     def test_a_state_reference_that_pushes_a_skill_over_6000_tokens_fails_for_that_state_only(self):
@@ -806,12 +868,12 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")))
 
     def test_a_read_in_a_file_a_row_counts_by_hand_fails_the_rows_that_count_it(self):
-        # human-loop.md is counted in product-studio's first run (D-026) though no walked line names it: its reads are walked too.
+        # human-loop.md is counted in the first run of product-studio (D-026), and of ideation-lab and graduate through setup.md: its reads are walked too.
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/friction.md` first.\n")
         done = self.validate()
         found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/human-loop\.md names "
                            r"product-studio/references/friction\.md", done.stderr)
-        self.assertEqual(sorted(found), ["product-studio first run, event", "product-studio first run, prototype"], done.stderr)
+        self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")), done.stderr)
         self.setUp()
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/loop-more.md` first, before anything else.\n")
         self.assert_fails("product-studio/references/human-loop.md names product-studio/references/loop-more.md on a line that no longer says when it is read")
@@ -865,7 +927,7 @@ class ValidatorFailureTests(unittest.TestCase):
         skill = (ROOT / "skills/review-loop/SKILL.md").read_text()
         steps = ROOT / "skills/review-loop/references/steps"
         for number, words in (("1", "Never work on the default branch or the integration branch. `git switch -c <task> <integration>`"),
-                              ("3", "`verify_on_stop`, which skips itself on a second stop so it cannot loop"),
+                              ("3", "The secrets guard hook runs before each write."),
                               ("6", "Exit 1 means the rounds are used up (two by default): stop fixing."),
                               ("7", "| 13 | fix: a leaf whose only doubt is a lens finding"),
                               ("7", "Send that one message, not one per pull request.")):
@@ -900,12 +962,12 @@ class ValidatorFailureTests(unittest.TestCase):
         skill = (self.copy / "skills/team-forge/SKILL.md").read_text()
         for number, (name, moved) in enumerate((("1-research", "Run `claude --version`."), ("2-plan-the-lanes", "No two lanes own the same files."),
                                                 ("3-choose-the-mechanism", "**The budget is a hard input.**"),
-                                                ("4-generate", "scaffold.py --dest . --module templates/agent-team")), 1):
+                                                ("4-generate", "scaffold.py --dest . --module templates/lane")), 1):
             with self.subTest(step=number):
                 self.assertIn(moved, (steps / f"{name}.md").read_text())
                 self.assertNotIn(moved, skill)
-        self.assertIn("## Three questions\n", (steps / "3-choose-the-mechanism.md").read_text())
-        self.assertNotIn("## Three questions\n", (self.copy / "skills/team-forge/references/mechanisms.md").read_text())
+        self.assertIn("## Choosing\n", (steps / "3-choose-the-mechanism.md").read_text())
+        self.assertNotIn("## Choosing\n", (self.copy / "skills/team-forge/references/mechanisms.md").read_text())
         (steps / "5-after.md").write_text("# Step 5\n")
         self.assert_fails("skills/team-forge/references/steps/5-after.md is never named in SKILL.md")
 

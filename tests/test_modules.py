@@ -1,6 +1,7 @@
 """The real modules, installed into a scratch project: every file lands, every hook runs, nothing is left unfilled."""
 from __future__ import annotations
 
+import getpass
 import io
 import json
 import re
@@ -21,12 +22,13 @@ import scaffold  # noqa: E402
 import studio  # noqa: E402
 
 REVIEW = ROOT / "skills/review-loop/templates"
-BUDGET = REVIEW / "budget"
 TEAM = ROOT / "skills/team-forge/templates"
-LANE, FLAG = TEAM / "lane", TEAM / "agent-team"
+LANE = TEAM / "lane"
 GUARDRAILS = ROOT / "skills/graduate/templates/guardrails/swift"
-LANE_VALUES = {"LANE": "core", "LANE_PATHS": "Sources/Core/**", "LANE_TEST_CMD": "swift test"}
+LANE_VALUES = {"LANE": "core"}
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
+# Root writes into a folder whatever its mode, so a check that a read-only folder stops the install is skipped as root.
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 class ModuleCase(unittest.TestCase):
@@ -52,7 +54,7 @@ class ModuleCase(unittest.TestCase):
         return code, out.getvalue()
 
     def everything(self, dest: Path) -> None:
-        for module, values in ((REVIEW, None), (BUDGET, None), (TEAM, None), (LANE, LANE_VALUES)):
+        for module, values in ((REVIEW, None), (TEAM, None), (LANE, LANE_VALUES)):
             code, text = self.install(dest, module, values)
             self.assertEqual(code, 0, text)
 
@@ -73,8 +75,8 @@ class InstallTests(ModuleCase):
         self.everything(dest)
         agents = sorted((dest / ".claude/agents").glob("*.md"))
         self.assertEqual(sorted(path.stem for path in agents), [
-            "builder-core", "design-polish", "eval", "fixer", "lead", "lens-correctness", "lens-correctness-tests",
-            "lens-demo-impact", "lens-scope", "lens-security", "lens-security-scope", "lens-taste", "lens-tests", "lens-validation-impact", "researcher"])
+            "fixer", "lens-correctness", "lens-correctness-tests", "lens-demo-impact", "lens-security", "lens-security-scope",
+            "lens-taste", "lens-tests", "researcher"])
         for path in agents:
             with self.subTest(path.name):
                 head = dict(line.split(": ", 1) for line in path.read_text().split("---")[1].strip().splitlines())
@@ -83,24 +85,22 @@ class InstallTests(ModuleCase):
                 self.assertIn(head["effort"], studio.EFFORTS)
                 self.assertNotIn("temperature", head)
                 self.assertNotIn(": ", head["description"], "a second colon breaks the frontmatter")
-                if path.stem.startswith("lens-") or path.stem in ("eval", "researcher"):
+                if path.stem.startswith("lens-") or path.stem == "researcher":
                     self.assertFalse({"Edit", "Write", "Agent"} & set(re.split(r",\s*", head["tools"])), "a judge does not write")
 
     def test_the_budget_decides_the_tier(self):
-        for plan, lead, taste in (("max", "opus", "opus"), ("pro", "sonnet", "opus")):
+        for plan, effort in (("max", "high"), ("pro", "medium")):
             dest = self.project("event", plan)
             self.everything(dest)
-            self.assertIn(f"model: {lead}", (dest / ".claude/agents/lead.md").read_text())
-            self.assertIn(f"model: {taste}", (dest / ".claude/agents/lens-taste.md").read_text())
-            self.assertIn("model: sonnet", (dest / ".claude/agents/builder-core.md").read_text())
+            self.assertIn("model: opus", (dest / ".claude/agents/lens-taste.md").read_text())
+            self.assertIn(f"effort: {effort}", (dest / ".claude/agents/lens-security.md").read_text())
 
     def test_every_hook_in_the_settings_exists_and_runs_from_where_it_was_installed(self):
         dest = self.project()
         self.everything(dest)
         settings = json.loads((dest / ".claude/settings.json").read_text())
         commands = [hook["command"] for groups in settings["hooks"].values() for group in groups for hook in group["hooks"]]
-        commands.append(settings["statusLine"]["command"])
-        self.assertGreaterEqual(len(commands), 14)
+        self.assertGreaterEqual(len(commands), 8)
         for command in commands:
             with self.subTest(command):
                 script = Path(command.replace('python3 "$CLAUDE_PROJECT_DIR"', str(dest)))
@@ -128,14 +128,12 @@ class InstallTests(ModuleCase):
             self.assertIn(f"Budget guard at {guard}%", text)
             self.assertTrue((dest / "docs/agent/handoff/core.md").is_file())
 
-    def test_a_prototype_installs_its_lens_and_no_verifier_no_revert_check_and_no_ci(self):
+    def test_a_prototype_installs_no_revert_check_and_no_ci(self):
         dest = self.project("prototype")
         self.everything(dest)
-        self.assertTrue((dest / ".claude/agents/lens-validation-impact.md").is_file())
         installed = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() and ".git/" not in p.as_posix()]
         for path in installed:
-            self.assertNotRegex(path, r"verifier|revert|mutation|^\.github/", path)
-        self.assertIn("--lens validation-impact", (dest / ".claude/agents/lens-validation-impact.md").read_text())
+            self.assertNotRegex(path, r"revert|mutation|^\.github/", path)
 
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
         for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
@@ -183,33 +181,10 @@ class InstallTests(ModuleCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             self.assertEqual(scaffold.uninstall(dest, "review-loop"), 2)
-            for name in ("lane", "team", "budget", "review-loop"):
+            for name in ("lane", "team", "review-loop"):
                 self.assertEqual(scaffold.uninstall(dest, name), 0, name)
         self.assertFalse((dest / ".claude").exists(), "an uninstall leaves nothing of ours behind")
         self.assertFalse((dest / "scripts/studio/land.py").exists())
-
-    def test_a_status_line_the_project_already_has_is_kept(self):
-        dest = self.project()
-        (dest / ".claude").mkdir()
-        (dest / ".claude/settings.json").write_text(json.dumps({"statusLine": {"type": "command", "command": "mine"}}))
-        self.install(dest, REVIEW)
-        code, text = self.install(dest, BUDGET)
-        self.assertEqual(code, 0, text)
-        self.assertIn("kept (the project already sets it): statusLine", text)
-        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["statusLine"]["command"], "mine")
-
-    def test_agent_teams_follow_the_plan_profile(self):
-        dest = self.project("event", "max")
-        self.install(dest, REVIEW)
-        self.install(dest, TEAM)
-        self.assertEqual(self.install(dest, FLAG)[0], 0)
-        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"], {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"})
-        dest = self.project("event", "pro")
-        self.install(dest, REVIEW)
-        self.install(dest, TEAM)
-        code, text = self.install(dest, FLAG)
-        self.assertEqual(code, 2)
-        self.assertIn("outside this plan profile", text)
 
     def test_guardrails_come_with_the_production_state(self):
         dest = self.project("event")
@@ -221,48 +196,31 @@ class InstallTests(ModuleCase):
         self.assertEqual(code, 0, text)
         self.assertEqual((dest / ".swiftlint.yml").read_text(), (GUARDRAILS / "swiftlint.standard.yml").read_text())
         self.assertTrue((dest / "scripts/check.sh").stat().st_mode & 0o111)
-        self.assertTrue((dest / "docs/agent/ANTI-SLOP.md").is_file())
-
-    def test_a_lane_pre_approves_its_own_test_command_whatever_it_contains(self):
-        dest = self.project()
-        self.install(dest, REVIEW)
-        self.install(dest, TEAM)
-        command = 'swift test --filter "Core\\Scoring"'
-        code, text = self.install(dest, LANE, {**LANE_VALUES, "LANE_TEST_CMD": command})
-        self.assertEqual(code, 0, text)
-        allow = json.loads((dest / ".claude/settings.json").read_text())["permissions"]["allow"]
-        self.assertIn(f"Bash({command})", allow)
 
     def test_a_protected_path_stops_the_install_cleanly_and_a_second_run_continues(self):
+        user = mock.patch.dict(os.environ, {"USER": os.environ.get("USER") or getpass.getuser()})  # USER may be unset (root in CI)
+        user.start()
+        self.addCleanup(user.stop)
         dest = self.project()
         (dest / ".claude").mkdir()
-        (dest / ".claude").chmod(0o500)
-        self.addCleanup((dest / ".claude").chmod, 0o700)
-        code, text = self.install(dest, REVIEW)
-        self.assertEqual(code, 2)
-        self.assertIn("cannot write .claude/hooks/studio/_common.py", text)
-        self.assertIn("cannot write .claude/settings.json", text)
-        self.assertIn("ask the builder to run this same command", text)
-        self.assertNotIn("Traceback", text)
-        self.assertTrue((dest / "scripts/studio/land.py").is_file(), "what the host allows is still written")
-        self.assertFalse((dest / ".claude/settings.json").exists())
+        with self.subTest(check="a read-only folder stops the install"):
+            if AS_ROOT:
+                self.skipTest("root writes into a folder whose mode is 0o500, so nothing is protected")
+            (dest / ".claude").chmod(0o500)
+            self.addCleanup((dest / ".claude").chmod, 0o700)
+            code, text = self.install(dest, REVIEW)
+            self.assertEqual(code, 2)
+            self.assertIn("cannot write .claude/hooks/studio/_common.py", text)
+            self.assertIn("cannot write .claude/settings.json", text)
+            self.assertIn("ask the builder to run this same command", text)
+            self.assertNotIn("Traceback", text)
+            self.assertTrue((dest / "scripts/studio/land.py").is_file(), "what the host allows is still written")
+            self.assertFalse((dest / ".claude/settings.json").exists())
         (dest / ".claude").chmod(0o700)
         code, text = self.install(dest, REVIEW)
         self.assertEqual(code, 0, text)
         self.assertTrue((dest / ".claude/agents/fixer.md").is_file())
         self.assertTrue((dest / "scripts/studio/land.py").is_file())
-
-    def test_only_a_state_with_a_verifier_installs_its_agent(self):
-        for state, installed in (("event", False), ("prototype", False), ("production", True)):
-            with self.subTest(state=state):
-                dest = self.project(state)
-                self.everything(dest)
-                path = dest / ".claude/agents/verifier.md"
-                self.assertEqual(path.is_file(), installed)
-                if installed:
-                    head = dict(line.split(": ", 1) for line in path.read_text().split("---")[1].strip().splitlines())
-                    self.assertEqual((head["model"], head["effort"]), ("sonnet", "medium"))
-                    self.assertFalse({"Edit", "Write", "Agent"} & set(re.split(r",\s*", head["tools"])), "a verifier does not write")
 
     def test_only_production_installs_the_doubt_agent_and_it_cannot_write(self):
         for state, installed in (("event", False), ("prototype", False), ("production", True)):
@@ -278,8 +236,9 @@ class InstallTests(ModuleCase):
                     self.assertFalse({"Edit", "Write", "Agent", "Bash"} & set(re.split(r",\s*", head["tools"])))
                     for word in ("CLAIM", "EXTRACT", "DOUBT", "RECONCILE", "3"):
                         self.assertIn(word, text)
-                    self.assertIn("lens-doubt", (dest / ".claude/agents/lead.md").read_text())
                     self.assertNotIn("lens-doubt", json.dumps(studio.load(dest)["profile"]["review"]["lenses"]))
+        # Who spawns it: the session that builds the task, at step 2, which every task passes before it is built.
+        self.assertIn("lens-doubt", (ROOT / "skills/review-loop/references/steps/2-implement.md").read_text())
 
     def test_the_sources_rule_is_in_both_correctness_lenses_and_the_pull_request_body(self):
         dest = self.project("production")
@@ -325,46 +284,14 @@ class InstallTests(ModuleCase):
                 self.everything(dest)
                 self.assertEqual((dest / "scripts/studio/citation_check.py").is_file(), installed)
 
-    def test_a_lane_needs_its_three_values(self):
+    def test_a_lane_needs_its_name(self):
         dest = self.project()
         self.install(dest, REVIEW)
         self.install(dest, TEAM)
-        code, text = self.install(dest, LANE, {"LANE": "core"})
-        self.assertEqual(code, 2)
-        self.assertIn("LANE_PATHS", text)
-        self.assertFalse((dest / ".claude/agents/builder-core.md").exists())
-        code, text = self.install(dest, LANE, {"LANE_PATHS": "x/**", "LANE_TEST_CMD": "true"})
+        code, text = self.install(dest, LANE)
         self.assertEqual(code, 2)
         self.assertIn("LANE", text)
-
-
-class InstructionAuditHookTests(ModuleCase):
-    """P1-22: production wires PostModelSwitch; other states do not; the hook queues one brief per model pair."""
-
-    def test_only_production_installs_the_hook_and_the_manifest_keeps_its_answers(self):
-        for state, expected in (("event", False), ("prototype", False), ("production", True)):
-            with self.subTest(state):
-                dest = self.project(state)
-                self.install(dest, REVIEW)
-                settings = json.loads((dest / ".claude/settings.json").read_text())
-                self.assertEqual("PostModelSwitch" in settings.get("hooks", {}), expected)
-                self.assertEqual((dest / ".claude/hooks/studio/audit_model.py").exists(), expected)
-                answers = json.loads((dest / ".product-studio/scaffold.json").read_text())["modules"]["review-loop"]["answers"]
-                self.assertEqual(".claude/hooks/studio/audit_model.py" in answers, expected)
-                self.assertIn(".claude/hooks/studio/guard_git.py", answers)
-
-    def test_the_hook_queues_one_brief_for_a_model_pair_and_nothing_for_a_repeat(self):
-        dest = self.project("production")
-        self.install(dest, REVIEW)
-        (dest / "scripts/studio").mkdir(parents=True, exist_ok=True)
-        (dest / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())
-        payload = json.dumps({"cwd": str(dest), "from_model": "claude-a", "to_model": "claude-b"})
-        outs = [subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/audit_model.py")], input=payload, capture_output=True,
-                               text=True) for _ in range(2)]
-        self.assertEqual([done.returncode for done in outs], [0, 0])
-        self.assertIn("guard_git.py", outs[0].stdout)
-        self.assertEqual(outs[1].stdout, "")
-        self.assertEqual(len(studio.queued(dest)), 1)
+        self.assertFalse((dest / "docs/agent/handoff").exists())
 
 
 class IsolationTests(ModuleCase):
@@ -439,11 +366,11 @@ class IsolationTests(ModuleCase):
         (dest / ".env").write_text("KEY=1\n")
         (dest / "src").mkdir()
         (dest / "src/main.py").write_text("print('hi')\n")
-        home = Path.home()
+        home = Path.home()  # home.parent / "$USER": as root home is /root, and "/" + "/$USER" would start with two slashes
         env = {**{k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}, "USER": home.name}
         table = [
             ('python3 -c "print(open(\'.env\').read())"', 2), ("cd ~ && cat .ssh/id_rsa", 2), (f"cat ~{home.name}/.ssh/id_rsa", 2),
-            (f"cat {home.parent}/$USER/.ssh/id_rsa", 2), ("tar czf /tmp/x.tgz -C ~ .ssh", 2), ("cp -r . /tmp/copy", 2),
+            (f"cat {home.parent / '$USER'}/.ssh/id_rsa", 2), (f"cat /{home}/.ssh/id_rsa", 2), (f"cd /{home} && cat .ssh/id_rsa", 2), ("tar czf /tmp/x.tgz -C ~ .ssh", 2), ("cp -r . /tmp/copy", 2),
             ("grep -r KEY .", 2), ("rg --hidden KEY", 2), ("cd src && cat ../.env", 2), ("zip -r /tmp/x.zip .", 2),
             ("cp -r src /tmp/copy", 0), ("grep -rn KEY src", 0), ("rg KEY", 0), ("git grep KEY", 0), ("cd src && cat main.py", 0),
             ("cp src/main.py .", 0), ("python3 -c \"print('hello: world')\"", 0),
@@ -723,11 +650,12 @@ class StudioCopyTests(ModuleCase):
         # The bundle's own copy is recorded, so a project that takes it today is refreshed by the next release.
         self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
-                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0"])
-        # 3.5.0 is not released (D-055): its one entry is the bundle's own copy, and its commit is named at release.
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.5.0"], [scaffold.sha(self.BUNDLE)])
-        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases) + 1)
+                    "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
+                    "25b4011": "3.6.0"}
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0"])
+        # 3.6.0 is released (D-068): its one entry is 25b4011's copy, which is the bundle's own.
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.6.0"], [scaffold.sha(self.BUNDLE)])
+        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,7 +49,7 @@ def fixture(name: str, root: Path = ROOT, phase: tuple[str, str] = ("team-forge"
     """A fixture.sh that writes the project as studio.py of the checkout at root makes it."""
     first, moved = PROJECTS[name]
     studio = root / "skills/product-studio/scripts/studio.py"
-    with tempfile.TemporaryDirectory() as made:
+    with tempfile.TemporaryDirectory() as made, tempfile.TemporaryDirectory() as home:
         project = Path(made)
         for path, text in SOURCES.items():
             (project / path).parent.mkdir(parents=True, exist_ok=True)
@@ -58,7 +59,8 @@ def fixture(name: str, root: Path = ROOT, phase: tuple[str, str] = ("team-forge"
         steps += [["decide", f"State {first}, plan profile pro, search builtin, design none", "--why", "fixture"]]
         steps += [["phase", phase[0], "--next", phase[1]], ["pin"]]
         for step in steps:
-            subprocess.run([sys.executable, str(studio), "--dir", made, *step], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(studio), "--dir", made, *step], check=True, capture_output=True,
+                           env={**os.environ, "STUDIO_HOME": home})  # never the real home's plan default
         lines = ["#!/usr/bin/env bash", "# Written by evals/pinned.py. Fixture data only.", "set -eu"]
         for number, path in enumerate(sorted(p for p in project.rglob("*") if p.is_file() and "__pycache__" not in p.parts)):
             where, mark = path.relative_to(project).as_posix(), f"EOF_PINNED_{number}"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -387,14 +388,29 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(studio.compile_profile("prototype")["guardrails"], "off")
         self.assertEqual(studio.compile_profile("production")["guardrails"], "standard")
 
-    def test_the_verifier_is_on_in_production_only_and_has_a_role(self):
-        self.assertEqual({state: studio.compile_profile(state)["review"]["verifier"] for state in studio.PRESETS},
-                         {"event": "off", "prototype": "off", "production": "medium"})
-        for plan in ("max", "pro"):
-            role = studio.compile_budget(plan)["roles"]["verifier"]
-            self.assertEqual((role["tier"], role["effort"]), ("mid", "medium"))
-        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
-        self.assertEqual(studio.compile_profile("production", old)["review"]["verifier"], "medium", "a version 2 file gets the default")
+    def test_a_project_file_with_the_removed_review_settings_still_loads(self):
+        for state, review in (("production", {"verifier": "medium", "doubt": "spine", "leaf_doubt": "verifier_fixer"}),
+                              ("prototype", {"verifier": "off", "doubt": "off", "lenses": ["validation-impact", "correctness", "security", "taste"]})):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(state=state):
+                root = Path(tmp)
+                old = studio.new_project("Old", state, "max")
+                old["profile"]["review"].update(review)
+                old["overrides"] = {"profile": {"review": dict(review)}}
+                (root / ".product-studio").mkdir()
+                (root / studio.STATE).write_text(json.dumps(old))
+                loaded = studio.load(root)["profile"]["review"]
+                self.assertNotIn("verifier", loaded)
+                self.assertEqual(loaded["doubt"], review["doubt"], "review.doubt was restored as safety: it is kept")
+                self.assertEqual(loaded["leaf_doubt"], "fixer" if state == "production" else "next_slice")
+                self.assertNotIn("validation-impact", loaded["lenses"])
+        for state, default in (("production", "spine"), ("prototype", "off")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(state=state, doubt="missing"):
+                root = Path(tmp)
+                old = studio.new_project("Old", state, "max")
+                del old["profile"]["review"]["doubt"]  # a file written while review.doubt was removed
+                (root / ".product-studio").mkdir()
+                (root / studio.STATE).write_text(json.dumps(old))
+                self.assertEqual(studio.load(root)["profile"]["review"]["doubt"], default)
 
     def test_revert_and_rerun_is_required_in_production_only(self):
         self.assertEqual({state: studio.compile_profile(state)["review"]["mutation"] for state in studio.PRESETS},
@@ -430,7 +446,7 @@ class ProfileTests(unittest.TestCase):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
                  "prototype": ("trunk_gate", "trunk", "checkpoint", "next_slice"),
-                 "production": ("stack_on_doubt", "pr", "per_pr", "verifier_fixer")}
+                 "production": ("stack_on_doubt", "pr", "per_pr", "fixer")}
         for state, expected in table.items():
             profile = studio.compile_profile(state)
             with self.subTest(state=state):
@@ -497,7 +513,7 @@ class ProfileTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, self.subTest(policy=policy):
                 self.write_old(Path(tmp), "production", policy)
                 loaded = studio.load(Path(tmp))
-                self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["review"]["leaf_doubt"]), (expected, "verifier_fixer"))
+                self.assertEqual((loaded["profile"]["merge_policy"], loaded["profile"]["review"]["leaf_doubt"]), (expected, "fixer"))
 
     def test_spine_paths_can_be_added_and_never_removed(self):
         profile = studio.compile_profile("production", {"merge": {"spine_paths": ["Sources/Ledger/**"]}})
@@ -521,11 +537,10 @@ class ProfileTests(unittest.TestCase):
     def test_demo_impact_is_an_event_lens_only(self):
         self.assertIn("demo-impact", studio.compile_profile("event")["review"]["lenses"])
         self.assertNotIn("demo-impact", studio.compile_profile("prototype")["review"]["lenses"])
-        self.assertNotIn("validation-impact", studio.compile_profile("event")["review"]["lenses"])
 
     def test_a_prototype_starts_from_the_event_and_differs_where_its_goal_does(self):
         event, proto = studio.compile_profile("event"), studio.compile_profile("prototype")
-        self.assertEqual(proto["review"]["lenses"], ["validation-impact", "correctness", "security", "taste"])
+        self.assertEqual(proto["review"]["lenses"], ["correctness", "security", "taste"])
         self.assertEqual((proto["timebox_days"], proto["gates"]["ci_required"], proto["guardrails"]), (14, False, "off"))
         self.assertEqual(proto["rubric"], "the validation question and its kill metric")
         self.assertEqual(proto["revisit_when"], "the validation question is answered")
@@ -533,7 +548,6 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("timebox_days", event)
         for key in ("merge_policy", "merge", "research", "time_allocation"):
             self.assertEqual(proto[key], event[key], key)
-        self.assertIn("lens-validation-impact", studio.compile_budget("pro")["roles"])
 
     def test_mvp_is_read_as_prototype_everywhere_and_written_nowhere(self):
         self.assertEqual(studio.compile_profile("mvp"), studio.compile_profile("prototype"))
@@ -554,6 +568,32 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(loaded["profile"]["timebox_days"], 14)
             studio.save(root, loaded)
             self.assertEqual(json.loads((root / studio.STATE).read_text())["state"], "prototype")
+
+    def test_a_project_file_with_strict_guardrails_loads_as_standard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = studio.new_project("Old", "production", "pro")
+            old["profile"]["guardrails"] = "strict"
+            old["overrides"] = {"profile": {"guardrails": "strict"}}
+            (root / ".product-studio").mkdir()
+            (root / studio.STATE).write_text(json.dumps(old))
+            self.assertEqual(studio.load(root)["profile"]["guardrails"], "standard")
+            old["overrides"] = {}
+            (root / studio.STATE).write_text(json.dumps(old))
+            self.assertEqual(studio.load(root)["profile"]["guardrails"], "standard")
+
+    def test_a_project_file_with_the_gates_of_a_removed_hook_still_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = studio.new_project("Old", "prototype", "pro")
+            old["profile"]["gates"]["verify_on_stop"] = True
+            old["overrides"] = {"profile": {"gates": {"verify_on_stop": False, "test_cmd": "make test"}}}
+            (root / ".product-studio").mkdir()
+            (root / studio.STATE).write_text(json.dumps(old))
+            loaded = studio.load(root)
+            self.assertTrue(loaded["profile"]["gates"]["verify_on_stop"])
+            studio.save(root, studio.set_value(loaded, "profile.gates.format_cmd", "fmt {file}"))
+            self.assertEqual(studio.load(root)["profile"]["gates"]["format_cmd"], "fmt {file}")
 
     def test_init_accepts_mvp_and_writes_prototype(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -581,7 +621,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_the_gates_themselves_are_sensitive_paths(self):
         paths = studio.compile_profile("prototype")["merge"]["sensitive_paths"]
-        for pattern in (".claude/**", "scripts/studio/**", ".product-studio/project.json"):
+        for pattern in ("**/.claude/**", "scripts/studio/**", ".product-studio/project.json"):
             self.assertIn(pattern, paths)
 
     def test_invalid_values_are_refused(self):
@@ -648,7 +688,7 @@ class IsolationTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             loaded = studio.load(root)
         self.assertEqual(loaded["profile"]["isolation"]["sandbox"], "required")
-        self.assertIn("Package.resolved", loaded["profile"]["merge"]["spine_paths"])
+        self.assertIn("**/Package.resolved", loaded["profile"]["merge"]["spine_paths"])
 
 
     def test_a_project_file_from_before_layer_41_loads_with_the_sandbox_on(self):
@@ -681,6 +721,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual((big["divergers"], big["diverger_run"], big["guard_pct"]), (4, "parallel", 80))
         self.assertEqual((small["divergers"], small["diverger_run"], small["guard_pct"]), (2, "sequential", 60))
         self.assertEqual(small["lens_groups"], [["correctness", "tests"], ["security", "scope"]])
+        self.assertEqual(big["lens_groups"], [["correctness"], ["tests"], ["security", "scope"]])
         self.assertEqual(small["workflows"], "ask-first")
         self.assertLess(small["concurrency"], big["concurrency"])
 
@@ -1202,56 +1243,6 @@ class RunTraceTests(unittest.TestCase):
         ignore.write_text("friction.jsonl\nusage.json\n")
         run("set", "profile.licences=silent", cwd=self.root)
         self.assertIn("runs.jsonl", ignore.read_text().splitlines())
-
-
-class InstructionAuditTests(unittest.TestCase):
-    """Spec test 12: a changed model id produces exactly one audit brief; the same change twice is still one."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        state = self.root / ".product-studio"
-        state.mkdir()
-        (state / "scaffold.json").write_text(json.dumps({"modules": {"review-loop": {"answers": {
-            ".claude/hooks/studio/guard_git.py": "seen here: a shared branch was pushed plainly; 2026-11-29; friction.md",
-            ".claude/hooks/studio/format.py": "none observed; review for removal after 2026-12-07"}}}}))
-
-    def trace(self, *rows: tuple[str, str]) -> None:
-        with (self.root / ".product-studio/runs.jsonl").open("a") as handle:
-            for time, model in rows:
-                handle.write(json.dumps({"time": time, "task": "t", "models": {"builder": model}}) + "\n")
-
-    def test_a_changed_model_id_queues_exactly_one_brief_and_a_repeat_adds_none(self):
-        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
-        first = studio.audit_instructions(self.root)
-        self.assertIn("guard_git.py", first)
-        self.assertIn("never recorded", first)
-        self.assertEqual(len(studio.queued(self.root)), 1)
-        self.assertEqual(studio.audit_instructions(self.root), "", "the same pair prints nothing")
-        self.assertEqual(studio.audit_instructions(self.root, from_model="sonnet-4", to_model="sonnet-5"), "", "the hook for the same pair too")
-        self.assertEqual(len(studio.queued(self.root)), 1)
-
-    def test_the_same_model_twice_is_no_change(self):
-        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-5"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
-        self.assertEqual(studio.audit_instructions(self.root), "")
-        self.assertEqual(studio.queued(self.root), [])
-
-    def test_only_a_failure_older_than_the_previous_model_is_proposed_for_removal(self):
-        self.trace(("2026-10-01T10:00:00+00:00", "sonnet-4"), ("2026-11-01T10:00:00+00:00", "sonnet-5"))
-        (self.root / ".product-studio/friction.jsonl").write_text(
-            json.dumps({"ts": "2026-10-15T09:00:00+00:00", "hook": "guard_git", "reason": "x"}) + "\n")
-        brief = studio.audit_instructions(self.root)
-        self.assertIn("Last failure: 2026-10-15", brief)
-        self.assertIn("Propose removal: .claude/hooks/studio/format.py", brief, "a failure inside the previous model's time recurred")
-        self.assertNotIn("Propose removal: .claude/hooks/studio/format.py, ", brief)
-
-    def test_the_command_takes_from_and_to_and_removes_nothing(self):
-        for _ in range(2):
-            done = run("audit-instructions", "--from", "a", "--to", "b", cwd=self.root)
-            self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(studio.queued(self.root)), 1)
-        self.assertTrue((self.root / ".product-studio/scaffold.json").is_file())
 
 
 class MetricsTests(unittest.TestCase):
@@ -2042,6 +2033,42 @@ class BenchTests(unittest.TestCase):
         self.assertIn("money", done.stdout)
         self.assertEqual((root / ".product-studio/project.json").read_text(), before)
         self.assertFalse((root / "docs/agent/budget_ledger.md").exists())
+
+class PlanDefaultTests(unittest.TestCase):
+    """3.6.0 item 4: the last plan answer is this machine's default; with none stored, nothing is guessed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.home = Path(tmp.name) / "project", Path(tmp.name) / "home"
+        self.root.mkdir()
+        self.env = {**os.environ, "STUDIO_HOME": str(self.home)}
+
+    def init(self, *plan: str) -> subprocess.CompletedProcess[str]:
+        return run("init", "Demo", "--state", "prototype", *plan, cwd=self.root, env=self.env)
+
+    def test_no_stored_default_means_no_guess(self):
+        done = self.init()
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("Ask the builder", done.stderr)
+        self.assertFalse((self.root / ".product-studio/project.json").exists())
+
+    def test_set_plan_writes_the_default_and_init_reads_it(self):
+        self.assertEqual(self.init("--plan", "max").returncode, 0)
+        self.assertEqual(json.loads((self.home / "defaults.json").read_text()), {"plan": "max"})
+        self.assertEqual(run("set", "plan=pro", cwd=self.root, env=self.env).returncode, 0)
+        self.assertEqual(json.loads((self.home / "defaults.json").read_text()), {"plan": "pro"})
+        other = self.root.parent / "other"
+        other.mkdir()
+        self.assertEqual(run("init", "Two", "--state", "event", cwd=other, env=self.env).returncode, 0)
+        self.assertEqual(json.loads((other / ".product-studio/project.json").read_text())["capabilities"]["plan_profile"], "pro")
+
+    def test_a_home_that_cannot_be_written_warns_and_the_command_goes_on(self):
+        self.home.write_text("a file, not a folder")
+        done = self.init("--plan", "pro")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("warning", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

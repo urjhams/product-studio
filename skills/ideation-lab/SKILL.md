@@ -11,11 +11,11 @@ Paths that start with `references/`, `scripts/`, `templates/` or `agents/` are i
 
 ## Before the first step
 
-1. **The project state comes first.** Run `python3 scripts/studio/studio.py show state`. If there is no project file, set the project up before any brainstorming (`../product-studio/references/setup.md`), then run `python3 ../product-studio/scripts/studio.py --dir . init "<name>" --state <event|prototype> --plan <max|pro>`. The state decides the rubric, the timeboxes and what the lock must contain.
+1. **The project state comes first.** Run `python3 scripts/studio/studio.py show state`. If there is no project file, set the project up before any brainstorming (`../product-studio/references/setup.md`), then run `python3 ../product-studio/scripts/studio.py --dir . init "<name>" --state <event|prototype> --plan <max|pro>`.
 2. **Read the state's reference**: `../product-studio/references/event-state.md` or `prototype-state.md`.
-3. **Discover tools again.** Check which search, fetch, browser and design tools this session has, against `studio.py show capabilities.research` and `capabilities.design`. Research is required here: track documents, the rubric, partner documentation, libraries and design tools, each with a source and its access date. A tool that is not in the session is not used or reported as used: take the fallback and say so.
-4. **Read the budget**: `studio.py show capabilities.budget`. It gives the number of generators (`divergers`), whether they run in parallel (`diverger_run`), the concurrency cap and the model and effort per role.
-5. **Start the folder**: `python3 scripts/ideation.py start`. It creates `.product-studio/ideation/` and reports whether the problem bank and the taste board exist and are filled.
+3. **Discover tools again.** Check which search, fetch, browser and design tools this session has, against `studio.py show capabilities.research` and `capabilities.design`. Research is required here: track documents, the rubric, partner documentation, libraries and design tools, each with a source and its access date.
+4. **Read the budget**: `studio.py show capabilities.budget`. It gives the generators (`divergers`, `diverger_run`), the concurrency cap and the model and effort per role.
+5. **Start the folder**: `python3 scripts/ideation.py start`. It creates `.product-studio/ideation/` and reports the problem bank and the taste board.
 
 ## Principles
 
@@ -41,13 +41,13 @@ Paths that start with `references/`, `scripts/`, `templates/` or `agents/` are i
 
 ## The agents
 
-Generating and judging are separate jobs done by separate agents. The same agent never generates and judges in one pass, and that includes this session: it writes briefs, saves answers as written and talks with the builder. It adds no idea to a list and changes no verdict.
+Generating and judging are separate jobs for separate agents, and never one pass of one agent. This session writes briefs, saves answers as written and talks with the builder: it adds no idea to a list and changes no verdict.
 
 The agents, the model and effort rule and the blind protocol are in `references/agents.md`: read it before any agent is spawned.
 
 ## Steps
 
-Each step has a timebox; the whole run takes about two hours. When one ends, decide (L6). A step's detail is in its own file: read it before the step.
+Each step has a timebox; the whole run takes about two hours. When one ends, decide (L6). A step's detail is in its own file: read it before the step. Before the first question, read `../product-studio/references/human-loop.md`.
 
 | Step | Time | Who | Output | Detail |
 |---|---|---|---|---|

@@ -123,6 +123,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice does not say what a leaf finding with no verifier result yet becomes, whether the taste lens's findings are verified, or what `review.verifier: medium` filters on.
 - **Chosen for now:** a finding with no result gives the decision `wait` (exit 12) with the findings named, never `fix` and never `stack`; the taste lens is not verified (a taste fail still goes to the builder); `medium` is the lowest severity checked, matching the severity at which a lens fails.
 - **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.
+- Settled 2026-12-07: the verifier was removed in the removal review (D-065); a finding of medium or higher inside the diff goes to the fixer.
 
 ## Q-019 What counts as a test file for revert-and-rerun (2026-11-30, layer 17)
 
@@ -171,6 +172,8 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Question:** the slice adds `review.sources` and says `lens-doubt` is production only, but names no field that installs and switches on the doubt pass, and the correctness lens has no way to read a doc.
 - **Chosen for now:** a second profile field, `review.doubt` (`off | spine`, production `spine`), installs `lens-doubt.md` and tells the lead to spawn it. The correctness lenses get the `WebFetch` tool, and read the cited or official doc only when `review.sources` is `required`. "Spine" at plan time is the classifier's rule applied to the paths the plan names; there is no diff yet, so the lead judges it.
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
+- Partly settled 2026-12-07: the doubt lens was removed in the removal review (D-065). The sources half stays open.
+- Open again 2026-12-08: the doubt lens is restored, as safety (D-064 and D-065 addenda), so the doubt half is open too and the settling act stands. The lead is gone: the session that builds a spine task spawns it (review-loop step 2).
 
 ## Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
 
@@ -243,3 +246,52 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Proposed:** a D- that raises the always-loaded ceiling to 2,100 real tokens, naming the failure: the ceiling was set in characters / 4 (spec 8.3) over a listing that did not count the agent types or wait-what, so 1,500 real tokens was never what the bundle loaded; at 2,008 the row is 95% of 2,100. Or the builder rules that the skill descriptions are trimmed, keeping every trigger phrase, with a paid trigger run after.
 - **Settling act:** the builder picks one.
 - **Settled 2026-12-04 by the builder:** see D-059. The ceiling is 2,100 real tokens, the old 1,500 at characters / 4 converted, and the row is frozen at 5,997 characters (2,008 real tokens), in characters so a ratio refresh does not move it.
+
+## Q-038 Questions from subagents and workflows (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** a subagent or a workflow that meets a decision stops the run or guesses silently. Should it take the default, record an `A-###` entry (the question, the default taken, whether it can be undone), and should a checkpoint list them in one batch, the ones that cannot be undone first?
+- **Evidence:** 2026-12-07 ideation-lab test: 3 stops; a question asked at 12:39 was knowable at 12:29. D-066 batches the questions knowable before work; this covers the ones that come up inside agents.
+- **Chosen for now:** nothing built. Agents follow the question standard in `human-loop.md`.
+- **Settling act:** the builder says whether to build it, after the next real project.
+
+## Q-039 A short decision brief at each decision point (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** at each decision point (lock, verdict, the move to production), should the skill write a short brief (the decision, the options, the evidence, whether it can be undone) that the builder can take to any reviewer?
+- **Evidence:** 2026-12-07 graduate on WonderBook: the table read literally gave Stop, the run invented "Continue, gated", and the report kept the choice but not the recommendation (D-063 fixes the record, not the brief).
+- **Chosen for now:** nothing built.
+- **Settling act:** the builder says yes or no.
+
+## Q-040 The ADR folder when the builder limits where files may be written (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** graduate writes ADRs to a fixed folder. When the builder limits where the agent may write, should the folder be a setting?
+- **Evidence:** raised by the builder in the 3.6.0 plan; not yet seen failing in a project.
+- **Chosen for now:** the fixed folder.
+- **Settling act:** the builder names the case, or a project hits it.
+
+## Q-041 Teams of several people with their own agents and branches (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** land.py and the merge policy assume one builder who approves. A team of several people, each with their own agents and branches, merges in other ways. What should the bundle support?
+- **Evidence:** 2026-12-05 XDESIGN hackathon (WonderBook): three people committed on separate branches and merged at 16:21; the bundle was not used. Frozen by D-067 until a real project uses the delivery half.
+- **Chosen for now:** nothing built.
+- **Settling act:** a real team project uses the bundle, or the builder asks.
+
+## Q-042 The safety floor outside a studio project (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** the safety floor (the guards, the deny rules, the sandbox) exists only after setup, and the session card says nothing outside a studio project. Should the card offer a one-minute setup, within the always-loaded freeze (a new line replaces one)?
+- **Evidence:** 2026-12-05 WonderBook: `.product-studio/` stayed empty, so no setup, no lock, no land.py, no safety floor; 2026-12-07 graduate then found no auth and no spending cap on the deployed server.
+- **Chosen for now:** nothing built; the card is unchanged.
+- **Settling act:** the builder says yes, with the line it replaces, or no.
+
+## Q-043 Max without Ultracode: which orchestrator runs? (2026-12-07, 3.6.0 PR 5)
+
+- **Question:** on Max the builder drives with dynamic workflows (Ultracode). With Ultracode off, the profile still says workflows are allowed; which orchestrator actually runs is not tested.
+- **Evidence:** 2026-12-05: the builder drove with their own prompts and Ultracode. D-065 removed the agent-team path, so subagents, dynamic workflows and worktree sessions remain.
+- **Chosen for now:** untested.
+- **Settling act:** one Max session with Ultracode off, run by the builder.
+
+## Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+
+- **Question:** D-065 removed `lens-validation-impact`, the prototype lens that says whether a change serves the validation question and the kill metric. The WonderBook pilot is a prototype-state validation: whether children ask to play again. If that pilot runs through review-loop, should the lens come back, and as safety or convenience?
+- **Evidence:** its only source was the bundle's own spec (spec P0-7; D-064, "Doubt kept in view"). No project has run a prototype through review-loop, so its use was never observed. Frozen by D-067 until a real project uses the delivery half; the pilot would be that project.
+- **Chosen for now:** removed (D-065); a prototype runs the correctness, security and taste lenses.
+- **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.

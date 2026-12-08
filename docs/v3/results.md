@@ -412,6 +412,37 @@ Two layers on 45f5562, `dev` at 3.5.0. 3.5.1-01 came in through pull request #34
 
 Not verified in 3.5.1: the runs in the evals' folder have none of the builder's own plugins or MCP servers; no interactive session; no other model. The two trigger misses, `ideation-lab-yes-7` and `team-forge-yes-6`, each passed 2 of 3 and were not changed. The budget is as at 3.5.0.
 
+## v3.6.0
+
+Seven layers on `dev` at 3.5.1, after `dev` was fast-forwarded to `main` (16c17ed). 3.6-01 to 3.6-06 came in through pull requests #37 to #42 into `dev`, one per layer, each passing CI (`suite` and `floor`); 3.6-07 through its own pull request. The decisions are D-063 to D-068. Paid runs: none.
+
+| v3.6 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.6-01 | `c14a00f` | CI on #37; D-063 | test_merge_policy: test_nested_manifests_and_agent_files_are_sensitive, test_every_default_sensitive_pattern_is_reachable; test_bundle: test_the_graduate_verdict_has_measure_first_and_records_the_recommendation_and_the_choice |
+| 3.6-02 | `784c3fd` | CI on #38; D-064 | test_bundle: test_the_old_seen_here_prefix_fails, test_a_missing_or_wrong_kind_fails, test_a_safety_entry_cannot_say_none_observed, test_the_removal_list_never_names_a_safety_entry |
+| 3.6-03 | `b002357` | CI on #39; D-065 | test_studio: test_a_project_file_with_the_removed_review_settings_still_loads |
+| 3.6-04 | `592db9b` | CI on #40; D-066 | test_bundle: QuestionStandardTests; test_studio: PlanDefaultTests |
+| 3.6-05 | `78d01d5` | CI on #41; docs only; D-067 | none: a rule for how the bundle is built |
+| 3.6-06 | `25b4011` | CI on #42; D-064 and D-065 addenda | test_modules: test_only_production_installs_the_doubt_agent_and_it_cannot_write, test_the_bash_guard_follows_indirect_reads |
+| 3.6-07 | the commit of D-068 | the full gate; D-068 | test_release: test_all_three_manifests_say_3_6_0, test_the_readme_lists_what_a_3_5_1_project_must_change, test_the_release_checklist_ends_with_the_back_merge_into_dev |
+
+Per pull request, from each D- entry's table and measured again on the release commit:
+
+| Measure | 3.5.1 | #37 | #38 | #39 | #40 | #41 | #42 | 3.6.0 |
+|---|---|---|---|---|---|---|---|---|
+| mechanisms | 49 | 49 | 49 | 27 | 27 | 27 | 28 | 28 |
+| safety, convenience | | | 13, 36 | 13, 14 | 13, 14 | 13, 14 | 14, 14 | 14, 14 |
+| words, SKILL.md and references | 40,624 | 40,668 | 40,683 | 39,070 | 38,934 | 38,934 | 39,131 | 39,132 |
+| always loaded, characters | 5,997 | 5,997 | 5,997 | 5,982 | 5,982 | 5,982 | 5,982 | 5,982 |
+| largest budget row | 5,099 | 5,099 | 5,099 | 5,099 | 5,041 | 5,041 | 5,041 | 5,041 |
+| tests | 790 | 792 | 796 | 738 | 744 | 744 | 745 | 747 |
+
+The budget at 3.6.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,003 of 2,100, frozen at 5,982 characters; the highest row with a 6,000 ceiling is product-studio's prototype first run, 5,041. The ledger: seen in a project 4, in the bundle 17, elsewhere 7, none observed 0; two convenience mechanisms (the SwiftLint standard rules and ratchet) are up for review on 2027-02-07.
+
+The gate on the release commit: `python3 -m pytest -q`, 747 passed (1,620 subtests) on Python 3.12.12 in 12 min 16 s, on the commit that fixed the release review's findings; `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy`, each exit 0, on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
+
+Not verified in 3.6.0: no paid or model-backed eval ran, so `evals/run.py triggers` did not run after team-forge's description lost "an agent team" (D-065), and no model was seen to spawn `lens-doubt` at step 2, to ask the setup questions in one batch, or to give the Measure first verdict. The migration of a 3.5.1 project was checked once, in a scratch folder. No real project has run the delivery half (D-067); the removal of the verifier is measured in no run.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.
@@ -527,7 +558,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-018 Verifier: unchecked findings, the taste lens and the severity cut (2026-11-30, layer 16)
 
 - **Settling act:** the builder reads the first production run's trace and says whether an unchecked finding should instead fall through to the fixer, and whether taste findings need a verifier.
-- **State:** open
+- **State:** Settled 2026-12-07: the verifier was removed (D-065)
 
 ### Q-019 What counts as a test file for revert-and-rerun (2026-11-30, layer 17)
 
@@ -567,7 +598,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-026 Where the doubt pass is switched on, and how the lens reads the doc (2026-11-30, layer 23)
 
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
-- **State:** open
+- **State:** open: the doubt lens was removed 2026-12-07 (D-065) and restored as safety 2026-12-08 (D-064 and D-065 addenda), so both halves are open
 
 ### Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
 
@@ -623,6 +654,41 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 
 - **Settling act:** the builder picks one: a D- that raises the always-loaded ceiling to 2,100 real tokens, or trimmed skill descriptions that keep every trigger phrase, with a paid trigger run after.
 - **State:** Settled 2026-12-04 by the builder: D-059 in `docs/v3/DECISIONS.md`. The ceiling is 2,100 real tokens, a unit conversion of the old 1,500 at characters / 4, and the row is frozen at 5,997 characters (2,008 real tokens), in characters so a ratio refresh does not move it.
+
+### Q-038 Questions from subagents and workflows (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says whether to build it, after the next real project.
+- **State:** open
+
+### Q-039 A short decision brief at each decision point (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says yes or no.
+- **State:** open
+
+### Q-040 The ADR folder when the builder limits where files may be written (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder names the case, or a project hits it.
+- **State:** open
+
+### Q-041 Teams of several people with their own agents and branches (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** a real team project uses the bundle, or the builder asks.
+- **State:** open
+
+### Q-042 The safety floor outside a studio project (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** the builder says yes, with the line it replaces, or no.
+- **State:** open
+
+### Q-043 Max without Ultracode: which orchestrator runs? (2026-12-07, 3.6.0 PR 5)
+
+- **Settling act:** one Max session with Ultracode off, run by the builder.
+- **State:** open
+
+### Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+
+- **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
+- **State:** open
 
 ## Model-backed evals that were not run
 

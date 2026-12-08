@@ -32,7 +32,7 @@ class ScaffoldTests(unittest.TestCase):
         (self.module / "module.json").write_text(json.dumps({
             "name": "demo",
             "files": [
-                {"src": "agent.md", "dst": ".claude/agents/builder.md"},
+                {"src": "agent.md", "dst": ".claude/agents/worker.md"},
                 {"src": "guard.py", "dst": ".claude/hooks/studio/guard.py", "exec": True, "fill": False},
                 {"src": "agent.md", "dst": "only-when-asking.md", "when": {"field": "profile.merge_policy", "in": ["ask"]}},
             ],
@@ -49,7 +49,7 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_placeholders_come_from_the_project_file_and_the_command_line(self):
         self.assertEqual(self.install("LANE=ui"), 0)
-        text = (self.dest / ".claude/agents/builder.md").read_text()
+        text = (self.dest / ".claude/agents/worker.md").read_text()
         self.assertIn("model: sonnet", text)
         self.assertIn("effort: medium", text)
         self.assertIn("Run swift test in ui.", text)
@@ -74,9 +74,9 @@ class ScaffoldTests(unittest.TestCase):
     def test_a_second_run_changes_nothing_and_an_edited_file_is_kept(self):
         self.install("LANE=ui")
         before = (self.dest / ".claude/settings.json").read_text()
-        (self.dest / ".claude/agents/builder.md").write_text("mine now\n")
+        (self.dest / ".claude/agents/worker.md").write_text("mine now\n")
         self.assertEqual(self.install("LANE=ui"), 0)
-        self.assertEqual((self.dest / ".claude/agents/builder.md").read_text(), "mine now\n")
+        self.assertEqual((self.dest / ".claude/agents/worker.md").read_text(), "mine now\n")
         self.assertEqual((self.dest / ".claude/settings.json").read_text(), before)
 
     def test_settings_a_person_wrote_survive_install_and_uninstall(self):
@@ -91,9 +91,9 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_uninstall_removes_unchanged_files_and_keeps_edited_ones(self):
         self.install("LANE=ui")
-        (self.dest / ".claude/agents/builder.md").write_text("edited\n")
+        (self.dest / ".claude/agents/worker.md").write_text("edited\n")
         scaffold.uninstall(self.dest, "demo")
-        self.assertTrue((self.dest / ".claude/agents/builder.md").exists())
+        self.assertTrue((self.dest / ".claude/agents/worker.md").exists())
         self.assertFalse((self.dest / ".claude/hooks").exists())
         self.assertFalse((self.dest / ".claude/settings.json").exists())
 
@@ -127,7 +127,7 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_a_module_can_refuse_a_project_it_is_not_for(self):
         spec = json.loads((self.module / "module.json").read_text())
-        spec["requires"] = {"field": "profile.guardrails", "in": ["standard", "strict"], "message": "guardrails are off in this state"}
+        spec["requires"] = {"field": "profile.guardrails", "in": ["standard"], "message": "guardrails are off in this state"}
         (self.module / "module.json").write_text(json.dumps(spec))
         self.assertEqual(self.install("LANE=ui"), 2)
         self.assertEqual(self.install("LANE=ui", force=True), 0)
@@ -163,7 +163,7 @@ class ScaffoldTests(unittest.TestCase):
         path.write_text(json.dumps(doc))
         (self.module / "agent.md").write_text("{{INTEGRATION_BRANCH}} {{TEST_CMD}} {{LANE}}\n")
         self.assertEqual(self.install("LANE=ui"), 0)
-        self.assertEqual((self.dest / ".claude/agents/builder.md").read_text(), "2024 7 ui\n")
+        self.assertEqual((self.dest / ".claude/agents/worker.md").read_text(), "2024 7 ui\n")
 
 
     def test_a_condition_can_combine_others_with_any_and_all(self):

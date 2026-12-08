@@ -14,14 +14,14 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 
 | The builder says | Do |
 |---|---|
-| "The event is over", "the MVP is out", "should I continue", "what do I keep" | the whole path below, steps 1 to 8 |
+| "The event is over", "should I continue" | the whole path below, steps 1 to 8 |
 | "An audit round is due", or the session card says so | only the audit round: `references/audit-round.md` |
 
 ## 1. Start
 
-1. Read the project: `python3 scripts/studio/studio.py show`. No project file: ask the state and the plan profile first (`../product-studio/references/setup.md`). An existing repository that never used the studio can still graduate: run setup, then go on.
-2. **Discover tools**: which search and fetch tools this session has, against `studio.py show capabilities.research`. Every outside claim in this phase needs a source with its access date. What could not be opened is written as not verified.
-3. **Read the budget**: `studio.py show capabilities.budget`. Research and review here are done by small batches of subagents on the mid tier, at low or medium effort. One strong-tier read is worth paying for: the verdict.
+1. Read the project: `python3 scripts/studio/studio.py show`. No project file: ask the state and the plan profile first (`../product-studio/references/setup.md`). A repository that never used the studio runs setup, then goes on.
+2. **Discover tools**: which search and fetch tools this session has, against `studio.py show capabilities.research`. Every outside claim needs a source and its access date, or is written as not verified.
+3. **Read the budget**: `studio.py show capabilities.budget`. Research and review run in small batches of mid-tier subagents at low or medium effort; the verdict is the one read worth the strong tier.
 4. If `ideation-lab` created a field expert, it can answer one question here: what the field needs before a real launch.
 
 ## 2. Gather the evidence
@@ -37,7 +37,7 @@ Write it down before judging. Nothing here is opinion.
 | What kept blocking | `python3 scripts/studio/studio.py friction` |
 | What is still stacked | `scripts/studio/land.py summary` |
 
-Ask the builder what they do not have yet, one question at a time, with your guess.
+Ask the builder what they do not have yet in one batch, as `../product-studio/references/human-loop.md`, Questions, says.
 
 ## 3. The verdict
 
@@ -46,13 +46,14 @@ Fix the rule before reading the code, so the code cannot argue for itself.
 | Verdict | It means | It needs |
 |---|---|---|
 | **Continue** | the idea and the core hold; build the next slice | a lived problem confirmed by someone outside the team, and a hero flow that worked |
+| **Measure first** | the hero flow worked; the problem is not confirmed yet | a named measurement, a pass mark and a date; Continue waits for the result |
 | **Redirect** | the problem is real, the solution or the fit missed | evidence of the problem, and a named reason the solution missed: track fit, invisible value, the wrong user |
 | **Cut** | one part is worth keeping, the product is not | the part, named, with who would use it |
 | **Stop** | no confirmed problem, or no path worth two more weeks | the missing evidence, stated plainly |
 
-**From a prototype**, the verdict cites the validation evidence: the validation question and the kill metric written at lock, what the testers did, and the number against the target. Continue means start production. Redirect, Cut and Stop read as above. The evidence has to exist before the verdict does: a prototype with no measurement gets a measurement first, not a verdict. What production keeps is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. The architecture review in step 4 decides which code, if any, is kept.
+**From a prototype**, the verdict cites the validation evidence: the validation question and the kill metric written at lock, what the testers did, and the number against the target. Continue means start production. Redirect, Cut and Stop read as above. The evidence has to exist before the verdict does: a prototype with no measurement gets **Measure first**, not Continue. What production keeps is validated intent, not code: the `BH-` behaviours, the decisions, the taste board and the evidence from users. The architecture review in step 4 decides which code, if any, is kept.
 
-Give your verdict with the three facts that drove it, and let the builder decide. Record it: `studio.py decide "Verdict: <verdict>" --why "<the three facts>"`. On **Stop**, write the report's first two sections and end there.
+Give your verdict with the three facts that drove it, and let the builder decide. Record it: `studio.py decide "Recommended: <x>. Builder chose: <y>." --why "<the three facts>; <one line on why they differ, when they do>"`. On **Stop**, write the report's first two sections and end there.
 
 ## 4. Architecture review
 

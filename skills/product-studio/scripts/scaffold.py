@@ -42,6 +42,7 @@ RELEASED_STUDIO = {
     "a0e0b260471ef2b965336ac38a4b75cfd11f062c97b200b2af9187baf2f79bcc": "3.4.0",  # 10b1f8d, the last change to studio.py on v3.4
     "c31fe34da5e31670eaaffa415df5de2d5f343f6e07cd46c5c24469e15c78dcdf": "3.4.1",  # 8c8d24b, the last change to studio.py before 3.4.1 (D-052)
     "c3519e314000042b1f441c0dd6064bbab446e4271d4795b396496ce8a8bf893f": "3.5.0",  # e15f03b, the last change to studio.py before 3.5.0 (D-055, D-057)
+    "6fb8fd375e8328c36f58049d39f03bd63c4d2e8824839aee8b7cdcc8fceaeed4": "3.6.0",  # 25b4011, the last change to studio.py before 3.6.0 (D-063, D-065, D-066, the D-065 addendum)
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.
@@ -384,13 +385,6 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
               "same command in their own terminal. What was written is on record, so a second run only adds the rest.", file=sys.stderr)
         return 2
 
-    if not dry_run:
-        # What each installed mechanism answers, so the instruction audit (studio.py audit-instructions) can list it.
-        answers = {relative: entry["answers"] for entry in spec.get("files", []) if entry.get("answers") and applies(entry.get("when"), project)
-                   for relative in [fill(entry["dst"], values, set())[0]]}
-        answers.update({f"settings: {part['name']}": part["answers"] for part in spec.get("settings", [])
-                        if part.get("answers") and part.get("name") and applies(part.get("when"), project)})
-        record.setdefault("answers", {}).update(answers)
     for target, relative, data, executable in plan:
         if dry_run:
             print(f"would write: {relative}")

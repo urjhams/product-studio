@@ -4,9 +4,9 @@ This file says who owns what, how the work runs in parallel and when the lanes m
 
 ## Lanes
 
-| Lane | Owner | Agent definition | Owned paths | Test command |
+| Lane | Owner | Agent | Owned paths | Test command |
 |---|---|---|---|---|
-| <lane> | <person name or agent role> | <.claude/agents/builder-lane.md> | <glob, glob> | <command> |
+| <lane> | <person name or agent role> | <agent name> | <glob, glob> | <command> |
 
 No two lanes own the same files. `python3 scripts/studio/team_check.py` fails when they do.
 
@@ -29,7 +29,7 @@ Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike pas
 
 | Lane | Mechanism | Criterion that chose it (one line) |
 |---|---|---|
-| <lane> | <subagent, agent team, dynamic workflow, separate session> | <one line> |
+| <lane> | <subagent, dynamic workflow, separate session> | <one line> |
 
 - Concurrency cap: {{CONCURRENCY}} (plan profile `{{PLAN_PROFILE}}`).
 - Budget guard at {{GUARD_PCT}}%: stop fanning out, finish the work inline, report to the builder.
@@ -59,10 +59,6 @@ Which step of the live demo does this task improve? If none, it goes to the back
 | Task | Why not now |
 |---|---|
 | <task> | <no live demo step improved> |
-
-## Design-polish lane
-
-The design-polish lane starts at hour 0. It owns the visual layer, the completion bar and the live demo path. It never adds features.
 
 ## People
 

@@ -4,7 +4,9 @@ Read after the builder answers the one message of questions in `setup.md`.
 
 ## 3. Write and record
 
-**Plan profile.** If the user does not know, use `pro`. Never assume the large one.
+**State.** The state is set before any brainstorming, because it decides how much rigor everything after it carries.
+
+**Plan profile.** The builder's own pick, never a guess. `init` keeps it as this machine's default.
 
 ```sh
 python3 scripts/studio.py --dir <project> init "<name>" --state <event|prototype> --plan <max|pro> --research <builtin|server> --design <tool>
@@ -14,7 +16,7 @@ python3 scripts/studio/studio.py decide "State <state>, plan profile <plan>, sea
 
 `init` also copies `studio.py` into the project as `scripts/studio/studio.py`, so later sessions and lanes need no plugin path.
 
-If the project has a test, build or format command, set it now so the hooks can use it:
+If the project has a test, build or format command, set it now so the gates can use it:
 
 ```sh
 python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile.gates.build_cmd=<command>" "profile.gates.format_cmd=<command> {file}"
@@ -22,7 +24,6 @@ python3 scripts/studio/studio.py set "profile.gates.test_cmd=<command>" "profile
 
 Commit the project file. Once review-loop is installed, it lands on the integration branch with the builder's approval, and a later `studio.py set` is a change to a sensitive file that lands the same way.
 
-With no design tool, design work is written as prompts and judged from screenshots.
 
 **Design skills.** Look at the skills this session lists. If `design-taste-frontend` is there, say so: every design step loads it first, and so does any use of a general `design` skill. The pinned block carries this rule into later sessions.
 
@@ -39,7 +40,7 @@ In production, and for `--set` and a number with no check command, read `referen
 
 ## 4. The pin
 
-Offer it once, right after the project file exists: "Pin Product Studio in this project's AGENTS.md? It adds about 16 lines that every session reads: the state, the budget, the taste bar and the rules, and the search and design tools when they are not the defaults. 1) Pin it (recommended) 2) Not now." Then `python3 scripts/studio/studio.py pin` or `pin --decline`. Never offer it twice.
+The pin was question 5 of the batch. Right after the project file exists, run its answer: `python3 scripts/studio/studio.py pin` or `pin --decline`. It records `pin.offered`. Never offer it twice.
 
 `python3 scripts/studio/studio.py pin` writes a block between two markers in `AGENTS.md` and never touches text outside them. If a `CLAUDE.md` exists it gets one line, `@AGENTS.md`, because Claude Code reads `AGENTS.md` on its own only when no `CLAUDE.md` sits beside it. Run `pin` again after any `set` to refresh the block. `pin --remove` takes it out.
 

@@ -10,7 +10,7 @@ If the user names a search server that is not connected:
 - Do not run it. Adding an MCP server is the user's action.
 - Record the built-in tool for now. Switch later with `python3 scripts/studio/studio.py set research=<server>`.
 
-How the choice is enforced: the `guard_search` hook blocks the built-in search when the project's server is configured on the machine, and lets it through when it is not. Research agents get the project's tools in their `tools` line. Label: `ci-enforced` in Claude Code, `advisory` elsewhere. The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
+Research agents get the project's tools in their `tools` line. The built-in search is the default, and it is always the fallback: when the project's search server is not in a session, that session uses the built-in tool and says so.
 
 ## Event: the day before
 

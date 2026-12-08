@@ -7,8 +7,7 @@
 A plan passes when: every lane has an owner and owned paths; no two lanes own the same
 files; each owned path is one exact file or a whole directory (dir/**), so ownership is
 decided by reading, not by running; each lane's mechanism is one the plan profile allows;
-a design-polish lane starts at hour 0, or the plan says why there is no UI; the spike is
-named with a pass rule and at most two lanes; the time allocation adds up to 100; spine_paths,
+the spike is named with a pass rule and at most two lanes; the time allocation adds up to 100; spine_paths,
 when present, is a list of globs (they add to the profile's spine paths, spec P0-2);
 each slice (spec P1-8) is one behaviour with a check, 10 to 40 minutes long, owned by a lane, at most 10 under
 one feature, with one active slice per builder agent.
@@ -28,7 +27,7 @@ TEAM, PROJECT, TEAM_DOC = ".product-studio/team.json", ".product-studio/project.
 FACTORY_DOC = "docs/agent/FACTORY.md"
 FACTORY_TASKS = ("implement", "review", "triage", "retro", "lesson")
 FACTORY_QUESTIONS = ("trigger", "reads and writes", "triggers next", "builder re-enters", "stops two runs doing the same work")
-MECHANISMS = ("inline", "subagent", "agent-team", "workflow", "session", "person")
+MECHANISMS = ("inline", "subagent", "workflow", "session", "person")
 SPIKE_STATES = ("pending", "passed", "failed")
 SLICE_MIN, SLICE_MAX, SLICES_PER_FEATURE, STACK_CAP = 10, 40, 10, 5
 
@@ -184,8 +183,6 @@ def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str],
         elif mechanism == "workflow" and budget.get("workflows") != "allowed" and not lane.get("approved"):
             problems.append(f"lane {name}: a workflow on this plan profile needs the builder's approval; "
                             "record it with studio.py decide and put the id in the lane's `approved` field")
-        elif mechanism == "agent-team" and budget.get("agent_teams", "no") == "no":
-            problems.append(f"lane {name}: agent teams are outside this plan profile; use subagents in small batches")
         paths = lane.get("paths") or []
         if not isinstance(paths, list) or not all(isinstance(pattern, str) for pattern in paths):
             problems.append(f"lane {name}: paths must be a list of text values")
@@ -202,12 +199,6 @@ def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str],
         for lane_b, text_b, claim_b in claims[index + 1:]:
             if lane_a != lane_b and overlap(claim_a, claim_b):
                 problems.append(f"lanes {lane_a} and {lane_b} own the same files: {text_a} and {text_b}")
-    polish = [lane for lane in lanes if lane.get("agent") == "design-polish"]
-    if not polish and not str(team.get("no_ui_reason") or "").strip():
-        problems.append("no design-polish lane: add one that starts at hour 0, or set no_ui_reason")
-    for lane in polish:
-        if lane.get("starts_at_hour") != 0:
-            problems.append(f"lane {lane.get('name')}: design-polish starts at hour 0, not at the end")
     spike = team.get("spike") if isinstance(team.get("spike"), dict) else {}
     if not str(spike.get("what") or "").strip() or not str(spike.get("pass_rule") or "").strip():
         problems.append("the spike needs `what` and a `pass_rule` written before it runs")
@@ -269,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     status = team["spike"]["status"]
     if fan_out and status != "passed":
         print(f"team plan: the spike is {status}. Until it passes, only the spike lanes "
-              f"({', '.join(team['spike']['lanes'])}) and design-polish run.", file=sys.stderr)
+              f"({', '.join(team['spike']['lanes'])}) run.", file=sys.stderr)
         return 1
     print(f"team plan ok: {len(team['lanes'])} lanes, spike {status}"
           + ("" if status == "passed" else " (fan out only after it passes)"))

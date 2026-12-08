@@ -4,8 +4,7 @@
   "requires": {
     "field": "profile.guardrails",
     "in": [
-      "standard",
-      "strict"
+      "standard"
     ],
     "message": "guardrails are off in this state; they come with the production state"
   },
@@ -20,37 +19,15 @@
       "src": "swiftlint.standard.yml",
       "dst": ".swiftlint.yml",
       "fill": false,
-      "when": {
-        "field": "profile.guardrails",
-        "in": [
-          "standard"
-        ]
-      },
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)"
-    },
-    {
-      "src": "swiftlint.strict.yml",
-      "dst": ".swiftlint.yml",
-      "fill": false,
-      "when": {
-        "field": "profile.guardrails",
-        "in": [
-          "strict"
-        ]
-      },
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)"
+      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)",
+      "kind": "convenience"
     },
     {
       "src": "swiftlint.ratchet",
       "dst": ".swiftlint.ratchet",
       "fill": false,
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro)"
-    },
-    {
-      "src": "../ANTI-SLOP.md",
-      "dst": "docs/agent/ANTI-SLOP.md",
-      "fill": false,
-      "answers": "none observed; review for removal after 2026-12-07"
+      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro)",
+      "kind": "convenience"
     }
   ]
 }

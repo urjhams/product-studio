@@ -36,18 +36,15 @@ RULINGS = Path(".product-studio/rulings.jsonl")
 LEDGER = Path("docs/agent/budget_ledger.md")  # paid calls the builder allowed, one row each (spec P2-15)
 RUNS = Path(".product-studio/runs.jsonl")  # the run trace (spec 4.12): one line per run, the session log outside any context window
 RUN_OUTCOMES = ("landed", "stacked", "parked", "failed")
-IGNORED = ("friction.jsonl", "usage.json", "runs.jsonl", "retro.json", "audited.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
+IGNORED = ("friction.jsonl", "runs.jsonl", "retro.json", "learning/")  # machine-local files; learning/ holds the builder's own answers
 
 MERGE_POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
 # trunk: a leaf slice lands on the integration branch with `land.py commit`, and the lenses review the range at a
 # checkpoint. pr: every slice is a pull request, reviewed on its own (spec P0-1).
 INTEGRATION_MODES = ("trunk", "pr")
 # What a leaf doubt (a lens finding on a change no spine path touches) becomes. next_slice: a fix slice for the
-# next slice, at the checkpoint. verifier_fixer: the `fix` decision of merge_policy.py, never the stack (spec P0-2).
-LEAF_DOUBTS = ("next_slice", "verifier_fixer")
-# review.verifier: off, or the lowest severity a fresh read-only agent checks before the fixer sees the finding
-# (spec P1-5). Answers: a leaf finding the fixer chases without a check costs rounds on false alarms (glendonize L.8).
-VERIFIERS = ("off", "medium")
+# next slice, at the checkpoint. fixer: the `fix` decision of merge_policy.py, never the stack (spec P0-2).
+LEAF_DOUBTS = ("next_slice", "fixer")
 # review.mutation: revert-and-rerun on a spine change (spec P1-6). Answers: a spine change no test pins can be undone
 # later without a failure (glendonize L.13).
 MUTATIONS = ("off", "required")
@@ -56,6 +53,7 @@ MUTATIONS = ("off", "required")
 CITATIONS = ("off", "all")
 # review.doubt: a fresh read-only agent tries to disprove the plan of a spine slice before it is built (spec P1-18).
 # Answers: a plan for a change git revert cannot undo is built on its author's own reasoning (addy doubt-driven-development).
+# Kind: safety (D-064 and D-065 addenda, 2026-12-08).
 DOUBTS = ("off", "spine")
 # review.sources: `required` makes the correctness lens check framework code against a cited official doc (spec P1-18).
 # Answers: a framework pattern written from memory and wrong for the deployment target's version (addy source-driven-development).
@@ -65,12 +63,15 @@ SOURCES = ("off", "required")
 UI_PROOFS = ("off", "hero", "on")
 LEARNING_MODES = ("on", "off")  # the growth loop (spec 3.6): off during an event, on after it
 REVIEW_TIMINGS = ("checkpoint", "per_pr")
-LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact", "validation-impact")
+LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
 STATE_ALIASES = {"mvp": "prototype"}
+# Read in an older project file and written nowhere (3.6.0): the review setting and the lens that were removed.
+OLD_REVIEW_KEYS, OLD_LENSES, LEAF_DOUBT_ALIASES = ("verifier",), ("validation-impact",), {"verifier_fixer": "fixer"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
-GUARDRAILS = ("off", "standard", "strict")
+GUARDRAILS = ("off", "standard")
+GUARDRAIL_ALIASES = {"strict": "standard"}
 CONSTRAINT_MODES = ("none", "floor", "interview")
 LICENCES = ("silent", "flag", "block")  # what `studio.py licences` does with an NC, research-only or copyleft asset (spec P2-14)
 ATTRIBUTION = Path("docs/ATTRIBUTION.md")
@@ -85,7 +86,7 @@ PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
 # is an irreversible-class change (spec P0-6). Each maps to the registries its packages come from: `discover` adds
 # those of the manifests it finds to the sandbox allowlist. The public default hosts; a mirror is the builder's to add.
 DEPENDENCY_REGISTRIES = {
-    "Package.swift": ("github.com",), "Package.resolved": ("github.com",),
+    "**/Package.swift": ("github.com",), "**/Package.resolved": ("github.com",),
     "**/Podfile*": ("cdn.cocoapods.org", "github.com"),
     "**/package.json": ("registry.npmjs.org",), "**/package-lock.json": ("registry.npmjs.org",),
     "**/pnpm-lock.yaml": ("registry.npmjs.org",), "**/yarn.lock": ("registry.yarnpkg.com", "registry.npmjs.org"),
@@ -105,14 +106,14 @@ SENSITIVE_PATHS = (
     "**/auth/**", "**/*auth*.*", "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*",
     "**/*purchase*.*", "**/*storekit*.*",
     "**/migrations/**", "**/*migration*.*", "**/*.xcdatamodeld/**",
-    ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "fastlane/**",
+    ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "**/fastlane/**",
     "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
     *DEPENDENCY_MANIFESTS, "**/project.pbxproj",
     # A test plan can skip a BH- tagged test without touching its file (Q-013).
     "**/*.xctestplan",
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
-    ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
+    "**/.claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "**/AGENTS.md", "**/CLAUDE.md",
 )
 # Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
 # persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission
@@ -147,7 +148,7 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", verifier: str = "off", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
             spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off", retro: str = "graduate") -> dict[str, Any]:
     return {
         # Retro (spec P1-20): `graduate` is one retro, at graduate; `sampled` is about 1 session in 5, friction first.
@@ -162,9 +163,9 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "guardrails": guardrails,
         "integration": {"mode": mode},
         "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt,
-                   "verifier": verifier, "mutation": mutation, "doubt": doubt, "sources": sources, "ui_proof": ui_proof},
+                   "mutation": mutation, "doubt": doubt, "sources": sources, "ui_proof": ui_proof},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
-        "gates": {"format": True, "verify_on_stop": True, "secrets_guard": True, "git_guard": True,
+        "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
                   "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
         # Work lands on the integration branch. The default branch moves only when a person says so.
@@ -208,7 +209,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="verifier_fixer", verifier="medium", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required",
+        leaf_doubt="fixer", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required",
         spine_paths=(*DEPENDENCY_MANIFESTS, str(ATTRIBUTION)),  # D-018: the licence table is the builder's in production
         constraints="interview", learning="on", retro="sampled",
         rubric="users who came back",
@@ -236,8 +237,8 @@ PRESETS["prototype"] = {
     "timebox_days": 14,
     "revisit_when": "the validation question is answered",
 }
-PRESETS["prototype"]["review"] = {"lenses": ["validation-impact", "correctness", "security", "taste"], "fixer_rounds": 2,
-                                  "timing": "checkpoint", "leaf_doubt": "next_slice", "verifier": "off",
+PRESETS["prototype"]["review"] = {"lenses": ["correctness", "security", "taste"], "fixer_rounds": 2,
+                                  "timing": "checkpoint", "leaf_doubt": "next_slice",
                                   "mutation": "off", "doubt": "off", "sources": "off", "ui_proof": "hero"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
@@ -255,27 +256,26 @@ MODELS = {"strong": "opus", "mid": "sonnet", "small": "haiku"}
 _ROLES_MAX = {
     "idea-diverger": ("strong", "medium"), "idea-critic": ("strong", "high"), "idea-completer": ("mid", "high"),
     "domain-expert": ("mid", "high"), "lead": ("strong", "high"), "builder": ("mid", "medium"),
-    "eval": ("mid", "low"), "design-polish": ("mid", "medium"), "researcher": ("mid", "low"),
+    "researcher": ("mid", "low"),
     "lens-correctness": ("mid", "medium"), "lens-tests": ("mid", "medium"), "lens-security": ("mid", "high"),
-    "lens-scope": ("mid", "low"), "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"),
-    "lens-validation-impact": ("mid", "low"), "lens-doubt": ("mid", "high"),
-    "fixer": ("mid", "medium"), "verifier": ("mid", "medium"),
+    "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"), "lens-doubt": ("mid", "high"),
+    "fixer": ("mid", "medium"),
 }
 _ROLES_PRO = {
     **_ROLES_MAX,
     "idea-diverger": ("mid", "medium"), "idea-completer": ("mid", "medium"), "domain-expert": ("mid", "medium"),
-    "lead": ("mid", "high"), "eval": ("small", "low"), "researcher": ("small", "low"),
+    "lead": ("mid", "high"), "researcher": ("small", "low"),
     "lens-security": ("mid", "medium"), "fixer": ("mid", "low"),
 }
 PLANS: dict[str, dict[str, Any]] = {
     "max": {
-        "workflows": "allowed", "agent_teams": "allowed-if-enabled", "concurrency": 4,
+        "workflows": "allowed", "concurrency": 4,
         "divergers": 4, "diverger_run": "parallel",
-        "lens_groups": [["correctness"], ["tests"], ["security"], ["scope"]], "lens_run": "parallel",
+        "lens_groups": [["correctness"], ["tests"], ["security", "scope"]], "lens_run": "parallel",
         "guard_pct": 80, "roles": _ROLES_MAX,
     },
     "pro": {
-        "workflows": "ask-first", "agent_teams": "no", "concurrency": 2,
+        "workflows": "ask-first", "concurrency": 2,
         "divergers": 2, "diverger_run": "sequential",
         "lens_groups": [["correctness", "tests"], ["security", "scope"]], "lens_run": "sequential",
         "guard_pct": 60, "roles": _ROLES_PRO,
@@ -337,17 +337,19 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     # The state's own spine paths (production: the dependency manifests) are part of its floor too.
     merge["spine_paths"] = _union(SPINE_PATHS + tuple(PRESETS[name]["merge"]["spine_paths"]), merge["spine_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
+    profile["guardrails"] = GUARDRAIL_ALIASES.get(profile["guardrails"], profile["guardrails"])
+    review = profile["review"]
+    for key in OLD_REVIEW_KEYS:
+        review.pop(key, None)
+    review["leaf_doubt"] = LEAF_DOUBT_ALIASES.get(review["leaf_doubt"], review["leaf_doubt"])
+    if isinstance(review["lenses"], list):
+        review["lenses"] = [lens for lens in review["lenses"] if lens not in OLD_LENSES]
     if profile["integration"]["mode"] not in INTEGRATION_MODES:
         raise ValueError(f"invalid integration.mode: {profile['integration']['mode']} (expected one of {', '.join(INTEGRATION_MODES)})")
     if profile["review"]["timing"] not in REVIEW_TIMINGS:
         raise ValueError(f"invalid review.timing: {profile['review']['timing']} (expected one of {', '.join(REVIEW_TIMINGS)})")
     if profile["review"]["leaf_doubt"] not in LEAF_DOUBTS:
         raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
-    if profile["review"]["verifier"] not in VERIFIERS:
-        raise ValueError(f"invalid review.verifier: {profile['review']['verifier']} (expected one of {', '.join(VERIFIERS)})")
-    if profile["review"]["leaf_doubt"] == "verifier_fixer" and profile["review"]["verifier"] == "off":
-        # D-004: a finding reaches the fixer only after the verifier confirmed it.
-        raise ValueError("review.leaf_doubt verifier_fixer needs the verifier, but review.verifier is off: set review.verifier=medium first")
     if profile["review"]["mutation"] not in MUTATIONS:
         raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
     if profile["review"]["doubt"] not in DOUBTS:
@@ -450,6 +452,33 @@ def recompile(doc: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
+def defaults_path() -> Path:
+    return Path(os.environ.get("STUDIO_HOME") or Path.home() / ".product-studio") / "defaults.json"  # STUDIO_HOME: tests only
+
+
+def stored_plan() -> str | None:
+    """The builder's last answer on this machine. None when there is none: nothing guesses it."""
+    try:
+        plan = json.loads(defaults_path().read_text()).get("plan")
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return None
+    return plan if plan in PLANS else None
+
+
+def remember_plan(plan: str) -> None:
+    """Keep the answer as the next default. A home that cannot be written warns and the command goes on."""
+    try:
+        path = defaults_path()
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**(data if isinstance(data, dict) else {}), "plan": plan}, indent=2) + "\n")
+    except (OSError, RuntimeError) as error:
+        print(f"warning: the plan was not stored as this machine's default: {error}", file=sys.stderr)
+
+
 def new_project(name: str, state_name: str, plan: str, *, research: str = "builtin", design: str = "none") -> dict[str, Any]:
     state_name = STATE_ALIASES.get(state_name, state_name)
     stamp = now()
@@ -484,8 +513,9 @@ def load(root: Path) -> dict[str, Any]:
     elif ("integration" not in doc.get("profile", {}) or "spine_paths" not in doc["profile"].get("merge", {})
           or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
-          or "private_guard" not in doc["profile"]["isolation"]
-          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES
+          or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
+          or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
+          or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
         # state's defaults. Production's default moved from `ask` to `stack_on_doubt`; a project that ran on `ask`
@@ -501,7 +531,7 @@ def save(root: Path, doc: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2) + "\n")
     ignore = path.parent / ".gitignore"
-    # The project file is shared; the friction log, the usage reading and the run trace belong to one machine.
+    # The project file is shared; the friction log and the run trace belong to one machine.
     have = ignore.read_text() if ignore.exists() else ""
     missing = [name for name in IGNORED if name not in have.splitlines()]
     if missing:
@@ -1878,78 +1908,6 @@ def bench_text(root: Path, margin: int = BENCH_MARGIN, plan: list[str] | None = 
     return "\n".join(out)
 
 
-# --- instruction audit on model change ---------------------------------------------
-
-AUDITED = Path(".product-studio/audited.json")  # model pairs already audited: a second call for the same change prints nothing
-MANIFEST = Path(".product-studio/scaffold.json")
-
-
-def model_changes(root: Path) -> list[tuple[str, str, str]]:
-    """(from, to, day the old model began) for each role whose last two runs name different model ids."""
-    found: list[tuple[str, str, str]] = []
-    trace = runs(root)
-    roles = sorted({role for item in trace for role in (item.get("models") or {})})
-    for role in roles:
-        seen = [(str(item.get("time", "")), str(item["models"][role])) for item in trace if role in (item.get("models") or {})]
-        if len(seen) < 2 or seen[-1][1] == seen[-2][1]:
-            continue
-        index = len(seen) - 2
-        while index > 0 and seen[index - 1][1] == seen[-2][1]:
-            index -= 1
-        found.append((seen[-2][1], seen[-1][1], seen[index][0][:10]))
-    return found
-
-
-def failure_days(root: Path, stem: str) -> str:
-    """The last day a failure of this mechanism was recorded: a friction line its hook wrote, or a failed or parked run
-    that names it. Empty when none."""
-    days = [str(item.get("ts", ""))[:10] for item in _jsonl(root / FRICTION) if item.get("hook") == stem]
-    days += [str(item.get("time", ""))[:10] for item in runs(root)
-             if item.get("outcome") in ("failed", "parked") and stem in json.dumps(item)]
-    return max(days, default="")
-
-
-def audit_instructions(root: Path, *, from_model: str = "", to_model: str = "") -> str:
-    """On a new model pair, queue one brief: every installed mechanism, its answers, the last day its failure occurred,
-    and those to propose for removal. Removes nothing. A pair audited before prints nothing (P1-22)."""
-    if bool(from_model) != bool(to_model):
-        raise ValueError("--from and --to go together")
-    if from_model:  # the hook knows no role: the old model began at its first run in the trace, if it has one
-        days = [str(item.get("time", ""))[:10] for item in runs(root) if from_model in (item.get("models") or {}).values()]
-        changes = [(from_model, to_model, days[0] if days else "")] if from_model != to_model else []
-    else:
-        changes = model_changes(root)
-    marker = root / AUDITED
-    done = json.loads(marker.read_text()) if marker.is_file() else []
-    fresh: list[tuple[str, str, str]] = []
-    for old, new, since in changes:
-        if f"{old}->{new}" not in done and all(f"{old}->{new}" != f"{a}->{b}" for a, b, _ in fresh):
-            fresh.append((old, new, since))
-    if not fresh:
-        return ""
-    since = min((day for _, _, day in fresh if day), default="")
-    modules = (json.loads((root / MANIFEST).read_text()) if (root / MANIFEST).is_file() else {}).get("modules", {})
-    lines, propose = [], []
-    for module, record in sorted(modules.items()):
-        for key, answers in sorted((record.get("answers") or {}).items()):
-            stem = Path(key).stem
-            last = failure_days(root, stem)
-            lines.append(f"- {key} ({module}): {answers}. Last failure: {last or 'never recorded'}")
-            if not last or (since and last < since):
-                propose.append(key)
-    pairs = "; ".join(f"{old} to {new}" for old, new, _ in fresh)
-    proof = "\n".join(lines) or "No installed mechanism records an answers field."
-    proof += "\nPropose removal: " + (", ".join(propose) if propose else "none")
-    item = enqueue(root, f"Instruction audit: the model changed ({pairs}). Which instructions, hooks and lenses go?",
-                   f"Remove at most one of the {len(propose)} proposed, at the next retro" if propose else "Keep all",
-                   "a harness assumption goes stale as models improve, and a mechanism whose failure has not recurred adds cost for nothing",
-                   proof=proof, on_yes="the lead names each removal as a retro change, one per checkpoint; this audit removes nothing",
-                   on_no="every mechanism stays until the next model change")
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(json.dumps(done + [f"{old}->{new}" for old, new, _ in fresh]) + "\n")
-    return brief_text(item, root)
-
-
 # --- human-load metrics -----------------------------------------------------------
 
 LEAF_LAND_TARGET = 60  # percent; at or under this on leaf slices is below target (spec 3.4)
@@ -2272,7 +2230,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name")
     p.add_argument("--state", required=True, choices=sorted(PRESETS) + sorted(STATE_ALIASES),
                    help="how much rigor the project carries (mvp is the old name of prototype)")
-    p.add_argument("--plan", required=True, choices=sorted(PLANS))
+    p.add_argument("--plan", choices=sorted(PLANS), help="max or pro; left out, this machine's last answer (defaults.json), and none stored is an error")
     p.add_argument("--research", default="builtin", help="builtin, or the name of an MCP search server")
     p.add_argument("--design", default="none")
     p.add_argument("--force", action="store_true", help="replace an existing state file")
@@ -2350,9 +2308,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true", help="init: replace an existing file")
     p.add_argument("--json", action="store_true", help="check: print the results as JSON")
     sub.add_parser("friction", help="list blocks that happened more than once")
-    p = sub.add_parser("audit-instructions", help="after a model change, queue one brief listing each mechanism and its last failure; removes nothing")
-    p.add_argument("--from", dest="from_model", default="", help="the old model id (the PostModelSwitch hook gives it)")
-    p.add_argument("--to", dest="to_model", default="", help="the new model id")
     p = sub.add_parser("spend", help="record a paid call in docs/agent/budget_ledger.md; exits 3 over profile.budget.paid_cap_usd (a money interrupt)")
     p.add_argument("usd", type=float)
     p.add_argument("what")
@@ -2365,7 +2320,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("prepare", help="the day before an event: env.example, key check, gate dry run, in an empty repository")
     p.add_argument("--event", action="store_true", required=True)
     p.add_argument("--partners", default="", help="comma-separated partner names, one key name each")
-    p.add_argument("--plan", default="pro", choices=sorted(PLANS))
+    p.add_argument("--plan", choices=sorted(PLANS), help="left out: this machine's last answer, else pro (this command cannot ask)")
     p = sub.add_parser("signal", help="log one growth-loop event on a concept a spine decision rests on")
     p.add_argument("event", choices=SIGNAL_EVENTS)
     p.add_argument("--concept", required=True, help="a short tag, for example quantization")
@@ -2403,16 +2358,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init":
             if (root / STATE).exists() and not args.force:
                 raise ValueError(f"{STATE} exists: use `set` to change it, or --force to replace it")
-            doc = new_project(args.name, args.state, args.plan, research=args.research, design=args.design)
+            plan = args.plan or stored_plan()
+            if not plan:
+                raise ValueError("no plan profile: none was given and none is stored on this machine. Ask the builder, then pass --plan max or --plan pro")
+            doc = new_project(args.name, args.state, plan, research=args.research, design=args.design)
             save(root, doc)
+            remember_plan(plan)
             local = root / "scripts/studio/studio.py"
             if Path(__file__).resolve() != local.resolve():
                 local.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(Path(__file__).resolve(), local)
-            print(f"created {STATE} (state {doc['state']}, plan {args.plan}); project copy at scripts/studio/studio.py")
+            print(f"created {STATE} (state {doc['state']}, plan {plan}); project copy at scripts/studio/studio.py")
             return 0
         if args.command == "prepare":
-            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan)))
+            print("\n".join(prepare_event(root, args.partners.split(","), plan=args.plan or stored_plan() or "pro")))
+            if args.plan:
+                remember_plan(args.plan)
             return 0
         if args.command == "decide":
             new_id = decide(root, args.text, args.why, kind="assumption" if args.assumption else "decision",
@@ -2497,11 +2458,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "friction":
             print(json.dumps(friction(root), indent=2))
-            return 0
-        if args.command == "audit-instructions":
-            text = audit_instructions(root, from_model=args.from_model, to_model=args.to_model)
-            if text:
-                print(text)
             return 0
         if args.command == "constraints":
             mode = load(root)["profile"]["constraints"]
@@ -2602,6 +2558,8 @@ def main(argv: list[str] | None = None) -> int:
                     set_value(doc, key, raw)
                 except (TypeError, KeyError, AttributeError) as error:
                     raise ValueError(f"cannot set {key}: the value does not fit its place ({error!r})") from error
+                if key == "plan":
+                    remember_plan(doc["capabilities"]["plan_profile"])
             if (root / ".product-studio/scaffold.json").is_file():
                 print("Generated agents, hooks and settings were filled from the old values: run the scaffold again "
                       "for each installed module, and `studio.py pin` if the project is pinned.")

@@ -1,6 +1,6 @@
 ---
 name: lens-doubt
-description: Plan-time doubt pass for a slice that touches the spine. Tries to disprove the plan from a fresh context and returns the objections that survive. Read-only. Use from the team-forge lead before a spine slice is built; it is not a merge lens.
+description: Plan-time doubt pass for a slice that touches the spine. Tries to disprove the plan from a fresh context and returns the objections that survive. Read-only. Use from the session that builds a task, before a spine slice is built; it is not a merge lens.
 tools: Read, Grep, Glob
 model: {{MODEL:lens-doubt}}
 effort: {{EFFORT:lens-doubt}}
@@ -22,7 +22,7 @@ The brief gives the slice id, its behaviour sentence, its check and the plan in 
 Stop when a cycle adds no new objection, or after the third cycle. Do not start a fourth.
 
 ## Rules
-- Read-only. You write no file, change no plan, and talk to no builder. Your reply goes to the lead, who writes the surviving objections into the slice brief under "Doubt". The builder never receives this reply.
+- Read-only. You write no file and change no plan. Your reply goes only to the session that spawned you, which writes the surviving objections into the plan under "Doubt" and never passes this reply on to a builder agent.
 - You are not a merge lens and record no verdict.
 - Mechanical work (a rename, a format change, a copy edit) has no plan to doubt: reply "nothing to doubt" and stop.
 

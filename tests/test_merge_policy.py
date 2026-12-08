@@ -28,10 +28,6 @@ def finding(severity):
     return {"severity": severity, "summary": f"a {severity} problem", "path": "App/Logic/Score.swift", "line": 3}
 
 
-def verification(lens, index, result, sha=SHA):
-    return {"lens": lens, "finding": index, "sha": sha, "result": result, "reason": "read the code"}
-
-
 CLEAN_VERDICTS = [verdict("correctness"), verdict("tests"), verdict("security"), verdict("scope")]
 
 
@@ -173,9 +169,9 @@ TABLE = [
     # event state adds the demo-impact lens
     ("event state without a demo-impact verdict", facts(), profile("event"), "stack", "demo-impact"),
     ("event state with every lens", facts(verdicts=CLEAN_VERDICTS + [verdict("demo-impact")]), profile("event"), "merge", "every condition"),
-    # prototype state requires the validation-impact lens, not the demo-impact lens
-    ("prototype state without a validation-impact verdict", facts(verdicts=CLEAN_VERDICTS), profile("prototype"), "stack", "validation-impact"),
-    ("prototype state with its lenses", facts(verdicts=[verdict(lens) for lens in ("validation-impact", "correctness", "security")]), profile("prototype"), "merge", "every condition"),
+    # prototype state requires its own lenses, not the demo-impact lens
+    ("prototype state without a security verdict", facts(verdicts=[verdict("correctness"), verdict("tests")]), profile("prototype"), "stack", "no verdict on this commit from: security"),
+    ("prototype state with its lenses", facts(verdicts=[verdict(lens) for lens in ("correctness", "security")]), profile("prototype"), "merge", "every condition"),
     # trunk_gate: leaf slices land without a pull request, so one that exists is decided as under stack_on_doubt
     ("trunk_gate stacks a pull request with a sensitive path", facts(files=["Package.swift"]), profile(merge_policy="trunk_gate"), "stack", "sensitive paths"),
     ("trunk_gate stacks a failing check", facts(checks="failing"), profile(merge_policy="trunk_gate"), "stack", "check is failing"),
@@ -241,10 +237,10 @@ TABLE = [
     ("a spine change is held under auto_on_approve", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_approve"), "hold", "a spine change"),
     ("a spine change is held under auto_on_gates", facts(files=["db/schema.sql"]), profile(merge_policy="auto_on_gates"), "hold", "a spine change"),
     ("a person's ruling lands a spine change", facts(files=["db/schema.sql"], approved_by_person=True), profile("production"), "merge", "waived: a spine change"),
-    # leaf: under verifier_fixer a lens doubt goes to the fixer, never to the stack
+    # leaf: under fixer a lens doubt goes to the fixer, never to the stack
     ("production merges a clean leaf change", facts(), profile("production"), "merge", "every condition holds"),
     ("a leaf with a failed lens goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 1 of 2"),
-    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])], verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "never to the stack"),
+    ("a leaf with an open finding goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("high")])]), profile("production"), "fix", "never to the stack"),
     ("the second fixer round", facts(fix_rounds=1, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 2 of 2"),
     ("a leaf doubt left after the fixer rounds is held to be parked", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "hold", "park it as a Q- (an open question that blocks only this branch) or as a fix slice"),
     ("the fixer rounds come from the profile", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", review={"fixer_rounds": 3}), "fix", "fixer round 3 of 3"),
@@ -258,53 +254,37 @@ TABLE = [
     ("a failing check on a leaf is the floor, not a fix", facts(checks="failing", verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "check is failing"),
     ("production can still ask", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", merge_policy="ask"), "hold", "when a person says so"),
     # leaf: under next_slice (event, prototype) a pull request keeps the stack; the checkpoint writes fix slices
-    ("a leaf doubt in a prototype is not sent to a fixer loop", facts(verdicts=[verdict(lens) for lens in ("correctness", "security")] + [verdict("validation-impact", "fail")]), profile("prototype"), "stack", "lens did not pass"),
+    ("a leaf doubt in a prototype is not sent to a fixer loop", facts(verdicts=[verdict("correctness"), verdict("security", "fail")]), profile("prototype"), "stack", "lens did not pass"),
 ]
 
 
 FAILED_SCOPE = CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high")])]
 SPINE_FILES = ["db/schema.sql"]
 
-VERIFIER_TABLE = [
-    ("a confirmed leaf finding goes to the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
-    ("a refuted leaf finding counts for nothing and the change merges", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "merge", "every condition holds"),
-    ("a finding the verifier has not checked waits", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "the verifier has not checked these findings yet: scope: a high problem"),
-    ("a result earned on another commit does not count", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted", sha="b" * 40)]), profile("production"), "wait", "has not checked"),
-    ("a confirmed finding is not hidden by a refuted one", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [finding("high"), finding("medium")])],
-                                                              verifications=[verification("scope", 0, "refuted"), verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
-    ("a failed lens with no finding to verify still goes to the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "lens did not pass: scope"),
-    ("a refuted finding does not hide another doubt that guards the decision", facts(base_kind="other", verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "neither the integration branch"),
-    ("a taste finding is the builder's, not the verifier's", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])], verifications=[verification("taste", 0, "refuted")]), profile("production"), "stack", "lens did not pass: taste"),
-    # spine: the result is advice and filters nothing
-    ("a refuted finding on a spine change still stacks", facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "refuted")]), profile("production"), "stack", "lens did not pass: scope"),
-]
-
-
 def outside(severity):
     return {**finding(severity), "path": "App/Other/Elsewhere.swift"}
 
 
 PROTOTYPE_LENSES = profile("prototype")["review"]["lenses"]
-HAND_EDITED = profile("production")
-HAND_EDITED["review"]["verifier"] = "off"  # compile_profile refuses this pair; a hand-edited project file can still hold it
+OLD_FILE = profile("production")
+OLD_FILE["review"]["leaf_doubt"] = "verifier_fixer"  # an older project file, read by land.py as it is
 EVENT_LENSES = profile("event")["review"]["lenses"]
 
-# D-004, the builder's ruling on Q-007 and Q-008: verifier first, low findings to the retro log, a finding outside the
+# D-004, the builder's ruling on Q-007 and Q-008: low findings to the retro log, a finding outside the
 # diff to a ticket; size, confidence and a missing verdict still stack; a hand-opened leaf in event or prototype stacks.
 ROUTING_TABLE = [
-    ("D-004: in production a finding reaches the fixer only once the verifier confirmed it", facts(verdicts=FAILED_SCOPE), profile("production"), "wait", "has not checked"),
-    ("D-004: a confirmed finding reaches the fixer", facts(verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
+    ("D-004: in production a finding reaches the fixer", facts(verdicts=FAILED_SCOPE), profile("production"), "fix", "1 open finding(s)"),
+    ("an older project file's leaf_doubt reaches the fixer", facts(verdicts=FAILED_SCOPE), OLD_FILE, "fix", "1 open finding(s)"),
+    ("a taste finding is the builder's, never the fixer's", facts(files=UI, verdicts=CLEAN_VERDICTS + [verdict("taste", "fail", "high", [finding("medium")])]), profile("production"), "stack", "lens did not pass: taste"),
     ("D-004: a low finding never reaches the fixer", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "pass", "high", [finding("low")])]), profile("production"), "merge", "every condition holds"),
     ("D-004: a finding outside the diff is a ticket, not a fix and not a failed lens", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high")])]), profile("production"), "merge", "every condition holds"),
-    ("D-004: an outside finding does not hide a confirmed one inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high"), finding("medium")])],
-                                                                                      verifications=[verification("scope", 1, "confirmed")]), profile("production"), "fix", "1 confirmed finding(s)"),
-    ("D-004: a dot-file finding is inside the diff", facts(files=[".swiftlint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".swiftlint.yml"}])]), profile("production"), "wait", "has not checked"),
-    ("D-004: a finding in a dot directory is inside the diff", facts(files=[".config/lint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".config/lint.yml"}])]), profile("production"), "wait", "has not checked"),
-    ("D-004: a path:line finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "App/Logic/Score.swift:12"}])]), profile("production"), "wait", "has not checked"),
-    ("D-004: a ./path finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "./App/Logic/Score.swift:12:4"}])]), profile("production"), "wait", "has not checked"),
-    ("D-004: a hand-edited verifier_fixer with the verifier off stacks, never fixes", facts(verdicts=FAILED_SCOPE), HAND_EDITED, "stack", "reaches the fixer only after the verifier confirms it"),
-    ("D-004: a finding with no path counts as inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{"severity": "high", "summary": "no path"}])]), profile("production"), "wait", "has not checked"),
-    ("D-004: the size still stacks", facts(additions=900, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, "confirmed")]), profile("production"), "stack", "over the limit"),
+    ("D-004: an outside finding does not hide one inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [outside("high"), finding("medium")])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: a dot-file finding is inside the diff", facts(files=[".swiftlint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".swiftlint.yml"}])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: a finding in a dot directory is inside the diff", facts(files=[".config/lint.yml", "App/Logic/Score.swift"], verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": ".config/lint.yml"}])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: a path:line finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "App/Logic/Score.swift:12"}])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: a ./path finding is inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{**finding("high"), "path": "./App/Logic/Score.swift:12:4"}])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: a finding with no path counts as inside the diff", facts(verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail", "high", [{"severity": "high", "summary": "no path"}])]), profile("production"), "fix", "1 open finding(s)"),
+    ("D-004: the size still stacks", facts(additions=900, verdicts=FAILED_SCOPE), profile("production"), "stack", "over the limit"),
     ("D-004: the confidence still stacks", facts(verdicts=[verdict("correctness", confidence="medium"), verdict("tests", confidence="medium"), verdict("security"), verdict("scope", "fail")]), profile("production"), "stack", "high confidence"),
     ("D-004: a missing verdict still stacks", facts(verdicts=CLEAN_VERDICTS[:3]), profile("production"), "stack", "no verdict on this commit"),
     ("D-004 narrowed: in a prototype a finding outside the diff still fails its lens", facts(verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES[1:]] + [verdict(PROTOTYPE_LENSES[0], "fail", "high", [outside("high")])]), profile("prototype", merge_policy="stack_on_doubt"), "stack", "lens did not pass"),
@@ -347,35 +327,6 @@ class MergePolicyTests(unittest.TestCase):
         self.assertEqual(len(result["messages"]), 2)
         self.assertIn("1 open finding(s) of medium severity or higher", " | ".join(result["reasons"]))
         self.assertEqual((result["retro"], result["tickets"]), ([], []))
-
-    def test_the_verifier_table(self):
-        for name, given, rules, decision, word in VERIFIER_TABLE:
-            with self.subTest(name):
-                result = merge_policy.decide(given, rules)
-                self.assertEqual(result["decision"], decision, result["reasons"])
-                self.assertIn(word, " | ".join(result["reasons"]))
-
-    def test_on_a_spine_change_the_verifier_result_is_attached_as_advice(self):
-        for result in ("confirmed", "refuted"):
-            with self.subTest(result=result):
-                done = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE, verifications=[verification("scope", 0, result)]),
-                                           profile("production"))
-                self.assertEqual(len(done["messages"]), 1, "one message per finding, none filtered")
-                self.assertIn(f"The verifier says {result}: read the code Advice only: it filters nothing.", done["messages"][0])
-        bare = merge_policy.decide(facts(files=SPINE_FILES, verdicts=FAILED_SCOPE), profile("production"))
-        self.assertNotIn("verifier", bare["messages"][0])
-
-    def test_the_profile_has_a_verifier_per_state(self):
-        self.assertEqual([profile(state)["review"]["verifier"] for state in ("event", "prototype", "production")], ["off", "off", "medium"])
-        with self.assertRaises(ValueError):
-            profile("production", review={"verifier": "always"})
-
-    def test_a_fixer_with_no_verifier_is_refused_when_the_profile_compiles(self):
-        """D-004: in production a finding reaches the fixer only after the verifier confirmed it."""
-        for state, review in (("production", {"verifier": "off"}), ("prototype", {"leaf_doubt": "verifier_fixer"}), ("event", {"leaf_doubt": "verifier_fixer"})):
-            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "review.verifier is off"):
-                profile(state, review=review)
-        self.assertEqual(profile("prototype", review={"leaf_doubt": "verifier_fixer", "verifier": "medium"})["review"]["leaf_doubt"], "verifier_fixer")
 
     def test_table(self):
         for name, given, rules, decision, word in TABLE:
@@ -636,22 +587,29 @@ class MergePolicyTests(unittest.TestCase):
             "**/migrations/**": "db/migrations/1.sql", "**/*migration*.*": "a/Migration001.swift",
             "**/*.xcdatamodeld/**": "App/Model.xcdatamodeld/contents", ".github/**": ".github/workflows/ci.yml",
             ".gitlab-ci.yml": ".gitlab-ci.yml", ".circleci/**": ".circleci/config.yml", "**/ci_scripts/**": "ci_scripts/ci_post_clone.sh",
-            "fastlane/**": "fastlane/Fastfile", "**/.env*": "web/.env.production", "**/*.pem": "certs/a.pem", "**/*.p8": "AuthKey.p8",
+            "**/fastlane/**": "ios/fastlane/Fastfile", "**/.env*": "web/.env.production", "**/*.pem": "certs/a.pem", "**/*.p8": "AuthKey.p8",
             "**/*.p12": "a/dist.p12", "**/*.mobileprovision": "a/x.mobileprovision", "**/*secret*": "config/secrets.yml",
-            "**/*credential*": "a/credentials.json", "Package.swift": "Package.swift", "Package.resolved": "Package.resolved",
+            "**/*credential*": "a/credentials.json", "**/Package.swift": "Packages/Core/Package.swift",
+            "**/Package.resolved": "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
             "**/Podfile*": "ios/Podfile.lock", "**/package.json": "web/package.json", "**/package-lock.json": "package-lock.json",
             "**/pnpm-lock.yaml": "pnpm-lock.yaml", "**/yarn.lock": "web/yarn.lock", "**/requirements*.txt": "ml/requirements-dev.txt",
             "**/pyproject.toml": "pyproject.toml", "**/Cargo.toml": "core/Cargo.toml", "**/Cargo.lock": "Cargo.lock",
             "**/go.mod": "go.mod", "**/go.sum": "svc/go.sum", "**/Gemfile*": "Gemfile.lock", "**/build.gradle*": "app/build.gradle.kts",
             "**/project.pbxproj": "App.xcodeproj/project.pbxproj", "**/Dockerfile*": "Dockerfile.dev", "**/docker-compose*": "docker-compose.yml",
             "**/*.tf": "infra/main.tf", "**/infra/**": "infra/readme.md", "**/*.entitlements": "App/App.entitlements",
-            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", ".claude/**": ".claude/settings.json",
+            "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", "**/.claude/**": "tools/.claude/skills/x/SKILL.md",
             ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
-            ".product-studio/project.json": ".product-studio/project.json", "AGENTS.md": "AGENTS.md", "CLAUDE.md": "CLAUDE.md",
+            ".product-studio/project.json": ".product-studio/project.json", "**/AGENTS.md": "web/AGENTS.md", "**/CLAUDE.md": "ios/CLAUDE.md",
         }
         self.assertEqual(sorted(samples), sorted(studio.SENSITIVE_PATHS))
         for pattern, path in samples.items():
             self.assertTrue(merge_policy.glob_match(path, pattern), f"{pattern} should match {path}")
+
+    def test_nested_manifests_and_agent_files_are_sensitive(self):
+        nested = ("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "Packages/Core/Package.swift",
+                  "ios/fastlane/Fastfile", "pkg/CLAUDE.md", "pkg/AGENTS.md", "pkg/.claude/skills/x/SKILL.md")
+        for path in nested + ("Package.swift", "fastlane/Fastfile", "CLAUDE.md", ".claude/settings.json"):
+            self.assertEqual(merge_policy.matching([path], list(studio.SENSITIVE_PATHS)), [path], path)
 
     def test_ordinary_source_is_not_sensitive(self):
         for path in ("App/Logic/Score.swift", "Tests/ScoreTests.swift", "README.md", "docs/agent/TEAM.md", "web/src/list.ts"):

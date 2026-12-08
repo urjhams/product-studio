@@ -1,6 +1,6 @@
 {
   "name": "team",
-  "about": "Team documents, role agents, the plan check and the task hooks. Installed by the team-forge skill.",
+  "about": "Team documents, researcher agent, the plan check and the task admission hook. Installed by the team-forge skill.",
   "needs": [
     "review-loop"
   ],
@@ -36,24 +36,10 @@
       "fill": false
     },
     {
-      "src": "agents/lead.md",
-      "dst": ".claude/agents/lead.md",
-      "answers": "none observed; review for removal after 2026-12-07"
-    },
-    {
-      "src": "agents/eval.md",
-      "dst": ".claude/agents/eval.md",
-      "answers": "none observed; review for removal after 2026-12-07"
-    },
-    {
-      "src": "agents/design-polish.md",
-      "dst": ".claude/agents/design-polish.md",
-      "answers": "seen elsewhere: a taste board that says like Linear and nothing else makes each build guess colours, type and motion again; Diaphana built a kit page from recorded recipes; 2026-11-30; spec section 0 (Diaphana taste recipes), P2-13"
-    },
-    {
       "src": "agents/researcher.md",
       "dst": ".claude/agents/researcher.md",
-      "answers": "seen here: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known"
+      "answers": "seen in the bundle: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known",
+      "kind": "convenience"
     },
     {
       "src": "scripts/team_check.py",
@@ -66,33 +52,16 @@
       "dst": ".claude/hooks/studio/task_admission.py",
       "exec": true,
       "fill": false,
-      "answers": "seen here: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8"
-    },
-    {
-      "src": "hooks/task_done.py",
-      "dst": ".claude/hooks/studio/task_done.py",
-      "exec": true,
-      "fill": false,
-      "answers": "seen elsewhere: an agent writes more in an afternoon than a person reads that week, so a done task needs a check, not a claim; 2026-11-30; spec section 0 (addy constraint-driven-development)"
-    },
-    {
-      "src": "hooks/teammate_idle.py",
-      "dst": ".claude/hooks/studio/teammate_idle.py",
-      "exec": true,
-      "fill": false,
-      "answers": "none observed; review for removal after 2026-12-07"
+      "answers": "seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8",
+      "kind": "convenience"
     }
   ],
   "settings": [
     {
-      "name": "team check allow rule",
-      "answers": "none observed; review for removal after 2026-12-07",
+      "name": "task admission hook",
+      "answers": "seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8",
+      "kind": "convenience",
       "add": {
-        "permissions": {
-          "allow": [
-            "Bash(python3 scripts/studio/team_check.py:*)"
-          ]
-        },
         "hooks": {
           "TaskCreated": [
             {
@@ -100,28 +69,6 @@
                 {
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/task_admission.py",
-                  "timeout": 30
-                }
-              ]
-            }
-          ],
-          "TaskCompleted": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/task_done.py",
-                  "timeout": 900
-                }
-              ]
-            }
-          ],
-          "TeammateIdle": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/teammate_idle.py",
                   "timeout": 30
                 }
               ]

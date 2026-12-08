@@ -1,13 +1,13 @@
 # Plan profile
 
-The plan profile is the parallelism and model budget. It is asked once, stored as `capabilities.plan_profile`, and compiled into `capabilities.budget`. Every skill reads the compiled numbers. An unknown plan is `pro`.
+The plan profile is the parallelism and model budget. It is asked once (never again when the project file has it), stored as `capabilities.plan_profile`, and compiled into `capabilities.budget`. Every skill reads the compiled numbers. With no stored answer on this machine nothing is guessed; `prepare`, which cannot ask, uses `pro`.
 
 | | `max` | `pro` |
 |---|---|---|
-| Orchestration | dynamic workflows allowed for substantive tasks; an agent team allowed when the flag is on | an orchestrator plus small batches of subagents; a workflow only when the builder approves it for one high-value task |
+| Orchestration | dynamic workflows allowed for substantive tasks | an orchestrator plus small batches of subagents; a workflow only when the builder approves it for one high-value task |
 | Agents at once (`concurrency`) | 4 | 2 |
 | Ideation divergers (`divergers`, `diverger_run`) | 4 lenses, in parallel | 2 lenses, one after the other |
-| Review lenses (`lens_groups`, `lens_run`) | one agent per lens, in parallel | two merged agents: correctness with tests, security with scope |
+| Review lenses (`lens_groups`, `lens_run`) | one agent per lens, security with scope, in parallel | two merged agents: correctness with tests, security with scope |
 | Taste lens | on UI pull requests | on UI pull requests |
 | Strong model | diverger, critic, lead, taste lens | critic and taste lens only |
 | Guard (`guard_pct`) | stop and report at 80% of the usage window | stop and report at 60%, and prefer sequential work |
@@ -39,15 +39,15 @@ Label: the validator fails an agent definition in this bundle that lacks `model`
 
 ## Degrading
 
-When a workflow or an agent team is not available, is switched off, or would pass the guard, use the `pro` column for that step: small batches of subagents, sequential where possible. Record it once: `studio.py decide "Ran <step> in the pro column" --why "<what was unavailable>"`.
+When a workflow is not available, is switched off, or would pass the guard, use the `pro` column for that step: small batches of subagents, sequential where possible. Record it once: `studio.py decide "Ran <step> in the pro column" --why "<what was unavailable>"`.
 
 ## The guard
 
-No hook can read usage, so by default the guard is `advisory`: watch the usage window and stop fanning out at the percentage. It becomes `ci-enforced` in Claude Code when the status line module is installed: `usage_statusline.py` writes the five-hour percentage to `.product-studio/usage.json`, and the `budget_guard` hook blocks a new agent spawn at or above `guard_pct`. Installing a status line replaces the one the builder has, so ask first.
+The guard is `advisory`: watch the usage window and stop fanning out at the percentage.
 
 ## Plan profile and agents
 
 - **Choose the model tier and the effort before writing a brief.** Small for lookups and mechanical work, mid for building and review, strong only where judgment decides the result (the critic, the taste lens, the lead on `max`). The table is `python3 scripts/studio/studio.py show capabilities.budget.roles`.
 - Every agent definition and every spawn names both. Nothing inherits a strong model or a high effort by default.
 - Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report.
-- When a workflow or an agent team is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).
+- When a workflow is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).

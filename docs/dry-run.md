@@ -56,7 +56,7 @@ Try one thing: ask for a professional's view, such as "what would a hotel recept
 
 Type:
 
-> /product-studio:team-forge Solo, three hours. Keep it to one builder lane and the design-polish lane.
+> /product-studio:team-forge Solo, three hours. Keep it to one builder lane.
 
 Look for: `.product-studio/team.json`, `docs/agent/TEAM.md` and `CONTRACTS.md`, agents in `.claude/agents/` with a model and an effort each, hooks in `.claude/settings.json`, and the line `team plan ok: 2 lanes, spike pending`.
 

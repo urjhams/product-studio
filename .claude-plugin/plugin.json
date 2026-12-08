@@ -1,7 +1,7 @@
 {
   "name": "product-studio",
   "displayName": "Product Studio",
-  "version": "3.5.1",
+  "version": "3.6.0",
   "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
   "author": {
     "name": "Quân Đinh"

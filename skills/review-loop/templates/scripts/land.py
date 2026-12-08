@@ -355,8 +355,6 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
             notes.append(note)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-    checked = store() / "verifications" / head
-    facts["verifications"] = [json.loads(path.read_text()) for path in sorted(checked.glob("*.json"))] if checked.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
     if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
@@ -488,7 +486,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
               rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")})
     elif result["decision"] == "fix":
-        print(f"next: the verifier checks each finding, then the fixer fixes what holds "
+        print(f"next: the fixer fixes the findings "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
               f"the new commit, then scripts/studio/land.py auto {info['number']} again")
     return EXIT[result["decision"]]
@@ -542,7 +540,7 @@ RELEASE_TEXT = ("Rollback plan", "Flags", "Stages", "Key metrics")
 
 
 def production(project: dict[str, Any]) -> bool:
-    return project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+    return merge_policy.fixer_route(project["profile"].get("review", {}))
 
 
 def release_values() -> dict[str, str]:
@@ -767,7 +765,7 @@ def summary(project: dict[str, Any]) -> int:
     open_questions = [item for item in asked if not ruled(rulings, str(item["question"]))]
     blocking = [item for item in open_questions if item.get("interrupt")]
     queue = [item for item in open_questions if not item.get("interrupt")]
-    production = project["profile"].get("review", {}).get("leaf_doubt") == "verifier_fixer"
+    production = merge_policy.fixer_route(project["profile"].get("review", {}))
     spine = [item for item in waiting if production and stacked(item["number"]).get("class") == "spine"]
     spine_questions = []
     for item in spine:  # one question per spine finding: the builder rules on it (CV-2: proof, not the diff)

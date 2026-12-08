@@ -6,14 +6,13 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 
 - Integration: `trunk` (`profile.integration.mode`). A leaf slice lands on the integration branch (`dev` by default) with `scripts/studio/land.py commit -m "<message>" -- <paths>`. It runs the free gate (format, secrets, build, tests, then the smoke test) and commits exactly those paths. No pull request.
 - A sensitive path (auth, payments, dependency manifests, CI, the loop's own files) or a spine change is refused by `land.py commit`. A spine change touches an intent file (`docs/agent/BEHAVIORS.md`, `docs/agent/CONTRACTS.md`, `CONSTRAINTS.md`, `GLOSSARY.md`, `.product-studio/ideation/lock.md`), a test tagged with a `BH-` id, or an irreversible class (a schema, a migration, a cache format, auth, payments, a permission prompt). It goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder. A stacked spine change is named in the checkpoint report for the builder's ruling. A UI change with no spine lands, and the taste lens judges it at the checkpoint.
-- `review.verifier` is `off`: no verifier agent; the lead triages the batch.
 - `review.mutation` is `off`: no revert-and-rerun.
 - `gates.citations` is `off`.
 - A leaf finding (`profile.review.leaf_doubt` is `next_slice`) becomes a fix slice for the next slice: no fixer loop, nothing stacks.
 - Review: `checkpoint` (`profile.review.timing`). `scripts/studio/land.py checkpoint` prints the range since the last `checkpoint-N` tag for one batch review. The lenses run once on that range and record their verdicts. Run the checkpoint again: findings become fix slices in `.product-studio/fix-slices.jsonl`, the smoke test runs, the commit is tagged `checkpoint-N+1`, and the report asks at most 3 questions. The first is whether to promote the tag, recommended when the smoke test passed and no finding is high or critical.
 - Lenses: demo-impact, correctness, security; taste when the range touches UI.
 - Smoke test: the demo path, `profile.gates.smoke_cmd`. It is the one gate that matters. While it is empty, the report says so.
-- Light hooks: format, verify on stop, secrets guard, git guard, merge guard. The git guard blocks a plain `git commit` on the integration branch and names `land.py commit`.
+- Light hooks: secrets guard, git guard, merge guard. The git guard blocks a plain `git commit` on the integration branch and names `land.py commit`.
 - Work never happens on the default branch. It moves only when the builder runs `land.py promote`, and only forward to the last checkpoint tag. The checkpoint never moves it, so an overnight run cannot.
 
 ## What is off
@@ -32,7 +31,6 @@ Moved from `event-state.md`; they apply while the project is in build.
 | Rule | What it says |
 |---|---|
 | Demo | A live talk while running the real product is the default pitch. No slides. A video is a recording of that live demo with voice, made only if the event requires one. |
-| Design | The design-polish lane starts at hour 0, in parallel with build. It is not a last-day pass. |
 | Default branch | Judges open the default branch. Work lands on the integration branch. Every checkpoint report asks the builder to promote, with a recommendation; the builder runs `scripts/studio/land.py promote`, whose permission prompt is the approval, and the default branch moves forward to the checkpoint tag. Run a checkpoint and promote before submitting, and again after any late fix. |
 | Checkpoint | Every 3 hours, plus the rehearsal on the evening of day 1. At each: integrate, one batch review, one report that asks to promote. |
 

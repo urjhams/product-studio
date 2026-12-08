@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.5.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.6.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -47,18 +47,19 @@ python3 product-studio/scripts/install.py --target agents     # ~/.agents/skills
 
 Other targets: `opencode`, `claude-code` (skills without the plugin), and `project` with `--destination <repo>/.agents/skills`. The five skills are installed side by side because they reach each other through `../<skill>/`.
 
-On these hosts the scripts still decide and still refuse. Hooks, agent teams, dynamic workflows and plugin agents are Claude Code only, so the rules they hold become advice. [host-capabilities.md](skills/product-studio/references/host-capabilities.md) lists every rule with what holds it on each host.
+On these hosts the scripts still decide and still refuse. Hooks, dynamic workflows and plugin agents are Claude Code only, so the rules they hold become advice. [host-capabilities.md](skills/product-studio/references/host-capabilities.md) lists every rule with what holds it on each host.
 
 ## First use in a project
 
-Say what you are building, or run `/product-studio:product-studio`. It asks four things once, each with a guess:
+Say what you are building, or run `/product-studio:product-studio`. It asks five things once, in one batch:
 
 1. **State**: `event` (a deadline with judges) or `prototype` (a quick proof of concept to validate with real users; people also call it an MVP, and `mvp` still works as a name).
-2. **Plan profile**: `max` or `pro`. Unknown means `pro`.
+2. **Plan profile**: `max` or `pro`. Your last answer on this machine is the default; with none stored you pick, nothing is guessed. `studio.py set plan=pro|max` switches it when you change account.
 3. **Search tool** for this project: the built-in search, or a search server you already have. The built-in tool is always the fallback.
 4. **Design tool**: one that works in the session, or none.
+5. **Pin**: about 16 lines in `AGENTS.md` so every later session knows the state, the budget, the taste bar and the rules (and the search and design tools, when you chose your own).
 
-Then it writes `.product-studio/project.json` and offers, once, to pin about 16 lines in `AGENTS.md` so every later session knows the state, the budget, the taste bar and the rules (and the search and design tools, when you chose your own); which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
+Then it writes `.product-studio/project.json` and the pin if you said yes; which skill to use comes from the skill descriptions, and `/product-studio:graduate` is yours to type. There is no switch to remember: `studio.py pin --remove` takes the block out.
 
 To try the whole path on a toy idea in 15 minutes, follow [docs/dry-run.md](docs/dry-run.md).
 
@@ -75,16 +76,15 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Pull request for | a spine change or a sensitive path only | a spine change or a sensitive path only | every slice |
 | Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
 | Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
-| Verifier (`review.verifier`): a fresh read-only agent checks each finding of medium or higher before the fixer | off | off | `medium`: only a confirmed leaf finding reaches the fixer; on spine its result is advice |
 | Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped` |
 | Citation check (`gates.citations`): an id such as `(D-012)` or `(BH-004)` in a tracked file must be in the registers | off (decisions are still logged) | off | `all`: an unresolved id fails the gate and names the file and id |
 | Doubt pass (`review.doubt`): a fresh read-only agent tries to disprove a spine slice's plan before it is built | off | off | `spine`: surviving objections go into the slice brief, not to the builder |
 | Framework sources (`review.sources`): framework code is checked against a cited official doc | off | off | `required`: a contradicted pattern fails the correctness lens, an uncited one is a medium finding |
 | UI proof (`review.ui_proof`): a screenshot or recording under `docs/agent/proof/<BH-id>/` for a UI flow, judged by the taste lens | off | `hero`: only behaviors marked hero in BEHAVIORS.md | `on`: a taste change with no proof is a doubt, "no UI proof for BH-012", and never lands alone |
-| Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the verifier, then the fixer; no person |
+| Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the fixer; no person |
 | Spine change (an intent file such as `BEHAVIORS.md` or `CONTRACTS.md`, a `BH-` tagged test, or an irreversible class: a schema, a migration, auth, payments) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message, plus the revert-and-rerun status; a dependency manifest (a new package) is spine too |
 | Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint | lands; the taste lens judges it at the checkpoint | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
-| Review lenses | demo impact, correctness, security; taste on UI | validation impact, correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact and validation impact are event and prototype only) |
+| Review lenses | demo impact, correctness, security; taste on UI | correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact is event only) |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
 | Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
@@ -97,7 +97,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |
 | Pitch | live demo, no slides; a video only if required | live walk-through, no video | none |
-| Exit | `graduate` | `graduate` with the validation evidence: Continue, Redirect, Cut or Stop | none |
+| Exit | `graduate` | `graduate` with the validation evidence: Continue, Measure first, Redirect, Cut or Stop | none |
 
 An event does not carry production machinery. Light gates stay on in every state, because agents run them: they cost tokens, not your time.
 
@@ -107,7 +107,7 @@ An event does not carry production machinery. Light gates stay on in every state
 |---|---|---|
 | Agents at once | 4 | 2 |
 | Idea generators | 4 lenses, in parallel | 2 lenses, one after the other |
-| Review lenses | one agent per lens, in parallel | two merged agents, one after the other |
+| Review lenses | one agent per lens, in parallel; security and scope merged | two merged agents, one after the other |
 | Strong model | generators, critic, lead, taste lens | critic and taste lens only |
 | Stop fanning out at | 80% of the usage window | 60% |
 
@@ -116,10 +116,9 @@ Every agent definition names a model and an effort. The tier is chosen before th
 ## The loop
 
 ```text
-task branch -> local gates (format, secrets, build and tests when the turn ends)
+task branch -> local gates (format, secrets, build and tests)
             -> pull request into the integration branch
             -> review lenses, each in a fresh context, each recording a verdict for the exact commit
-            -> verifier, one fresh agent per finding (production)
             -> fixer, at most two rounds
             -> scripts/studio/land.py auto <pr>
                  merge   every condition holds
@@ -159,7 +158,7 @@ Never, in any state: a force push to a shared branch, work on the default branch
 .product-studio/team.json       lanes, owned paths, the spike, the time allocation
 AGENTS.md                       the pinned block
 docs/agent/                     TEAM, CONTRACTS, BEHAVIORS, DECISIONS, handoff notes
-.claude/agents/                 lead, builders, eval, design-polish, researcher, lenses, fixer, experts
+.claude/agents/                 researcher, lenses, fixer, experts
 .claude/hooks/studio/           the guards and gates
 .claude/settings.json           hooks, and narrow permission rules
 scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py; in production also mutation_check.py and citation_check.py
@@ -172,93 +171,47 @@ Every generated file is recorded with a checksum. The scaffold never overwrites 
 
 ## Mechanism ledger
 
-A rule lives in the cheapest layer that can hold it, and a mechanism that answers no observed failure is removed. Every hook, agent, lint rule and settings rule in a `module.json` carries `answers`, written `<failure>; <date>; <source>`. It starts with "seen here:" (this bundle's own runs and reviews) or "seen elsewhere:" (a source in the spec's evidence table), or it is "none observed; review for removal after 2026-12-07". `validate_bundle.py` fails on a missing, empty or malformed one. A mechanism with no "seen here" evidence is listed for review at the retro. This table is generated by `python3 scripts/validate_bundle.py --ledger`, and a test fails when it differs. Removing a mechanism removes its row.
+A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rule and settings rule in a `module.json` carries `answers`, written `<failure>; <date>; <source>`, and a `kind`. `answers` starts with "seen in a project:" (a real product project, with its date), "seen in the bundle:" (its own runs, evals and reviews) or "seen elsewhere:" (an outside source), or is "none observed; review for removal after 2027-02-07". A `safety` mechanism names a threat with a source and never says "none observed": lack of observation does not remove it. A `convenience` mechanism with no observed use is reviewed for removal at the review date. `validate_bundle.py` fails on a missing or malformed one. This table is generated by `python3 scripts/validate_bundle.py --ledger`; a test fails when it differs.
 
 <!-- ledger:start -->
-| Mechanism | Layer of the trust pyramid | Answers |
-|---|---|---|
-| lint swiftlint.standard.yml (guardrails-swift) | lint rule | seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro) |
-| lint swiftlint.strict.yml (guardrails-swift) | lint rule | seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro) |
-| lint swiftlint.ratchet (guardrails-swift) | lint rule | seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro) |
-| lint ANTI-SLOP.md (guardrails-swift) | lint rule | none observed; review for removal after 2026-12-07 |
-| hook budget_guard.py (budget) | hook (deterministic check) | seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat, so fan-out must stop before the usage window is spent; 2026-04; spec section 0 (Anthropic, multi-agent research system) |
-| hook usage_statusline.py (budget) | hook (deterministic check) | seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat; this writes the usage figure the budget guard reads; 2026-04; spec section 0 (Anthropic, multi-agent research system) |
-| rule budget guard and usage status line (budget) | settings rule (permission, sandbox, flag) | seen elsewhere: a multi-agent run costs about 15 times the tokens of a chat; 2026-04; spec section 0 (Anthropic, multi-agent research system) |
-| hook guard_git.py (review-loop) | hook (deterministic check) | seen here: a shared branch could be fast-forwarded locally and pushed plainly, and a path-qualified git walked past the guard; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| hook guard_merge.py (review-loop) | hook (deterministic check) | seen here: auto mode refused to merge an unapproved pull request, and gh api could apply the approval label or create a merge; 2026-11-29; friction.md and docs/research/2026-11-eval-results.md section 8 |
-| hook guard_secrets.py (review-loop) | hook (deterministic check) | seen here: the independent review of P0 read .env and ~/.ssh past this hook eight ways; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
-| hook guard_paid_run.py (review-loop) | hook (deterministic check) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
-| hook guard_private_paths.py (review-loop) | hook (deterministic check) | seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15 |
-| hook guard_search.py (review-loop) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
-| hook format.py (review-loop) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
-| hook verify_on_stop.py (review-loop) | hook (deterministic check) | seen elsewhere: Diaphana won with a free local gate and no CI or review hook, so the gate must run where the work ends; 2026-11-30; spec section 0 (Diaphana, D-004, D-007) |
-| hook friction_log.py (review-loop) | hook (deterministic check) | seen here: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known |
-| hook audit_model.py (review-loop) | hook (deterministic check) | seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22 |
-| agent lens-correctness.md (review-loop) | agent (model review) | seen here: nine pull requests reviewed by lenses, none would have merged on its own; ten real defects found, among them a settings file that did not parse being overwritten; 2026-11-29; docs/research/2026-11-eval-results.md |
-| agent lens-tests.md (review-loop) | agent (model review) | seen here: the tests lens failed pull requests #9, #11 and #14; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| agent lens-security.md (review-loop) | agent (model review) | seen here: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| agent lens-scope.md (review-loop) | agent (model review) | none observed; review for removal after 2026-12-07 |
-| agent lens-taste.md (review-loop) | agent (model review) | seen here: the lost hackathon had a product whose value was invisible and whose track fit was weak, and nothing judged the screens; 2026; README.md, first paragraph |
-| agent lens-demo-impact.md (review-loop) | agent (model review) | seen here: the lost hackathon gave the demo story two hours at the end; 2026; README.md, first paragraph |
-| agent lens-validation-impact.md (review-loop) | agent (model review) | seen elsewhere: a prototype timebox spent on work that does not help answer the validation question; 2026-11-30; spec P0-7 (the prototype column of section 2) |
-| agent lens-correctness-tests.md (review-loop) | agent (model review) | seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| agent lens-security-scope.md (review-loop) | agent (model review) | seen here: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| agent verifier.md (review-loop) | agent (model review) | seen elsewhere: a wrong lens finding sends the fixer to change good code and costs a fixer round and a new review; 2026-11-30; spec P1-5, glendonize L.8 and L.16 |
-| agent lens-doubt.md (review-loop) | agent (model review) | seen elsewhere: a plan for a change git revert cannot undo is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18) |
-| agent fixer.md (review-loop) | agent (model review) | seen here: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
-| rule secret and merge deny, ask and allow rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6 |
-| rule instruction audit on model change (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: harness assumptions go stale as models improve, so each instruction needs a check when the model changes; 2026-11-30; spec section 0 (Anthropic, Scaling Managed Agents, 8 Apr 2026), P1-22 |
-| rule paid script guard (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
-| rule private data path guard (review-loop) | settings rule (permission, sandbox, flag) | seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15 |
-| rule bash sandbox (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
-| rule bash sandbox, warn and continue (review-loop) | settings rule (permission, sandbox, flag) | seen here: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002 |
-| rule auto-land allow rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
-| rule trunk-mode land rules (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
-| rule promote allow rule outside trunk (review-loop) | settings rule (permission, sandbox, flag) | seen here: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
-| rule agent teams flag (agent-team) | settings rule (permission, sandbox, flag) | seen here: with agent teams on, every named subagent started as a background teammate and its result never came back inline; 2026-11; friction.md, Blocks already known |
-| agent builder.md (lane) | agent (model review) | none observed; review for removal after 2026-12-07 |
-| rule lane test command allow rule (lane) | settings rule (permission, sandbox, flag) | none observed; review for removal after 2026-12-07 |
-| agent lead.md (team) | agent (model review) | none observed; review for removal after 2026-12-07 |
-| agent eval.md (team) | agent (model review) | none observed; review for removal after 2026-12-07 |
-| agent design-polish.md (team) | agent (model review) | seen elsewhere: a taste board that says like Linear and nothing else makes each build guess colours, type and motion again; Diaphana built a kit page from recorded recipes; 2026-11-30; spec section 0 (Diaphana taste recipes), P2-13 |
-| agent researcher.md (team) | agent (model review) | seen here: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known |
-| hook task_admission.py (team) | hook (deterministic check) | seen here: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
-| hook task_done.py (team) | hook (deterministic check) | seen elsewhere: an agent writes more in an afternoon than a person reads that week, so a done task needs a check, not a claim; 2026-11-30; spec section 0 (addy constraint-driven-development) |
-| hook teammate_idle.py (team) | hook (deterministic check) | none observed; review for removal after 2026-12-07 |
-| rule team check allow rule (team) | settings rule (permission, sandbox, flag) | none observed; review for removal after 2026-12-07 |
+| Mechanism | Kind | Layer of the trust pyramid | Answers |
+|---|---|---|---|
+| lint swiftlint.standard.yml (guardrails-swift) | convenience | lint rule | seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro) |
+| lint swiftlint.ratchet (guardrails-swift) | convenience | lint rule | seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro) |
+| hook guard_git.py (review-loop) | safety | hook (deterministic check) | seen in the bundle: a shared branch could be fast-forwarded locally and pushed plainly, and a path-qualified git walked past the guard; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| hook guard_merge.py (review-loop) | safety | hook (deterministic check) | seen in the bundle: auto mode refused to merge an unapproved pull request, and gh api could apply the approval label or create a merge; 2026-11-29; friction.md and docs/research/2026-11-eval-results.md section 8 |
+| hook guard_secrets.py (review-loop) | safety | hook (deterministic check) | seen in the bundle: the independent review of P0 read .env and ~/.ssh past this hook eight ways; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
+| hook guard_paid_run.py (review-loop) | safety | hook (deterministic check) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
+| hook guard_private_paths.py (review-loop) | safety | hook (deterministic check) | seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15 |
+| hook friction_log.py (review-loop) | convenience | hook (deterministic check) | seen in the bundle: the same block was hit again and again in real sessions (a chained command refused, an empty output trusted); 2026-11; friction.md, Blocks already known |
+| agent lens-correctness.md (review-loop) | convenience | agent (model review) | seen in the bundle: nine pull requests reviewed by lenses, none would have merged on its own; ten real defects found, among them a settings file that did not parse being overwritten; 2026-11-29; docs/research/2026-11-eval-results.md |
+| agent lens-tests.md (review-loop) | convenience | agent (model review) | seen in the bundle: the tests lens failed pull requests #9, #11 and #14; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| agent lens-security.md (review-loop) | safety | agent (model review) | seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| agent lens-taste.md (review-loop) | convenience | agent (model review) | seen in a project: the lost hackathon (Big Berlin Hack 2026, Hold On) had a product whose value was invisible and whose track fit was weak, and nothing judged the screens; 2026-11-29; README.md, first paragraph, and docs/research/2026-11-skillset-research.md R6 |
+| agent lens-demo-impact.md (review-loop) | convenience | agent (model review) | seen in a project: the lost hackathon (Big Berlin Hack 2026, Hold On) gave the demo story two hours at the end; 2026-11-29; README.md, first paragraph, and docs/research/2026-11-skillset-research.md R6 |
+| agent lens-correctness-tests.md (review-loop) | convenience | agent (model review) | seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| agent lens-security-scope.md (review-loop) | safety | agent (model review) | seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| agent lens-doubt.md (review-loop) | safety | agent (model review) | seen elsewhere: a change git revert cannot undo (a schema, a migration, auth, payments, a public API) is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18) |
+| agent fixer.md (review-loop) | convenience | agent (model review) | seen in the bundle: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| rule secret and merge deny, ask and allow rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6 |
+| rule paid script guard (review-loop) | safety | settings rule (permission, sandbox, flag) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
+| rule private data path guard (review-loop) | safety | settings rule (permission, sandbox, flag) | seen elsewhere: real user data in a prototype or a product must stay out of the model's reach, and the rule was prose only; 2026-11-30; spec P2-15 |
+| rule bash sandbox (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 read .env and ~/.ssh past guard_secrets eight ways, and only the sandbox holds against a path built at run time; 2026-11-30; commit 035ef54 (independent review of P0) F6, Q-015 |
+| rule bash sandbox, warn and continue (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002 |
+| rule auto-land allow rules (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
+| rule trunk-mode land rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
+| rule promote allow rule outside trunk (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
+| agent researcher.md (team) | convenience | agent (model review) | seen in the bundle: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known |
+| hook task_admission.py (team) | convenience | hook (deterministic check) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
+| rule task admission hook (team) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 
-Seen here: 21. Seen elsewhere: 18. None observed: 10.
+Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 7. None observed: 0.
+Safety: 14. Convenience: 14.
 
-Not yet seen in this bundle's own use, to review for removal after 2026-12-07 (28 of 49):
+Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (2 of 14); safety mechanisms are never listed:
 
 - lint swiftlint.standard.yml (guardrails-swift)
-- lint swiftlint.strict.yml (guardrails-swift)
 - lint swiftlint.ratchet (guardrails-swift)
-- lint ANTI-SLOP.md (guardrails-swift)
-- hook budget_guard.py (budget)
-- hook usage_statusline.py (budget)
-- rule budget guard and usage status line (budget)
-- hook guard_paid_run.py (review-loop)
-- hook guard_private_paths.py (review-loop)
-- hook guard_search.py (review-loop)
-- hook format.py (review-loop)
-- hook verify_on_stop.py (review-loop)
-- hook audit_model.py (review-loop)
-- agent lens-scope.md (review-loop)
-- agent lens-validation-impact.md (review-loop)
-- agent verifier.md (review-loop)
-- agent lens-doubt.md (review-loop)
-- rule instruction audit on model change (review-loop)
-- rule paid script guard (review-loop)
-- rule private data path guard (review-loop)
-- agent builder.md (lane)
-- rule lane test command allow rule (lane)
-- agent lead.md (team)
-- agent eval.md (team)
-- agent design-polish.md (team)
-- hook task_done.py (team)
-- hook teammate_idle.py (team)
-- rule team check allow rule (team)
 <!-- ledger:end -->
 
 ## Repository layout
@@ -280,6 +233,28 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.5.1
+
+Version 3.6.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.5.1 loads as it is. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.5.1 project meets:
+
+- **14 mechanisms are removed** (D-065: 15, then lens-doubt came back), among them the verifier, the agent-team path and the budget hooks. Old project files still load: `guardrails: strict` reads as `standard`, `review.verifier` and the `validation-impact` lens are dropped, and `leaf_doubt: verifier_fixer` reads as `fixer`. A project keeps the copies it installed of the removed hooks and agents, and may delete them with their entries in `.claude/settings.json`: `.claude/hooks/studio/{guard_search,format,verify_on_stop,audit_model,budget_guard,usage_statusline,task_done,teammate_idle}.py`, `.claude/agents/{lens-scope,lens-validation-impact,verifier,lead,eval,design-polish}.md`, `.claude/agents/builder-<lane>.md` and `docs/agent/ANTI-SLOP.md`. After step 2 below, `verify_on_stop.py` returns at once (`gates.verify_on_stop` is gone) and `audit_model.py` calls the removed `studio.py audit-instructions` and swallows the error, so both do nothing; delete them with their settings entries. Build and tests still run at landing (`land.py`) and by hand. The other hooks in the list run as they did under 3.5.1 until they are deleted.
+- **The verifier is gone, and that changes what a finding costs.** In production, a lens finding of medium or higher inside the diff of a leaf change now goes straight to the fixer, with no verifier able to refute it first. A finding the verifier would have refuted now costs a fixer round instead of merging. Nothing that stacked before now merges: size, confidence, a missing verdict and structural doubts still stack.
+- **lens-doubt stays, now of kind safety** (D-064 and D-065 addenda). The team-forge lead that spawned it is removed, so in production a spine task is challenged at review-loop step 2 by the session that builds it: it spawns `lens-doubt` and writes the surviving objections into the plan. A project file that has `review.doubt` keeps it.
+- **Setup asks for the plan when this machine has no answer stored** (D-066): `studio.py init` without `--plan` exits 2 when `~/.product-studio/defaults.json` holds none. `studio.py set plan=pro|max` switches a project's plan and makes it the machine's default. The `AGENTS.md` pin offer is asked once, in setup.
+- **graduate has a fifth verdict, Measure first** (D-063): the hero flow worked, the problem is not confirmed yet, so a named measurement, a pass mark and a date come before Continue. The decision records "Recommended: <x>. Builder chose: <y>."
+- **Nested files are sensitive** (D-063): `Package.swift`, `Package.resolved`, `fastlane/`, `.claude/`, `AGENTS.md` and `CLAUDE.md` at any depth, so a nested Swift package no longer merges with no person. `land.py` reads the list from the project file on the integration branch, so it holds once step 2's file has landed.
+- **`guard_secrets` folds a leading `//`** (D-067 addendum): `cat //Users/<name>/.ssh/id_rsa` no longer gets past it. The fix is in the hook, which the install refreshes.
+
+Then in each project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. It replaces `scripts/studio/studio.py` when that is a released copy (D-034), and each hook, script and agent it wrote that nobody edited. In a 3.5.1 production project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `verdict.py`, `citation_check.py`, `_common.py`, `guard_merge.py`, `guard_secrets.py`, `lens-security-scope.md`, the updated `lens-doubt.md` and `.product-studio/scaffold.json`. It adds no settings entry and deletes nothing. An edited `studio.py` is kept, with one line that gives the `cp` command. Any other edited file is kept with only "kept (exists, not generated or edited since)" and no hint: compare it with the bundle's copy by hand. For an edited `guard_secrets.py`, fold leading slashes into one in `denied()` as the bundle does, or take the bundle's copy.
+2. **Save the project file once with the new copy**: `python3 scripts/studio/studio.py set state=<the project's state>`. It drops the removed keys and writes the nested sensitive paths into `.product-studio/project.json`. Its line asking for the install again changes nothing after step 1. The pinned block is unchanged, so `pin` is not needed.
+3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `.claude/**` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
+
+**A project without the review-loop install**: copy the script by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then run step 2, in that order.
+
+Checked once in a scratch folder: a production and a prototype project made with the 3.5.1 bundle, its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop, then `cp` and `set state=event`. Each time the copy then equals the bundle's, the project file holds `**/Package.swift`, `AGENTS.md` is unchanged, and a second install changes nothing. A project on 3.5.0 or earlier follows the next sections as well: its install then brings the 3.6.0 files.
 
 ## Migrating from 3.5.0
 
@@ -414,11 +389,26 @@ The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 
+### Releasing
+
+A release, as 3.5.0, 3.5.1 and 3.6.0 were made (D-060, D-062, D-068), on a branch `release-X.Y.Z` from `dev`:
+
+1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
+2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
+3. When `studio.py` changed, `RELEASED_STUDIO` in `skills/product-studio/scripts/scaffold.py` names the commit of its last change (D-034).
+4. The release's sections in `docs/v3/plan.md` and `docs/v3/results.md`, and `tests/test_release.py` checks the version and the migration section.
+5. A D- entry for the release in `docs/v3/DECISIONS.md`.
+6. One release reviewer agent, read-only, on the release branch; its findings fixed (D-058).
+7. The gate above, on Python 3.12 and 3.9.
+8. A pull request into `dev`, then a release pull request from `dev` into `main`.
+9. After the builder merges it: the annotated tag `vX.Y.Z`, "Release X.Y.Z", on the merge, and the GitHub release.
+10. Merge `main` back into `dev` (a pull request from `main` into `dev`) so `dev` never falls behind `main`: the merge commits of the release pull requests into `main` (#17 to #36, up to 3.5.1) never came back to `dev`, so `dev` was 8 merge commits behind by 3.6.0.
+
 ## Version 1
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0 and 3.5.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1 and 3.6.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

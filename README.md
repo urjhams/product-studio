@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.5.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.6.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -236,7 +236,25 @@ docs/research/                  what was verified before version 2 was written, 
 
 ## Migrating from 3.5.1
 
-A project keeps the copies it installed of the removed hooks and agents, and may delete them with their entries in `.claude/settings.json`: `.claude/hooks/studio/{guard_search,format,verify_on_stop,audit_model,budget_guard,usage_statusline,task_done,teammate_idle}.py`, `.claude/agents/{lens-scope,lens-validation-impact,verifier,lead,eval,design-polish}.md`, `.claude/agents/builder-<lane>.md` and `docs/agent/ANTI-SLOP.md`.
+Version 3.6.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.5.1 loads as it is. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.5.1 project meets:
+
+- **14 mechanisms are removed** (D-065: 15, then lens-doubt came back), among them the verifier, the agent-team path and the budget hooks. Old project files still load: `guardrails: strict` reads as `standard`, `review.verifier` and the `validation-impact` lens are dropped, and `leaf_doubt: verifier_fixer` reads as `fixer`. A project keeps the copies it installed of the removed hooks and agents, and may delete them with their entries in `.claude/settings.json`: `.claude/hooks/studio/{guard_search,format,verify_on_stop,audit_model,budget_guard,usage_statusline,task_done,teammate_idle}.py`, `.claude/agents/{lens-scope,lens-validation-impact,verifier,lead,eval,design-polish}.md`, `.claude/agents/builder-<lane>.md` and `docs/agent/ANTI-SLOP.md`. After step 2 below, `verify_on_stop.py` returns at once (`gates.verify_on_stop` is gone) and `audit_model.py` calls the removed `studio.py audit-instructions` and swallows the error, so both do nothing; delete them with their settings entries. Build and tests still run at landing (`land.py`) and by hand. The other hooks in the list run as they did under 3.5.1 until they are deleted.
+- **The verifier is gone, and that changes what a finding costs.** In production, a lens finding of medium or higher inside the diff of a leaf change now goes straight to the fixer, with no verifier able to refute it first. A finding the verifier would have refuted now costs a fixer round instead of merging. Nothing that stacked before now merges: size, confidence, a missing verdict and structural doubts still stack.
+- **lens-doubt stays, now of kind safety** (D-064 and D-065 addenda). The team-forge lead that spawned it is removed, so in production a spine task is challenged at review-loop step 2 by the session that builds it: it spawns `lens-doubt` and writes the surviving objections into the plan. A project file that has `review.doubt` keeps it.
+- **Setup asks for the plan when this machine has no answer stored** (D-066): `studio.py init` without `--plan` exits 2 when `~/.product-studio/defaults.json` holds none. `studio.py set plan=pro|max` switches a project's plan and makes it the machine's default. The `AGENTS.md` pin offer is asked once, in setup.
+- **graduate has a fifth verdict, Measure first** (D-063): the hero flow worked, the problem is not confirmed yet, so a named measurement, a pass mark and a date come before Continue. The decision records "Recommended: <x>. Builder chose: <y>."
+- **Nested files are sensitive** (D-063): `Package.swift`, `Package.resolved`, `fastlane/`, `.claude/`, `AGENTS.md` and `CLAUDE.md` at any depth, so a nested Swift package no longer merges with no person. `land.py` reads the list from the project file on the integration branch, so it holds once step 2's file has landed.
+- **`guard_secrets` folds a leading `//`** (D-067 addendum): `cat //Users/<name>/.ssh/id_rsa` no longer gets past it. The fix is in the hook, which the install refreshes.
+
+Then in each project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. It replaces `scripts/studio/studio.py` when that is a released copy (D-034), and each hook, script and agent it wrote that nobody edited. In a 3.5.1 production project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `verdict.py`, `citation_check.py`, `_common.py`, `guard_merge.py`, `guard_secrets.py`, `lens-security-scope.md`, the updated `lens-doubt.md` and `.product-studio/scaffold.json`. It adds no settings entry and deletes nothing. An edited `studio.py` is kept, with one line that gives the `cp` command. Any other edited file is kept with only "kept (exists, not generated or edited since)" and no hint: compare it with the bundle's copy by hand. For an edited `guard_secrets.py`, fold leading slashes into one in `denied()` as the bundle does, or take the bundle's copy.
+2. **Save the project file once with the new copy**: `python3 scripts/studio/studio.py set state=<the project's state>`. It drops the removed keys and writes the nested sensitive paths into `.product-studio/project.json`. Its line asking for the install again changes nothing after step 1. The pinned block is unchanged, so `pin` is not needed.
+3. **Land the changed files as one pull request for the builder.** `scripts/studio/**`, `.claude/**` and `.product-studio/project.json` are each a sensitive path, and until the change has landed `land.py` runs from the integration branch's copy (D-005).
+
+**A project without the review-loop install**: copy the script by hand, `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then run step 2, in that order.
+
+Checked once in a scratch folder: a production and a prototype project made with the 3.5.1 bundle, its review-loop install and its pin, then these steps; and an event project with a pin and no review-loop, then `cp` and `set state=event`. Each time the copy then equals the bundle's, the project file holds `**/Package.swift`, `AGENTS.md` is unchanged, and a second install changes nothing. A project on 3.5.0 or earlier follows the next sections as well: its install then brings the 3.6.0 files.
 
 ## Migrating from 3.5.0
 
@@ -371,11 +389,26 @@ The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 
+### Releasing
+
+A release, as 3.5.0, 3.5.1 and 3.6.0 were made (D-060, D-062, D-068), on a branch `release-X.Y.Z` from `dev`:
+
+1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
+2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
+3. When `studio.py` changed, `RELEASED_STUDIO` in `skills/product-studio/scripts/scaffold.py` names the commit of its last change (D-034).
+4. The release's sections in `docs/v3/plan.md` and `docs/v3/results.md`, and `tests/test_release.py` checks the version and the migration section.
+5. A D- entry for the release in `docs/v3/DECISIONS.md`.
+6. One release reviewer agent, read-only, on the release branch; its findings fixed (D-058).
+7. The gate above, on Python 3.12 and 3.9.
+8. A pull request into `dev`, then a release pull request from `dev` into `main`.
+9. After the builder merges it: the annotated tag `vX.Y.Z`, "Release X.Y.Z", on the merge, and the GitHub release.
+10. Merge `main` back into `dev` (a pull request from `main` into `dev`) so `dev` never falls behind `main`: the merge commits of the release pull requests into `main` (#17 to #36, up to 3.5.1) never came back to `dev`, so `dev` was 8 merge commits behind by 3.6.0.
+
 ## Version 1
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0 and 3.5.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1 and 3.6.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

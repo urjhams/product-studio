@@ -1,4 +1,4 @@
-"""Version 3.5.1: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.6.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_5_1(self):
+    def test_all_three_manifests_say_3_6_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.5.1"}, versions)
+        self.assertEqual(set(versions.values()), {"3.6.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -66,11 +66,11 @@ class ReleaseTest(unittest.TestCase):
 
     def test_results_names_every_layer_of_v3_1_to_v3_4(self):
         # D-032: the plan's rows for the later orders, each with a row in results.md. D-036: and the rows of 3.3.1, whose
-        # branch is `v3.3.1` itself. D-047: and those of 3.4, on the branch `v3.4`.
-        layers = re.findall(r"^\| (3\.\d(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d(?:/|\.\d`|`)", read("docs/v3/plan.md"), re.M)
+        # branch is `v3.3.1` itself. D-047: and those of 3.4, on the branch `v3.4`. D-068: and those of 3.6, on `v3.6-<nn>-<name>`.
+        layers = re.findall(r"^\| (3\.\d(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d(?:/|\.\d`|`|-)", read("docs/v3/plan.md"), re.M)
         results = read("docs/v3/results.md")
         for layer in ("3.1-15", "3.2-01", "3.2-02b", "3.3-01", "3.3-09", "3.3-11", "3.3-12", "3.3.1-01", "3.3.1-02", "3.3.1-03",
-                      "3.4-01", "3.4-09", "3.4-10", "3.5-01", "3.5-06"):
+                      "3.4-01", "3.4-09", "3.4-10", "3.5-01", "3.5-06", "3.6-01", "3.6-06"):
             self.assertIn(layer, layers)
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
@@ -98,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.5.1)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.6.0)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -136,6 +136,33 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_5_1_project_must_change(self):
+        # D-068: the 3.6.0 changes a project meets, before the 3.5.0 section; the verifier's removal said plainly.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.5.1"), readme.index("## Migrating from 3.5.0"))
+        section = readme[readme.index("## Migrating from 3.5.1"):readme.index("## Migrating from 3.5.0")]
+        for words in ("claude plugin update product-studio@urjhams", "14 mechanisms are removed", "goes straight to the fixer",
+                      "no verifier able to refute it first", "costs a fixer round instead of merging", "Nothing that stacked before now merges",
+                      "lens-doubt stays, now of kind safety", "review-loop step 2", "keeps it", "exits 2", "set plan=pro|max",
+                      "Measure first", "at any depth", "leading `//`", "Run the review-loop install again", "scaffold.py --dest .",
+                      "set state=<the project's state>", "sensitive path", "A project without the review-loop install"):
+            self.assertIn(words, section)
+        removed = re.search(r"`\.claude/agents/\{([^}]*)\}\.md`", section).group(1).split(",")
+        self.assertIn("verifier", removed)
+        self.assertNotIn("lens-doubt", removed)
+
+    def test_the_release_checklist_ends_with_the_back_merge_into_dev(self):
+        # D-068: the release merges into main never came back to dev, which was 8 merge commits behind by 3.6.0.
+        readme = read("README.md")
+        checklist = readme[readme.index("### Releasing"):readme.index("## Version 1")]
+        steps = re.findall(r"^\d+\. (.*)$", checklist, re.M)
+        self.assertGreaterEqual(len(steps), 8)
+        for words in ("three manifests", "RELEASED_STUDIO", "tests/test_release.py", "D- entry", "reviewer agent", "3.12 and 3.9",
+                      "release pull request from `dev` into `main`", "annotated tag"):
+            self.assertTrue(any(words in step for step in steps[:-1]), words)
+        self.assertIn("a pull request from `main` into `dev`", steps[-1])
+        self.assertIn("never falls behind `main`", steps[-1])
 
     def test_the_readme_says_a_3_5_0_project_has_nothing_to_do(self):
         # D-062: 3.5.1 changes only how the evals run, before the 3.4.1 section.

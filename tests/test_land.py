@@ -1,6 +1,7 @@
 """End-to-end tests for land.py and verdict.py, against a real git repository and a fake `gh`."""
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import re
@@ -13,6 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Root reads and writes a file whatever its mode, so a check that a mode-0 file cannot be read is skipped as root.
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 SCRIPTS = ROOT / "skills/review-loop/templates/scripts"
 HOOKS = ROOT / "skills/review-loop/templates/hooks"
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
@@ -1417,6 +1420,7 @@ class TrunkTests(LandCase):
                  ("docs/agent", "BEHAVIORS.md", "# Behaviours\n", "intent files touched: docs/agent/BEHAVIORS.md"),
                  (".product-studio/ideation", "lock.md", "- Distribution: open source\n", "intent files touched: .product-studio/ideation/lock.md"),
                  ("config", "keys.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n", "AWS access key in config/keys.txt")]
+        self.env["USER"] = self.env.get("USER") or getpass.getuser()  # the suite may run with USER unset (as root in CI)
         dev = self.remote("dev")
         for folder, name, text, word in cases:
             with self.subTest(folder=folder):
@@ -1428,13 +1432,16 @@ class TrunkTests(LandCase):
                 self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
                 self.assertIn(word, done.stdout)
                 target.unlink()
-        unreadable = self.repo / "Notes.txt"
-        unreadable.write_text("notes\n")
-        unreadable.chmod(0)
-        self.addCleanup(unreadable.chmod, 0o644)
-        done = self.script("land.py", "commit", "-m", "x", "--", "Notes.txt")
-        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
-        self.assertIn("the secrets check cannot read Notes.txt", done.stdout)
+        with self.subTest(check="an unreadable file"):
+            if AS_ROOT:
+                self.skipTest("root reads a file whose mode is 0, so nothing is unreadable")
+            unreadable = self.repo / "Notes.txt"
+            unreadable.write_text("notes\n")
+            unreadable.chmod(0)
+            self.addCleanup(unreadable.chmod, 0o644)
+            done = self.script("land.py", "commit", "-m", "x", "--", "Notes.txt")
+            self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+            self.assertIn("the secrets check cannot read Notes.txt", done.stdout)
         self.assertEqual(self.remote("dev"), dev)
 
     def test_what_the_free_gate_leaves_under_the_pathspec_is_judged_again(self):

@@ -45,9 +45,11 @@ A verdict says "this exact code is fine". Any new commit makes it say nothing ab
 - Nobody asks a lens to re-emit an old verdict, and no lens does.
 - The round limit stops a fix and review loop that does not converge. When it is hit, the pull request is stacked for a person.
 
-## Framework sources
+## The doubt pass and framework sources
 
-Production only (spec P1-18).
+Both are production only (spec P1-18).
+
+- **Doubt pass** (`profile.review.doubt` is `spine`). `lens-doubt` is a plan-time agent, not a merge lens, and is not in `review.lenses`. Failure it answers: a plan for a change `git revert` cannot undo is built on its author's reasoning alone. The session that builds a task spawns it before a task the classifier would call spine is built (step 2): read-only, fresh context, biased to disprove. It runs CLAIM, EXTRACT, DOUBT, RECONCILE and stops after 3 cycles. Mechanical work gets none. The surviving objections go into the plan under "Doubt", never to a builder agent.
 
 - **Framework sources** (`profile.review.sources` is `required`). Failure it answers: a framework pattern written from memory that the docs for the deployment target's version contradict. The pull request body has a "Framework sources" section: doc URL, deployment target version, access date. The correctness lens fails framework-specific code (SwiftUI, App Intents, StoreKit) whose pattern the cited or official doc contradicts (`high`), and reports an uncited framework pattern as `medium`.
 

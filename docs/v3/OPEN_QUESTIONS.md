@@ -173,6 +173,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** a second profile field, `review.doubt` (`off | spine`, production `spine`), installs `lens-doubt.md` and tells the lead to spawn it. The correctness lenses get the `WebFetch` tool, and read the cited or official doc only when `review.sources` is `required`. "Spine" at plan time is the classifier's rule applied to the paths the plan names; there is no diff yet, so the lead judges it.
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
 - Partly settled 2026-12-07: the doubt lens was removed in the removal review (D-065). The sources half stays open.
+- Open again 2026-12-08: the doubt lens is restored, as safety (D-064 and D-065 addenda), so the doubt half is open too and the settling act stands. The lead is gone: the session that builds a spine task spawns it (review-loop step 2).
 
 ## Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
 
@@ -287,3 +288,10 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Evidence:** 2026-12-05: the builder drove with their own prompts and Ultracode. D-065 removed the agent-team path, so subagents, dynamic workflows and worktree sessions remain.
 - **Chosen for now:** untested.
 - **Settling act:** one Max session with Ultracode off, run by the builder.
+
+## Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+
+- **Question:** D-065 removed `lens-validation-impact`, the prototype lens that says whether a change serves the validation question and the kill metric. The WonderBook pilot is a prototype-state validation: whether children ask to play again. If that pilot runs through review-loop, should the lens come back, and as safety or convenience?
+- **Evidence:** its only source was the bundle's own spec (spec P0-7; D-064, "Doubt kept in view"). No project has run a prototype through review-loop, so its use was never observed. Frozen by D-067 until a real project uses the delivery half; the pilot would be that project.
+- **Chosen for now:** removed (D-065); a prototype runs the correctness, security and taste lenses.
+- **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.

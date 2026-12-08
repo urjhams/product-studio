@@ -78,6 +78,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
 | Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped` |
 | Citation check (`gates.citations`): an id such as `(D-012)` or `(BH-004)` in a tracked file must be in the registers | off (decisions are still logged) | off | `all`: an unresolved id fails the gate and names the file and id |
+| Doubt pass (`review.doubt`): a fresh read-only agent tries to disprove a spine slice's plan before it is built | off | off | `spine`: surviving objections go into the slice brief, not to the builder |
 | Framework sources (`review.sources`): framework code is checked against a cited official doc | off | off | `required`: a contradicted pattern fails the correctness lens, an uncited one is a medium finding |
 | UI proof (`review.ui_proof`): a screenshot or recording under `docs/agent/proof/<BH-id>/` for a UI flow, judged by the taste lens | off | `hero`: only behaviors marked hero in BEHAVIORS.md | `on`: a taste change with no proof is a doubt, "no UI proof for BH-012", and never lands alone |
 | Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the fixer; no person |
@@ -190,6 +191,7 @@ A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rul
 | agent lens-demo-impact.md (review-loop) | convenience | agent (model review) | seen in a project: the lost hackathon (Big Berlin Hack 2026, Hold On) gave the demo story two hours at the end; 2026-11-29; README.md, first paragraph, and docs/research/2026-11-skillset-research.md R6 |
 | agent lens-correctness-tests.md (review-loop) | convenience | agent (model review) | seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
 | agent lens-security-scope.md (review-loop) | safety | agent (model review) | seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
+| agent lens-doubt.md (review-loop) | safety | agent (model review) | seen elsewhere: a change git revert cannot undo (a schema, a migration, auth, payments, a public API) is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18) |
 | agent fixer.md (review-loop) | convenience | agent (model review) | seen in the bundle: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8 |
 | rule secret and merge deny, ask and allow rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: a refused merge and an auto-mode denial on an unapproved pull request; the independent review of P0 read .env and ~/.ssh past the hook; 2026-11-30; friction.md and commit 035ef54 (independent review of P0) F6 |
 | rule paid script guard (review-loop) | safety | settings rule (permission, sandbox, flag) | seen elsewhere: an agent can start a paid API run without the builder knowing the cost, so each paid script is labelled and denied without a marker; 2026-11-30; spec P2-15, CV-7 |
@@ -203,8 +205,8 @@ A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rul
 | hook task_admission.py (team) | convenience | hook (deterministic check) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 | rule task admission hook (team) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 
-Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 6. None observed: 0.
-Safety: 13. Convenience: 14.
+Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 7. None observed: 0.
+Safety: 14. Convenience: 14.
 
 Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (2 of 14); safety mechanisms are never listed:
 
@@ -234,7 +236,7 @@ docs/research/                  what was verified before version 2 was written, 
 
 ## Migrating from 3.5.1
 
-A project keeps the copies it installed of the removed hooks and agents, and may delete them with their entries in `.claude/settings.json`: `.claude/hooks/studio/{guard_search,format,verify_on_stop,audit_model,budget_guard,usage_statusline,task_done,teammate_idle}.py`, `.claude/agents/{lens-scope,lens-validation-impact,lens-doubt,verifier,lead,eval,design-polish}.md`, `.claude/agents/builder-<lane>.md` and `docs/agent/ANTI-SLOP.md`.
+A project keeps the copies it installed of the removed hooks and agents, and may delete them with their entries in `.claude/settings.json`: `.claude/hooks/studio/{guard_search,format,verify_on_stop,audit_model,budget_guard,usage_statusline,task_done,teammate_idle}.py`, `.claude/agents/{lens-scope,lens-validation-impact,verifier,lead,eval,design-polish}.md`, `.claude/agents/builder-<lane>.md` and `docs/agent/ANTI-SLOP.md`.
 
 ## Migrating from 3.5.0
 

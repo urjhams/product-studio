@@ -172,6 +172,18 @@
       "kind": "safety"
     },
     {
+      "src": "agents/lens-doubt.md",
+      "dst": ".claude/agents/lens-doubt.md",
+      "when": {
+        "field": "profile.review.doubt",
+        "in": [
+          "spine"
+        ]
+      },
+      "answers": "seen elsewhere: a change git revert cannot undo (a schema, a migration, auth, payments, a public API) is built on its author's reasoning alone and nobody tried to break it; 2026-11-30; addy doubt-driven-development (spec P1-18)",
+      "kind": "safety"
+    },
+    {
       "src": "agents/fixer.md",
       "dst": ".claude/agents/fixer.md",
       "answers": "seen in the bundle: ten real defects were fixed in two fixer rounds, then fixing stopped at the limit; 2026-11-29; docs/research/2026-11-eval-results.md section 8",

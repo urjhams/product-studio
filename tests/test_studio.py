@@ -399,9 +399,18 @@ class ProfileTests(unittest.TestCase):
                 (root / ".product-studio").mkdir()
                 (root / studio.STATE).write_text(json.dumps(old))
                 loaded = studio.load(root)["profile"]["review"]
-                self.assertFalse({"verifier", "doubt"} & set(loaded))
+                self.assertNotIn("verifier", loaded)
+                self.assertEqual(loaded["doubt"], review["doubt"], "review.doubt was restored as safety: it is kept")
                 self.assertEqual(loaded["leaf_doubt"], "fixer" if state == "production" else "next_slice")
                 self.assertNotIn("validation-impact", loaded["lenses"])
+        for state, default in (("production", "spine"), ("prototype", "off")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(state=state, doubt="missing"):
+                root = Path(tmp)
+                old = studio.new_project("Old", state, "max")
+                del old["profile"]["review"]["doubt"]  # a file written while review.doubt was removed
+                (root / ".product-studio").mkdir()
+                (root / studio.STATE).write_text(json.dumps(old))
+                self.assertEqual(studio.load(root)["profile"]["review"]["doubt"], default)
 
     def test_revert_and_rerun_is_required_in_production_only(self):
         self.assertEqual({state: studio.compile_profile(state)["review"]["mutation"] for state in studio.PRESETS},
@@ -411,13 +420,19 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.compile_profile("production", {"review": {"mutation": "sometimes"}})
 
-    def test_sources_is_production_only_and_default_in_a_version_2_file(self):
-        self.assertEqual({state: studio.compile_profile(state)["review"]["sources"] for state in studio.PRESETS},
-                         {"event": "off", "prototype": "off", "production": "required"})
-        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
-        self.assertEqual(studio.compile_profile("production", old)["review"]["sources"], "required")
-        with self.assertRaises(ValueError):
-            studio.compile_profile("production", {"review": {"sources": "maybe"}})
+    def test_doubt_and_sources_are_production_only_and_default_in_a_version_2_file(self):
+        for field, production, bad in (("doubt", "spine", "always"), ("sources", "required", "maybe")):
+            with self.subTest(field=field):
+                self.assertEqual({state: studio.compile_profile(state)["review"][field] for state in studio.PRESETS},
+                                 {"event": "off", "prototype": "off", "production": production})
+                old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}
+                self.assertEqual(studio.compile_profile("production", old)["review"][field], production)
+                with self.assertRaises(ValueError):
+                    studio.compile_profile("production", {"review": {field: bad}})
+        for plan in ("max", "pro"):
+            role = studio.compile_budget(plan)["roles"]["lens-doubt"]
+            self.assertEqual((role["tier"], role["effort"]), ("mid", "high"))
+        self.assertNotIn("doubt", studio.compile_profile("production")["review"]["lenses"], "it is not a merge lens")
 
     def test_ui_proof_is_off_for_an_event_hero_for_a_prototype_and_on_for_production(self):
         self.assertEqual({state: studio.compile_profile(state)["review"]["ui_proof"] for state in studio.PRESETS},
@@ -1896,7 +1911,7 @@ class RetroAndMemoryTests(unittest.TestCase):
         pin = studio.render_pin(studio.new_project("Demo", "production", "pro"))
         self.assertIn("docs/agent/CODING_STANDARDS.md", pin)
         for lens in (ROOT / "skills/review-loop/templates/agents").glob("lens-*.md"):
-            self.assertIn("CODING_STANDARDS.md", lens.read_text(), lens.name)
+            self.assertEqual("CODING_STANDARDS.md" in lens.read_text(), lens.name != "lens-doubt.md", lens.name)
         module = json.loads((ROOT / "skills/team-forge/templates/module.json").read_text())
         self.assertIn("docs/agent/CODING_STANDARDS.md", [f["dst"] for f in module["files"]])
         self.assertIn("never followed", (ROOT / "skills/product-studio/references/rules-more.md").read_text())

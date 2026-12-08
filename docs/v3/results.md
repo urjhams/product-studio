@@ -567,7 +567,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-026 Where the doubt pass is switched on, and how the lens reads the doc (2026-11-30, layer 23)
 
 - **Settling act:** the builder reads the first production doubt reply and the first sources finding and says whether the field is wanted, whether the lens should fetch, and whether the lead should run a script for the spine test.
-- **State:** Partly settled 2026-12-07: the doubt lens was removed (D-065); the sources half stays open
+- **State:** open: the doubt lens was removed 2026-12-07 (D-065) and restored as safety 2026-12-08 (D-064 and D-065 addenda), so both halves are open
 
 ### Q-027 Which behaviors a UI change touches, and how the hero flow is marked (2026-11-30, layer 24)
 
@@ -652,6 +652,11 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-043 Max without Ultracode: which orchestrator runs? (2026-12-07, 3.6.0 PR 5)
 
 - **Settling act:** one Max session with Ultracode off, run by the builder.
+- **State:** open
+
+### Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+
+- **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
 - **State:** open
 
 ## Model-backed evals that were not run

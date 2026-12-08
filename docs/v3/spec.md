@@ -196,6 +196,7 @@ Loading follows the same split. Production-only machinery lives in `references/p
   - staged rollout (iOS: TestFlight groups, then phased release) with numeric advance, hold and rollback thresholds for crash-free sessions and key metrics.
 
   The builder approves each stage advance with one answer. The thresholds decide the default answer.
+- **Doubt pass at plan time.** Before a slice touching the spine is built, one fresh-context agent tries to disprove the plan (CLAIM, EXTRACT, DOUBT, RECONCILE, at most 3 cycles). It is not for mechanical work. The surviving objections go into the slice's brief, not to the builder.
 - **Source-driven framework code.** Framework-specific code (SwiftUI, App Intents, StoreKit and the like) is checked against the official docs for the deployment target's version, cited in the PR body. The correctness lens fails an uncited framework pattern that the docs contradict.
 
 ---
@@ -498,7 +499,8 @@ Asynchronous runs only help if they run somewhere the work can actually happen. 
   - `docs/agent/FACTORY.md` with the five answers per task.
   - The triage states as GitHub labels.
   - `ready-for-human` always carries a brief.
-- **P1-18 Source-driven check (§2.2).**
+- **P1-18 Doubt pass and source-driven check (§2.2).**
+  - A `lens-doubt` agent runs at plan time for spine slices, at most 3 cycles.
   - The correctness lens requires a cited official doc for framework-specific code in `production`.
 - **P1-19 Trust ramp and release gate (§2.2).**
   - `studio.py trust` per task type, with the leaf audit sample at 1 in 5, then 1 in 10, reset on an escaped defect.

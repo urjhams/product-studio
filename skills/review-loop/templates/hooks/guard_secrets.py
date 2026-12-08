@@ -102,6 +102,7 @@ def denied(path: str, patterns: list[str], root: Path, cwd: Path) -> str:
     """The deny pattern this path falls under, or "". A directory falls under it when a file inside it would."""
     expanded = expand(path)
     full = os.path.normpath(expanded if os.path.isabs(expanded) else os.path.join(cwd, expanded))
+    full = "/" + full.lstrip("/")  # normpath keeps a leading "//", which the system reads as "/"
     for pattern in patterns:
         if any(glob_match(candidate, absolute(pattern, root)) for candidate in (full, full + "/x")):
             return pattern

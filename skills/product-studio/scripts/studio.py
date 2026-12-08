@@ -51,6 +51,10 @@ MUTATIONS = ("off", "required")
 # gates.citations: `all` fails the gate on an id in a tracked file that no register holds (spec P1-7). Answers: code
 # that cites a decision never logged reads as a reason and is not one (Diaphana: boundary_check.py).
 CITATIONS = ("off", "all")
+# review.doubt: a fresh read-only agent tries to disprove the plan of a spine slice before it is built (spec P1-18).
+# Answers: a plan for a change git revert cannot undo is built on its author's own reasoning (addy doubt-driven-development).
+# Kind: safety (D-064 and D-065 addenda, 2026-12-08).
+DOUBTS = ("off", "spine")
 # review.sources: `required` makes the correctness lens check framework code against a cited official doc (spec P1-18).
 # Answers: a framework pattern written from memory and wrong for the deployment target's version (addy source-driven-development).
 SOURCES = ("off", "required")
@@ -62,8 +66,8 @@ REVIEW_TIMINGS = ("checkpoint", "per_pr")
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
 # Old names of a state, read everywhere and written nowhere: `mvp` became `prototype` in version 3.
 STATE_ALIASES = {"mvp": "prototype"}
-# Read in an older project file and written nowhere (3.6.0): the review settings and the lens that were removed.
-OLD_REVIEW_KEYS, OLD_LENSES, LEAF_DOUBT_ALIASES = ("verifier", "doubt"), ("validation-impact",), {"verifier_fixer": "fixer"}
+# Read in an older project file and written nowhere (3.6.0): the review setting and the lens that were removed.
+OLD_REVIEW_KEYS, OLD_LENSES, LEAF_DOUBT_ALIASES = ("verifier",), ("validation-impact",), {"verifier_fixer": "fixer"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard")
@@ -144,7 +148,7 @@ UI_PATHS = (
 
 def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, guardrails: str, video: str,
             rubric: str, done_bar: tuple[str, ...], revisit_when: str, licences: str = "silent",
-            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", mutation: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
+            mode: str = "pr", timing: str = "per_pr", leaf_doubt: str = "next_slice", mutation: str = "off", doubt: str = "off", sources: str = "off", ui_proof: str = "off", citations: str = "off", sandbox: str = "on",
             spine_paths: tuple[str, ...] = (), constraints: str = "none", learning: str = "off", retro: str = "graduate") -> dict[str, Any]:
     return {
         # Retro (spec P1-20): `graduate` is one retro, at graduate; `sampled` is about 1 session in 5, friction first.
@@ -159,7 +163,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "guardrails": guardrails,
         "integration": {"mode": mode},
         "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt,
-                   "mutation": mutation, "sources": sources, "ui_proof": ui_proof},
+                   "mutation": mutation, "doubt": doubt, "sources": sources, "ui_proof": ui_proof},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
@@ -205,7 +209,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "production": _preset(
         # stack_on_doubt with spine: a leaf doubt goes to the fixer, a spine change is stacked, one finding per message.
         merge_policy="stack_on_doubt", lenses=LENSES[:5], ci_required=True, guardrails="standard", video="none", licences="block",
-        leaf_doubt="fixer", mutation="required", sources="required", ui_proof="on", citations="all", sandbox="required",
+        leaf_doubt="fixer", mutation="required", doubt="spine", sources="required", ui_proof="on", citations="all", sandbox="required",
         spine_paths=(*DEPENDENCY_MANIFESTS, str(ATTRIBUTION)),  # D-018: the licence table is the builder's in production
         constraints="interview", learning="on", retro="sampled",
         rubric="users who came back",
@@ -235,7 +239,7 @@ PRESETS["prototype"] = {
 }
 PRESETS["prototype"]["review"] = {"lenses": ["correctness", "security", "taste"], "fixer_rounds": 2,
                                   "timing": "checkpoint", "leaf_doubt": "next_slice",
-                                  "mutation": "off", "sources": "off", "ui_proof": "hero"}
+                                  "mutation": "off", "doubt": "off", "sources": "off", "ui_proof": "hero"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.
 PRESETS["prototype"]["pitch"]["video"] = "none"
 PRESETS["prototype"]["licences"] = "flag"
@@ -254,7 +258,7 @@ _ROLES_MAX = {
     "domain-expert": ("mid", "high"), "lead": ("strong", "high"), "builder": ("mid", "medium"),
     "researcher": ("mid", "low"),
     "lens-correctness": ("mid", "medium"), "lens-tests": ("mid", "medium"), "lens-security": ("mid", "high"),
-    "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"),
+    "lens-taste": ("strong", "medium"), "lens-demo-impact": ("mid", "low"), "lens-doubt": ("mid", "high"),
     "fixer": ("mid", "medium"),
 }
 _ROLES_PRO = {
@@ -348,6 +352,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
     if profile["review"]["mutation"] not in MUTATIONS:
         raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
+    if profile["review"]["doubt"] not in DOUBTS:
+        raise ValueError(f"invalid review.doubt: {profile['review']['doubt']} (expected one of {', '.join(DOUBTS)})")
     if profile["review"]["sources"] not in SOURCES:
         raise ValueError(f"invalid review.sources: {profile['review']['sources']} (expected one of {', '.join(SOURCES)})")
     if profile["review"]["ui_proof"] not in UI_PROOFS:
@@ -508,6 +514,7 @@ def load(root: Path) -> dict[str, Any]:
           or "isolation" not in doc["profile"] or "constraints" not in doc["profile"] or "learning" not in doc["profile"]
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
+          or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the

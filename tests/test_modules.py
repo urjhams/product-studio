@@ -1,6 +1,7 @@
 """The real modules, installed into a scratch project: every file lands, every hook runs, nothing is left unfilled."""
 from __future__ import annotations
 
+import getpass
 import io
 import json
 import re
@@ -26,6 +27,8 @@ LANE = TEAM / "lane"
 GUARDRAILS = ROOT / "skills/graduate/templates/guardrails/swift"
 LANE_VALUES = {"LANE": "core"}
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
+# Root writes into a folder whatever its mode, so a check that a read-only folder stops the install is skipped as root.
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 class ModuleCase(unittest.TestCase):
@@ -195,23 +198,47 @@ class InstallTests(ModuleCase):
         self.assertTrue((dest / "scripts/check.sh").stat().st_mode & 0o111)
 
     def test_a_protected_path_stops_the_install_cleanly_and_a_second_run_continues(self):
+        user = mock.patch.dict(os.environ, {"USER": os.environ.get("USER") or getpass.getuser()})  # USER may be unset (root in CI)
+        user.start()
+        self.addCleanup(user.stop)
         dest = self.project()
         (dest / ".claude").mkdir()
-        (dest / ".claude").chmod(0o500)
-        self.addCleanup((dest / ".claude").chmod, 0o700)
-        code, text = self.install(dest, REVIEW)
-        self.assertEqual(code, 2)
-        self.assertIn("cannot write .claude/hooks/studio/_common.py", text)
-        self.assertIn("cannot write .claude/settings.json", text)
-        self.assertIn("ask the builder to run this same command", text)
-        self.assertNotIn("Traceback", text)
-        self.assertTrue((dest / "scripts/studio/land.py").is_file(), "what the host allows is still written")
-        self.assertFalse((dest / ".claude/settings.json").exists())
+        with self.subTest(check="a read-only folder stops the install"):
+            if AS_ROOT:
+                self.skipTest("root writes into a folder whose mode is 0o500, so nothing is protected")
+            (dest / ".claude").chmod(0o500)
+            self.addCleanup((dest / ".claude").chmod, 0o700)
+            code, text = self.install(dest, REVIEW)
+            self.assertEqual(code, 2)
+            self.assertIn("cannot write .claude/hooks/studio/_common.py", text)
+            self.assertIn("cannot write .claude/settings.json", text)
+            self.assertIn("ask the builder to run this same command", text)
+            self.assertNotIn("Traceback", text)
+            self.assertTrue((dest / "scripts/studio/land.py").is_file(), "what the host allows is still written")
+            self.assertFalse((dest / ".claude/settings.json").exists())
         (dest / ".claude").chmod(0o700)
         code, text = self.install(dest, REVIEW)
         self.assertEqual(code, 0, text)
         self.assertTrue((dest / ".claude/agents/fixer.md").is_file())
         self.assertTrue((dest / "scripts/studio/land.py").is_file())
+
+    def test_only_production_installs_the_doubt_agent_and_it_cannot_write(self):
+        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+            with self.subTest(state=state):
+                dest = self.project(state)
+                self.everything(dest)
+                path = dest / ".claude/agents/lens-doubt.md"
+                self.assertEqual(path.is_file(), installed)
+                if installed:
+                    text = path.read_text()
+                    head = dict(line.split(": ", 1) for line in text.split("---")[1].strip().splitlines())
+                    self.assertEqual((head["model"], head["effort"]), ("sonnet", "high"))
+                    self.assertFalse({"Edit", "Write", "Agent", "Bash"} & set(re.split(r",\s*", head["tools"])))
+                    for word in ("CLAIM", "EXTRACT", "DOUBT", "RECONCILE", "3"):
+                        self.assertIn(word, text)
+                    self.assertNotIn("lens-doubt", json.dumps(studio.load(dest)["profile"]["review"]["lenses"]))
+        # Who spawns it: the session that builds the task, at step 2, which every task passes before it is built.
+        self.assertIn("lens-doubt", (ROOT / "skills/review-loop/references/steps/2-implement.md").read_text())
 
     def test_the_sources_rule_is_in_both_correctness_lenses_and_the_pull_request_body(self):
         dest = self.project("production")
@@ -339,11 +366,11 @@ class IsolationTests(ModuleCase):
         (dest / ".env").write_text("KEY=1\n")
         (dest / "src").mkdir()
         (dest / "src/main.py").write_text("print('hi')\n")
-        home = Path.home()
+        home = Path.home()  # home.parent / "$USER": as root home is /root, and "/" + "/$USER" would start with two slashes
         env = {**{k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}, "USER": home.name}
         table = [
             ('python3 -c "print(open(\'.env\').read())"', 2), ("cd ~ && cat .ssh/id_rsa", 2), (f"cat ~{home.name}/.ssh/id_rsa", 2),
-            (f"cat {home.parent}/$USER/.ssh/id_rsa", 2), ("tar czf /tmp/x.tgz -C ~ .ssh", 2), ("cp -r . /tmp/copy", 2),
+            (f"cat {home.parent / '$USER'}/.ssh/id_rsa", 2), (f"cat /{home}/.ssh/id_rsa", 2), (f"cd /{home} && cat .ssh/id_rsa", 2), ("tar czf /tmp/x.tgz -C ~ .ssh", 2), ("cp -r . /tmp/copy", 2),
             ("grep -r KEY .", 2), ("rg --hidden KEY", 2), ("cd src && cat ../.env", 2), ("zip -r /tmp/x.zip .", 2),
             ("cp -r src /tmp/copy", 0), ("grep -rn KEY src", 0), ("rg KEY", 0), ("git grep KEY", 0), ("cd src && cat main.py", 0),
             ("cp src/main.py .", 0), ("python3 -c \"print('hello: world')\"", 0),

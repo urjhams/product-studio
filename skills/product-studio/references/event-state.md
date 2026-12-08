@@ -1,6 +1,6 @@
 # Event state
 
-This file explains the `event` project state: a hackathon or other deadline with judges. Read it before any phase when `python3 scripts/studio/studio.py show state` returns `event`.
+This file explains the `event` project state: a hackathon or other deadline with judges.
 ## What it optimises
 
 A product that demos itself to judges at a fixed deadline. The deliverable is one hero flow that lands in a room, once. Not maintainability or extensibility.

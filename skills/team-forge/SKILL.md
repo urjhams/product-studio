@@ -13,7 +13,7 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 
 | Input | Where it comes from | If it is missing |
 |---|---|---|
-| The lock, the leverage map, the completion bar | `.product-studio/ideation/` (from `ideation-lab`) | Take the builder's brief. Ask for the hero flow, the demo steps and the riskiest part, one question at a time. |
+| The lock, the leverage map, the completion bar | `.product-studio/ideation/` (from `ideation-lab`) | Take the builder's brief. Ask for the hero flow, the demo steps and the riskiest part, in one batch (`../product-studio/references/human-loop.md`, Questions). |
 | The taste board | `~/.product-studio/taste-board.md`, or the project copy | Ask the builder to fill it before any UI lane starts. |
 | The roster | the builder: solo, or people with their skills | Assume solo and say so. |
 | The time left | the lock, or the builder | Ask. Nothing is planned without it. |

@@ -26,7 +26,7 @@ class CardTests(unittest.TestCase):
 
     def studio(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(STUDIO), "--dir", str(self.root), *args], capture_output=True, text=True,
-                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"})
+                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "STUDIO_HOME": str(self.base / "home")})
 
     def test_it_says_nothing_outside_a_studio_project(self):
         done = self.studio("card")

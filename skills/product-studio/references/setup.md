@@ -1,7 +1,5 @@
 # Setup
 
-How a project is set up once: discover the tools, ask the one-time questions, write the project file, offer the pin.
-
 ## 1. Discover before asking
 
 Run these, one command per call, and keep the output for the questions below.
@@ -16,32 +14,27 @@ Run these, one command per call, and keep the output for the questions below.
 
 On a host that is not Claude Code, skip the first two and read the tool list instead.
 
-A server that is configured but fails to connect is recorded as failing. It is not offered as a choice, and it is never reported as used. Never claim a tool was used unless a call to it succeeded.
+A server that fails to connect is recorded as failing, never offered and never reported as used. Never claim a tool was used unless a call to it succeeded.
 
 ## 2. The one message of questions
 
-Ask once, numbered, each with your guess. Skip a question the user already answered.
+One batch, numbered (`human-loop.md`, Questions). Skip a question the user already answered.
 
 ```text
-1. State: 1) event (a deadline with judges)  2) prototype (a quick proof of concept for real users; "an MVP" means this)   Guess: <...>
-2. Plan profile: 1) max  2) pro   Guess: pro unless you tell me otherwise
-3. Search tool for this project: 1) built-in search (default)  2) <server found>  3) another one (name it)
-4. Design tool: 1) <tool found>  2) <tool found>  3) none
+1. State: 1) event (a deadline with judges)  2) prototype (a proof of concept for real users, 14 days; "an MVP" means this)   Default: <...>
+2. Plan profile (agents at once, and which model): 1) max (4 at once, faster, uses more usage)  2) pro (2 at once, slower, uses less)   Default: your last answer (`~/.product-studio/defaults.json`); none stored: no default, the builder picks
+3. Search tool for this project: 1) built-in search (default, nothing to set up)  2) <each connected search server found: Tavily, Exa, Brave and similar are examples>  3) another one (name it)
+4. Design tool: 1) <a tool that works in this session>  2) <another>  3) none (screens are written as prompts and judged from screenshots)
+5. Pin Product Studio in this project's AGENTS.md? About 16 lines every session reads. 1) Pin it (recommended)  2) Not now
 ```
 
-**State.** The state is set before any brainstorming, because it decides how much rigor everything after it carries.
-
-**Search tool.** The choice applies to the whole project and is written to the project file. List every search server you actually found connected (Tavily, Exa, Brave and similar are examples, not a fixed list).
+`studio.py set plan=pro|max` switches the plan when the builder changes account. A design tool that needs an install or an account is an option for later, never installed.
 
 If the user names a search server that is not connected, or asks how the choice is enforced, read `references/setup-more.md`, Search tool.
 
-**Design tool.** Offer only tools that work in this session. A tool that needs an install or an account is named as an option to set up later, never installed.
-
 ## 3. After the answers
 
-Read `references/setup-write.md` after the builder answers: it writes and records the project file, offers the pin and routes, and holds the design skills, the constraints, the event's day before and changing an answer later.
+Read `references/setup-write.md` after the builder answers.
 
-## Growth loop
-
-In a prototype or production project, follow `references/growth-loop.md`: add the learning mission as one optional question to the setup message and write `docs/learning/MISSION.md`. An event skips it.
+In a prototype or production project, follow `references/growth-loop.md` (one more, optional question). An event skips it.
 

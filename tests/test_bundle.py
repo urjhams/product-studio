@@ -240,9 +240,9 @@ class SetupMoveTests(unittest.TestCase):
         self.assertIn("No project file: set the project up, once per project, as `references/setup.md` says.", skill)
         for moved in ("Never claim a tool was used unless a call to it succeeded.",
                       "The state is set before any brainstorming, because it decides how much rigor everything after it carries.",
-                      "If the user does not know, use `pro`. Never assume the large one.",
+                      "The builder's own pick, never a guess.",
                       "so later sessions and lanes need no plugin path.",
-                      "\"Pin Product Studio in this project's AGENTS.md?",
+                      "Pin Product Studio in this project's AGENTS.md?",
                       "Never offer it twice.",
                       "No locked idea: `ideation-lab`. A brief or a lock already exists: `team-forge`.",
                       "Why a pin and not an always-loaded skill, and how to turn it off: `references/setup-more.md`, Why a pin."):
@@ -258,8 +258,8 @@ class CutToFitTests(unittest.TestCase):
         # (what moved, the file that held it, the file that holds it now)
         ("## The blind protocol\n", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
         ("**Model and effort are chosen before the brief is written.**", "ideation-lab/SKILL.md", "ideation-lab/references/agents.md"),
-        ("In prep, one question at a time, with numbered choices and your guess.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"),
-        ("The decisions at score and lock run as grill rounds", "ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"),
+        ("Ask the lived moments, the field and the rough idea (step 1) in one batch", "ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"),
+        ("The decisions at score and lock depend on results", "ideation-lab/SKILL.md", "ideation-lab/references/steps/5-score-and-pick.md"),
         ("`lock.md` is the handoff document.", "ideation-lab/SKILL.md", "ideation-lab/references/steps/6-lock.md"),
         ("## Constraints (P1-13)\n", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
         ("**Design skills.**", "product-studio/references/setup.md", "product-studio/references/setup-write.md"),
@@ -342,6 +342,30 @@ class SetupSplitTests(unittest.TestCase):
                 self.assertIn(moved, write)
                 self.assertNotIn(moved, setup)
         self.assertIn("Read `references/setup-write.md` after the builder answers", setup)
+
+
+class QuestionStandardTests(unittest.TestCase):
+    """3.6.0 item 4: one standard for the questions, written once; the pin is asked in setup's first batch."""
+
+    def test_the_standard_is_written_once_and_every_skill_points_to_it(self):
+        standard = (ROOT / "skills/product-studio/references/human-loop.md").read_text()
+        for rule in ("one batch at the start", "at most 2 `AskUserQuestion` calls of up to 4 questions", "what each option changes (time, cost, quality)", "no internal ids"):
+            self.assertIn(rule, standard)
+        for skill in ("product-studio", "ideation-lab", "team-forge", "review-loop", "graduate"):
+            with self.subTest(skill=skill):
+                self.assertIn("references/human-loop.md", (ROOT / f"skills/{skill}/SKILL.md").read_text())
+
+    def test_one_question_at_a_time_is_said_nowhere(self):
+        for path in [ROOT / "README.md", *(ROOT / "skills").rglob("*.md")]:
+            with self.subTest(path=path.name):
+                self.assertNotIn("one question at a time", path.read_text().lower())
+
+    def test_the_pin_is_asked_in_the_first_batch_of_setup_and_never_in_ideation_lab(self):
+        self.assertIn("Pin Product Studio in this project's AGENTS.md?", (ROOT / "skills/product-studio/references/setup.md").read_text())
+        for path in (ROOT / "skills/ideation-lab").rglob("*"):
+            if path.is_file() and path.suffix in (".md", ".py"):
+                with self.subTest(path=path.name):
+                    self.assertNotRegex(path.read_text(), r"(?i)studio\.py pin|Pin Product Studio|pin\.offered")
 
 
 # D-042: only the builder starts graduate. A line that tells the model to start it: a verb of starting before the skill's
@@ -844,12 +868,12 @@ class ValidatorFailureTests(unittest.TestCase):
         self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")))
 
     def test_a_read_in_a_file_a_row_counts_by_hand_fails_the_rows_that_count_it(self):
-        # human-loop.md is counted in product-studio's first run (D-026) though no walked line names it: its reads are walked too.
+        # human-loop.md is counted in the first run of product-studio (D-026), and of ideation-lab and graduate through setup.md: its reads are walked too.
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/friction.md` first.\n")
         done = self.validate()
         found = re.findall(r"budget: ([a-z-]+ [a-z ,]+) does not count a file it reads: product-studio/references/human-loop\.md names "
                            r"product-studio/references/friction\.md", done.stderr)
-        self.assertEqual(sorted(found), ["product-studio first run, event", "product-studio first run, prototype"], done.stderr)
+        self.assertEqual(sorted(found), sorted(f"{name} first run, {state}" for name in ("product-studio", "ideation-lab", "graduate") for state in ("event", "prototype")), done.stderr)
         self.setUp()
         self.rewrite("skills/product-studio/references/human-loop.md", lambda text: text + "\nRead `references/loop-more.md` first, before anything else.\n")
         self.assert_fails("product-studio/references/human-loop.md names product-studio/references/loop-more.md on a line that no longer says when it is read")

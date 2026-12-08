@@ -75,10 +75,9 @@ IN_BUILD = {"product-studio": STATE_REFERENCE}
 # in a prototype says to follow growth-loop.md and to write docs/learning/MISSION.md from its template. product-studio's
 # SKILL.md also says to read house-rules.md once per project and human-loop.md before asking the builder anything, and
 # setup asks one message of questions. Setup asks for event or prototype only, so those are the rows.
-SETUP = {"event": ["product-studio/references/setup.md"],
-         "prototype": [f"product-studio/references/{name}.md" for name in ("setup", "growth-loop")] + ["product-studio/templates/learning/MISSION.md"]}
-FIRST_RUN = {"product-studio": {state: SETUP[state] + [f"product-studio/references/{name}.md" for name in ("house-rules", "human-loop")]
-                                for state in SETUP},
+SETUP = {"event": [f"product-studio/references/{name}.md" for name in ("setup", "human-loop")],
+         "prototype": [f"product-studio/references/{name}.md" for name in ("setup", "human-loop", "growth-loop")] + ["product-studio/templates/learning/MISSION.md"]}
+FIRST_RUN = {"product-studio": {state: SETUP[state] + ["product-studio/references/house-rules.md"] for state in SETUP},
              "ideation-lab": SETUP, "graduate": SETUP}
 # Where each SKILL.md tells the model what to read before work (D-031). Only ideation-lab has a section headed "Before the
 # first step"; its "Steps" table is walked too, so that each step's file is counted or listed in READ_LATER (D-037). product-studio has no steps of its own: a session reads every section but the Reference map before it
@@ -121,6 +120,8 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("review-loop/SKILL.md", "review-loop/references/steps/6-fix.md"): (("read before step 6",), ()),
     ("review-loop/SKILL.md", "review-loop/references/steps/7-decide.md"): (("read before step 7",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/agents.md"): (("before any agent is spawned",), ()),
+    ("ideation-lab/SKILL.md", "product-studio/references/human-loop.md"): (("before the first question",), ()),
+    ("team-forge/SKILL.md", "product-studio/references/human-loop.md"): (("ask for the hero flow",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/0-prep.md"): (("read before step 0",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/1-diverge.md"): (("read before step 1",), ()),
     ("ideation-lab/SKILL.md", "ideation-lab/references/steps/2-filter.md"): (("read before step 2",), ()),

@@ -85,7 +85,7 @@ PROTECTED_BRANCHES = ("main", "master", "dev", "develop")
 # is an irreversible-class change (spec P0-6). Each maps to the registries its packages come from: `discover` adds
 # those of the manifests it finds to the sandbox allowlist. The public default hosts; a mirror is the builder's to add.
 DEPENDENCY_REGISTRIES = {
-    "Package.swift": ("github.com",), "Package.resolved": ("github.com",),
+    "**/Package.swift": ("github.com",), "**/Package.resolved": ("github.com",),
     "**/Podfile*": ("cdn.cocoapods.org", "github.com"),
     "**/package.json": ("registry.npmjs.org",), "**/package-lock.json": ("registry.npmjs.org",),
     "**/pnpm-lock.yaml": ("registry.npmjs.org",), "**/yarn.lock": ("registry.yarnpkg.com", "registry.npmjs.org"),
@@ -105,14 +105,14 @@ SENSITIVE_PATHS = (
     "**/auth/**", "**/*auth*.*", "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*",
     "**/*purchase*.*", "**/*storekit*.*",
     "**/migrations/**", "**/*migration*.*", "**/*.xcdatamodeld/**",
-    ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "fastlane/**",
+    ".github/**", ".gitlab-ci.yml", ".circleci/**", "**/ci_scripts/**", "**/fastlane/**",
     "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
     *DEPENDENCY_MANIFESTS, "**/project.pbxproj",
     # A test plan can skip a BH- tagged test without touching its file (Q-013).
     "**/*.xctestplan",
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
-    ".claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "AGENTS.md", "CLAUDE.md",
+    "**/.claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "**/AGENTS.md", "**/CLAUDE.md",
 )
 # Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
 # persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission

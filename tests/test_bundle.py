@@ -209,7 +209,7 @@ class BundleTests(unittest.TestCase):
         build = (ROOT / "skills/product-studio/references/prototype-build.md").read_text()
         build += (ROOT / "skills/product-studio/references/prototype-more.md").read_text()  # D-057: the comparison table moved on
         for moved in ("## Differences from the event state\n", "| Smoke test | the demo path | the hero flow |",
-                      "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Redirect, Cut or Stop |",
+                      "| Exit | `graduate` | `graduate` with the validation evidence: Continue (start production), Measure first, Redirect, Cut or Stop |",
                       "What a prototype leaves for production is validated intent, not code: the `BH-` behaviours, the decisions, the taste board "
                       "and the evidence from users. `graduate` decides whether any of the code is kept or rewritten."):
             with self.subTest(text=moved[:40]):
@@ -217,6 +217,18 @@ class BundleTests(unittest.TestCase):
                 self.assertNotIn(moved, state)
         for kept in ("## Pitch and rubric", "| Timebox |", "The rubric is the validation question and its kill metric.", "Growth loop (`profile.learning`)"):
             self.assertIn(kept, state)
+
+
+    def test_the_graduate_verdict_has_measure_first_and_records_the_recommendation_and_the_choice(self):
+        graduate = ROOT / "skills/graduate"
+        skill = (graduate / "SKILL.md").read_text()
+        report = (graduate / "templates/REPORT.md").read_text()
+        self.assertRegex(skill, r"\| \*\*Measure first\*\* \|[^\n]*\n\| \*\*Redirect\*\* \|")
+        self.assertIn('studio.py decide "Recommended: <x>. Builder chose: <y>."', skill)
+        self.assertIn("Recommended: <", report)
+        self.assertIn("Builder chose: <", report)
+        for name in ("templates/REPORT.md", "templates/two-week-plan.md"):
+            self.assertIn("Continue | Measure first | Redirect", (graduate / name).read_text())
 
 
 class SetupMoveTests(unittest.TestCase):

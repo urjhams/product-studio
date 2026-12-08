@@ -142,7 +142,7 @@ class ReleaseTest(unittest.TestCase):
         readme = read("README.md")
         self.assertLess(readme.index("## Migrating from 3.5.1"), readme.index("## Migrating from 3.5.0"))
         section = readme[readme.index("## Migrating from 3.5.1"):readme.index("## Migrating from 3.5.0")]
-        for words in ("claude plugin update product-studio@urjhams", "15 mechanisms are removed", "goes straight to the fixer",
+        for words in ("claude plugin update product-studio@urjhams", "14 mechanisms are removed", "goes straight to the fixer",
                       "no verifier able to refute it first", "costs a fixer round instead of merging", "Nothing that stacked before now merges",
                       "lens-doubt stays, now of kind safety", "review-loop step 2", "keeps it", "exits 2", "set plan=pro|max",
                       "Measure first", "at any depth", "leading `//`", "Run the review-loop install again", "scaffold.py --dest .",

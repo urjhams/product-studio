@@ -432,14 +432,14 @@ Per pull request, from each D- entry's table and measured again on the release c
 |---|---|---|---|---|---|---|---|---|
 | mechanisms | 49 | 49 | 49 | 27 | 27 | 27 | 28 | 28 |
 | safety, convenience | | | 13, 36 | 13, 14 | 13, 14 | 13, 14 | 14, 14 | 14, 14 |
-| words, SKILL.md and references | 40,624 | 40,668 | 40,683 | 39,070 | 38,934 | 38,934 | 39,131 | 39,131 |
+| words, SKILL.md and references | 40,624 | 40,668 | 40,683 | 39,070 | 38,934 | 38,934 | 39,131 | 39,132 |
 | always loaded, characters | 5,997 | 5,997 | 5,997 | 5,982 | 5,982 | 5,982 | 5,982 | 5,982 |
 | largest budget row | 5,099 | 5,099 | 5,099 | 5,099 | 5,041 | 5,041 | 5,041 | 5,041 |
 | tests | 790 | 792 | 796 | 738 | 744 | 744 | 745 | 747 |
 
 The budget at 3.6.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,003 of 2,100, frozen at 5,982 characters; the highest row with a 6,000 ceiling is product-studio's prototype first run, 5,041. The ledger: seen in a project 4, in the bundle 17, elsewhere 7, none observed 0; two convenience mechanisms (the SwiftLint standard rules and ratchet) are up for review on 2027-02-07.
 
-The gate on the release commit: `python3 -m pytest -q`, 747 passed (1,620 subtests) on Python 3.12.12 in 12 min 21 s; `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy`, each exit 0, on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
+The gate on the release commit: `python3 -m pytest -q`, 747 passed (1,620 subtests) on Python 3.12.12 in 12 min 16 s, on the commit that fixed the release review's findings; `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy`, each exit 0, on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
 
 Not verified in 3.6.0: no paid or model-backed eval ran, so `evals/run.py triggers` did not run after team-forge's description lost "an agent team" (D-065), and no model was seen to spawn `lens-doubt` at step 2, to ask the setup questions in one batch, or to give the Measure first verdict. The migration of a 3.5.1 project was checked once, in a scratch folder. No real project has run the delivery half (D-067); the removal of the verifier is measured in no run.
 

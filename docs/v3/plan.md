@@ -186,7 +186,7 @@ Built on `dev` at 3.5.1: `dev` was first fast-forwarded to `main` (16c17ed, the 
 |---|---|---|---|
 | 3.6-01 | `v3.6-01-safety`, #37 | Nested Swift manifests, fastlane and agent files are sensitive at any depth; graduate's Measure first, and the recommendation recorded against the choice | D-063 |
 | 3.6-02 | `v3.6-02-evidence`, #38 | Evidence seen in a project, in the bundle or elsewhere; a kind, safety or convenience, on every mechanism | D-064 |
-| 3.6-03 | `v3.6-03-removal`, #39 | The removal review: 15 convenience mechanisms with no observed use removed, the verifier among them | D-065 |
+| 3.6-03 | `v3.6-03-removal`, #39 | The removal review: 15 convenience mechanisms with no observed use removed, the verifier among them (14 after lens-doubt returned in 3.6-06) | D-065 |
 | 3.6-04 | `v3.6-04-questions`, #40 | One standard for questions in every skill; the pin offer in setup; the plan default per machine | D-066 |
 | 3.6-05 | `v3.6-05-records`, #41 | The delivery half frozen until a real project uses it; open questions Q-038 to Q-043 | D-067 |
 | 3.6-06 | `v3.6-06-doubt`, #42 | lens-doubt restored as safety and spawned at review-loop step 2; `guard_secrets` folds a leading `//`; tests set USER and skip root-only permission checks | D-064 and D-065 addenda, Q-044 |

@@ -1232,3 +1232,9 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 | always loaded | 2,008 tokens, 5,997 characters | 2,003 tokens, 5,982 characters |
 | largest budget row | 5,099 (product-studio first run, prototype) | 5,041 |
 | tests | 790 | 747 |
+
+## D-069 The floor job waits up to 25 minutes for a macOS runner (2026-12-08)
+
+- **Failure:** on 2026-12-08 the `floor` job of pull requests #40 and #45 was cancelled at its 15-minute timeout with no step run: GitHub assigned no macOS runner in time. The same commits passed `floor` in under a minute on a re-run or on the push run.
+- **Built:** `.github/workflows/gate.yml` `floor` `timeout-minutes` 15 to 25, with a comment naming the failure; `tests/test_release.py` matches the new value. The job itself is unchanged and still takes about a minute; `suite` stays at 30.
+- **Not fixed:** a runner that never comes still fails the job, now after 25 minutes; re-run the failed job (`gh run rerun <id> --failed`).

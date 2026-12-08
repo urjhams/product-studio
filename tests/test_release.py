@@ -116,10 +116,10 @@ class ReleaseTest(unittest.TestCase):
             ("an action pinned by a short sha", good.replace(sha, sha[:12], 1), "not pinned"),
             ("no permissions", good.replace("permissions:\n  contents: read\n", ""), "contents: read"),
             ("write permission", good.replace("contents: read", "contents: write"), "contents: read"),
-            ("a job with write permission", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n"), "its own permissions"),
-            ("a job with write-all", good.replace("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions: write-all\n"), "write-all"),
+            ("a job with write permission", good.replace("    timeout-minutes: 25\n", "    timeout-minutes: 25\n    permissions:\n      contents: write\n"), "its own permissions"),
+            ("a job with write-all", good.replace("    timeout-minutes: 25\n", "    timeout-minutes: 25\n    permissions: write-all\n"), "write-all"),
             ("a checkout that keeps the token", good.replace("          persist-credentials: false\n", "", 1), "persist-credentials"),
-            ("a job with no timeout", good.replace("    timeout-minutes: 15\n", ""), "floor"),
+            ("a job with no timeout", good.replace("    timeout-minutes: 25\n", ""), "floor"),
         )
         for name, text, words in cases:
             with self.subTest(name):

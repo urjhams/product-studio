@@ -26,7 +26,8 @@
           "standard"
         ]
       },
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)"
+      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)",
+      "kind": "convenience"
     },
     {
       "src": "swiftlint.strict.yml",
@@ -38,19 +39,22 @@
           "strict"
         ]
       },
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)"
+      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, not a prose rule; 2026-11-30; spec section 0 (matt retro)",
+      "kind": "convenience"
     },
     {
       "src": "swiftlint.ratchet",
       "dst": ".swiftlint.ratchet",
       "fill": false,
-      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro)"
+      "answers": "seen elsewhere: a mechanical violation gets a deterministic check, and debt may fall but never rise; 2026-11-30; spec section 0 (matt retro)",
+      "kind": "convenience"
     },
     {
       "src": "../ANTI-SLOP.md",
       "dst": "docs/agent/ANTI-SLOP.md",
       "fill": false,
-      "answers": "none observed; review for removal after 2026-12-07"
+      "answers": "none observed; review for removal after 2026-12-07",
+      "kind": "convenience"
     }
   ]
 }

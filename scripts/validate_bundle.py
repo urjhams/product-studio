@@ -377,7 +377,9 @@ def check_agent(path: Path, problems: list[str]) -> None:
 
 
 NO_FAILURE = "none observed; review for removal after 2026-12-07"
-EVIDENCE = ("seen here:", "seen elsewhere:")  # here: this bundle's own runs and reviews; elsewhere: a source of the spec's evidence table
+# project: a real product project, named with its date; bundle: the bundle's own runs, evals and reviews; elsewhere: an outside source
+EVIDENCE = ("seen in a project:", "seen in the bundle:", "seen elsewhere:")
+KINDS = ("safety", "convenience")  # a safety mechanism names a threat with a source; lack of observation alone never removes it
 LAYERS = {"hook": "hook (deterministic check)", "agent": "agent (model review)", "rule": "settings rule (permission, sandbox, flag)", "lint": "lint rule"}
 
 
@@ -402,21 +404,23 @@ def mechanisms(spec: dict) -> list[tuple[str, str, dict]]:
 
 def ledger(root: Path = ROOT) -> str:
     """The mechanism matrix: what the README shows between its ledger markers."""
-    rows, unseen, counts = [], [], {"here": 0, "elsewhere": 0, "none": 0}
+    rows, unseen, counts, kinds = [], [], dict.fromkeys(("project", "bundle", "elsewhere", "none"), 0), dict.fromkeys(KINDS, 0)
     for path in sorted(root.glob("skills/**/module.json"), key=lambda item: item.relative_to(root).as_posix()):
         spec = json.loads(path.read_text())
         for kind, name, entry in mechanisms(spec):
             answers = str(entry.get("answers", "")).replace("|", "/")
             label = f"{kind} {name} ({spec['name']})"
-            rows.append(f"| {label} | {LAYERS[kind]} | {answers} |")
-            if answers.startswith("seen here:"):
-                counts["here"] += 1
-            else:
+            use = str(entry.get("kind", ""))
+            rows.append(f"| {label} | {use} | {LAYERS[kind]} | {answers} |")
+            kinds[use] = kinds.get(use, 0) + 1
+            source = next((key for key, prefix in zip(counts, EVIDENCE) if answers.startswith(prefix)), "none")
+            counts[source] += 1
+            if use == "convenience" and source not in ("project", "bundle"):
                 unseen.append(label)
-                counts["elsewhere" if answers.startswith("seen elsewhere:") else "none"] += 1
-    table = ["| Mechanism | Layer of the trust pyramid | Answers |", "|---|---|---|"] + rows
-    table += ["", f"Seen here: {counts['here']}. Seen elsewhere: {counts['elsewhere']}. None observed: {counts['none']}.", "",
-              f"Not yet seen in this bundle's own use, to review for removal after 2026-12-07 ({len(unseen)} of {len(rows)}):", ""]
+    table = ["| Mechanism | Kind | Layer of the trust pyramid | Answers |", "|---|---|---|---|"] + rows
+    table += ["", f"Seen in a project: {counts['project']}. Seen in the bundle: {counts['bundle']}. Seen elsewhere: {counts['elsewhere']}. None observed: {counts['none']}.",
+              f"Safety: {kinds['safety']}. Convenience: {kinds['convenience']}.", "",
+              f"Convenience mechanisms with no observed use are reviewed for removal at the review date, 2026-12-07 ({len(unseen)} of {kinds['convenience']}); safety mechanisms are never listed:", ""]
     return "\n".join(table + [f"- {label}" for label in unseen])
 
 
@@ -438,10 +442,15 @@ def check_module(path: Path, problems: list[str], known: dict[str, set[str]]) ->
         reachable |= known.get(needed, set())
     for kind, name, entry in mechanisms(spec):
         answers = str(entry.get("answers", "")).strip()
+        shown = "'seen in a project:', 'seen in the bundle:' or 'seen elsewhere:'"
         if not answers:
-            problems.append(f"{label}: the {kind} {name} has no answers (<failure>; <date>; <source>, starting with 'seen here:' or 'seen elsewhere:', or: {NO_FAILURE})")
+            problems.append(f"{label}: the {kind} {name} has no answers (<failure>; <date>; <source>, starting with {shown}, or: {NO_FAILURE})")
         elif answers != NO_FAILURE and not answers.startswith(EVIDENCE):
-            problems.append(f"{label}: the answers of the {kind} {name} must start with 'seen here:' or 'seen elsewhere:', or be: {NO_FAILURE}")
+            problems.append(f"{label}: the answers of the {kind} {name} must start with {shown}, or be: {NO_FAILURE}")
+        if entry.get("kind") not in KINDS:
+            problems.append(f"{label}: the {kind} {name} has kind {entry.get('kind')!r}, expected one of {', '.join(KINDS)}")
+        elif entry["kind"] == "safety" and answers == NO_FAILURE:
+            problems.append(f"{label}: the safety {kind} {name} answers 'none observed'; a safety mechanism names a threat with a source, and lack of observation alone never removes it")
     for part in spec.get("settings", []):
         for groups in part["add"].get("hooks", {}).values():
             for group in groups:

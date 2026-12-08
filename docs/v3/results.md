@@ -412,6 +412,37 @@ Two layers on 45f5562, `dev` at 3.5.0. 3.5.1-01 came in through pull request #34
 
 Not verified in 3.5.1: the runs in the evals' folder have none of the builder's own plugins or MCP servers; no interactive session; no other model. The two trigger misses, `ideation-lab-yes-7` and `team-forge-yes-6`, each passed 2 of 3 and were not changed. The budget is as at 3.5.0.
 
+## v3.6.0
+
+Seven layers on `dev` at 3.5.1, after `dev` was fast-forwarded to `main` (16c17ed). 3.6-01 to 3.6-06 came in through pull requests #37 to #42 into `dev`, one per layer, each passing CI (`suite` and `floor`); 3.6-07 through its own pull request. The decisions are D-063 to D-068. Paid runs: none.
+
+| v3.6 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.6-01 | `c14a00f` | CI on #37; D-063 | test_merge_policy: test_nested_manifests_and_agent_files_are_sensitive, test_every_default_sensitive_pattern_is_reachable; test_bundle: test_the_graduate_verdict_has_measure_first_and_records_the_recommendation_and_the_choice |
+| 3.6-02 | `784c3fd` | CI on #38; D-064 | test_bundle: test_the_old_seen_here_prefix_fails, test_a_missing_or_wrong_kind_fails, test_a_safety_entry_cannot_say_none_observed, test_the_removal_list_never_names_a_safety_entry |
+| 3.6-03 | `b002357` | CI on #39; D-065 | test_studio: test_a_project_file_with_the_removed_review_settings_still_loads |
+| 3.6-04 | `592db9b` | CI on #40; D-066 | test_bundle: QuestionStandardTests; test_studio: PlanDefaultTests |
+| 3.6-05 | `78d01d5` | CI on #41; docs only; D-067 | none: a rule for how the bundle is built |
+| 3.6-06 | `25b4011` | CI on #42; D-064 and D-065 addenda | test_modules: test_only_production_installs_the_doubt_agent_and_it_cannot_write, test_the_bash_guard_follows_indirect_reads |
+| 3.6-07 | the commit of D-068 | the full gate; D-068 | test_release: test_all_three_manifests_say_3_6_0, test_the_readme_lists_what_a_3_5_1_project_must_change, test_the_release_checklist_ends_with_the_back_merge_into_dev |
+
+Per pull request, from each D- entry's table and measured again on the release commit:
+
+| Measure | 3.5.1 | #37 | #38 | #39 | #40 | #41 | #42 | 3.6.0 |
+|---|---|---|---|---|---|---|---|---|
+| mechanisms | 49 | 49 | 49 | 27 | 27 | 27 | 28 | 28 |
+| safety, convenience | | | 13, 36 | 13, 14 | 13, 14 | 13, 14 | 14, 14 | 14, 14 |
+| words, SKILL.md and references | 40,624 | 40,668 | 40,683 | 39,070 | 38,934 | 38,934 | 39,131 | 39,131 |
+| always loaded, characters | 5,997 | 5,997 | 5,997 | 5,982 | 5,982 | 5,982 | 5,982 | 5,982 |
+| largest budget row | 5,099 | 5,099 | 5,099 | 5,099 | 5,041 | 5,041 | 5,041 | 5,041 |
+| tests | 790 | 792 | 796 | 738 | 744 | 744 | 745 | 747 |
+
+The budget at 3.6.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,003 of 2,100, frozen at 5,982 characters; the highest row with a 6,000 ceiling is product-studio's prototype first run, 5,041. The ledger: seen in a project 4, in the bundle 17, elsewhere 7, none observed 0; two convenience mechanisms (the SwiftLint standard rules and ratchet) are up for review on 2027-02-07.
+
+The gate on the release commit: `python3 -m pytest -q`, 747 passed (1,620 subtests) on Python 3.12.12 in 12 min 21 s; `validate_bundle.py --report --budget`, `evals/run.py replay event`, `replay production` and `policy`, each exit 0, on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
+
+Not verified in 3.6.0: no paid or model-backed eval ran, so `evals/run.py triggers` did not run after team-forge's description lost "an agent team" (D-065), and no model was seen to spawn `lens-doubt` at step 2, to ask the setup questions in one batch, or to give the Measure first verdict. The migration of a 3.5.1 project was checked once, in a scratch folder. No real project has run the delivery half (D-067); the removal of the verifier is measured in no run.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

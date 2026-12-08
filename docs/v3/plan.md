@@ -178,6 +178,20 @@ Built on 45f5562, `dev` at 3.5.0: the follow-up of D-059, then the release. Merg
 | 3.5.1-01 | `isolated-config` | The model-backed evals run in their own Claude Code configuration folder; the crowded test and the trigger eval re-run there | D-061 |
 | 3.5.1-02 | `release-3.5.1` | Version 3.5.1 in the three manifests, the README section "Migrating from 3.5.0", this plan and the results | D-062 |
 
+## v3.6.0 (2026-12-08)
+
+Built on `dev` at 3.5.1: `dev` was first fast-forwarded to `main` (16c17ed, the merge of pull request #36), since the release merges into `main` had never come back to it. The 3.6.0 plan of 2026-12-07, PRs 1 to 5, the builder's ruling on lens-doubt of 2026-12-08, then the release. One branch and one pull request into `dev` per layer, each stacked on the one before.
+
+| v3.6 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.6-01 | `v3.6-01-safety`, #37 | Nested Swift manifests, fastlane and agent files are sensitive at any depth; graduate's Measure first, and the recommendation recorded against the choice | D-063 |
+| 3.6-02 | `v3.6-02-evidence`, #38 | Evidence seen in a project, in the bundle or elsewhere; a kind, safety or convenience, on every mechanism | D-064 |
+| 3.6-03 | `v3.6-03-removal`, #39 | The removal review: 15 convenience mechanisms with no observed use removed, the verifier among them | D-065 |
+| 3.6-04 | `v3.6-04-questions`, #40 | One standard for questions in every skill; the pin offer in setup; the plan default per machine | D-066 |
+| 3.6-05 | `v3.6-05-records`, #41 | The delivery half frozen until a real project uses it; open questions Q-038 to Q-043 | D-067 |
+| 3.6-06 | `v3.6-06-doubt`, #42 | lens-doubt restored as safety and spawned at review-loop step 2; `guard_secrets` folds a leading `//`; tests set USER and skip root-only permission checks | D-064 and D-065 addenda, Q-044 |
+| 3.6-07 | `release-3.6.0` | Version 3.6.0 in the three manifests, the README section "Migrating from 3.5.1", the release checklist, this plan and the results | D-068 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

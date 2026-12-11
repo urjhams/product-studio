@@ -454,6 +454,13 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 studio.compile_profile("production", {"testing": bad})
         self.assertTrue(any("planted bug" in item for item in studio.compile_profile("production")["done_bar"]))
+        with tempfile.TemporaryDirectory() as tmp:  # a file saved by 3.6.0 gets the fields on load
+            root = Path(tmp)
+            doc = studio.new_project("Old", "production", "max")
+            del doc["profile"]["testing"]
+            (root / ".product-studio").mkdir()
+            (root / ".product-studio/project.json").write_text(json.dumps(doc))
+            self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": []})
 
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)

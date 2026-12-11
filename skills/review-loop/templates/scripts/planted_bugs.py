@@ -13,7 +13,7 @@ In a temporary worktree at HEAD (the working tree is never touched), the command
 unmutated code and must pass: a red suite kills every mutant and proves nothing. Then, for each mutant:
 
   killed    the command fails: a fast test caught it
-  survived  the command passes: add the assertion, then run again
+  survived  the command passes: add the assertion, commit it, then run again (HEAD is what runs)
   broken    the output matches "broken": the mutant did not build, which proves nothing
   stale     "find" is not in the file exactly once: a refactor moved it; update the mutant
 
@@ -65,9 +65,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
     root = Path(sh("git", "rev-parse", "--show-toplevel"))
-    data = json.loads((root / args.mutants).read_text())
-    data = {"mutants": data} if isinstance(data, list) else data
-    mutants = [m for m in data["mutants"] if not args.ids or m["id"] in args.ids]
+    try:
+        data = json.loads((root / args.mutants).read_text())
+        data = {"mutants": data} if isinstance(data, list) else data
+        mutants = [m for m in data["mutants"] if not args.ids or m["id"] in args.ids]
+        for m in mutants:
+            if not all(isinstance(m.get(key), str) for key in ("id", "file", "find", "replace")):
+                raise ValueError(f"a mutant needs id, file, find and replace as text: {m}")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"error: cannot read {args.mutants}: {error}", file=sys.stderr)
+        return 2
     if args.list:
         for m in mutants:
             print(f"{m['id']}  {m['file']}")
@@ -83,11 +90,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             code, output = run(cmd, tree)
             if code != 0:
-                print(f"error: the tests fail on the unmutated code, so no mutant proves anything:\n{output[-2000:]}", file=sys.stderr)
+                print("error: the tests fail on the unmutated code in a fresh worktree at HEAD, so no mutant proves anything"
+                      " (a command that needs ignored folders, such as node_modules or Pods, must install them itself):\n"
+                      + output[-2000:], file=sys.stderr)
                 return 1
             for m in mutants:
-                path = tree / m["file"]
-                text = path.read_text() if path.is_file() else ""
+                path = (tree / m["file"]).resolve()
+                inside = tree.resolve() in path.parents
+                text = path.read_text() if inside and path.is_file() else ""
                 if text.count(m["find"]) != 1:
                     results[m["id"]] = "stale"
                     continue

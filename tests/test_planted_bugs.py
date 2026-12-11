@@ -31,7 +31,8 @@ class PlantedBugsTests(unittest.TestCase):
             {"id": "M01", "file": "cart.py", "find": "sum(xs)", "replace": "sum(xs) + 1"},
             {"id": "M02", "file": "cart.py", "find": "LIMIT = 3", "replace": "LIMIT = 2"},
             {"id": "M03", "file": "cart.py", "find": "not there", "replace": "x"},
-            {"id": "M04", "file": "cart.py", "find": "return sum(xs)", "replace": "return sum(xs"}]}
+            {"id": "M04", "file": "cart.py", "find": "return sum(xs)", "replace": "return sum(xs"},
+            {"id": "M05", "file": str(self.repo / "cart.py"), "find": "LIMIT = 3", "replace": "LIMIT = 4"}]}
         (self.repo / "docs/agent/mutants.json").write_text(json.dumps(mutants))
         sh(self.repo, "git", "add", "-A")
         sh(self.repo, "git", "commit", "-q", "-m", "base")
@@ -47,7 +48,7 @@ class PlantedBugsTests(unittest.TestCase):
         before = (self.repo / "cart.py").read_text()
         done = self.run_it()
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertEqual(json.loads(done.stdout), {"M01": "killed", "M02": "survived", "M03": "stale", "M04": "broken"})
+        self.assertEqual(json.loads(done.stdout), {"M01": "killed", "M02": "survived", "M03": "stale", "M04": "broken", "M05": "stale"})
         self.assertEqual((self.repo / "cart.py").read_text(), before)
         self.assertNotIn("tree", subprocess.run(["git", "worktree", "list"], cwd=self.repo, capture_output=True, text=True).stdout.split("\n", 1)[-1])
 
@@ -59,6 +60,10 @@ class PlantedBugsTests(unittest.TestCase):
         done = self.run_it("M01")
         self.assertEqual(done.returncode, 1)
         self.assertIn("fail on the unmutated code", done.stderr)
+        (self.repo / "docs/agent/mutants.json").write_text('[{"id": "M01"}]')
+        done = self.run_it()
+        self.assertEqual(done.returncode, 2)
+        self.assertNotIn("Traceback", done.stderr)
 
 
 if __name__ == "__main__":

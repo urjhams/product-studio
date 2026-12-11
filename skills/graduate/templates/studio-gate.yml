@@ -3,10 +3,13 @@
 # It blocks a merge once the builder makes the check studio-gate required for {{INTEGRATION_BRANCH}} in the repository settings.
 name: studio-gate
 
+# Pull requests and pushes run the fast loop (profile.testing.fast_cmd, D-070); a manual run runs the full suite,
+# UI tests included. For a nightly full run add: schedule: [{cron: "0 3 * * *"}].
 on:
   pull_request:
   push:
     branches: ["{{INTEGRATION_BRANCH}}"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,6 +21,7 @@ concurrency:
 jobs:
   studio-gate:
     runs-on: {{RUNS_ON}}
+    # Set from a measured run of the full suite plus a margin, not guessed (D-070).
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,9 +39,10 @@ jobs:
           studio=scripts/studio/studio.py
           build=$(python3 $studio show profile.gates.build_cmd)
           tests=$(python3 $studio show profile.gates.test_cmd)
+          fast=$(python3 $studio show profile.testing.fast_cmd 2>/dev/null || true)  # an older scripts/studio/studio.py has no such field
           if [ "$(python3 $studio show profile.gates.citations)" = all ] && [ -f scripts/studio/citation_check.py ]; then
             python3 scripts/studio/citation_check.py --root .
           fi
           [ -n "$tests" ] || { echo "no test command is set: studio.py set profile.gates.test_cmd=<command>"; exit 1; }
           [ -z "$build" ] || bash -ec "$build"
-          bash -ec "$tests"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then bash -ec "$tests"; else bash -ec "${fast:-$tests}"; fi

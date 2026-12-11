@@ -1902,5 +1902,21 @@ class ProtectionTests(LandCase):
         done = self.auto({REPO: {"err": "error connecting to api.github.com", "code": 1}})
         self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
 
+
+class TestLoopTests(unittest.TestCase):
+    """The fast loop on every landing, the full suite only when the diff matches the trigger (D-070)."""
+
+    def test_the_fast_loop_runs_and_the_full_suite_joins_on_a_trigger(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: E402
+        both = {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", "e2e_trigger": ["**/*View.swift"]}}
+        self.assertEqual(land.test_commands(both, ["Model.swift"]), ["fast"])
+        self.assertEqual(land.test_commands(both, ["Home/HomeView.swift"]), ["fast", "full"])
+        ui = {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", "e2e_trigger": []}, "merge": {"ui_paths": ["**/*.tsx"]}}
+        self.assertEqual(land.test_commands(ui, ["app/page.tsx"]), ["fast", "full"], "an empty trigger is merge.ui_paths")
+        self.assertEqual(land.test_commands({"gates": {"test_cmd": "full"}}, ["a.py"]), ["full"], "a 3.6.0 profile")
+        self.assertEqual(land.test_commands({"gates": {"test_cmd": ""}}, ["a.py"]), [""])
+
+
 if __name__ == "__main__":
     unittest.main()

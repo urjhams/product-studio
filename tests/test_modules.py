@@ -276,6 +276,7 @@ class InstallTests(ModuleCase):
                 dest = self.project(state)
                 self.everything(dest)
                 self.assertEqual((dest / "scripts/studio/mutation_check.py").is_file(), installed)
+                self.assertEqual((dest / "scripts/studio/planted_bugs.py").is_file(), installed, "D-070")
 
     def test_only_production_installs_the_citation_check(self):
         for state, installed in (("event", False), ("prototype", False), ("production", True)):

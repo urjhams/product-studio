@@ -164,6 +164,10 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "integration": {"mode": mode},
         "review": {"lenses": list(lenses), "fixer_rounds": 2, "timing": timing, "leaf_doubt": leaf_doubt,
                    "mutation": mutation, "doubt": doubt, "sources": sources, "ui_proof": ui_proof},
+        # The two test loops (D-070): fast_cmd is the everyday loop, headless, under about a minute; empty means
+        # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
+        # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
+        "testing": {"fast_cmd": "", "e2e_trigger": []},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
@@ -218,6 +222,7 @@ PRESETS: dict[str, dict[str, Any]] = {
             "CI is green on the default branch",
             "each architectural decision has an ADR",
             "scripts/check.sh passes: lint, hazard bans, and a debt ratchet that only falls",
+            "a change to the test setup carries before and after timings; a UI test is deleted only after a planted bug proves its journey test catches it",
         ),
         revisit_when="never: this is where graduation ends",
     ),
@@ -360,6 +365,12 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.ui_proof: {profile['review']['ui_proof']} (expected one of {', '.join(UI_PROOFS)})")
     if profile["gates"]["citations"] not in CITATIONS:
         raise ValueError(f"invalid gates.citations: {profile['gates']['citations']} (expected one of {', '.join(CITATIONS)})")
+    testing = profile["testing"]
+    if not isinstance(testing.get("fast_cmd"), str):
+        raise ValueError(f"invalid testing.fast_cmd: {testing.get('fast_cmd')!r} (expected text)")
+    trigger = testing.get("e2e_trigger")
+    if not isinstance(trigger, list) or not all(isinstance(p, str) and p for p in trigger):
+        raise ValueError(f"invalid testing.e2e_trigger: {trigger!r} (expected a list of path globs)")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -515,6 +526,7 @@ def load(root: Path) -> dict[str, Any]:
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
+          or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the

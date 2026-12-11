@@ -152,7 +152,7 @@ READ_LATER: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("team-forge/references/mechanisms.md", "team-forge/references/steps/3-choose-the-mechanism.md"): (("read before step 3",), ()),
     ("product-studio/references/production-state.md", "product-studio/references/friction.md"): (("retro", "weekly"), ()),
     ("product-studio/references/production-state.md", "product-studio/references/production-more.md"): (("before a release",), ()),
-    ("product-studio/references/production-build.md", "product-studio/references/production-more.md"): (("before a leaf with a doubt",), ()),
+    ("product-studio/references/production-build.md", "product-studio/references/production-more.md"): (("before a leaf with a doubt", "test is added or retired"), ()),
     ("product-studio/references/prototype-state.md", "product-studio/references/growth-more.md"): (("the report may offer",), ()),
     ("product-studio/references/event-build.md", "product-studio/references/rules-more.md"): (("isolation",), ()),
     ("product-studio/references/event-build.md", "product-studio/templates/submission/checklist.md"): (("submission checklist",), ()),

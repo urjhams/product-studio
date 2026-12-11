@@ -192,6 +192,15 @@ Built on `dev` at 3.5.1: `dev` was first fast-forwarded to `main` (16c17ed, the 
 | 3.6-06 | `v3.6-06-doubt`, #42 | lens-doubt restored as safety and spawned at review-loop step 2; `guard_secrets` folds a leading `//`; tests set USER and skip root-only permission checks | D-064 and D-065 addenda, Q-044 |
 | 3.6-07 | `release-3.6.0` | Version 3.6.0 in the three manifests, the README section "Migrating from 3.5.1", the release checklist, this plan and the results | D-068 |
 
+## v3.7.0 (2026-12-11)
+
+Built on `dev` at 3.6.0. The builder's request of 2026-12-11 (rules R1 to R10 from Miseo), written for the version 2 layout and mapped to version 3 by the builder's choice, then the release.
+
+| v3.7 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.7-01 | `feat/e2e-test-rules`, #47 | Two test loops (`testing.fast_cmd`, `testing.e2e_trigger`), journey tests in place of most UI tests, planted bugs, UI-test hygiene, the fast loop in `land.py`, the lenses and the CI gate | D-070 |
+| 3.7-02 | `release-3.7.0` | Version 3.7.0 in the three manifests, the README section "Migrating from 3.6.0", this plan and the results | D-071 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

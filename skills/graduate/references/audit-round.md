@@ -48,6 +48,8 @@ Before the round closes, run `python3 scripts/studio/studio.py licences`. It mus
 
 Run `python3 scripts/studio/studio.py ci-gate --template <the graduate skill's directory>/templates/studio-gate.yml` from the project root. With no CI it writes `.github/workflows/studio-gate.yml`: it fetches the integration branch and runs the project gate and `studio.py licences` against the fetched ref. With a workflow or another CI it edits nothing and prints the steps to add. `.github` is a sensitive path: land the file as a pull request for the builder, and ask them to make the check `studio-gate` required for the integration branch in the repository settings. Until then it only reports.
 
+In production the gate runs `profile.testing.fast_cmd` on every pull request and the full suite on a manual run (add a nightly `schedule` if wanted). Pin each tool the project gate installs to a version with a checksum, and keep the gate's commands in the project file, so the same gate runs on a laptop and in CI. Parallel UI runs are measured, not guessed: try 1, 2 and 3 workers and keep the highest count that stays green (Miseo: 2 clones cut 2,775 s to about 1,570 s; 3 timed out on a 16 GB Mac). A hang backstop waits for the runner's real final line, such as `** TEST SUCCEEDED **`, not a guessed duration (D-070).
+
 ## Close the round
 
 When the baseline is committed and CI runs `scripts/check.sh`, run:

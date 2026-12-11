@@ -74,6 +74,10 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(layer, layers)
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
+        # D-071: rows whose branch the pattern above does not match (feat/..., release-...).
+        for layer in ("3.6-07", "3.7-01", "3.7-02"):
+            self.assertRegex(read("docs/v3/plan.md"), re.compile(rf"^\| {re.escape(layer)} \| ", re.M))
+            self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
 
     def test_results_lists_every_open_question_with_its_settling_act(self):
         questions = re.findall(r"^## (Q-\d+)", read("docs/v3/OPEN_QUESTIONS.md"), re.M)

@@ -652,10 +652,10 @@ class StudioCopyTests(ModuleCase):
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
                     "25b4011": "3.6.0"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0"])
-        # 3.6.0 is released (D-068): its one entry is 25b4011's copy, which is the bundle's own.
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.6.0"], [scaffold.sha(self.BUNDLE)])
-        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0"])
+        # 3.7.0 is not released: its one entry is the bundle's own copy, and its commit is named at release (D-070).
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.7.0"], [scaffold.sha(self.BUNDLE)])
+        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases) + 1)
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

@@ -442,6 +442,19 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.compile_profile("production", {"review": {"ui_proof": "sometimes"}})
 
+    def test_the_two_test_loops_default_empty_and_reject_bad_values(self):
+        # D-070: empty fast_cmd falls back to gates.test_cmd, an empty trigger to merge.ui_paths, so no state changes.
+        for state in studio.PRESETS:
+            self.assertEqual(studio.compile_profile(state)["testing"], {"fast_cmd": "", "e2e_trigger": []})
+        old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
+        self.assertEqual(studio.compile_profile("production", old)["testing"]["fast_cmd"], "")
+        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"]}}
+        self.assertEqual(studio.compile_profile("production", ok)["testing"], ok["testing"])
+        for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                studio.compile_profile("production", {"testing": bad})
+        self.assertTrue(any("planted bug" in item for item in studio.compile_profile("production")["done_bar"]))
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.6.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.7.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -234,6 +234,24 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.6.0
+
+Version 3.7.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.6.0 loads as it is: it gets the two new fields, empty, on load. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.6.0 project meets (D-070):
+
+- **Two test loops.** `profile.testing.fast_cmd` is the everyday loop (one command, no UI-test runner, about a minute) and `profile.testing.e2e_trigger` the path globs that bring in the full suite. Both are empty by default: `land.py`, the tests lenses and CI then run `gates.test_cmd` as before, and an empty trigger means `merge.ui_paths`. Event and prototype projects change nothing.
+- **In production**, `land.py` and the tests lenses run the fast loop, and `gates.test_cmd` too when the diff matches the trigger; revert-and-rerun runs the fast loop. `planted_bugs.py` is installed: it plants each bug in `docs/agent/mutants.json` and demands the fast loop fail. The done bar asks for test-setup timings and a planted bug before a UI test is deleted. `production-more.md`, "Fast loop and E2E budget", has the rules.
+- **The CI gate** template runs `fast_cmd` on pull requests and the full suite on a manual run. `studio.py ci-gate` never edits a written `.github/workflows/studio-gate.yml`, so a production project copies the changes from `<the graduate skill's directory>/templates/studio-gate.yml` by hand, or keeps running `gates.test_cmd` on every pull request.
+
+Then in each project, from its root and in this order:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.6.0 production project nobody edited, `git status` then shows `studio.py`, `land.py`, `lens-tests.md`, `lens-correctness-tests.md`, `.product-studio/scaffold.json` and the new `scripts/studio/planted_bugs.py`. An edited copy is kept, with one line that gives the `cp` command.
+2. **Set the fast loop**, when the project has one: `python3 scripts/studio/studio.py set profile.testing.fast_cmd=<command>`, and the trigger if `merge.ui_paths` does not fit: `python3 scripts/studio/studio.py set 'profile.testing.e2e_trigger=["**/*View.swift"]'`.
+3. **Land the changed files as one pull request for the builder**: `scripts/studio/**`, `.claude/**` and `.product-studio/project.json` are sensitive paths.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`, then step 2.
+
+Checked once in a scratch folder: a production project made with the 3.6.0 bundle and its review-loop install, then these steps. The copy then equals the bundle's, `show profile.testing` prints the two fields before any `set`, and a second install changes nothing.
+
 ## Migrating from 3.5.1
 
 Version 3.6.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.5.1 loads as it is. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.5.1 project meets:
@@ -391,7 +409,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1 and 3.6.0 were made (D-060, D-062, D-068), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0 and 3.7.0 were made (D-060, D-062, D-068, D-071), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -408,7 +426,7 @@ A release, as 3.5.0, 3.5.1 and 3.6.0 were made (D-060, D-062, D-068), on a branc
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1 and 3.6.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0 and 3.7.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

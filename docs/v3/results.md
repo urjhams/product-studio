@@ -443,6 +443,19 @@ The gate on the release commit: `python3 -m pytest -q`, 747 passed (1,620 subtes
 
 Not verified in 3.6.0: no paid or model-backed eval ran, so `evals/run.py triggers` did not run after team-forge's description lost "an agent team" (D-065), and no model was seen to spawn `lens-doubt` at step 2, to ask the setup questions in one batch, or to give the Measure first verdict. The migration of a 3.5.1 project was checked once, in a scratch folder. No real project has run the delivery half (D-067); the removal of the verifier is measured in no run.
 
+## v3.7.0
+
+Two layers on `dev` at 3.6.0. 3.7-01 came in through pull request #47 into `dev`, which passed CI (`suite`, and `floor` on a re-run after GitHub assigned no macOS runner); 3.7-02 through its own pull request. The decisions are D-070 and D-071. Paid runs: none.
+
+| v3.7 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.7-01 | `b73f222` | CI on #47; one reviewer agent, its 6 findings fixed; D-070 | test_studio: test_the_two_test_loops_default_empty_and_reject_bad_values; test_land: TestLoopTests; test_planted_bugs; test_release: test_the_gate_runs_the_fast_loop_on_pull_requests_and_the_full_suite_by_hand |
+| 3.7-02 | the commit of D-071 | the full gate; D-071 | test_release: test_all_three_manifests_say_3_7_0, test_the_readme_lists_what_a_3_6_0_project_must_change |
+
+The budget at 3.7.0, from `validate_bundle.py --budget`, in real tokens: always loaded unchanged (frozen at 5,982 characters); product-studio in build, production 5,040 of 6,000 (4,934 at 3.6.0). Words in SKILL.md and the references: 39,811. `lens-correctness-tests.md` is at 359 words, one under the 90% freeze point.
+
+Not verified in 3.7.0: no model was seen to follow the new lens lines; `planted_bugs.py` ran only on the test fixture, not on a real project's mutants; the CI template's manual run was not run on GitHub. The numbers in D-070 are Miseo's, measured in that project, not in the bundle. The migration of a 3.6.0 project was checked once, in a scratch folder.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

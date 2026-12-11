@@ -256,7 +256,7 @@ def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[s
     if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
         print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
         run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
-            "--test-cmd", str(profile.get("gates", {}).get("test_cmd") or ""), check=False)
+            "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
     return mutation_status(head)
 
 
@@ -272,17 +272,29 @@ def checks_state(rollup: list[dict[str, Any]]) -> str:
     return "green"
 
 
-def local_verify(head: str, gates: dict[str, Any]) -> tuple[bool, str]:
+def test_commands(profile: dict[str, Any], files: list[str]) -> list[str]:
+    """The fast loop (D-070), and the full suite too when the diff matches the trigger. Empty fields fall back."""
+    gates, testing = profile.get("gates", {}), profile.get("testing", {})
+    full, fast = gates.get("test_cmd") or "", testing.get("fast_cmd") or ""
+    trigger = testing.get("e2e_trigger") or profile.get("merge", {}).get("ui_paths", [])
+    if not fast or fast == full:
+        return [full]
+    return [fast, full] if full and merge_policy.matching(files, trigger) else [fast]
+
+
+def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
     """With no CI, the tests run here, on the exact commit, before anything merges."""
+    gates = profile.get("gates", {})
     if git("rev-parse", "HEAD") != head:
         return False, "check out the pull request head to test it: this checkout is on another commit"
     dirty = [line.split(maxsplit=1)[-1] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line.strip()]
     if dirty:
         return False, ("tracked files have uncommitted changes, so the tests would not test the commit: "
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
-    if not gates.get("test_cmd"):
+    tests = test_commands(profile, files)
+    if not any(tests):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd")])
+    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests])
 
 
 def citation_command(gates: dict[str, Any]) -> str:
@@ -350,7 +362,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
                                               profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
-        facts["local_verify"], note = local_verify(head, profile.get("gates", {}))
+        facts["local_verify"], note = local_verify(head, profile, files)
         if note:
             notes.append(note)
     folder = store() / "verdicts" / head

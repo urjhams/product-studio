@@ -400,6 +400,13 @@ class ProjectGateTest(unittest.TestCase):
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
                 self.assertIn(said, done.stdout)
 
+    def test_the_gate_runs_the_fast_loop_on_pull_requests_and_the_full_suite_by_hand(self):
+        # D-070: an older studio.py copy has no testing field, so its error is swallowed and the full suite runs.
+        text = TEMPLATE.read_text()
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("show profile.testing.fast_cmd 2>/dev/null || true", text)
+        self.assertIn('then bash -ec "$tests"; else bash -ec "${fast:-$tests}"; fi', text)
+
     def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
         root = self.project()
         (root / ".github/workflows").mkdir(parents=True)

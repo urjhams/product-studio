@@ -25,6 +25,10 @@ The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `p
 - CI is green on the default branch.
 - Each architectural decision has an ADR.
 - `scripts/check.sh` passes.
+- A change to the test setup carries before and after timings, in the pull request body and a `D-`.
+- A UI test is deleted only after its journey test catches a planted bug for that behavior.
+
+Read `production-more.md`, Fast loop and E2E budget, before a test is added or retired: the two test loops, the UI-test budget and its hygiene.
 
 ## The audit round
 

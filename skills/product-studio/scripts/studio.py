@@ -58,6 +58,9 @@ DOUBTS = ("off", "spine")
 # review.sources: `required` makes the correctness lens check framework code against a cited official doc (spec P1-18).
 # Answers: a framework pattern written from memory and wrong for the deployment target's version (addy source-driven-development).
 SOURCES = ("off", "required")
+# review.fixer_rounds: 0 to 3 rounds, then a person looks (D-075). Answers: a fixer that goes on loses most of what it can
+# still fix within 2 to 3 attempts (arXiv 2506.18403). merge_policy.py round_limit holds the same ceiling for a file read as it is.
+FIXER_ROUNDS_MAX = 3
 # review.ui_proof: a screenshot or recording under docs/agent/proof/<BH-id>/ for a UI flow (spec P1-21). `hero` asks it
 # only for behaviours marked hero in BEHAVIORS.md. Answers: a taste lens that judges a description, not the screen.
 UI_PROOFS = ("off", "hero", "on")
@@ -363,6 +366,7 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.timing: {profile['review']['timing']} (expected one of {', '.join(REVIEW_TIMINGS)})")
     if profile["review"]["leaf_doubt"] not in LEAF_DOUBTS:
         raise ValueError(f"invalid review.leaf_doubt: {profile['review']['leaf_doubt']} (expected one of {', '.join(LEAF_DOUBTS)})")
+    check_fixer_rounds(review["fixer_rounds"])
     if profile["review"]["mutation"] not in MUTATIONS:
         raise ValueError(f"invalid review.mutation: {profile['review']['mutation']} (expected one of {', '.join(MUTATIONS)})")
     if profile["review"]["doubt"] not in DOUBTS:
@@ -413,6 +417,12 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
     return {**profile, "version": VERSION, "state": name}
+
+
+def check_fixer_rounds(value: Any) -> None:
+    if type(value) is not int or not 0 <= value <= FIXER_ROUNDS_MAX:
+        raise ValueError(f"invalid review.fixer_rounds: {value!r} (expected a whole number from 0 to {FIXER_ROUNDS_MAX}: "
+                         "a fixer rarely repairs later what it missed by then, so a person looks next)")
 
 
 def check_isolation(isolation: dict[str, Any]) -> None:
@@ -525,6 +535,19 @@ def load(root: Path) -> dict[str, Any]:
     doc = json.loads(path.read_text())
     if doc.get("version") != VERSION:
         raise ValueError(f"unsupported project file version: {doc.get('version')} (this script writes {VERSION})")
+    # D-075: no release before it checked this field. Above the ceiling it loads as the ceiling and says so; the rest is an error.
+    high, overrides = None, doc.get("overrides")
+    for profile in (doc.get("profile"), overrides.get("profile") if isinstance(overrides, dict) else None):
+        review = profile.get("review") if isinstance(profile, dict) else None
+        if isinstance(review, dict) and "fixer_rounds" in review:
+            if type(review["fixer_rounds"]) is int and review["fixer_rounds"] > FIXER_ROUNDS_MAX:
+                high, review["fixer_rounds"] = review["fixer_rounds"], FIXER_ROUNDS_MAX
+            try:
+                check_fixer_rounds(review["fixer_rounds"])
+            except ValueError as error:
+                raise ValueError(f"{error}. Correct it by hand in {STATE}") from error
+    if high is not None:
+        print(f"warning: review.fixer_rounds is {high} in {STATE}: read as {FIXER_ROUNDS_MAX}, the most allowed", file=sys.stderr)
     if doc.get("state") in STATE_ALIASES:
         # A version 2 file says `mvp`. It is read as `prototype`, and the next save writes the new name.
         doc["state"] = STATE_ALIASES[doc["state"]]
@@ -1932,6 +1955,21 @@ def bench_text(root: Path, margin: int = BENCH_MARGIN, plan: list[str] | None = 
     return "\n".join(out)
 
 
+def policy_runs(root: Path) -> list[dict[str, Any]]:
+    """The run trace without the landings a person approved (D-074): the policy stacked those, or never decided them. land.py
+    marks one `by: person`. A trace written before that has no mark and no `doubts` on its stacked lines: there, a landing
+    after such a stacked line of the same pull request is read as a person's, the usual way a stacked one lands."""
+    found, unmarked = [], set()
+    for item in runs(root):
+        pr = str(item.get("pr") or "")
+        if pr and item.get("outcome") == "stacked":
+            (unmarked.discard if item.get("doubts") else unmarked.add)(pr)
+        if item.get("outcome") == "landed" and (item.get("by") == "person" or pr in unmarked):
+            continue
+        found.append(item)
+    return found
+
+
 # --- human-load metrics -----------------------------------------------------------
 
 LEAF_LAND_TARGET = 60  # percent; at or under this on leaf slices is below target (spec 3.4)
@@ -1999,7 +2037,7 @@ def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | 
         minutes = _minutes(item.get("at"), found.get("at")) if found else None
         if minutes is not None and minutes >= 0:
             waits.append(minutes)
-    leaf = [item for item in runs(root) if item.get("class") == "leaf"]
+    leaf = [item for item in policy_runs(root) if item.get("class") == "leaf"]
     rate = round(100 * sum(1 for item in leaf if item.get("outcome") == "landed") / len(leaf)) if leaf else None
     ages = [(_minutes(item["at"], at.isoformat()), item["at"]) for item in stacked_records(root, open_prs)]
     ages = [(minutes, stamp) for minutes, stamp in ages if minutes is not None]
@@ -2049,10 +2087,11 @@ def _run_label(item: dict[str, Any]) -> str:
 
 
 def trust(root: Path) -> dict[str, dict[str, Any]]:
-    """The audit level per task type, read from the run trace: leaf landings since the last escaped defect, how many
-    defects escaped, the sampled landings and the sample rate now. A line with no type is the type `general`."""
+    """The audit level per task type, read from the run trace: leaf landings by the policy since the last escaped defect,
+    how many defects escaped, the sampled landings and the sample rate now. A person's landing earns no trust and is never
+    sampled: they already looked at it. A line with no type is the type `general`."""
     found: dict[str, dict[str, Any]] = {}
-    for item in runs(root):
+    for item in policy_runs(root):
         entry = found.setdefault(str(item.get("type") or "general"), {"clean": 0, "escaped": 0, "sampled": []})
         if item.get("escaped"):
             entry["clean"], entry["sampled"] = 0, []

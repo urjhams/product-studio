@@ -462,6 +462,61 @@ class ProfileTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": []})
 
+    def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
+        # D-075: before it, any value was accepted.
+        for state in studio.PRESETS:
+            self.assertEqual(studio.compile_profile(state)["review"]["fixer_rounds"], 2)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            studio.save(root, studio.new_project("Demo", "production", "max"))
+            for value in ("0", "1", "2", "3"):
+                self.assertEqual(run("set", f"profile.review.fixer_rounds={value}", cwd=root).returncode, 0)
+                self.assertEqual(studio.load(root)["profile"]["review"]["fixer_rounds"], int(value))
+            for value in ("4", "-1", "two", "true", "1.5", "null"):
+                with self.subTest(value=value):
+                    done = run("set", f"profile.review.fixer_rounds={value}", cwd=root)
+                    self.assertEqual(done.returncode, 2)
+                    self.assertIn("review.fixer_rounds", done.stderr)
+                    self.assertIn("a whole number from 0 to 3", done.stderr)
+                    self.assertEqual(studio.load(root)["profile"]["review"]["fixer_rounds"], 3, "nothing was saved")
+
+    def test_a_saved_file_above_the_ceiling_loads_as_three_with_one_line_and_a_bad_value_does_not_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / ".product-studio/project.json"
+
+            def saved(value, old: bool = False) -> None:
+                doc = studio.new_project("Demo", "production", "max")
+                doc["profile"]["review"]["fixer_rounds"] = value
+                doc["overrides"] = {"profile": {"review": {"fixer_rounds": value}}}
+                if old:
+                    del doc["profile"]["testing"]  # an older file is compiled again on load
+                studio.save(root, doc)
+            for old in (False, True):
+                with self.subTest(old=old):
+                    saved(5, old)
+                    done = run("show", "profile.review.fixer_rounds", cwd=root)
+                    self.assertEqual((done.returncode, done.stdout.strip()), (0, "3"), done.stderr)
+                    self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+                    self.assertIn("review.fixer_rounds", done.stderr)
+                    self.assertIn("5", done.stderr)
+            self.assertEqual(run("set", "profile.learning=off", cwd=root).returncode, 0)  # a save keeps the 3
+            review = [json.loads(path.read_text())[k] for k in ("profile", "overrides")]
+            self.assertEqual((review[0]["review"]["fixer_rounds"], review[1]["profile"]["review"]["fixer_rounds"]), (3, 3))
+            self.assertEqual(run("show", "state", cwd=root).stderr, "")
+            for value in (-1, "two", 1.5, True, None):
+                with self.subTest(value=value):
+                    saved(value)
+                    done = run("show", "state", cwd=root)
+                    self.assertEqual(done.returncode, 2, done.stdout)
+                    self.assertIn("review.fixer_rounds", done.stderr)
+                    self.assertIn("by hand in .product-studio/project.json", done.stderr)
+            for odd in ({"overrides": ["x"]}, {"overrides": {"profile": "x"}}):  # the check itself never breaks a load
+                with self.subTest(odd=odd):
+                    saved(2)
+                    path.write_text(json.dumps({**json.loads(path.read_text()), **odd}))
+                    self.assertEqual(run("show", "state", cwd=root).returncode, 0)
+
     def test_the_release_branch_is_empty_by_default_and_a_plain_name_other_than_the_integration_branch(self):
         # D-072: empty means the GitHub default branch, so no state changes.
         for state in studio.PRESETS:
@@ -1354,6 +1409,29 @@ class MetricsTests(unittest.TestCase):
         self.assertIn("The retro must name why.", studio.metrics_text(found))
         self.lines("runs.jsonl", {"task": "z", "class": "leaf", "outcome": "landed"})
         self.assertEqual(studio.metrics(self.root, at=self.now)["below_target"], [])  # 4 of 6
+
+    def test_a_persons_landing_is_not_the_policys(self):
+        # D-074: 5 landed by the policy, 5 stacked and then approved, read 67%. An old trace has no "by" and no "doubts".
+        for new in (True, False):
+            with self.subTest(new=new):
+                (self.root / ".product-studio/runs.jsonl").unlink(missing_ok=True)
+                leaf = {"task": "t", "class": "leaf"}
+                self.lines("runs.jsonl", *[{**leaf, "pr": n, "outcome": "landed"} for n in range(1, 6)])
+                for n in range(6, 11):
+                    self.lines("runs.jsonl", {**leaf, "pr": n, "outcome": "stacked", **({"doubts": ["size"]} if new else {})},
+                               {**leaf, "pr": n, "outcome": "landed", **({"by": "person"} if new else {})})
+                found = studio.metrics(self.root, at=self.now)
+                self.assertEqual(found["auto_land_rate"], 50)
+                self.assertEqual(found["below_target"], ["auto-land rate 50% on leaf slices"])
+                general = studio.trust(self.root)["general"]
+                self.assertEqual((general["clean"], general["sampled"]), (5, ["#5 t"]))
+
+    def test_a_policy_landing_after_a_stack_counts_once_the_trace_says_who(self):
+        # A person took the label off and the policy then landed it: the stacked line has doubts, so the missing "by" means the policy.
+        leaf = {"task": "t", "pr": 1, "class": "leaf"}
+        self.lines("runs.jsonl", {**leaf, "outcome": "stacked", "doubts": ["size"]}, {**leaf, "outcome": "landed"})
+        self.assertEqual(studio.metrics(self.root, at=self.now)["auto_land_rate"], 50)
+        self.assertEqual(studio.trust(self.root)["general"]["clean"], 1)
 
     def test_a_stacked_pull_request_older_than_one_report_cycle_is_below_target(self):
         self.lines("questions.jsonl", {"reported": "2026-01-08T00:00:00+00:00"})

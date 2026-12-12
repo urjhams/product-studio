@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,24 @@ def store() -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio"
 
 
+def pr_number(text: str) -> int:
+    """7, #7 and 07 are one pull request, so one counter: another spelling never starts the rounds again (D-075)."""
+    if not re.fullmatch(r"#?[0-9]+", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a pull request number")
+    return int(text.lstrip("#"))
+
+
+def project_limit() -> int:
+    """profile.review.fixer_rounds as merge_policy.round_limit reads it: at most 3, and 2 when the file or the value cannot be
+    read. Written out here, so an install that keeps a project's edited merge_policy.py does not break this script."""
+    try:
+        project = json.loads(Path(git("rev-parse", "--show-toplevel"), ".product-studio/project.json").read_text())
+        value = project["profile"]["review"]["fixer_rounds"]
+    except (OSError, KeyError, ValueError, TypeError):
+        return 2
+    return min(value, 3) if type(value) is int and value >= 0 else 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -45,8 +64,9 @@ def main() -> int:
     p = sub.add_parser("show")
     p.add_argument("--sha")
     p = sub.add_parser("round")
-    p.add_argument("--pr", required=True)
-    p.add_argument("--limit", type=int)
+    p.add_argument("--pr", required=True, type=pr_number)
+    p.add_argument("--limit", type=int, help="stop after fewer rounds than the project's limit (profile.review.fixer_rounds: "
+                   "2 by default, at most 3); it only lowers that limit and never raises it")
     args = parser.parse_args()
 
     if args.command == "record":
@@ -77,13 +97,9 @@ def main() -> int:
         found = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
         print(json.dumps(found, indent=2))
         return 0
-    limit = args.limit
-    if limit is None:
-        try:
-            project = json.loads(Path(git("rev-parse", "--show-toplevel"), ".product-studio/project.json").read_text())
-            limit = int(project["profile"]["review"]["fixer_rounds"])
-        except (OSError, KeyError, ValueError, json.JSONDecodeError):
-            limit = 2
+    limit = project_limit()
+    if args.limit is not None:  # the session whose rounds are counted runs this, so it may only lower the limit (D-075)
+        limit = min(limit, args.limit)
     counter = store() / "rounds" / f"{args.pr}.json"
     used = json.loads(counter.read_text())["used"] if counter.is_file() else 0
     if used >= limit:

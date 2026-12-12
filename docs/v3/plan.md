@@ -210,6 +210,15 @@ Built on `dev` at 3.7.0: one setting by the builder's order, then the release.
 | 3.8-01 | `feat/release-branch`, #51 | `merge.release_branch`, the branch testers get and `promote` moves; empty means the GitHub default branch | D-072 |
 | 3.8-02 | `release-3.8.0` | Version 3.8.0 in the three manifests, the README section "Migrating from 3.7.0", this plan and the results | D-073 |
 
+## v3.8.1 (2026-12-12)
+
+Built on `dev` at 3.8.0: two bug fixes in the delivery half by the builder's order, then the release.
+
+| v3.8.1 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.8.1-01 | `fix/person-landings-round-cap`, #55 | A landing a person approved is not counted as the policy's; the fixer round limit is at most 3 and `--limit` only lowers it | D-074, D-075 |
+| 3.8.1-02 | `release-3.8.1` | Version 3.8.1 in the three manifests, the README section "Migrating from 3.8.0", this plan and the results | D-076 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

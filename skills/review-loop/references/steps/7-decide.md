@@ -12,4 +12,4 @@
 
 When the run ends, or when a stack is ready: `scripts/studio/land.py summary`. It prints one message with every waiting pull request and the command to check out the tail. Send that one message, not one per pull request.
 
-Every `auto`, `approved`, `commit` and `checkpoint` decision appends one line to `.product-studio/runs.jsonl` (outcome, class, verdicts, commit, rework rounds), a git-ignored file. The auto-land rate of the report reads it. `studio.py runs --last n` prints it.
+Every `auto`, `approved`, `commit` and `checkpoint` decision appends one line to `.product-studio/runs.jsonl` (outcome, class, verdicts, commit, rework rounds), a git-ignored file. A stacked line lists its `doubts`. A landing a person approved says `by: person`, and after a stack also `unchanged` (the head is still the stacked commit) and `waited_minutes`. The auto-land rate and the trust ramp read the file and count only landings by the policy. `studio.py runs --last n` prints it.

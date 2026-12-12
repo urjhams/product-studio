@@ -43,7 +43,7 @@ A verdict says "this exact code is fine". Any new commit makes it say nothing ab
 - The lens checks `git rev-parse HEAD` against the brief before it reviews.
 - A fixer round pushes new commits, so the lenses run again on the new head.
 - Nobody asks a lens to re-emit an old verdict, and no lens does.
-- The round limit stops a fix and review loop that does not converge. When it is hit, the pull request is stacked for a person.
+- The round limit (2 by default, at most 3) stops a fix and review loop that does not converge. When it is hit, the pull request is stacked or held for a person.
 
 ## The doubt pass and framework sources
 

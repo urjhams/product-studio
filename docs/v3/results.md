@@ -473,6 +473,21 @@ The gate on the release tree, run before this paragraph was added: `python3 -m p
 
 Not verified in 3.8.0: no real GitHub repository was promoted with the setting or had its default branch changed; `land.py` was tested against scratch repositories and the fake `gh`. No model was seen to follow the new lines, and no paid or model-backed eval ran. The migration of a 3.7.0 project was checked once, in a scratch folder: the install, the setting, the pin and `set-head`, not the pull request, the promotion or the change on GitHub.
 
+## v3.8.1
+
+Two layers on `dev` at 3.8.0: 3.8.1-01 in pull request #55, 3.8.1-02 on the branch `release-3.8.1` on top of it. The decisions are D-074, D-075 and D-076. Paid runs: none.
+
+| v3.8.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.8.1-01 | `ebc1f11` | CI on #55 (`suite` and `floor`); D-075 | the tests named in D-074 and D-075 |
+| 3.8.1-02 | the commit of D-076 | the gate below; D-076 | test_release: test_all_three_manifests_say_3_8_1, test_the_readme_lists_what_a_3_8_0_project_must_change |
+
+The always-loaded row (5,982 characters, 2,003 of 2,100 tokens) and the mechanism count (28) are unchanged from 3.8.0.
+
+The gate on the release commit (20cddc1; only this file and `DECISIONS.md` changed after): `python3 -m pytest -q` on Python 3.12.12, 788 passed, 1 failed and 1,685 subtests passed, in 12 min 26 s. The failure, `test_init_writes_a_number_only_with_a_check_command`, comes from that machine, where `gitleaks` is installed, as at 3.8.0; it passes with `gitleaks` off the path. `validate_bundle.py --report --budget`, `evals/run.py policy` and `replay event`, `prototype` and `production`: each exit 0 on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
+
+Not verified in 3.8.1: no real GitHub repository was used with the changed scripts; `land.py` was tested against scratch repositories and the fake `gh`. No paid or model-backed eval ran. The source named for Q-048 and Q-049 was not found, so it was not read. The migration of a 3.8.0 project was checked once, in a scratch folder, without its pull request.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.
@@ -498,7 +513,7 @@ The builder found both after "all green" was reported, so they are named here.
 
 ## Open questions
 
-Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
 
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
@@ -718,6 +733,31 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
 
 - **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
+- **State:** open
+
+### Q-045 A cap on attempts at the local gates before a pull request (2026-12-12, after 3.8.0)
+
+- **Settling act:** a run in a real project retried the same failing gate 3 or more times, shown by `friction.jsonl` or a transcript.
+- **State:** open
+
+### Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
+
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there. Compare the verdicts from commit to commit as well: the counter moves only when a session runs `verdict.py round`, so a fix made without it is not counted.
+- **State:** open
+
+### Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
+
+- **Settling act:** the same records as Q-046, which show pull requests that used every round and ended with the findings of the round before.
+- **State:** open
+
+### Q-048 An exploratory agent that drives the running app the way a user would (2026-12-12, after 3.8.0)
+
+- **Settling act:** a person finds a bug in a real project that the journey tests missed.
+- **State:** open
+
+### Q-049 Agents read the live view hierarchy before a UI edit (2026-12-12, after 3.8.0)
+
+- **Settling act:** a UI edit in a real project lands on the wrong element.
 - **State:** open
 
 ## Model-backed evals that were not run

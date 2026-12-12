@@ -151,6 +151,20 @@ def trace(**fields: Any) -> None:
         handle.write(json.dumps(entry) + "\n")
 
 
+def approval(number: Any, head: str) -> dict[str, Any]:
+    """What the trace says of a landing a person approved (D-074), so it is never counted as the policy's: whether the head
+    is the commit that was stacked and how long it waited, when this pull request was stacked here."""
+    record, found = stacked(number), {"by": "person"}
+    if record.get("head"):
+        found["unchanged"] = record["head"] == head
+    try:
+        waited = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(str(record.get("at")))
+        found["waited_minutes"] = round(waited.total_seconds() / 60)
+    except (ValueError, TypeError):  # an older record has no time
+        pass
+    return found
+
+
 def route(name: str, head: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """D-004: append each finding to `name` once per commit and finding; return the new entries."""
     path = root() / name
@@ -442,9 +456,11 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
     Path(handle.name).unlink(missing_ok=True)
     record = store() / "stacked" / f"{number}.json"
     record.parent.mkdir(parents=True, exist_ok=True)
-    again = stacked_head(number) == info["headRefOid"]
+    before = stacked(number)
+    again = before.get("head") == info["headRefOid"]
+    since = before.get("at") if again else None  # the same commit stacked again still waits since the first time (D-074)
     record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf"),
-                              "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
+                              "at": since or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
     # A spine finding reaches the person one per message. Stacking the same commit again posts nothing new.
     for message in [] if again else result.get("messages", []):
@@ -501,6 +517,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"])
         result = merge_policy.decide(facts, project["profile"])
+    doubts = [one_line(reason, 160) for reason in result["reasons"]]
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
@@ -516,8 +533,10 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
+        by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
+        why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
-              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")})
+              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")}, **why)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "

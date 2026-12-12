@@ -54,6 +54,12 @@ def without_lenses(**overrides):
     return rules
 
 
+def with_rounds(value):
+    rules = profile("production")  # compile_profile refuses these, a hand-edited or older file may hold one
+    rules["review"]["fixer_rounds"] = value
+    return rules
+
+
 UI = ["App/Views/HomeView.swift"]
 
 
@@ -244,6 +250,8 @@ TABLE = [
     ("the second fixer round", facts(fix_rounds=1, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "fix", "fixer round 2 of 2"),
     ("a leaf doubt left after the fixer rounds is held to be parked", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "hold", "park it as a Q- (an open question that blocks only this branch) or as a fix slice"),
     ("the fixer rounds come from the profile", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production", review={"fixer_rounds": 3}), "fix", "fixer round 3 of 3"),
+    ("a fixer round limit above the ceiling in a project file counts as three", facts(fix_rounds=3, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), with_rounds(20), "hold", "the fixer used 3 of 3 round(s)"),
+    ("a fixer round limit that is no number counts as two", facts(fix_rounds=2, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), with_rounds("two"), "hold", "the fixer used 2 of 2 round(s)"),
     # leaf: the doubts that guard the decision itself still stack, a lens doubt beside them included
     ("a leaf doubt with the policy from the checkout stacks", facts(policy_from_base=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "policy comes from this checkout"),
     ("a leaf doubt with changed gate files stacks", facts(gates_intact=False, verdicts=CLEAN_VERDICTS[:3] + [verdict("scope", "fail")]), profile("production"), "stack", "gate files"),

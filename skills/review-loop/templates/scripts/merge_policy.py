@@ -496,9 +496,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(str(facts["hero_rule"]))
     if screens:
         doubt.append(named("a new screen, which the builder judges", screens))
-    # The default branch moves only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
+    # The release branch and the default branch move only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
     if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
-        doubt.append("its base is the default branch, which moves only when a person approves")
+        doubt.append("its base is the release or default branch, which moves only when a person approves")
     # auto_on_approve skips the sensitive list but stacks the workflow and the project file, which the CI defence of D-023 rests on (D-028).
     patched = matching(files, list(SELF_PATCH + CI_AND_PROJECT) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
     # D-029, narrowing D-028: there the project file lands only when every changed key is routine state. The exact path only.

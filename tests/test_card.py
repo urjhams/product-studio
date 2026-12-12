@@ -88,6 +88,11 @@ class CardTests(unittest.TestCase):
         card = self.studio("card").stdout
         self.assertIn("main is 1 commit(s) behind dev", card)
         self.assertIn("land.py promote", card)
+        # D-072: GitHub's default is dev, and the release branch is the one judges get.
+        sh(self.root, "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+        self.assertNotIn("behind", self.studio("card").stdout)
+        self.assertEqual(self.studio("set", "profile.merge.release_branch=main").returncode, 0)
+        self.assertIn("main is 1 commit(s) behind dev", self.studio("card").stdout)
         self.studio("set", "state=mvp")
         self.assertNotIn("behind", self.studio("card").stdout, "the reminder at every session start is for an event")
 

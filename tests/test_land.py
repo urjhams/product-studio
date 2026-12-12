@@ -38,7 +38,7 @@ def fixture(name, default):
 if args[:2] == ["pr", "view"]:
     print(fixture("pr.json", {}))
 elif args[:2] == ["repo", "view"]:
-    print(json.dumps({"defaultBranchRef": {"name": "main"}}))
+    print(json.dumps({"defaultBranchRef": {"name": json.loads(fixture("default.json", "main"))}}))
 elif args[:2] == ["pr", "list"] and "--label" in args:
     print(fixture("waiting.json", []))
 elif args[:2] == ["pr", "create"]:
@@ -161,6 +161,9 @@ class LandCase(unittest.TestCase):
         sh(self.repo, "git", "switch", "-q", "task")
         sh(self.repo, "git", "rebase", "-q", "dev")
         self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def github_default(self, name: str) -> None:
+        (self.fake / "default.json").write_text(json.dumps(name))
 
     def edit_checkout_project(self, mutate, commit: bool) -> None:
         """What an agent does to loosen the policy: edit the project file in its own checkout."""
@@ -287,6 +290,120 @@ class LandTests(LandCase):
         self.assertEqual(self.called("pr", "merge"), [])
         self.assertEqual(self.script("land.py", "approved", "7").returncode, 0)
         self.assertEqual(len(self.called("pr", "merge")), 1)
+
+    # --- merge.release_branch (D-072): the branch promote moves, when it is not the GitHub default branch
+
+    NEEDS_PERSON = "its base is the release or default branch, which moves only when a person approves"
+
+    def doubt(self) -> list:
+        done = self.script("land.py", "status", "7")
+        return json.loads(done.stdout[:done.stdout.index("\n}") + 2])["doubt"]
+
+    def test_with_dev_as_the_github_default_a_pull_request_into_dev_lands_on_its_own(self):
+        self.github_default("dev")
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"))
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(self.called("pr", "merge")), 1)
+
+    def test_with_dev_as_the_github_default_and_no_release_branch_set_dev_still_needs_a_person(self):
+        self.github_default("dev")
+        self.change_base_project(lambda doc: doc["profile"]["merge"].pop("release_branch", None))
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertIn(self.NEEDS_PERSON, self.doubt())
+        # A checkout that names one does not change the answer: the copy on dev does not.
+        self.edit_checkout_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"), commit=False)
+        self.assertIn(self.NEEDS_PERSON, self.doubt())
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_a_pull_request_into_the_release_branch_needs_a_person_when_its_own_copy_lacks_the_key(self):
+        # main's project file predates the key and says auto_on_approve; GitHub's default is dev.
+        self.github_default("dev")
+
+        def old(doc):
+            doc["profile"]["merge_policy"] = "auto_on_approve"
+            doc["profile"]["merge"].pop("release_branch", None)
+        path = self.repo / ".product-studio/project.json"
+        for branch in ("main", "dev"):
+            sh(self.repo, "git", "switch", "-q", branch)
+            doc = json.loads(path.read_text())
+            old(doc)
+            if branch == "dev":
+                doc["profile"]["merge"]["release_branch"] = "main"
+            path.write_text(json.dumps(doc))
+            sh(self.repo, "git", "commit", "-q", "-am", "the project file")
+            sh(self.repo, "git", "push", "-q", "origin", branch)
+        sh(self.repo, "git", "switch", "-q", "-C", "task", "main")  # the checkout's copy lacks the key too
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "task")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(baseRefName="main")
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn(self.NEEDS_PERSON, done.stdout)
+        self.assertEqual(self.called("pr", "merge"), [])
+        # Only the checkout names it: that reading counts too.
+        sh(self.repo, "git", "switch", "-q", "dev")
+        doc = json.loads(path.read_text())
+        doc["profile"]["merge"].pop("release_branch")
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "commit", "-q", "-am", "drop the key")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        sh(self.repo, "git", "switch", "-q", "task")
+        self.assertNotIn(self.NEEDS_PERSON, self.doubt(), "no copy names main, and it is not the GitHub default")
+        self.edit_checkout_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"), commit=False)
+        self.assertIn(self.NEEDS_PERSON, self.doubt())
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 0)
+        self.assertEqual(len(self.called("pr", "merge")), 1)
+
+    def test_the_github_default_still_needs_a_person_when_it_is_neither_branch(self):
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"))
+        for base in ("main", "stable"):
+            with self.subTest(base=base):
+                sh(self.repo, "git", "push", "-q", "origin", "origin/main:refs/heads/" + base)
+                self.pr(baseRefName=base)
+                self.assertIn(self.NEEDS_PERSON, self.doubt())
+        self.pr()
+        self.assertNotIn(self.NEEDS_PERSON, self.doubt())
+
+    def test_the_release_branch_is_never_deleted_by_a_merge(self):
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"))
+        sh(self.repo, "git", "push", "-q", "origin", "task:refs/heads/stable")
+        self.pr(headRefName="stable")
+        done = self.script("land.py", "approved", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(sh(self.repo, "git", "ls-remote", "origin", "refs/heads/stable"))
+
+    def test_promote_opens_its_pull_request_into_the_release_branch(self):
+        self.github_default("dev")
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"))
+        sh(self.repo, "git", "switch", "-q", "-C", "task", "origin/main")  # a checkout older than the key: dev's copy decides
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        create = self.called("pr", "create")[0]["args"]
+        self.assertEqual((create[create.index("--base") + 1], create[create.index("--head") + 1]), ("main", "dev"))
+        self.assertIn("`main` moves only when a person approves.", create[create.index("--body") + 1])
+        self.assertIn("main is 1 commit(s) behind dev", done.stdout)
+
+    def test_promote_refuses_a_release_branch_that_is_not_on_origin_and_never_creates_it(self):
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"))
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/stable", "HEAD")  # a ref left over from a deleted branch
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("the release branch stable does not exist on origin", done.stderr)
+        self.assertEqual(self.called("pr", "create"), [])
+        self.assertEqual(sh(self.repo, "git", "ls-remote", "origin", "refs/heads/stable"), "")
+
+    def test_the_summary_compares_with_the_release_branch(self):
+        self.github_default("dev")
+        self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"))
+        self.assertIn("main is 1 commit(s) behind dev", self.script("land.py", "summary").stdout)
 
     def test_needs_human_is_not_merged_by_auto_and_is_merged_once_a_person_approves(self):
         self.pr(labels=[{"name": "needs-human"}], files=[{"path": "Package.swift"}])
@@ -1414,6 +1531,60 @@ class TrunkTests(LandCase):
         self.assertIn("main is the default branch", done.stderr)
         self.assertEqual(self.remote("main"), main)
 
+    def test_with_dev_as_the_github_default_trunk_mode_commits_checks_and_promotes_to_the_release_branch(self):
+        self.github_default("dev")
+        self.change_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"))
+        done = self.land("Score.swift")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        main, head = self.remote("main"), self.remote("dev")
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 12, done.stdout + done.stderr)
+        self.assertIn(f"One batch review of the range origin/main...{head[:12]}", done.stdout)
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Tagged checkpoint-1. main has not moved: it moves only with the builder (CV-7).", done.stdout)
+        self.assertIn("Promote checkpoint-1 to main?", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("main is at checkpoint-1", done.stdout)
+        self.assertEqual(self.remote("main"), head)
+
+    def test_with_dev_as_the_github_default_and_no_release_branch_set_trunk_mode_refuses(self):
+        self.github_default("dev")
+        self.change_project(lambda doc: doc["profile"]["merge"].pop("release_branch", None))
+        self.edit_checkout_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"), commit=False)
+        dev = self.remote("dev")
+        for args in (("commit", "-m", "x", "--", "Score.swift"), ("checkpoint",), ("promote",)):
+            with self.subTest(args=args):
+                done = self.script("land.py", *args)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("dev is the default branch", done.stderr)
+        self.assertEqual(self.remote("dev"), dev)
+
+    def test_the_release_branch_is_never_the_integration_branch(self):
+        self.change_project(lambda doc: doc["profile"]["merge"].update(release_branch="dev"))
+        dev = self.remote("dev")
+        for args in (("commit", "-m", "x", "--", "Score.swift"), ("checkpoint",), ("promote",)):
+            with self.subTest(args=args):
+                done = self.script("land.py", *args)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("dev is the release branch", done.stderr)
+        self.assertEqual(self.remote("dev"), dev)
+
+    def test_checkpoint_and_promote_refuse_a_release_branch_that_is_not_on_origin(self):
+        self.change_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"))
+        self.assertEqual(self.land("Score.swift").returncode, 0, "a slice still lands: it does not need the release branch")
+        self.review()
+        for command in ("checkpoint", "promote"):
+            with self.subTest(command=command):
+                done = self.script("land.py", command)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("the release branch stable does not exist on origin", done.stderr)
+        self.assertEqual(sh(self.repo, "git", "ls-remote", "origin", "refs/heads/stable"), "")
+        self.assertEqual(sh(self.repo, "git", "tag", "--list", "checkpoint-*"), "")
+
     def test_paths_are_read_from_the_repository_root_wherever_commit_runs(self):
         # review of P0, F2: run from a subdirectory, each of these landed
         cases = [(".github", "workflows/ci.yml", "on: push\n", "sensitive paths: .github/workflows/ci.yml"),
@@ -1843,6 +2014,18 @@ class ProtectionTests(LandCase):
                 for words_too in (words, "protection: NOT OK") + self.UNPROVEN + self.STEPS:
                     self.assertIn(words_too, out)
                 self.assertNotIn("classic", out)
+
+    def test_the_release_branch_is_checked_too_and_each_branch_once(self):
+        self.edit_checkout_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"), commit=False)
+        table = {**self.READ_ONLY, f"{REPO}/branches/stable/protection/enforce_admins": {"out": json.dumps({"enabled": False})}}
+        out = self.check(table, 1)
+        self.assertIn('"Do not allow bypassing the above settings" is off for stable', out)
+        self.assertIn("edit the rule for dev, then for stable, then for main", out)
+        self.edit_checkout_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"), commit=False)
+        (self.fake / "calls.jsonl").unlink()
+        self.assertIn("on dev and main.", self.check(self.READ_ONLY, 0))
+        asked = [call["args"][-1] for call in self.called("api")]
+        self.assertEqual(len(asked), len(set(asked)))
 
     def test_no_gh_says_so(self):
         bare = Path(self.tmp.name) / "bare"

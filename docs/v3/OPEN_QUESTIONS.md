@@ -306,9 +306,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 ## Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
 
 - **Question:** When a fixer round ends with the same findings as the round before, should the loop stop there and not use the rounds that are left?
-- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same.
+- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same. Read on 2026-12-12 in the WonderBook project, the only one on the builder's machine with such records: its pull requests 61 to 65 all landed with 0 rounds counted, so nothing is settled. On 65 the correctness lens failed on one commit and passed on the next, and the counter still says 0.
 - **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
-- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there.
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there. Compare the verdicts from commit to commit as well: the counter moves only when a session runs `verdict.py round`, so a fix made without it is not counted.
 
 ## Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
 

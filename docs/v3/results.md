@@ -727,7 +727,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 
 ### Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
 
-- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there.
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there. Compare the verdicts from commit to commit as well: the counter moves only when a session runs `verdict.py round`, so a fix made without it is not counted.
 - **State:** open
 
 ### Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)

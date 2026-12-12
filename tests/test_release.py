@@ -1,4 +1,4 @@
-"""Version 3.7.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.8.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_7_0(self):
+    def test_all_three_manifests_say_3_8_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.7.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.8.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -74,8 +74,8 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(layer, layers)
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
-        # D-071: rows whose branch the pattern above does not match (feat/..., release-...).
-        for layer in ("3.6-07", "3.7-01", "3.7-02"):
+        # D-071, D-073: rows whose branch the pattern above does not match (feat/..., release-...).
+        for layer in ("3.6-07", "3.7-01", "3.7-02", "3.8-01", "3.8-02"):
             self.assertRegex(read("docs/v3/plan.md"), re.compile(rf"^\| {re.escape(layer)} \| ", re.M))
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
 
@@ -102,7 +102,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.7.0)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.8.0)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -140,6 +140,21 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_7_0_project_must_change(self):
+        # D-073: merge.release_branch (D-072), before the 3.6.0 section, with the order that keeps the old copy from merging alone.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.7.0"), readme.index("## Migrating from 3.6.0"))
+        section = readme[readme.index("## Migrating from 3.7.0"):readme.index("## Migrating from 3.6.0")]
+        for words in ("claude plugin update product-studio@urjhams", "Nothing changes when the key is empty",
+                      "A project without the review-loop install",
+                      # The release review: what moves the branch outside trunk mode, the edited copies, the use without land.py.
+                      "scripts/studio/land.py approved <n>", "docs/agent/release.md", "by hand before step 2", "the session card"):
+            self.assertIn(words, section)
+        steps = ("Run the review-loop install again", 'studio.py set "profile.merge.release_branch=main"', "as one pull request for the builder",
+                 "Promote once", "Only then change the default branch on GitHub", "git remote set-head origin -a")
+        places = [section.index(words) for words in steps]
+        self.assertEqual(places, sorted(places), "the order of the steps")
 
     def test_the_readme_lists_what_a_3_6_0_project_must_change(self):
         # D-071: the 3.7.0 changes a project meets (D-070), before the 3.5.1 section.

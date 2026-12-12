@@ -44,7 +44,7 @@ RELEASED_STUDIO = {
     "c3519e314000042b1f441c0dd6064bbab446e4271d4795b396496ce8a8bf893f": "3.5.0",  # e15f03b, the last change to studio.py before 3.5.0 (D-055, D-057)
     "6fb8fd375e8328c36f58049d39f03bd63c4d2e8824839aee8b7cdcc8fceaeed4": "3.6.0",  # 25b4011, the last change to studio.py before 3.6.0 (D-063, D-065, D-066, the D-065 addendum)
     "a78b977f49fafc1a46b9d0bcc003a10a3d86f6bddb9bbed2e152382649a3e176": "3.7.0",  # b73f222, the last change to studio.py before 3.7.0 (D-070)
-    "d72ef8850f6cbbd7950ae1596107c6a6c4f3a0c05309658de4b8fe2478532e74": "3.8.0",  # the bundle's copy, unreleased: its commit is named at release (D-072)
+    "d72ef8850f6cbbd7950ae1596107c6a6c4f3a0c05309658de4b8fe2478532e74": "3.8.0",  # f3933d9, the last change to studio.py before 3.8.0 (D-072)
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.

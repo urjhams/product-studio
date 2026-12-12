@@ -484,6 +484,8 @@ Two layers on `dev` at 3.8.0: 3.8.1-01 in pull request #55, 3.8.1-02 on the bran
 
 The always-loaded row (5,982 characters, 2,003 of 2,100 tokens) and the mechanism count (28) are unchanged from 3.8.0.
 
+The gate on the release commit (20cddc1; only this file and `DECISIONS.md` changed after): `python3 -m pytest -q` on Python 3.12.12, 788 passed, 1 failed and 1,685 subtests passed, in 12 min 26 s. The failure, `test_init_writes_a_number_only_with_a_check_command`, comes from that machine, where `gitleaks` is installed, as at 3.8.0; it passes with `gitleaks` off the path. `validate_bundle.py --report --budget`, `evals/run.py policy` and `replay event`, `prototype` and `production`: each exit 0 on Python 3.12.12 and on `/usr/bin/python3` 3.9.6.
+
 Not verified in 3.8.1: no real GitHub repository was used with the changed scripts; `land.py` was tested against scratch repositories and the fake `gh`. No paid or model-backed eval ran. The source named for Q-048 and Q-049 was not found, so it was not read. The migration of a 3.8.0 project was checked once, in a scratch folder, without its pull request.
 
 ## Layers the orchestrator sent back after reading the diff

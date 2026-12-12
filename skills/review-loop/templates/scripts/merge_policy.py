@@ -124,7 +124,7 @@ def fixer_route(review: dict[str, Any]) -> bool:
 
 def round_limit(review: dict[str, Any]) -> int:
     """The fixer rounds a project allows: 2 by default, at most 3 (D-075; studio.py FIXER_ROUNDS_MAX). The project file is read
-    here as it is, so a value studio.py would refuse is bounded here too."""
+    here as it is, so a value studio.py would refuse is bounded here too, and so it is in verdict.py project_limit."""
     value = review.get("fixer_rounds")
     return min(value, 3) if type(value) is int and value >= 0 else 2
 

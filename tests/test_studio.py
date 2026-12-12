@@ -510,6 +510,12 @@ class ProfileTests(unittest.TestCase):
                     done = run("show", "state", cwd=root)
                     self.assertEqual(done.returncode, 2, done.stdout)
                     self.assertIn("review.fixer_rounds", done.stderr)
+                    self.assertIn("by hand in .product-studio/project.json", done.stderr)
+            for odd in ({"overrides": ["x"]}, {"overrides": {"profile": "x"}}):  # the check itself never breaks a load
+                with self.subTest(odd=odd):
+                    saved(2)
+                    path.write_text(json.dumps({**json.loads(path.read_text()), **odd}))
+                    self.assertEqual(run("show", "state", cwd=root).returncode, 0)
 
     def test_the_release_branch_is_empty_by_default_and_a_plain_name_other_than_the_integration_branch(self):
         # D-072: empty means the GitHub default branch, so no state changes.

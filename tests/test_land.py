@@ -1837,6 +1837,18 @@ class TraceTests(LandCase):
         self.assertIn(landed["waited_minutes"], (120, 121))
         self.assertNotIn("doubts", landed)
 
+    def test_the_same_commit_stacked_again_still_waits_since_the_first_time(self):
+        self.pr(files=[{"path": ".github/workflows/ci.yml"}])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        record = json.loads(self.stacked_record().read_text())
+        self.stacked_record().write_text(json.dumps({**record, "at": "2026-01-01T00:00:00+00:00"}))
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.assertEqual(json.loads(self.stacked_record().read_text())["at"], "2026-01-01T00:00:00+00:00")
+        self.stacked_record().write_text(json.dumps({**record, "head": "0" * 40, "at": "2026-01-01T00:00:00+00:00"}))
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.assertNotEqual(json.loads(self.stacked_record().read_text())["at"], "2026-01-01T00:00:00+00:00", "a new commit waits anew")
+
     def test_a_head_pushed_after_the_stacking_is_not_unchanged(self):
         self.assertIs(self.stack_then("approved", "7", push=True)[1]["unchanged"], False)
 
@@ -1893,6 +1905,20 @@ class VerdictTests(LandCase):
         self.assertEqual(self.rounds("7", "--limit", "5"), 2)
         self.assertEqual(self.rounds("8", "--limit", "1"), 1)
         self.assertIn("never raises", " ".join(self.script("verdict.py", "round", "--help").stdout.split()))
+
+    def test_another_spelling_of_the_pull_request_number_does_not_start_the_rounds_again(self):
+        self.assertEqual(self.rounds("7"), 2)
+        for same in ("07", "#7"):
+            self.assertEqual(self.script("verdict.py", "round", "--pr", same).returncode, 1, same)
+        for other in ("7x", " 7", "", "-7"):
+            done = self.script("verdict.py", "round", f"--pr={other}")
+            self.assertEqual(done.returncode, 2, other)
+            self.assertIn("is not a pull request number", done.stderr)
+
+    def test_the_rounds_do_not_need_the_bundles_merge_policy(self):
+        # An install keeps a project's edited merge_policy.py beside the new verdict.py.
+        (self.repo / "scripts/studio/merge_policy.py").write_text("# an older, edited copy\n")
+        self.assertEqual(self.rounds("7"), 2)
 
     def test_the_limit_is_at_most_three_and_two_when_the_project_file_cannot_be_read(self):
         path = self.repo / ".product-studio/project.json"

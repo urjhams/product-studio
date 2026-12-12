@@ -536,13 +536,16 @@ def load(root: Path) -> dict[str, Any]:
     if doc.get("version") != VERSION:
         raise ValueError(f"unsupported project file version: {doc.get('version')} (this script writes {VERSION})")
     # D-075: no release before it checked this field. Above the ceiling it loads as the ceiling and says so; the rest is an error.
-    high = None
-    for profile in (doc.get("profile") or {}, (doc.get("overrides") or {}).get("profile") or {}):
-        review = profile.get("review") or {}
-        if "fixer_rounds" in review:
+    high, overrides = None, doc.get("overrides")
+    for profile in (doc.get("profile"), overrides.get("profile") if isinstance(overrides, dict) else None):
+        review = profile.get("review") if isinstance(profile, dict) else None
+        if isinstance(review, dict) and "fixer_rounds" in review:
             if type(review["fixer_rounds"]) is int and review["fixer_rounds"] > FIXER_ROUNDS_MAX:
                 high, review["fixer_rounds"] = review["fixer_rounds"], FIXER_ROUNDS_MAX
-            check_fixer_rounds(review["fixer_rounds"])
+            try:
+                check_fixer_rounds(review["fixer_rounds"])
+            except ValueError as error:
+                raise ValueError(f"{error}. Correct it by hand in {STATE}") from error
     if high is not None:
         print(f"warning: review.fixer_rounds is {high} in {STATE}: read as {FIXER_ROUNDS_MAX}, the most allowed", file=sys.stderr)
     if doc.get("state") in STATE_ALIASES:
@@ -1955,7 +1958,7 @@ def bench_text(root: Path, margin: int = BENCH_MARGIN, plan: list[str] | None = 
 def policy_runs(root: Path) -> list[dict[str, Any]]:
     """The run trace without the landings a person approved (D-074): the policy stacked those, or never decided them. land.py
     marks one `by: person`. A trace written before that has no mark and no `doubts` on its stacked lines: there, a landing
-    after such a stacked line of the same pull request is a person's, because nothing else landed a stacked one."""
+    after such a stacked line of the same pull request is read as a person's, the usual way a stacked one lands."""
     found, unmarked = [], set()
     for item in runs(root):
         pr = str(item.get("pr") or "")

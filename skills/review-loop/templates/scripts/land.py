@@ -456,9 +456,11 @@ def stack(info: dict[str, Any], facts: dict[str, Any], result: dict[str, Any], g
     Path(handle.name).unlink(missing_ok=True)
     record = store() / "stacked" / f"{number}.json"
     record.parent.mkdir(parents=True, exist_ok=True)
-    again = stacked_head(number) == info["headRefOid"]
+    before = stacked(number)
+    again = before.get("head") == info["headRefOid"]
+    since = before.get("at") if again else None  # the same commit stacked again still waits since the first time (D-074)
     record.write_text(json.dumps({"pr": info["number"], "head": info["headRefOid"], "class": result.get("class", "leaf"),
-                              "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
+                              "at": since or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
     print(f"stacked #{number}: labelled {merge_policy.NEEDS_HUMAN}")
     # A spine finding reaches the person one per message. Stacking the same commit again posts nothing new.
     for message in [] if again else result.get("messages", []):

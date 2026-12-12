@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.8.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.8.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -234,6 +234,23 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.8.0
+
+Version 3.8.1 fixes two bugs in the delivery half (D-074, D-075) and adds no field. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.0 project meets:
+
+- **The auto-land rate can fall, with nothing wrong in the project.** A pull request a person approved was counted as a landing by the policy, in `studio.py metrics` and in the trust ramp. Now only the policy's own landings count. An old `runs.jsonl` is read the same way wherever it shows that the pull request was stacked first.
+- **`review.fixer_rounds` is a whole number from 0 to 3**, 2 by default. A saved higher number is read as 3, with one line that says so. A negative number or a word stops the project file from loading, with a message that names the field: correct it by hand in `.product-studio/project.json`.
+- **`verdict.py round --limit` only lowers the project's limit.** A script of yours that raised it gets the project's number.
+
+Then in each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.8.0 project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `verdict.py` and `.product-studio/scaffold.json`. An edited `studio.py` is kept, with one line that gives the `cp` command. Any other edited script is kept with only "kept (exists, not generated or edited since)": merge the bundle's copy into it by hand. Until this step a project runs its old copies, with both bugs.
+2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` is a sensitive path.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`.
+
+Checked once in a scratch folder: a production and an event project made with the 3.8.0 bundle and its review-loop install, then step 1, a second install that changes nothing, and a project file with 5 rounds that gives 3. Step 2 was not run on a real GitHub repository.
+
 ## Migrating from 3.7.0
 
 Version 3.8.0 adds one setting, `profile.merge.release_branch`: the branch testers get and `land.py promote` moves (D-072). Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.7.0 project meets:
@@ -429,7 +446,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0 and 3.8.0 were made (D-060, D-062, D-068, D-071, D-073), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0 and 3.8.1 were made (D-060, D-062, D-068, D-071, D-073, D-076), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -446,7 +463,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0 and 3.8.0 were made (D-060, D-062, D-06
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0 and 3.8.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0 and 3.8.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

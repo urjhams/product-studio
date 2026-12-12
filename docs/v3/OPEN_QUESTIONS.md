@@ -306,16 +306,16 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 ## Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
 
 - **Question:** When a fixer round ends with the same findings as the round before, should the loop stop there and not use the rounds that are left?
-- **Evidence:** none yet. The trace keeps the rounds used and, since D-074, the doubts of a stacked pull request, but not the findings of each round.
+- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same.
 - **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
-- **Settling act:** `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there.
 
 ## Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
 
 - **Question:** When the rounds are used up, should a new agent start again from the task statement, in place of another round on the same code?
 - **Evidence:** seen elsewhere: a fresh start at the right point can restore debugging effectiveness (Adnan and Kuhn, arXiv 2506.18403, 2025). Not seen in a project.
 - **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
-- **Settling act:** the same data as Q-046: `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **Settling act:** the same records as Q-046, which show pull requests that used every round and ended with the findings of the round before.
 
 ## Q-048 An exploratory agent that drives the running app the way a user would (2026-12-12, after 3.8.0)
 

@@ -727,12 +727,12 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 
 ### Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
 
-- **Settling act:** `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there.
 - **State:** open
 
 ### Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
 
-- **Settling act:** the same data as Q-046: `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **Settling act:** the same records as Q-046, which show pull requests that used every round and ended with the findings of the round before.
 - **State:** open
 
 ### Q-048 An exploratory agent that drives the running app the way a user would (2026-12-12, after 3.8.0)

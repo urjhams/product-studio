@@ -1,6 +1,7 @@
 """End-to-end tests for land.py and verdict.py, against a real git repository and a fake `gh`."""
 from __future__ import annotations
 
+import datetime as dt
 import getpass
 import json
 import os
@@ -1807,7 +1808,61 @@ class TraceTests(LandCase):
         self.pr(labels=[{"name": "needs-human"}])
         self.record("correctness", "tests", "security", "scope")
         self.script("land.py", "approved", "7")
-        self.assertEqual([item["outcome"] for item in self.lines()], ["landed"])
+        (entry,) = self.lines()
+        self.assertEqual((entry["outcome"], entry["by"]), ("landed", "person"))
+        self.assertNotIn("unchanged", entry, "it was never stacked here, so there is nothing to compare")
+        self.assertNotIn("waited_minutes", entry)
+
+    def stack_then(self, *args: str, push: bool = False, **changes) -> list[dict]:
+        """Stacked by the policy for its size, two hours ago; then the given land.py command."""
+        self.pr(additions=900)
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        record = json.loads(self.stacked_record().read_text())
+        at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2)
+        self.stacked_record().write_text(json.dumps({**record, "at": at.replace(microsecond=0).isoformat()}))
+        if push:
+            sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "more")
+            self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(additions=900, **changes)
+        done = self.script("land.py", *args)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return self.lines()
+
+    def test_a_stacked_line_carries_its_doubts_and_the_approval_says_by_whom_and_how_long(self):
+        stacked, landed = self.stack_then("approved", "7")
+        self.assertEqual(stacked["doubts"], ["the diff is 900 lines, over the limit of 400"])
+        self.assertNotIn("by", stacked)
+        self.assertEqual((landed["outcome"], landed["by"], landed["unchanged"]), ("landed", "person", True))
+        self.assertIn(landed["waited_minutes"], (120, 121))
+        self.assertNotIn("doubts", landed)
+
+    def test_a_head_pushed_after_the_stacking_is_not_unchanged(self):
+        self.assertIs(self.stack_then("approved", "7", push=True)[1]["unchanged"], False)
+
+    def test_the_label_on_the_stacked_head_is_a_person_too(self):
+        landed = self.stack_then("auto", "7", labels=[{"name": "needs-human"}, {"name": "human-approved"}])[1]
+        self.assertEqual((landed["by"], landed["unchanged"]), ("person", True))
+
+    def test_a_landing_by_the_policy_names_no_person(self):
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        self.assertFalse({"by", "unchanged", "waited_minutes", "doubts"} & set(self.lines()[0]))
+
+    def test_five_landings_and_five_approvals_are_a_rate_of_fifty(self):
+        for number in range(1, 11):
+            person = number > 5
+            self.pr(number=number, additions=900 if person else 1)
+            self.record("correctness", "tests", "security", "scope")
+            self.assertEqual(self.script("land.py", "auto", str(number)).returncode, 10 if person else 0)
+            if person:
+                self.assertEqual(self.script("land.py", "approved", str(number)).returncode, 0)
+        self.assertEqual(len(self.lines()), 15)
+        done = self.script("studio.py", "metrics")
+        self.assertIn("auto-land rate: 50%", done.stdout)
+        self.assertIn("Below target: auto-land rate 50% on leaf slices", done.stdout)
+        self.assertIn("5 clean leaf landing(s)", self.script("studio.py", "trust").stdout)
 
 
 class VerdictTests(LandCase):
@@ -1829,6 +1884,33 @@ class VerdictTests(LandCase):
         third = self.script("verdict.py", "round", "--pr", "7")
         self.assertEqual(third.returncode, 1)
         self.assertIn("used up", third.stdout)
+
+    def rounds(self, pr: str, *args: str) -> int:
+        """How many rounds verdict.py allows before it stops, at most 6 asked."""
+        return [self.script("verdict.py", "round", "--pr", pr, *args).returncode for _ in range(6)].index(1)
+
+    def test_the_limit_option_lowers_the_projects_limit_and_never_raises_it(self):
+        self.assertEqual(self.rounds("7", "--limit", "5"), 2)
+        self.assertEqual(self.rounds("8", "--limit", "1"), 1)
+        self.assertIn("never raises", " ".join(self.script("verdict.py", "round", "--help").stdout.split()))
+
+    def test_the_limit_is_at_most_three_and_two_when_the_project_file_cannot_be_read(self):
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        for number, (value, allowed) in enumerate(((0, 0), (3, 3), (20, 3), ("two", 2), (-1, 2), (None, 2)), 10):
+            doc["profile"]["review"]["fixer_rounds"] = value
+            path.write_text(json.dumps(doc))
+            with self.subTest(value=value):
+                if allowed:
+                    self.assertEqual(self.rounds(str(number)), allowed)
+                else:
+                    self.assertEqual(self.script("verdict.py", "round", "--pr", str(number)).returncode, 1)
+        for number, text in enumerate(("not json", "[]"), 20):
+            path.write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(self.rounds(str(number), "--limit", "5"), 2)
+        path.unlink()
+        self.assertEqual(self.rounds("30"), 2)
 
 
 class ReleaseGateTests(LandCase):

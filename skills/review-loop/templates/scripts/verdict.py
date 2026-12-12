@@ -19,6 +19,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # a __pycache__ beside this script would make the tree look dirty
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import merge_policy  # noqa: E402
+
 LENSES = ("correctness", "tests", "security", "scope", "taste", "demo-impact")
 SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -46,7 +50,8 @@ def main() -> int:
     p.add_argument("--sha")
     p = sub.add_parser("round")
     p.add_argument("--pr", required=True)
-    p.add_argument("--limit", type=int)
+    p.add_argument("--limit", type=int, help="stop after fewer rounds than the project's limit (profile.review.fixer_rounds: "
+                   "2 by default, at most 3); it only lowers that limit and never raises it")
     args = parser.parse_args()
 
     if args.command == "record":
@@ -77,13 +82,13 @@ def main() -> int:
         found = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
         print(json.dumps(found, indent=2))
         return 0
-    limit = args.limit
-    if limit is None:
-        try:
-            project = json.loads(Path(git("rev-parse", "--show-toplevel"), ".product-studio/project.json").read_text())
-            limit = int(project["profile"]["review"]["fixer_rounds"])
-        except (OSError, KeyError, ValueError, json.JSONDecodeError):
-            limit = 2
+    try:
+        project = json.loads(Path(git("rev-parse", "--show-toplevel"), ".product-studio/project.json").read_text())
+        limit = merge_policy.round_limit(project["profile"]["review"])
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        limit = merge_policy.round_limit({})
+    if args.limit is not None:  # the session whose rounds are counted runs this, so it may only lower the limit (D-075)
+        limit = min(limit, args.limit)
     counter = store() / "rounds" / f"{args.pr}.json"
     used = json.loads(counter.read_text())["used"] if counter.is_file() else 0
     if used >= limit:

@@ -928,7 +928,7 @@ class ValidatorFailureTests(unittest.TestCase):
         steps = ROOT / "skills/review-loop/references/steps"
         for number, words in (("1", "Never work on the default branch or the integration branch. `git switch -c <task> <integration>`"),
                               ("3", "The secrets guard hook runs before each write."),
-                              ("6", "Exit 1 means the rounds are used up (two by default): stop fixing."),
+                              ("6", "Exit 1 means the rounds are used up (2 by default, at most 3): stop fixing."),
                               ("7", "| 13 | fix: a leaf whose only doubt is a lens finding"),
                               ("7", "Send that one message, not one per pull request.")):
             with self.subTest(step=number, words=words):

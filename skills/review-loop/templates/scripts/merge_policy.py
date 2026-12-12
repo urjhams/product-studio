@@ -122,6 +122,13 @@ def fixer_route(review: dict[str, Any]) -> bool:
     return review.get("leaf_doubt") in ("fixer", "verifier_fixer")
 
 
+def round_limit(review: dict[str, Any]) -> int:
+    """The fixer rounds a project allows: 2 by default, at most 3 (D-075; studio.py FIXER_ROUNDS_MAX). The project file is read
+    here as it is, so a value studio.py would refuse is bounded here too."""
+    value = review.get("fixer_rounds")
+    return min(value, 3) if type(value) is int and value >= 0 else 2
+
+
 def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
     """The profile's lenses; taste only when a file is UI."""
     ui_files = matching(files, profile.get("merge", {}).get("ui_paths", []))
@@ -561,7 +568,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if not doubt:
         return answer("merge", ["every condition holds"])
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
-        used, limit = int(facts.get("fix_rounds", 0)), int(review.get("fixer_rounds", 2))
+        used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:
             return answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the leaf doubt remains: "
                                            "park it as a Q- (an open question that blocks only this branch) or as a fix slice"])

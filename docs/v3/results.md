@@ -498,7 +498,7 @@ The builder found both after "all green" was reported, so they are named here.
 
 ## Open questions
 
-Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
+Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "Settled" means a later layer or the orchestrator closed the question; the rest wait for the builder.
 
 ### Q-001 The model-backed ideation flows were not run (2026-11-30, at c575844)
 
@@ -718,6 +718,31 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (36 entries), with its settling act. "
 ### Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
 
 - **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
+- **State:** open
+
+### Q-045 A cap on attempts at the local gates before a pull request (2026-12-12, after 3.8.0)
+
+- **Settling act:** a run in a real project retried the same failing gate 3 or more times, shown by `friction.jsonl` or a transcript.
+- **State:** open
+
+### Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
+
+- **Settling act:** `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **State:** open
+
+### Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
+
+- **Settling act:** the same data as Q-046: `runs.jsonl` in a real project shows pull requests that used every round and were stacked with the same findings.
+- **State:** open
+
+### Q-048 An exploratory agent that drives the running app the way a user would (2026-12-12, after 3.8.0)
+
+- **Settling act:** a person finds a bug in a real project that the journey tests missed.
+- **State:** open
+
+### Q-049 Agents read the live view hierarchy before a UI edit (2026-12-12, after 3.8.0)
+
+- **Settling act:** a UI edit in a real project lands on the wrong element.
 - **State:** open
 
 ## Model-backed evals that were not run

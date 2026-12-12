@@ -1272,3 +1272,44 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** version 3.8.0 in the three manifests; README "## Migrating from 3.7.0" (its steps 1, 2 and 6 checked in a scratch folder, on a production and an event project made with the 3.7.0 bundle), the version line, the list of versions that load a version 2 project file, and the Releasing line; `RELEASED_STUDIO` names f3933d9 as 3.8.0, and `test_the_recorded_hashes_are_the_released_files` names it; `docs/v3/plan.md` and `results.md` gain their 3.8.0 sections; `tests/test_release.py` checks 3.8.0, the 3.7.0 section with the order of its steps, and the rows 3.8-01 and 3.8-02.
 - **Review:** one reviewer agent, read-only, read the release branch before any pull request of it (D-058), and repeated the migration in its own scratch folder. Its 4 findings, one medium and three low, were each checked again and fixed, all in the text: the README's step 4 says that outside trunk mode `promote` only opens a pull request, which `land.py approved` must land before the GitHub default changes, and that production needs its release plan filled first; step 1 says only an edited `studio.py` gets the `cp` line, and an edited `land.py`, `merge_policy.py` or `guard_git.py` is merged by hand before the setting is used; a project without the review-loop install does use the setting, in the session card and the pinned rule; `merge-policy.md` says `promote` in pr mode reads the release branch from `origin/<integration>`. `test_release` checks the three README points.
 - **Still to come when this was written:** the pull requests into `dev` and `main`, the annotated tag v3.8.0, the GitHub release, and the pull request from `main` back into `dev`.
+
+## D-074 Bug fix: a landing a person approved is not an automatic landing (2026-12-12)
+
+- **Kind:** a bug fix in the delivery half, allowed under D-067. No feature, no new metric, no new mechanism.
+- **Problem:** `land.py approved <n>` wrote `landed` with nothing that names a person. A leaf pull request that was stacked and later approved wrote `stacked`, then `landed`, and both `studio.py metrics` and `trust()` read the second line as the policy's work.
+- **Order:** the builder's request of 2026-12-12.
+- **Built, land.py:** a landing a person approved (the `approved` command, or the label `human-approved` on the stacked head) says `"by": "person"`. When this pull request was stacked here it also says `unchanged` (the head is the stacked commit) and `waited_minutes` (from the stacked record; left out when an older record has no time). A stacked line says `doubts`: the decision's reasons, each one line of at most 160 characters, without the notes of the run.
+- **Built, studio.py:** `policy_runs` drops a person's landing from the trace, and `metrics` and `trust` both read through it. The stacked line stays, so such a pull request counts once, as not landed by the policy. A person's landing earns no trust and is never sampled.
+- **An old trace:** a landed line with no `by` is a person's when the same pull request has an earlier stacked line with no `doubts`, the sign of a trace written before this fix. With `doubts` there, a missing `by` means the policy landed it after a person took `needs-human` off, and it counts.
+- **Known limit:** a person's landing of a pull request that was never stacked (under `ask`, `auto_on_approve` and `auto_on_gates` a doubt is a hold, which writes no line) leaves no line in the rate at all. The rate of such a project covers only what the policy decided; with none it says `n/a`.
+- **Not built:** no seventh number. `friction.md` says the retro may read `doubts` and `unchanged` to name why the rate is low.
+- **Tests:** `test_five_landings_and_five_approvals_are_a_rate_of_fifty` (the reproduction, through the real scripts), `test_approved_is_traced_too` (now checks `by: person`), `test_a_stacked_line_carries_its_doubts_and_the_approval_says_by_whom_and_how_long`, `test_a_head_pushed_after_the_stacking_is_not_unchanged`, `test_the_label_on_the_stacked_head_is_a_person_too`, `test_a_landing_by_the_policy_names_no_person`, `test_a_persons_landing_is_not_the_policys` (a new and an old trace), `test_a_policy_landing_after_a_stack_counts_once_the_trace_says_who`.
+
+| Reproduction: 10 leaf pull requests, 5 landed by the policy, 5 stacked then approved | Before | After |
+|---|---|---|
+| auto-land rate | 67% (10 of 15 lines) | 50% (5 of 10) |
+| below-target line | none | "Below target: auto-land rate 50% on leaf slices. The retro must name why." |
+| clean leaf landings in `trust()` | 10 | 5 |
+| audit sample | #5 and #10 | #5 |
+
+## D-075 Bug fix: the fixer round limit has a ceiling of 3, and the session it counts cannot raise it (2026-12-12)
+
+- **Kind:** a bug fix in the delivery half, allowed under D-067. The default stays 2.
+- **Problem A:** `compile_profile` checked every `review` field but `fixer_rounds`, so 20, -1 and "two" were all accepted.
+- **Problem B:** `verdict.py round --limit N` replaced the project's limit, and `guard_merge` blocks only `verdict.py record`, so the session whose rounds are counted could raise its own cap. No test used `--limit`.
+- **Order:** the builder's request of 2026-12-12.
+- **Built, studio.py:** `fixer_rounds` is a whole number from 0 to 3. `set` refuses anything else and says why. A saved file with a higher number loads as 3 with one line on stderr, until the next save writes the 3; a negative or non-whole value stops the load with a message that names the field.
+- **Built, the scripts that read the file as it is:** `merge_policy.py` `round_limit` is the one reader for the merge decision and for `verdict.py round`: at most 3, and 2 when the value or the file cannot be read. Without it a file with 20 would still have given 20 rounds, because neither script loads the file through `studio.py`. `--limit` only lowers the project's limit, and its help says so.
+- **Docs:** "2 by default, at most 3" in review-loop step 6, `merge-policy.md` (the tuning table, the leaf bullet, Verdicts), `lenses.md`, `production-more.md` and the README.
+- **Evidence for the ceiling, seen elsewhere** (the abstracts, and the sentence in the second paper, were read on 2026-12-12): most models lose 60 to 80% of their debugging effectiveness within 2 to 3 attempts, an exponential decay (Adnan and Kuhn, arXiv 2506.18403, 2025); GPT-4 approaches negligible returns by the third attempt (arXiv 2502.02928, 2025); self-repair gains are often modest once its cost is counted, and human feedback helps far more (Olausson et al., arXiv 2306.09896, ICLR 2024).
+- **The next step after the limit** is the person's feedback. A pull request with any other doubt is stacked. A leaf whose only doubt is a lens finding is held, to be parked, as before (`merge-policy.md`, Outcomes): this fix does not change that.
+- **Tests:** `test_the_fixer_rounds_are_a_whole_number_from_zero_to_three`, `test_a_saved_file_above_the_ceiling_loads_as_three_with_one_line_and_a_bad_value_does_not_load`, `test_the_limit_option_lowers_the_projects_limit_and_never_raises_it`, `test_the_limit_is_at_most_three_and_two_when_the_project_file_cannot_be_read`, and two rows of the merge policy table.
+- **Both fixes:** the mechanism count (28) and the always-loaded row (5,982 characters) are unchanged. `RELEASED_STUDIO` records the bundle's copy of `studio.py` under 3.8.1, unreleased: no version is bumped here, and the release names the version and the commit. Open questions Q-045 to Q-049 park what this work did not build.
+
+| Reproduction | Before | After |
+|---|---|---|
+| `set profile.review.fixer_rounds=` 20, 4, -1, two | accepted | refused, exit 2 |
+| a project file with 5 | loads as 5; 5 rounds | loads as 3 with one line; 3 rounds |
+| a project file with -1 or "two" | loads | does not load, the message names the field |
+| `round --limit 5` on a project with 2 | 5 rounds | 2 rounds |
+| `round --limit 1` on a project with 2 | 1 round | 1 round |

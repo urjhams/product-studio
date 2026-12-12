@@ -119,7 +119,7 @@ Every agent definition names a model and an effort. The tier is chosen before th
 task branch -> local gates (format, secrets, build and tests)
             -> pull request into the integration branch
             -> review lenses, each in a fresh context, each recording a verdict for the exact commit
-            -> fixer, at most two rounds
+            -> fixer, 2 rounds by default, at most 3
             -> scripts/studio/land.py auto <pr>
                  merge   every condition holds
                  stack   a doubt: needs-human, the body says why and how to run it, next task

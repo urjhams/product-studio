@@ -295,3 +295,38 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Evidence:** its only source was the bundle's own spec (spec P0-7; D-064, "Doubt kept in view"). No project has run a prototype through review-loop, so its use was never observed. Frozen by D-067 until a real project uses the delivery half; the pilot would be that project.
 - **Chosen for now:** removed (D-065); a prototype runs the correctness, security and taste lenses.
 - **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
+
+## Q-045 A cap on attempts at the local gates before a pull request (2026-12-12, after 3.8.0)
+
+- **Question:** Fixer rounds are capped (D-075), but nothing counts how often a session retries the same failing local gate (format, build, tests) before it opens a pull request. Should that have a cap too?
+- **Evidence:** no project run has shown it. The decay of repeated attempts is the same source as D-075.
+- **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
+- **Settling act:** a run in a real project retried the same failing gate 3 or more times, shown by `friction.jsonl` or a transcript.
+
+## Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
+
+- **Question:** When a fixer round ends with the same findings as the round before, should the loop stop there and not use the rounds that are left?
+- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same. Read on 2026-12-12 in the WonderBook project, the only one on the builder's machine with such records: its pull requests 61 to 65 all landed with 0 rounds counted, so nothing is settled. On 65 the correctness lens failed on one commit and passed on the next, and the counter still says 0.
+- **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
+- **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there. Compare the verdicts from commit to commit as well: the counter moves only when a session runs `verdict.py round`, so a fix made without it is not counted.
+
+## Q-047 A fresh start from the task statement once the rounds are used up (2026-12-12, after 3.8.0)
+
+- **Question:** When the rounds are used up, should a new agent start again from the task statement, in place of another round on the same code?
+- **Evidence:** seen elsewhere: a fresh start at the right point can restore debugging effectiveness (Adnan and Kuhn, arXiv 2506.18403, 2025). Not seen in a project.
+- **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
+- **Settling act:** the same records as Q-046, which show pull requests that used every round and ended with the findings of the round before.
+
+## Q-048 An exploratory agent that drives the running app the way a user would (2026-12-12, after 3.8.0)
+
+- **Question:** Should an agent walk through the running app as a user would, to find what the journey tests do not check?
+- **Evidence:** seen elsewhere: Meta, Forum, 2026-10-15, as the builder's request names it; one web search on 2026-12-12 did not find the source, so it was not read.
+- **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
+- **Settling act:** a person finds a bug in a real project that the journey tests missed.
+
+## Q-049 Agents read the live view hierarchy before a UI edit (2026-12-12, after 3.8.0)
+
+- **Question:** Before a UI edit, should the agent read the view hierarchy of the running app, so that it edits the element the person means?
+- **Evidence:** seen elsewhere: the same source as Q-048, also not read.
+- **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
+- **Settling act:** a UI edit in a real project lands on the wrong element.

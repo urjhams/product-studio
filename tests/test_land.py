@@ -366,7 +366,7 @@ class LandTests(LandCase):
         self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="stable"))
         for base in ("main", "stable"):
             with self.subTest(base=base):
-                sh(self.repo, "git", "push", "-q", "origin", "origin/main:refs/heads/" + base)
+                sh(self.repo, "git", "push", "-q", "origin", "origin/dev:refs/heads/" + base)  # every copy names stable
                 self.pr(baseRefName=base)
                 self.assertIn(self.NEEDS_PERSON, self.doubt())
         self.pr()

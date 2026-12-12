@@ -1292,15 +1292,16 @@ def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> d
 
 def landing(profile: dict[str, Any]) -> str:
     """The pinned rule for how work lands, which trunk mode changes."""
-    integration, release = one_line(profile["merge"]["integration_branch"]), one_line(profile["merge"].get("release_branch", ""))
-    target = f"release branch `{release}`" if release else "default branch"
+    integration, release = one_line(profile["merge"]["integration_branch"]), one_line(profile["merge"]["release_branch"])
     if profile.get("integration", {}).get("mode") == "trunk":
-        return (f"- Never work on the {target}. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
+        text = (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
                 "which runs the free gate; a sensitive or spine path goes through a pull request and `land.py auto`. "
                 "`land.py checkpoint` reviews the range and asks to promote it. "
-                f"The {target} moves only when a person approves: `land.py promote`.")
-    return (f"- Never work on the {target}. Branch first; pull requests target `{integration}` and land only through "
-            f"`scripts/studio/land.py`. The {target} moves only when a person approves: `land.py promote`.")
+                "The default branch moves only when a person approves: `land.py promote`.")
+    else:
+        text = (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
+                "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote`.")
+    return text.replace("default branch", f"release branch `{release}`") if release else text
 
 
 def render_pin(doc: dict[str, Any]) -> str:

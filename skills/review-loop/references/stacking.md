@@ -57,7 +57,7 @@ Bottom first, after the person approved: `scripts/studio/land.py approved <botto
 
 ## Promoting to the default branch
 
-`scripts/studio/land.py promote` opens one pull request from the integration branch into the default branch, or finds the open one, and says how many commits the default branch is behind. It lands when the builder approves: `scripts/studio/land.py approved <n>`. The integration branch is never deleted by a merge.
+The branch meant here is `profile.merge.release_branch` when it is set, and the GitHub default branch when it is not (`merge-policy.md`). `scripts/studio/land.py promote` opens one pull request from the integration branch into the default branch, or finds the open one, and says how many commits the default branch is behind. It lands when the builder approves: `scripts/studio/land.py approved <n>`. The integration branch is never deleted by a merge.
 
 Do it before a submission, before a release, and after any late fix. In the `event` state the session is reminded at every start while the default branch is behind.
 

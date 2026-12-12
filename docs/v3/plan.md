@@ -201,6 +201,15 @@ Built on `dev` at 3.6.0. The builder's request of 2026-12-11 (rules R1 to R10 fr
 | 3.7-01 | `feat/e2e-test-rules`, #47 | Two test loops (`testing.fast_cmd`, `testing.e2e_trigger`), journey tests in place of most UI tests, planted bugs, UI-test hygiene, the fast loop in `land.py`, the lenses and the CI gate | D-070 |
 | 3.7-02 | `release-3.7.0` | Version 3.7.0 in the three manifests, the README section "Migrating from 3.6.0", this plan and the results | D-071 |
 
+## v3.8.0 (2026-12-12)
+
+Built on `dev` at 3.7.0: one setting by the builder's order, then the release.
+
+| v3.8 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.8-01 | `feat/release-branch`, #51 | `merge.release_branch`, the branch testers get and `promote` moves; empty means the GitHub default branch | D-072 |
+| 3.8-02 | `release-3.8.0` | Version 3.8.0 in the three manifests, the README section "Migrating from 3.7.0", this plan and the results | D-073 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

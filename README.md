@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.7.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.8.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -234,6 +234,26 @@ docs/v3/                        the v3 plan, the spec, the open questions and th
 docs/research/                  what was verified before version 2 was written, with sources
 ```
 
+## Migrating from 3.7.0
+
+Version 3.8.0 adds one setting, `profile.merge.release_branch`: the branch testers get and `land.py promote` moves (D-072). Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.7.0 project meets:
+
+- **Nothing changes when the key is empty**, and it is empty by default in every state: the release branch is then the GitHub default branch, as before. A project file written under 3.7.0 loads as it is and gets the empty field on load, and `ideation.py check --lock` asks for nothing new.
+- **Set it when the integration branch is, or will be, the GitHub default branch** and testers get another one. `promote` then moves the named branch, and a pull request into it needs a person. The name must differ from the integration branch and the branch must exist on origin: `checkpoint` and `promote` refuse a missing one and never create it. `merge-policy.md`, "The release branch", has the rules.
+
+Then in each project, from its root and in this order. Without the setting, step 1 and its pull request are all there is.
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.7.0 project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `.claude/hooks/studio/guard_git.py` and `.product-studio/scaffold.json`. An edited `studio.py` is kept, with one line that gives the `cp` command. An edited `land.py`, `merge_policy.py` or `guard_git.py` is kept with only "kept (exists, not generated or edited since)": merge the bundle's copy into it by hand before step 2, because the 3.7.0 code does not know the setting.
+2. **Set the branch**, here `main`: `python3 scripts/studio/studio.py set "profile.merge.release_branch=main"`, then `python3 scripts/studio/studio.py pin` when the project is pinned, so the rule in `AGENTS.md` names the branch.
+3. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**`, `.claude/**` and `.product-studio/project.json` are sensitive paths.
+4. **Promote once**, so the release branch holds this version too. In trunk mode, `scripts/studio/land.py promote` after a `land.py checkpoint` moves the branch. Outside trunk mode, `promote` only opens a pull request: the branch moves when the builder approves it and `scripts/studio/land.py approved <n>` lands it, so do that before step 5. In production `promote` also refuses until `docs/agent/release.md` is filled and every blocking row of `CONSTRAINTS.md` has a bar or is ruled `none`. `land.py auto` runs the base branch's copy, and a 3.7.0 copy does not know the setting.
+5. **Only then change the default branch on GitHub**, in the repository's settings. The builder does it.
+6. **In each clone**: `git remote set-head origin -a`. Git does not follow a changed default by itself, and the git guard reads the default branch from `origin/HEAD`.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`. There the setting changes only the session card and, after `studio.py pin`, the pinned rule: `land.py` and the git guard are not installed.
+
+Checked once in a scratch folder: a production and an event project made with the 3.7.0 bundle and its review-loop install, then steps 1 and 2, and step 6 against a local origin whose default branch was changed. With the key empty, the profile differs from the 3.7.0 one only by the empty field, and a second install changes nothing. Steps 3 to 5 were not run on a real GitHub repository.
+
 ## Migrating from 3.6.0
 
 Version 3.7.0 adds no field that `ideation.py check --lock` asks for, and a project file written under 3.6.0 loads as it is: it gets the two new fields, empty, on load. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.6.0 project meets (D-070):
@@ -409,7 +429,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0 and 3.7.0 were made (D-060, D-062, D-068, D-071), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0 and 3.8.0 were made (D-060, D-062, D-068, D-071, D-073), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -426,7 +446,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0 and 3.7.0 were made (D-060, D-062, D-068, D-07
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0 and 3.7.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0 and 3.8.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

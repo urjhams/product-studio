@@ -172,9 +172,10 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
                   "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
-        # Work lands on the integration branch. The default branch moves only when a person says so.
+        # Work lands on the integration branch. The release branch, the one testers get, moves only when a person says so.
+        # Empty release_branch: the GitHub default branch (D-072).
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
-                  "integration_branch": "dev", "auto_to_default": False,
+                  "integration_branch": "dev", "release_branch": "", "auto_to_default": False,
                   "sensitive_paths": [], "private_paths": [], "spine_paths": list(spine_paths), "ui_paths": list(UI_PATHS), "protected_branches": []},
         # The isolation floor (spec P0-6). The secret deny rules hold in every state; this decides the Bash sandbox.
         # real_user_data is the builder's to set; a new domain in the allowlist is the builder's to add.
@@ -342,6 +343,13 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     # The state's own spine paths (production: the dependency manifests) are part of its floor too.
     merge["spine_paths"] = _union(SPINE_PATHS + tuple(PRESETS[name]["merge"]["spine_paths"]), merge["spine_paths"])
     merge["protected_branches"] = _union(PROTECTED_BRANCHES, merge["protected_branches"])
+    release = merge["release_branch"]
+    if release != "":
+        if not isinstance(release, str) or not re.fullmatch(r"[A-Za-z0-9][\w./-]*", release):
+            raise ValueError(f"merge.release_branch {release!r} is not a plain branch name (empty: the GitHub default branch)")
+        if release == merge["integration_branch"]:
+            raise ValueError(f"merge.release_branch is {release}, the integration branch: promote moves one to the other, so they differ")
+        merge["protected_branches"] = _union(tuple(merge["protected_branches"]), [release])
     profile["guardrails"] = GUARDRAIL_ALIASES.get(profile["guardrails"], profile["guardrails"])
     review = profile["review"]
     for key in OLD_REVIEW_KEYS:
@@ -527,6 +535,7 @@ def load(root: Path) -> dict[str, Any]:
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
+          or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
         # An older profile predates trunk mode or spine and leaf: compiling it again fills the new fields with the
@@ -567,16 +576,16 @@ def card(root: Path) -> str:
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
-    behind, default, integration = unpromoted(root, doc)
+    behind, release, integration = unpromoted(root, doc)
     if behind and doc["state"] == "event":
-        # Judges open the default branch. Work that only reached the integration branch is invisible to them.
-        lines.append(f"{one_line(default)} is {behind} commit(s) behind {one_line(integration)}. Before submitting, promote it: "
+        # Judges open the release branch. Work that only reached the integration branch is invisible to them.
+        lines.append(f"{one_line(release)} is {behind} commit(s) behind {one_line(integration)}. Before submitting, promote it: "
                      "`scripts/studio/land.py promote`, then the builder approves.")
     return "\n".join(lines)
 
 
 def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
-    """How many commits the integration branch holds that the default branch does not. Local refs only."""
+    """How many commits the integration branch holds that the release branch does not. Local refs only."""
     import subprocess
 
     def git(*args: str) -> str:
@@ -587,9 +596,10 @@ def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
         return done.stdout.strip() if done.returncode == 0 else ""
 
     integration = doc["profile"]["merge"]["integration_branch"]
-    default = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/") or "main"
-    count = git("rev-list", "--count", f"origin/{default}..origin/{integration}")
-    return (int(count) if count.isdigit() else 0), default, integration
+    release = (doc["profile"]["merge"]["release_branch"]
+               or git("symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/") or "main")
+    count = git("rev-list", "--count", f"origin/{release}..origin/{integration}")
+    return (int(count) if count.isdigit() else 0), release, integration
 
 
 def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
@@ -1282,14 +1292,16 @@ def rule(root: Path, question: str, answer: str, *, approval: bool = False) -> d
 
 def landing(profile: dict[str, Any]) -> str:
     """The pinned rule for how work lands, which trunk mode changes."""
-    integration = one_line(profile["merge"]["integration_branch"])
+    integration, release = one_line(profile["merge"]["integration_branch"]), one_line(profile["merge"]["release_branch"])
     if profile.get("integration", {}).get("mode") == "trunk":
-        return (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
+        text = (f"- Never work on the default branch. A leaf slice lands on `{integration}` with `scripts/studio/land.py commit -m <message> -- <paths>`, "
                 "which runs the free gate; a sensitive or spine path goes through a pull request and `land.py auto`. "
                 "`land.py checkpoint` reviews the range and asks to promote it. "
                 "The default branch moves only when a person approves: `land.py promote`.")
-    return (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
-            "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote`.")
+    else:
+        text = (f"- Never work on the default branch. Branch first; pull requests target `{integration}` and land only through "
+                "`scripts/studio/land.py`. The default branch moves only when a person approves: `land.py promote`.")
+    return text.replace("default branch", f"release branch `{release}`") if release else text
 
 
 def render_pin(doc: dict[str, Any]) -> str:

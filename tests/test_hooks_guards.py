@@ -641,6 +641,11 @@ class GitGuardTests(GuardCase):
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": {"protected_branches": ["main", "release"]}}}))
         self.assert_table("guard_git.py", [("git push -f origin release", 2), ("git push -f origin dev", 0)])
 
+    def test_the_release_branch_is_shared(self):
+        (self.repo / ".product-studio").mkdir()
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": {"release_branch": "stable"}}}))
+        self.assert_table("guard_git.py", [("git push -f origin stable", 2), ("git push -f origin main", 2), ("git push -f origin task", 0)])
+
     def test_an_empty_shell_string_does_not_open_the_guard(self):
         # `bash -c "  "` once made an empty command, the hook crashed with exit 1, and exit 1 does not block.
         self.assert_table("guard_git.py", [('bash -c "  " ; git push -f origin main', 2)])
@@ -771,6 +776,15 @@ class AdminBypassTests(GuardCase):
                               "Contents and Pull requests read and write, Metadata read", "gh auth login --with-token",
                               "python3 scripts/studio/land.py protection"):
                     self.assertIn(words, said)
+
+    def test_a_floor_block_names_the_release_branch_too(self):
+        (self.repo / ".product-studio").mkdir(exist_ok=True)
+        for merge, words in (({"integration_branch": "dev", "release_branch": "stable"}, "edit the rule for dev, then for stable, then for main >"),
+                             ({"integration_branch": "dev", "release_branch": "main"}, "edit the rule for dev, then for main >"),
+                             ({"integration_branch": "dev", "release_branch": ""}, "edit the rule for dev, then for main >")):
+            with self.subTest(merge=merge):
+                (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"merge": merge}}))
+                self.assertIn(words, self.run_hook("guard_git.py", "gh pr merge 7 --admin").stderr)
 
     def test_no_gate_in_the_project_file_switches_the_floor_off(self):
         self.switch_off()

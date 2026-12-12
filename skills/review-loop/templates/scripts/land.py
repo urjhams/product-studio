@@ -12,8 +12,9 @@
   land.py ready-for-human <n> [--issue]
                                label a pull request (or issue) ready-for-human; refused unless its body is a brief
   land.py promote              open the pull request that brings the integration branch into the
-                               default branch; a person approves it, then `approved` lands it.
-                               In trunk mode: the person's act; it moves the default branch forward
+                               release branch (merge.release_branch; unset: the GitHub default branch); a person
+                               approves it, then `approved` lands it.
+                               In trunk mode: the person's act; it moves the release branch forward
                                to the last checkpoint tag, and its permission prompt is the approval
   land.py release --stage <n> --crash-free <percent>
                                production: the answer docs/agent/release.md gives for this stage (advance, hold or
@@ -24,9 +25,9 @@
                                that differs from the integration branch, is refused
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
-                               It never moves the default branch: the report asks the person to promote
-  land.py protection           read only (gh api GET): admins may not bypass the rules on the integration and the
-                               default branch, and the token is not a classic token that can change them. Exit 0 OK,
+                               It never moves the release branch: the report asks the person to promote
+  land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
+                               default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
                                cannot read a setting). An OK does not prove a fine-grained token is Read-only and
                                not Read and write: only the token's page shows it (D-035). `auto` checks once and
@@ -314,13 +315,25 @@ def run_commands(commands: list[Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def base_kind(base: str, merge: dict[str, Any]) -> str:
-    """Where this pull request lands: the integration branch, the default branch, or a stack."""
+def resolve_branches(merge: dict[str, Any]) -> tuple[str, str, str]:
+    """(release, integration, GitHub default). The release branch is the one testers get and promote moves (D-072):
+    merge.release_branch, or the GitHub default branch when that is unset or empty."""
     default = (gh_json("repo", "view", "--json", "defaultBranchRef") or {}).get("defaultBranchRef", {}).get("name", "main")
+    return merge.get("release_branch") or default, merge.get("integration_branch", "dev"), default
+
+
+def base_kind(base: str, merge: dict[str, Any], *copies: dict[str, Any]) -> str:
+    """Where this pull request lands: the integration branch, a branch that moves only with a person ("default": the
+    release branch or the GitHub default branch), or a stack. `copies` are the merge rules of the other copies of the
+    project file: one that reads `base` as the release branch is enough, so a base whose own copy predates the key
+    still needs a person, and no copy can loosen another."""
+    release, integration, default = resolve_branches(merge)
+    if base in {release, *(copy.get("release_branch") or default for copy in copies)}:
+        return "default"
+    if base == integration:
+        return "integration"
     if base == default:
         return "default"
-    if base == merge.get("integration_branch", "dev"):
-        return "integration"
     below = gh_json("pr", "list", "--head", base, "--state", "open", "--json", "number")
     return "stacked" if below else "other"
 
@@ -334,6 +347,12 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     git("fetch", "--quiet", "origin", base, check=False)
     project = base_project(base)
     profile = (project or local)["profile"]
+    rules = profile.get("merge", {})
+    integration = rules.get("integration_branch", "dev")
+    git("fetch", "--quiet", "origin", integration, check=False)
+    # Only the names, read from the text: a broken copy there must not stop a pull request whose policy is the base's.
+    there = run("git", "show", f"origin/{integration}:{PROJECT_FILE}", check=False).stdout
+    copies = [{"release_branch": name} for name in re.findall(r'"release_branch"\s*:\s*"([^"]+)"', there)] + [local["profile"].get("merge", {})]
     files, files_missing = changed_files(info, base)
     notes: list[str] = []
     facts: dict[str, Any] = {
@@ -343,7 +362,8 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "stacked_head": stacked_head(info["number"]),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": checks_state(info.get("statusCheckRollup") or []),
-        "base_kind": base_kind(base, profile.get("merge", {})),
+        "base_kind": base_kind(base, rules, *copies),
+        "release_branches": [copy["release_branch"] for copy in (rules, *copies) if copy.get("release_branch")],
         "fix_rounds": fix_rounds(info["number"]),
         # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
         "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
@@ -451,14 +471,15 @@ def retarget(dependents: list[dict[str, Any]], base: str) -> bool:
     return moved
 
 
-def merge(info: dict[str, Any], rules: dict[str, Any]) -> None:
+def merge(info: dict[str, Any], rules: dict[str, Any], releases: list[str]) -> None:
+    """`releases`: the release branch in each copy of the project file gather() read, since the base's may predate the key."""
     number, method, branch, base = str(info["number"]), rules.get("method", "merge"), info["headRefName"], info["baseRefName"]
     dependents = gh_json("pr", "list", "--base", branch, "--state", "open", "--json", "number")
     # Deleting a branch closes the pull requests based on it, so the branch goes only after they moved.
     run("gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"])
     print(f"merged #{number} ({method})")
     moved = retarget(dependents, base)
-    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev")}
+    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev"), *releases}
     if branch in shared:
         return  # a shared branch outlives its promotion
     if not moved:
@@ -491,7 +512,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
                                                 f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
     if result["decision"] == "merge":
-        merge(info, project["profile"].get("merge", {}))
+        merge(info, project["profile"].get("merge", {}), facts["release_branches"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
@@ -504,15 +525,25 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     return EXIT[result["decision"]]
 
 
-def branches(project: dict[str, Any]) -> tuple[str, str]:
-    default = (gh_json("repo", "view", "--json", "defaultBranchRef") or {}).get("defaultBranchRef", {}).get("name", "main")
-    return default, project["profile"].get("merge", {}).get("integration_branch", "dev")
+def branches(project: dict[str, Any], *, on_origin: bool = False) -> tuple[str, str]:
+    """(release, integration). With on_origin, a configured release branch that origin does not hold is refused: a typo
+    must never create a branch, so only the builder makes it."""
+    merge = project["profile"].get("merge", {})
+    release, integration, _ = resolve_branches(merge)
+    if on_origin and merge.get("release_branch"):
+        found = run("git", "ls-remote", "--exit-code", "origin", f"refs/heads/{release}", check=False)
+        if found.returncode == 2:
+            raise SystemExit(f"error: the release branch {release} does not exist on origin, and land.py never creates it. "
+                             "Correct profile.merge.release_branch, or the builder creates the branch")
+        if found.returncode:
+            raise SystemExit(f"error: could not look for the release branch {release} on origin: {found.stderr.strip()}")
+    return release, integration
 
 
-def behind(default: str, integration: str) -> int:
-    """Commits the integration branch holds that the default branch does not."""
-    git("fetch", "--quiet", "origin", default, integration, check=False)
-    count = git("rev-list", "--count", f"origin/{default}..origin/{integration}", check=False)
+def behind(release: str, integration: str) -> int:
+    """Commits the integration branch holds that the release branch does not."""
+    git("fetch", "--quiet", "origin", release, integration, check=False)
+    count = git("rev-list", "--count", f"origin/{release}..origin/{integration}", check=False)
     return int(count) if count.isdigit() else 0
 
 
@@ -522,23 +553,24 @@ def promote(project: dict[str, Any]) -> int:
         return refused
     integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
     git("fetch", "--quiet", "origin", integration, check=False)
-    if trunk(base_project(integration) or project):  # the mode on origin decides, as for commit and checkpoint
+    landed = base_project(integration) or project
+    if trunk(landed):  # the mode on origin decides, as for commit and checkpoint
         return promote_checkpoint(trunk_project(project, "promote")[0])
-    default, integration = branches(project)
-    count = behind(default, integration)
+    release, _ = branches(landed, on_origin=True)  # and so does the release branch there
+    count = behind(release, integration)
     if not count:
-        print(f"{default} has everything {integration} has: nothing to promote.")
+        print(f"{release} has everything {integration} has: nothing to promote.")
         return 0
-    found = gh_json("pr", "list", "--base", default, "--head", integration, "--state", "open", "--json", "number,url")
+    found = gh_json("pr", "list", "--base", release, "--head", integration, "--state", "open", "--json", "number,url")
     if found:
         number, url = found[0]["number"], found[0]["url"]
     else:
-        body = (f"Promotes `{integration}` into `{default}`: {count} commit(s), each already landed through the merge policy.\n\n"
-                "The default branch moves only when a person approves.")
-        url = run("gh", "pr", "create", "--base", default, "--head", integration,
-                  "--title", f"Promote {integration} to {default}", "--body", body).stdout.strip()
+        body = (f"Promotes `{integration}` into `{release}`: {count} commit(s), each already landed through the merge policy.\n\n"
+                f"`{release}` moves only when a person approves.")
+        url = run("gh", "pr", "create", "--base", release, "--head", integration,
+                  "--title", f"Promote {integration} to {release}", "--body", body).stdout.strip()
         number = url.rstrip("/").rsplit("/", 1)[-1]
-    print(f"{default} is {count} commit(s) behind {integration}. Pull request #{number} promotes it: {url}")
+    print(f"{release} is {count} commit(s) behind {integration}. Pull request #{number} promotes it: {url}")
     print(f"It lands when a person approves: scripts/studio/land.py approved {number}")
     return 0
 
@@ -770,8 +802,8 @@ def parked_questions() -> list[dict[str, str]]:
 def summary(project: dict[str, Any]) -> int:
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open",
                       "--json", "number,title,url,headRefName,baseRefName,createdAt")
-    default, integration = branches(project)
-    count = behind(default, integration)
+    release, integration = branches(project)
+    count = behind(release, integration)
     rulings = read_jsonl(RULINGS_FILE)
     asked = [item for item in read_jsonl(QUESTIONS_FILE) if item.get("question")]
     open_questions = [item for item in asked if not ruled(rulings, str(item["question"]))]
@@ -790,7 +822,7 @@ def summary(project: dict[str, Any]) -> int:
     print(status)
     if count:
         step = "checkpoint" if trunk(project) else "promote"
-        print(f"{default} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
+        print(f"{release} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
     if not waiting:
         print("Nothing is waiting for a person.")
@@ -1029,13 +1061,14 @@ def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any]
     if base is None:
         raise SystemExit(f"error: origin/{integration} has no {PROJECT_FILE}, and land.py {command} reads its rules from there, "
                          f"never from this checkout. The first setup lands through a pull request into {integration}")
-    # The checkout names the branch, so the branch's own file must agree, and it is never the default branch (CV-7).
+    # The checkout names the branch, so the branch's own file must agree, and it is never the release branch (CV-7).
     if base.get("profile", {}).get("merge", {}).get("integration_branch", "dev") != integration:
         raise SystemExit(f"error: origin/{integration} is not the integration branch its own project file names. "
                          "Restore merge.integration_branch in this checkout")
-    default, _ = branches(base)
-    if integration == default:
-        raise SystemExit(f"error: {integration} is the default branch, which moves only with the builder: "
+    release, _ = branches(base)
+    if integration == release:
+        named = "release" if base["profile"].get("merge", {}).get("release_branch") else "default"
+        raise SystemExit(f"error: {integration} is the {named} branch, which moves only with the builder: "
                          "it is never the integration branch of land.py " + command)
     return base, integration
 
@@ -1167,36 +1200,36 @@ def tag_on_origin(tag: str) -> str:
     return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}", "")
 
 
-def fast_forward(default: str, sha: str) -> str:
-    """Move the default branch forward to a reviewed commit, never back and never by force. Empty when done."""
-    git("fetch", "--quiet", "origin", default, check=False)
-    current = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False)
+def fast_forward(release: str, sha: str) -> str:
+    """Move the release branch forward to a reviewed commit, never back and never by force. Empty when done."""
+    git("fetch", "--quiet", "origin", release, check=False)
+    current = git("rev-parse", "--verify", "-q", f"origin/{release}", check=False)
     if current == sha:
         return ""
     if current and run("git", "merge-base", "--is-ancestor", current, sha, check=False).returncode != 0:
-        return (f"{default} holds commits that {sha[:12]} does not, so it cannot move forward to it. "
+        return (f"{release} holds commits that {sha[:12]} does not, so it cannot move forward to it. "
                 f"A person brings them into the integration branch first")
-    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{default}", check=False)
-    return "" if pushed.returncode == 0 else f"the push to {default} was refused: {(pushed.stderr or pushed.stdout).strip()}"
+    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{release}", check=False)
+    return "" if pushed.returncode == 0 else f"the push to {release} was refused: {(pushed.stderr or pushed.stdout).strip()}"
 
 
 def promote_checkpoint(project: dict[str, Any]) -> int:
-    default, _ = branches(project)
+    release, _ = branches(project, on_origin=True)
     git("fetch", "--quiet", "--tags", "origin", check=False)
     number, sha = last_checkpoint()
     if not number:
-        print("No checkpoint yet: run scripts/studio/land.py checkpoint. In trunk mode the default branch moves only to a reviewed checkpoint.")
+        print(f"No checkpoint yet: run scripts/studio/land.py checkpoint. In trunk mode {release} moves only to a reviewed checkpoint.")
         return 0
     tag = f"{CHECKPOINT}{number}"
     if checkpoint_record(tag) != sha or tag_on_origin(tag) != sha:
         print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
-              "Run scripts/studio/land.py checkpoint: the default branch moves only to a tag the checkpoint made and pushed.")
+              f"Run scripts/studio/land.py checkpoint: {release} moves only to a tag the checkpoint made and pushed.")
         return EXIT["hold"]
-    problem = fast_forward(default, sha)
+    problem = fast_forward(release, sha)
     if problem:
         print(f"Not promoted: {problem}.")
         return EXIT["hold"]
-    print(f"{default} is at {CHECKPOINT}{number} ({sha[:12]}).")
+    print(f"{release} is at {CHECKPOINT}{number} ({sha[:12]}).")
     return 0
 
 
@@ -1222,25 +1255,25 @@ def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) 
     return added
 
 
-def promotion_question(tag: str, default: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
     severe = [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
               for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
     advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
               f"Recommended: yes, no finding is high or critical and {checked}")
-    return f"Promote {tag} to {default}? {advice}. To promote: scripts/studio/land.py promote"
+    return f"Promote {tag} to {release}? {advice}. To promote: scripts/studio/land.py promote"
 
 
 def checkpoint(project: dict[str, Any]) -> int:
     project, _ = trunk_project(project, "checkpoint")
     profile = project["profile"]
     if not trunk(project):
-        raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the default branch")
-    default, integration = branches(project)
+        raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the release branch")
+    release, integration = branches(project, on_origin=True)
     if git("rev-parse", "--abbrev-ref", "HEAD") != integration:
         raise SystemExit(f"error: a checkpoint reviews {integration}: switch to it first")
-    git("fetch", "--quiet", "--tags", "origin", default, integration, check=False)
+    git("fetch", "--quiet", "--tags", "origin", release, integration, check=False)
     head = git("rev-parse", "HEAD")
     remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
     if remote and remote != head:
@@ -1254,11 +1287,11 @@ def checkpoint(project: dict[str, Any]) -> int:
     reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
     if last == head:
-        at = git("rev-parse", "--verify", "-q", f"origin/{default}", check=False) == last
-        print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{default} is at it." if at else
-              f"{default} is not at it: the builder promotes it with scripts/studio/land.py promote."))
+        at = git("rev-parse", "--verify", "-q", f"origin/{release}", check=False) == last
+        print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{release} is at it." if at else
+              f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
         return 0
-    base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{default}"
+    base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{release}"
     files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
     lenses = merge_policy.required_lenses(profile, files)
@@ -1294,8 +1327,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
-        lines.append(f"Tagged {tag}. {default} has not moved: the default branch moves only with the builder (CV-7).")
-        asks.append(promotion_question(tag, default, verdicts, smoke))
+        lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
+        asks.append(promotion_question(tag, release, verdicts, smoke))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
@@ -1407,8 +1440,9 @@ def protection_gaps(project: dict[str, Any]) -> dict[str, Any] | str:
     full = str(repo.get("full_name") or "")
     page = f"https://github.com/{full}/settings/branches" if full else "the repository's Settings > Branches"
     kind, power = token_power(repo, headers)
-    integration = str((project.get("profile", {}).get("merge") or {}).get("integration_branch") or "dev")
-    names = list(dict.fromkeys((integration, str(repo.get("default_branch") or "main"))))
+    merge = project.get("profile", {}).get("merge") or {}
+    default = str(repo.get("default_branch") or "main")
+    names = list(dict.fromkeys((str(merge.get("integration_branch") or "dev"), str(merge.get("release_branch") or default), default)))
     gaps: list[str] = []
     unread: list[str] = []
     on: list[str] = []

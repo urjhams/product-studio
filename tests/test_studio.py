@@ -462,6 +462,47 @@ class ProfileTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": []})
 
+    def test_the_release_branch_is_empty_by_default_and_a_plain_name_other_than_the_integration_branch(self):
+        # D-072: empty means the GitHub default branch, so no state changes.
+        for state in studio.PRESETS:
+            merge = studio.compile_profile(state)["merge"]
+            self.assertEqual((merge["release_branch"], merge["protected_branches"]), ("", list(studio.PROTECTED_BRANCHES)))
+        for name in ("main", "release/stable", "2024"):
+            with self.subTest(name=name):
+                merge = studio.compile_profile("production", {"merge": {"release_branch": name, "protected_branches": ["live"]}})["merge"]
+                self.assertEqual(merge["release_branch"], name)
+                self.assertEqual(merge["protected_branches"], list(dict.fromkeys([*studio.PROTECTED_BRANCHES, "live", name])))
+        for bad in ("dev", "-f", "a b", "main\n", "x:y", 7, None, ["main"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                studio.compile_profile("production", {"merge": {"release_branch": bad}})
+        with self.assertRaises(ValueError):
+            studio.compile_profile("production", {"merge": {"release_branch": "main", "integration_branch": "main"}})
+
+    def test_the_pin_names_the_release_branch_only_when_it_is_set(self):
+        for state in studio.PRESETS:
+            with self.subTest(state=state):
+                unset = studio.landing(studio.compile_profile(state))
+                self.assertIn("- Never work on the default branch.", unset)
+                self.assertIn("The default branch moves only when a person approves: `land.py promote`.", unset)
+                text = studio.landing(studio.compile_profile(state, {"merge": {"release_branch": "main"}}))
+                self.assertIn("- Never work on the release branch `main`.", text)
+                self.assertIn("The release branch `main` moves only when a person approves: `land.py promote`.", text)
+                self.assertNotIn("default branch", text)
+
+    def test_a_project_file_older_than_the_release_branch_loads_with_it_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            doc = studio.new_project("Demo", "production", "max")
+            studio.set_value(doc, "profile.merge.integration_branch", "trunk")
+            del doc["profile"]["merge"]["release_branch"]
+            studio.save(root, doc)
+            merge = studio.load(root)["profile"]["merge"]
+            self.assertEqual((merge["release_branch"], merge["integration_branch"]), ("", "trunk"))
+            studio.set_value(doc, "profile.merge.release_branch", "2024")
+            self.assertEqual(doc["profile"]["merge"]["release_branch"], "2024", "a branch name stays text")
+            studio.set_value(doc, "profile.merge.release_branch", "")
+            self.assertNotIn("2024", doc["profile"]["merge"]["protected_branches"])
+
     def test_event_and_prototype_run_trunk_mode_and_production_stacks_on_doubt_per_pull_request(self):
         # state: (merge policy, integration mode, review timing, leaf doubt)
         table = {"event": ("trunk_gate", "trunk", "checkpoint", "next_slice"),

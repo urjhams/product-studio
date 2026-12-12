@@ -45,6 +45,9 @@ MOVERS = {"checkout", "switch", "merge", "pull", "rebase", "reset", "cherry-pick
 
 def protected_branches(root) -> set[str]:
     names = set(profile(root).get("merge", {}).get("protected_branches") or DEFAULT_PROTECTED)
+    release = profile(root).get("merge", {}).get("release_branch")
+    if release:
+        names.add(str(release))
     head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if head:
         names.add(head.split("/", 1)[-1])
@@ -250,12 +253,13 @@ def floor(command: str, parsed: list[list[str]] | None) -> str:
 def ask_builder(root: Path) -> str:
     """D-033: what the agent asks the builder to do, step by step, so the floor is not the only thing in the way."""
     try:  # never let a strange project file turn the block into a crash, which would let the command run
-        integration = str(profile(root)["merge"]["integration_branch"])
+        merge = profile(root)["merge"]
+        integration, release = str(merge["integration_branch"]), str(merge.get("release_branch") or "")
     except Exception:
-        integration = "dev"
+        integration, release = "dev", ""
     default = (git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main").split("/", 1)[-1]
     return ("Ask the builder to close this path on GitHub: (1) the repository's Settings > Branches > edit the rule for "
-            f"{', then for '.join(dict.fromkeys((integration, default)))} > check \"Do not allow bypassing the above settings\" > "
+            f"{', then for '.join(dict.fromkeys((integration, release or default, default)))} > check \"Do not allow bypassing the above settings\" > "
             "Save; (2) give the agent a fine-grained personal access token for this repository only, with no Administration "
             "permission (Settings > Developer settings > Personal access tokens > Fine-grained tokens: Contents and Pull "
             "requests read and write, Metadata read), then run gh auth login --with-token. "

@@ -458,6 +458,21 @@ The gate on the release commit: `python3 -m pytest -q`, 753 passed (1,624 subtes
 
 Not verified in 3.7.0: no model was seen to follow the new lens lines; `planted_bugs.py` ran only on the test fixture, not on a real project's mutants; the CI template's manual run was not run on GitHub. The numbers in D-070 are Miseo's, measured in that project, not in the bundle. The migration of a 3.6.0 project was checked once, in a scratch folder.
 
+## v3.8.0
+
+Two layers on `dev` at 3.7.0: 3.8-01 in pull request #51, 3.8-02 on the branch `release-3.8.0` on top of it. The decisions are D-072 and D-073. Paid runs: none.
+
+| v3.8 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.8-01 | `d237652` | CI on #51 (`suite` and `floor`); D-072 | test_studio: test_the_release_branch_is_empty_by_default_and_a_plain_name_other_than_the_integration_branch, test_a_project_file_older_than_the_release_branch_loads_with_it_empty; test_land: the merge.release_branch cases; test_hooks_guards: test_the_release_branch_is_shared |
+| 3.8-02 | the commit of D-073 | the gate below; D-073 | test_release: test_all_three_manifests_say_3_8_0, test_the_readme_lists_what_a_3_7_0_project_must_change |
+
+The budget at 3.8.0, from `validate_bundle.py --budget`, in real tokens: always loaded 2,003 of 2,100, unchanged (frozen at 5,982 characters); the highest row with a 6,000 ceiling is still product-studio in build, production, 5,054. SKILL.md and the references hold 161 words more than at 3.7.0.
+
+The gate on the release tree, run before this paragraph was added: `python3 -m pytest -q`, 766 passed and 8 failed (1,657 subtests passed) on Python 3.12.12 in 14 min 30 s. The 8 come from that machine, not from the release: the 7 `SwiftCheckScriptTests` need `mktemp`, which its sandbox blocks, and `test_init_writes_a_number_only_with_a_check_command` expects no `gitleaks`, which is installed there; CI's `suite` passed on `d237652`, which holds all 8. `validate_bundle.py --report --budget`, `evals/run.py policy` and `replay event`, `prototype` and `production`, each exit 0 on Python 3.12.12; `validate_bundle.py --report --budget`, `policy`, `replay event` and `replay production`, each exit 0 on `/usr/bin/python3` 3.9.6. After this paragraph, `tests/test_release.py` and the bundle check ran again and passed.
+
+Not verified in 3.8.0: no real GitHub repository was promoted with the setting or had its default branch changed; `land.py` was tested against scratch repositories and the fake `gh`. No model was seen to follow the new lines, and no paid or model-backed eval ran. The migration of a 3.7.0 project was checked once, in a scratch folder: the install, the setting, the pin and `set-head`, not the pull request, the promotion or the change on GitHub.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

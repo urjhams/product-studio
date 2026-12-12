@@ -15,7 +15,7 @@ A decision on a pull request reads `.product-studio/project.json` from the base 
 
 - The base branch has no project file: the checkout's copy is used, and that is a doubt.
 - The checkout's project file differs from the base branch: that is a doubt too, because it is one of the gate files below. Under `auto_on_approve` it is a doubt unless every key that differs is routine state (D-029).
-- `land.py summary`, and `promote` in pr mode, merge nothing and read the checkout's copy.
+- `land.py summary`, and `promote` in pr mode, merge nothing. `summary` reads the checkout's copy. `promote` takes the mode and the release branch from the copy on `origin/<integration>`, and from the checkout only when origin has none: a release branch set only in the checkout changes nothing there.
 - In trunk mode, `land.py commit`, `checkpoint` and `promote` read the copy on `origin/<integration>` and refuse when there is none (see "Trunk mode").
 
 ## The floor and the doubts

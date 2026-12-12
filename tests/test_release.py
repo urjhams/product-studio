@@ -147,7 +147,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertLess(readme.index("## Migrating from 3.7.0"), readme.index("## Migrating from 3.6.0"))
         section = readme[readme.index("## Migrating from 3.7.0"):readme.index("## Migrating from 3.6.0")]
         for words in ("claude plugin update product-studio@urjhams", "Nothing changes when the key is empty",
-                      "A project without the review-loop install"):
+                      "A project without the review-loop install",
+                      # The release review: what moves the branch outside trunk mode, the edited copies, the use without land.py.
+                      "scripts/studio/land.py approved <n>", "docs/agent/release.md", "by hand before step 2", "the session card"):
             self.assertIn(words, section)
         steps = ("Run the review-loop install again", 'studio.py set "profile.merge.release_branch=main"', "as one pull request for the builder",
                  "Promote once", "Only then change the default branch on GitHub", "git remote set-head origin -a")

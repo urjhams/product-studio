@@ -350,7 +350,9 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     rules = profile.get("merge", {})
     integration = rules.get("integration_branch", "dev")
     git("fetch", "--quiet", "origin", integration, check=False)
-    copies = [copy.get("profile", {}).get("merge", {}) for copy in (base_project(integration), local) if copy]
+    # Only the names, read from the text: a broken copy there must not stop a pull request whose policy is the base's.
+    there = run("git", "show", f"origin/{integration}:{PROJECT_FILE}", check=False).stdout
+    copies = [{"release_branch": name} for name in re.findall(r'"release_branch"\s*:\s*"([^"]+)"', there)] + [local["profile"].get("merge", {})]
     files, files_missing = changed_files(info, base)
     notes: list[str] = []
     facts: dict[str, Any] = {
@@ -361,6 +363,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": checks_state(info.get("statusCheckRollup") or []),
         "base_kind": base_kind(base, rules, *copies),
+        "release_branches": [copy["release_branch"] for copy in (rules, *copies) if copy.get("release_branch")],
         "fix_rounds": fix_rounds(info["number"]),
         # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
         "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
@@ -468,14 +471,15 @@ def retarget(dependents: list[dict[str, Any]], base: str) -> bool:
     return moved
 
 
-def merge(info: dict[str, Any], rules: dict[str, Any]) -> None:
+def merge(info: dict[str, Any], rules: dict[str, Any], releases: list[str]) -> None:
+    """`releases`: the release branch in each copy of the project file gather() read, since the base's may predate the key."""
     number, method, branch, base = str(info["number"]), rules.get("method", "merge"), info["headRefName"], info["baseRefName"]
     dependents = gh_json("pr", "list", "--base", branch, "--state", "open", "--json", "number")
     # Deleting a branch closes the pull requests based on it, so the branch goes only after they moved.
     run("gh", "pr", "merge", number, f"--{method}", "--match-head-commit", info["headRefOid"])
     print(f"merged #{number} ({method})")
     moved = retarget(dependents, base)
-    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev"), rules.get("release_branch")}
+    shared = set(rules.get("protected_branches", [])) | {rules.get("integration_branch", "dev"), *releases}
     if branch in shared:
         return  # a shared branch outlives its promotion
     if not moved:
@@ -508,7 +512,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
                                                 f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
     if result["decision"] == "merge":
-        merge(info, project["profile"].get("merge", {}))
+        merge(info, project["profile"].get("merge", {}), facts["release_branches"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended

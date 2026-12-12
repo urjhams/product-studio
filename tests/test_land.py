@@ -380,6 +380,47 @@ class LandTests(LandCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(sh(self.repo, "git", "ls-remote", "origin", "refs/heads/stable"))
 
+    def test_the_release_branch_is_not_deleted_when_only_another_copy_names_it(self):
+        # stable into main, to bring main up to date: main's own copy of the project file predates the key.
+        def name(doc):
+            doc["profile"]["merge"].update(release_branch="stable")
+        for where in ("dev", "checkout"):
+            with self.subTest(where=where):
+                if where == "dev":
+                    self.change_base_project(name)
+                    sh(self.repo, "git", "push", "-q", "origin", "task:refs/heads/stable")
+                    sh(self.repo, "git", "switch", "-q", "-C", "task", "origin/main")  # the checkout lacks it
+                else:
+                    self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch=""))
+                    self.edit_checkout_project(name, commit=False)
+                self.pr(headRefName="stable", baseRefName="main", headRefOid=sh(self.repo, "git", "rev-parse", "HEAD"))
+                done = self.script("land.py", "approved", "7")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("merged #7", done.stdout)
+                self.assertIn("refs/heads/stable", self.origin_branches())
+
+    def test_a_broken_project_file_on_dev_does_not_stop_a_pull_request_into_main(self):
+        path = self.repo / ".product-studio/project.json"
+
+        def break_dev(text):
+            sh(self.repo, "git", "switch", "-q", "dev")
+            path.write_text(text)
+            sh(self.repo, "git", "commit", "-q", "-am", "break the project file")
+            sh(self.repo, "git", "push", "-q", "origin", "dev")
+            sh(self.repo, "git", "switch", "-q", "task")
+        break_dev('{"profile": {"merge": {"release_branch": ""},')
+        self.pr(baseRefName="main")
+        self.assertIn(self.NEEDS_PERSON, self.doubt())
+        # With another GitHub default, the name in the broken copy is still read: main needs a person.
+        self.github_default("trunk")
+        self.assertNotIn(self.NEEDS_PERSON, self.doubt())
+        break_dev('{"profile": {"merge": {"release_branch": "main"},')
+        self.assertIn(self.NEEDS_PERSON, self.doubt())
+        self.pr()  # into dev the policy is dev's own copy, so there it still stops
+        done = self.script("land.py", "status", "7")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("on dev is not valid JSON", done.stderr)
+
     def test_promote_opens_its_pull_request_into_the_release_branch(self):
         self.github_default("dev")
         self.change_base_project(lambda doc: doc["profile"]["merge"].update(release_branch="main"))

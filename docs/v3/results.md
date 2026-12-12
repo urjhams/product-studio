@@ -473,6 +473,19 @@ The gate on the release tree, run before this paragraph was added: `python3 -m p
 
 Not verified in 3.8.0: no real GitHub repository was promoted with the setting or had its default branch changed; `land.py` was tested against scratch repositories and the fake `gh`. No model was seen to follow the new lines, and no paid or model-backed eval ran. The migration of a 3.7.0 project was checked once, in a scratch folder: the install, the setting, the pin and `set-head`, not the pull request, the promotion or the change on GitHub.
 
+## v3.8.1
+
+Two layers on `dev` at 3.8.0: 3.8.1-01 in pull request #55, 3.8.1-02 on the branch `release-3.8.1` on top of it. The decisions are D-074, D-075 and D-076. Paid runs: none.
+
+| v3.8.1 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.8.1-01 | `ebc1f11` | CI on #55 (`suite` and `floor`); D-075 | the tests named in D-074 and D-075 |
+| 3.8.1-02 | the commit of D-076 | the gate below; D-076 | test_release: test_all_three_manifests_say_3_8_1, test_the_readme_lists_what_a_3_8_0_project_must_change |
+
+The always-loaded row (5,982 characters, 2,003 of 2,100 tokens) and the mechanism count (28) are unchanged from 3.8.0.
+
+Not verified in 3.8.1: no real GitHub repository was used with the changed scripts; `land.py` was tested against scratch repositories and the fake `gh`. No paid or model-backed eval ran. The source named for Q-048 and Q-049 was not found, so it was not read. The migration of a 3.8.0 project was checked once, in a scratch folder, without its pull request.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

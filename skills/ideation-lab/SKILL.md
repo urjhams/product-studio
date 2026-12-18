@@ -1,6 +1,6 @@
 ---
 name: ideation-lab
-description: Find, complete and lock a product idea before anything is built. Use when a hackathon, an event track or an MVP is ahead and the idea is not locked yet, and the user wants ideas brainstormed, asks whether an idea of their own fits a track or would score on the rubric, wants candidate ideas compared, wants the idea checked again because a track was added or changed, or wants the live demo script, the completion bar or the taste board written. Also use when the user asks for a professional's view on a product idea, such as a nurse's or a lawyer's. It creates a field expert agent for that. Runs blind idea generators, a separate critic and a completer, and ends with lock.md as the handoff document. Runs this one phase only. Not for setting up or resuming a project (product-studio), planning lanes or agent roles for a locked idea (team-forge), delivering or reviewing code (review-loop), or deciding what to do after the event (graduate).
+description: Find, complete and lock a product idea before anything is built. Use when a hackathon, an event track or an MVP is ahead and the idea is not locked yet, and the user wants ideas brainstormed, asks whether an idea of their own fits a track or would score on the rubric, wants candidate ideas compared, wants the idea checked again because a track was added or changed, or wants the live demo script, the completion bar or the taste board written. Also use for a professional's view on an idea (a nurse's, a lawyer's) with a field expert agent, or to lock your part in a team that already chose. Runs blind idea generators, a separate critic and a completer, and ends with lock.md as the handoff document. Runs this one phase only. Not for setting up or resuming a project (product-studio), planning lanes or agent roles for a locked idea (team-forge), delivering or reviewing code (review-loop), or deciding what to do after the event (graduate).
 ---
 
 # Ideation Lab
@@ -58,6 +58,8 @@ Each step has a timebox; the whole run takes about two hours. When one ends, dec
 | 4. Leverage map | 15 min | completer and builder | build or borrow per component, the riskiest assumption, the spike | `references/steps/4-leverage-map.md`, read before step 4 |
 | 5. Score and pick | 10 min | builder and session | `scorecard.md`, kill criteria | `references/steps/5-score-and-pick.md`, read before step 5 |
 | 6. Lock | 15 min | builder and session | `lock.md`, `live-demo.md`, `completion-bar.md`, `leverage-map.md` | `references/steps/6-lock.md`, read before step 6 |
+
+**Joining a team that already chose.** Skip steps 1 to 5 and write an adopted lock: `references/steps/6-lock.md`, read before step 6, section Adopted lock.
 
 ## States
 

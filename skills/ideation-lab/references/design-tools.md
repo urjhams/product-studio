@@ -53,3 +53,13 @@ How to tell: read the skills this session lists. A skill that is not listed is n
 - Claude Artifacts: the evidence is the harness's own tool, not a public document.
 - SF Symbols and Icon Composer: "manual only" is an absence claim, not proven.
 - Gemini image quota and price were not checked.
+
+## Designing against a contract
+
+When the builder's part is a UI that renders what someone else's service sends, the contract comes before the screens (seen in a project: Buildathon Berlin, 2026-12-17, where four screens were drawn first and redrawn as a catalog once the contract was read, D-077).
+
+1. Read the contract at the boundary first: the payloads the UI renders and the actions it sends.
+2. Draw a component catalog from it: one component per payload, one state per value the UI branches on (`route: A | B | none` is three states), and the contract's field names next to each state.
+3. A field the design needs and the contract lacks is a gap. Write it as a short issue for the contract owner, then cut it from the design or mark it pending. Never draw a value the service cannot send.
+4. Draw the demo flow last, as the catalog's components with fixture data, and only the states the demo path uses.
+5. Build against fixtures that match the contract, so the UI never waits for the service; switching to the real one is one setting.

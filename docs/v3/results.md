@@ -760,6 +760,16 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 - **Settling act:** a UI edit in a real project lands on the wrong element.
 - **State:** open
 
+### Q-050 Fetch the demo address instead of trusting the line (2026-12-18, D-077)
+
+- **Settling act:** a real project fills "Live since" while the address does not answer, or a demo is lost to an address that a check would have caught.
+- **State:** open
+
+### Q-051 Where an adopted lock hands over (2026-12-18, D-077)
+
+- **Settling act:** a real project runs an adopted lock and team-forge either helps the builder's part or is skipped by hand.
+- **State:** open
+
 ## Model-backed evals that were not run
 
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.

@@ -30,7 +30,7 @@ Who has the pain and what hurts: <two or three spoken sentences>
 
 ## How judges see it
 
-<!-- Copied from the track brief at lock. `ideation.py check --lock` needs the first line, and with "by URL" an address on the second. -->
+<!-- Event state: copied from the track brief at lock. `ideation.py check --lock` needs the first line, and with "by URL" an address on the second. A prototype has testers: write "not applicable". -->
 <!-- A URL is reserved at lock and goes live as a placeholder page at the first build checkpoint, before the first feature (D-077). -->
 
 - Judges see it: <live on stage | by URL | from a video | from the repository>

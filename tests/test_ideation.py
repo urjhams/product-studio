@@ -518,7 +518,25 @@ class JudgesAndAdoptedLockTests(IdeationCase):
 
     def test_an_answer_outside_the_four_is_refused(self):
         self.full_lock(DEMO.replace("live on stage", "we will see"))
-        self.assertIn("does not say how judges see the demo", self.problems("--lock"))
+        self.assertIn("use exactly one of live on stage, by URL", self.problems("--lock"))
+
+    def test_the_answer_and_the_address_may_be_written_the_usual_ways(self):
+        for answer, address in (("**by URL**", "HTTPS://TRAIL-CARD.DEV"), ("by URL (the judges' laptops)", "[demo](https://trail-card.dev)"),
+                                ("by URL", "<https://trail-card.dev>"), ("Live on stage (our laptop).", "not applicable")):
+            with self.subTest(answer=answer, address=address):
+                self.full_lock(DEMO.replace("live on stage", answer) + f"- URL: {address}\n")
+                done = self.run_script("check", "--lock")
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def as_state(self, state: str) -> None:
+        (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro", research="tavily")))
+
+    def test_only_the_event_state_asks_how_judges_see_the_demo(self):
+        for state in ("prototype", "production"):
+            with self.subTest(state=state):
+                self.as_state(state)
+                self.full_lock(DEMO.replace("- Judges see it: live on stage\n", ""))
+                self.assertNotIn("judges", self.problems("--lock").lower())
 
     def adopted(self, part: str) -> None:
         self.write(".product-studio/ideation/lock.md",
@@ -552,6 +570,27 @@ class JudgesAndAdoptedLockTests(IdeationCase):
         found = self.problems("--lock")
         self.assertIn("no completion-bar.md: an adopted lock needs it", found)
         self.assertIn("does not say how judges see the demo", found)
+
+    def test_an_adopted_lock_is_refused_outside_the_event_state(self):
+        self.as_state("prototype")
+        self.adopted(self.PART)
+        done = self.run_script("check", "--lock")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("is for joining a team at an event, and this project's state is prototype", done.stderr)
+
+    def test_the_part_is_read_under_its_own_heading(self):
+        for lock in ("# Lock\n\n- Adopted from: docs/PRD.md\n\n" + self.PART,
+                     "# Lock\n\n- Adopted from: docs/PRD.md\n\n### My part\n\n" + self.PART,
+                     "# Lock\n\n- Adopted from: docs/PRD.md\n\n" + self.PART + "\n## My part\n\n"):
+            with self.subTest(lock=lock):
+                self.adopted(self.PART)
+                self.write(".product-studio/ideation/lock.md", lock)
+                self.assertIn("lock.md has no i deliver", self.problems("--lock"))
+
+    def test_an_adopted_completion_bar_still_needs_eight_states(self):
+        self.adopted(self.PART)
+        self.write(".product-studio/ideation/completion-bar.md", "# Completion bar\n\nBH-001 open\n")
+        self.assertIn("fewer than eight states", self.problems("--lock"))
 
     def test_an_adopted_line_that_is_a_placeholder_is_a_normal_lock(self):
         self.adopted(self.PART)

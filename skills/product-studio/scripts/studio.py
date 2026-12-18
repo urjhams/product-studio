@@ -582,8 +582,23 @@ def save(root: Path, doc: dict[str, Any]) -> None:
         ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + "".join(f"{name}\n" for name in missing))
 
 
-# A filled "- Judges see it:" line in live-demo.md (D-077). ideation.py checks its value; the card only asks when it is missing.
-JUDGES_LINE = re.compile(r"^- Judges see it:[ \t]*[^<\s]", re.MULTILINE)
+# The "- Judges see it:" line of live-demo.md (D-077). ideation.py checks its value; the card only asks when it says nothing.
+JUDGES_LINE = re.compile(r"^- Judges see it:[ \t]*(.*)$", re.MULTILINE)
+SAYS_NOTHING = {"", "none", "n/a", "na", "tbd", "-", "?"}  # as ideation.py's EMPTY_WORDS
+
+
+def judges_missing(root: Path) -> bool:
+    """An event lock whose live-demo.md does not say how judges see the demo. Unreadable files are left to check --lock."""
+    ideation = root / ".product-studio/ideation"
+    try:
+        if not (ideation / "lock.md").is_file():
+            return False
+        text = re.sub(r"<!--.*?-->", "", (ideation / "live-demo.md").read_text(), flags=re.DOTALL)
+    except (OSError, UnicodeDecodeError):
+        return False
+    found = JUDGES_LINE.search(text)
+    value = found.group(1).strip() if found else ""
+    return value.lower() in SAYS_NOTHING or value.startswith("<")
 
 
 def card(root: Path) -> str:
@@ -603,8 +618,7 @@ def card(root: Path) -> str:
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
-    demo = root / ".product-studio/ideation/live-demo.md"
-    if (root / ".product-studio/ideation/lock.md").is_file() and demo.is_file() and not JUDGES_LINE.search(demo.read_text()):
+    if doc["state"] == "event" and judges_missing(root):
         # D-077: a lock written before the judges line existed. The builder is asked once, now, not at submission.
         lines.append("The lock predates D-077: `live-demo.md` does not say how judges see the demo. Before other work, ask the "
                      "builder (live on stage, by URL with its address, from a video, or from the repository), write the answer "

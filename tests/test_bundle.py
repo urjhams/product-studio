@@ -435,7 +435,18 @@ class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
                 with self.subTest(missing=missing):
                     (ideation / "live-demo.md").write_text("DS-00\n" + missing)
                     self.assertIn("predates D-077", studio.card(root))
+            for says_nothing in ("- Judges see it: TBD\n", "<!--\n- Judges see it: by URL\n-->\n"):
+                with self.subTest(says_nothing=says_nothing):
+                    (ideation / "live-demo.md").write_text("DS-00\n" + says_nothing)
+                    self.assertIn("predates D-077", studio.card(root))
+            (ideation / "live-demo.md").write_bytes(b"DS-00 \xff\xfe\n")  # not UTF-8: the other lines of the card still print
+            self.assertIn("Product Studio project", studio.card(root))
             (ideation / "live-demo.md").write_text("DS-00\n- Judges see it: by URL\n- URL: https://demo.pages.dev\n")
+            self.assertNotIn("predates D-077", studio.card(root))
+            (ideation / "live-demo.md").write_text("DS-00\n")
+            doc = studio.load(root)
+            doc["state"] = "prototype"  # a prototype has testers, not judges
+            studio.save(root, doc)
             self.assertNotIn("predates D-077", studio.card(root))
 
     def test_graduate_is_started_by_the_builder_only_and_its_description_is_not_always_loaded(self):

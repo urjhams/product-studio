@@ -41,11 +41,11 @@ SEAL = "seal"  # the run-log agent name of the entry that sealed ideas/builder.m
 REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed, for the critic to judge again
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
 PROTOTYPE = ("prototype", "mvp")  # the state ids that ask for a validation question; mvp is the old name
-FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
+FIELD = re.compile(r"<(?!!--|[Hh][Tt][Tt][Pp][Ss]?://)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>; not an <https://autolink>
 # How judges see the demo (live-demo.md). A URL is the one answer that needs work before the first feature (D-077).
 JUDGES_SEE = {"live on stage": "stage", "on stage": "stage", "stage": "stage", "by url": "url", "url": "url", "a url": "url",
               "from a video": "video", "video": "video", "from the repository": "repository", "repository": "repository"}
-ADDRESS = re.compile(r"https?://[^\s/<>]+\.[^\s<>]+")
+ADDRESS = re.compile(r"https?://[^\s/<>()\[\]]+\.[^\s<>()\[\]]+", re.IGNORECASE)  # also inside a Markdown link or <autolink>
 # An adopted lock is the builder's own part of a plan a team already chose: no lists, no scorecard (D-077).
 MY_PART = {"I deliver": "what this builder hands over", "I use from others": "what the part needs from teammates",
            "Contract": "where the shapes at the boundary are written, or \"none, I own both sides\"",
@@ -458,14 +458,24 @@ def line_value(text: str, label: str) -> str:
 def judges_problems(text: str) -> list[str]:
     """live-demo.md says how judges see the demo; a URL is named at lock, so it can go live before the first feature."""
     seen = line_value(text, "Judges see it")
-    kind = JUDGES_SEE.get(seen.lower().strip(" ."))
-    if not kind:
+    kind = JUDGES_SEE.get(re.sub(r"\s*\(.*\)$", "", re.sub(r"[*_`]", "", seen).strip(" .")).lower().strip(" ."))
+    if not seen:
         return ["live-demo.md does not say how judges see the demo: ask the builder now and write \"- Judges see it: "
                 "live on stage\", \"by URL\" (with \"- URL:\" and the address), \"from a video\" or \"from the repository\""]
-    if kind == "url" and not ADDRESS.fullmatch(line_value(text, "URL")):
+    if not kind:
+        return [f"live-demo.md says judges see the demo \"{seen}\": use exactly one of live on stage, by URL, "
+                "from a video or from the repository (a note in brackets after it is fine)"]
+    url = re.search(r"^- URL:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
+    if kind == "url" and not (url and ADDRESS.search(url.group(1))):
         return ["live-demo.md says judges open a URL but names no address: reserve it at lock (\"- URL: https://...\"), "
                 "so a placeholder page can go live before the first feature"]
     return []
+
+
+def my_part(text: str) -> str:
+    """The "## My part" section of lock.md, up to the next level-2 heading; "" when there is none."""
+    found = re.search(r"^## My part[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return found.group(1) if found else ""
 
 
 def adopted(root: Path) -> bool:
@@ -473,24 +483,31 @@ def adopted(root: Path) -> bool:
     return locked.is_file() and bool(line_value(locked.read_text(), "Adopted from"))
 
 
-def demo_problems(text: str) -> list[str]:
+def demo_problems(text: str, state: str) -> list[str]:
+    """The demo script's steps and reset; in the event state also how judges see it (D-077). A prototype has testers."""
     problems = []
     if len(set(re.findall(r"\bDS-(?!00)\d{2}\b", text))) < 3:
         problems.append("live-demo.md needs at least three steps (DS-01, DS-02, DS-03)")
     if "DS-00" not in text:
         problems.append("live-demo.md has no reset step (DS-00)")
-    return problems + judges_problems(text)
+    return problems + (judges_problems(text) if state == "event" else [])
 
 
 def check_adopted(root: Path) -> int:
     """A lock adopted from a team's plan: the builder's part, the demo and its states. No idea lists are asked for."""
     folder = root / IDEATION
     problems: list[str] = []
+    state = project(root).get("state")
+    if state != "event":
+        print(f"ideation: an adopted lock (\"- Adopted from:\") is for joining a team at an event, and this project's state "
+              f"is {state or 'not recorded'}: remove the line and lock the idea this project chose", file=sys.stderr)
+        return 1
     lock_text = re.sub(r"<!--.*?-->", "", (folder / "lock.md").read_text(), flags=re.DOTALL)
-    if "## My part" not in lock_text:
+    part = my_part(lock_text)
+    if not re.search(r"^## My part[ \t]*$", lock_text, re.MULTILINE):
         problems.append("an adopted lock.md has no \"## My part\" section: the builder's part of the team's plan")
     for label, ask in MY_PART.items():
-        if not line_value(lock_text, label):
+        if not line_value(part, label):
             problems.append(f"lock.md has no {label.lower()} ({ask}): an adopted lock names the builder's part")
     for name in ADOPTED_FILES:
         path = folder / name
@@ -502,7 +519,7 @@ def check_adopted(root: Path) -> int:
         if empty:
             problems.append(f"{name} has {len(empty)} empty field(s), the first is {empty[0]}")
         if name == "live-demo.md":
-            problems.extend(demo_problems(text))
+            problems.extend(demo_problems(text, state))
         if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
             problems.append("completion-bar.md lists fewer than eight states of the hero flow")
     for problem in problems:
@@ -595,7 +612,7 @@ def check(root: Path, lock: bool) -> int:
             if empty:
                 problems.append(f"{name} has {len(empty)} empty field(s), the first is {empty[0]}")
             if name == "live-demo.md":
-                problems.extend(demo_problems(text))
+                problems.extend(demo_problems(text, project(root).get("state")))
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
             if name == "completion-bar.md":

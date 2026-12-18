@@ -5,7 +5,8 @@
   ideation.py seal --idea <text>.. | --none   write ideas/builder.md before any generator runs; --none says the builder has no idea yet
   ideation.py log <agent> ...      record one agent run before it starts; refuses a generator that is not blind or runs before the seal
   ideation.py expert ...           write .claude/agents/expert-<slug>.md, a field expert for this project
-  ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents
+  ideation.py check [--lock]       verify the idea lists, the gate filter and, with --lock, the lock documents;
+                                   a lock with "- Adopted from:" is checked for the builder's part only
   ideation.py attribution          write docs/ATTRIBUTION.md from the locked leverage map (P2-14)
 
 The rules this script holds: a generator never sees another generator's ideas, the critic
@@ -41,6 +42,15 @@ REPAIRED = "repaired"  # ideas/repaired.md holds near misses a completer changed
 LOCK_FILES = ("lock.md", "live-demo.md", "completion-bar.md", "scorecard.md", "leverage-map.md")
 PROTOTYPE = ("prototype", "mvp")  # the state ids that ask for a validation question; mvp is the old name
 FIELD = re.compile(r"<(?!!--)[^<>\n]{1,120}>")  # a template field nobody filled, such as <one sentence>
+# How judges see the demo (live-demo.md). A URL is the one answer that needs work before the first feature (D-077).
+JUDGES_SEE = {"live on stage": "stage", "on stage": "stage", "stage": "stage", "by url": "url", "url": "url", "a url": "url",
+              "from a video": "video", "video": "video", "from the repository": "repository", "repository": "repository"}
+ADDRESS = re.compile(r"https?://[^\s/<>]+\.[^\s<>]+")
+# An adopted lock is the builder's own part of a plan a team already chose: no lists, no scorecard (D-077).
+MY_PART = {"I deliver": "what this builder hands over", "I use from others": "what the part needs from teammates",
+           "Contract": "where the shapes at the boundary are written, or \"none, I own both sides\"",
+           "Contract owner": "who changes the contract"}
+ADOPTED_FILES = ("lock.md", "live-demo.md", "completion-bar.md")
 TOOL = re.compile(r"WebSearch|WebFetch|mcp__[A-Za-z0-9._-]+__\*")  # the wildcard form only: one named tool is not what the writer produces
 MODEL = re.compile(r"[A-Za-z0-9._\[\]-]+")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -438,8 +448,75 @@ def genre_problems(text: str) -> list[str]:
     return []
 
 
+def line_value(text: str, label: str) -> str:
+    """The value after `- <label>:` outside comments, or "" when it is missing, a placeholder or says nothing."""
+    found = re.search(rf"^- {re.escape(label)}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)
+    value = found.group(1).strip() if found else ""
+    return "" if not value or value.startswith("<") or value.lower() in EMPTY_WORDS else value
+
+
+def judges_problems(text: str) -> list[str]:
+    """live-demo.md says how judges see the demo; a URL is named at lock, so it can go live before the first feature."""
+    seen = line_value(text, "Judges see it")
+    kind = JUDGES_SEE.get(seen.lower().strip(" ."))
+    if not kind:
+        return ["live-demo.md does not say how judges see the demo: \"- Judges see it: live on stage\", \"by URL\", "
+                "\"from a video\" or \"from the repository\", from the track brief"]
+    if kind == "url" and not ADDRESS.fullmatch(line_value(text, "URL")):
+        return ["live-demo.md says judges open a URL but names no address: reserve it at lock (\"- URL: https://...\"), "
+                "so a placeholder page can go live before the first feature"]
+    return []
+
+
+def adopted(root: Path) -> bool:
+    locked = root / IDEATION / "lock.md"
+    return locked.is_file() and bool(line_value(locked.read_text(), "Adopted from"))
+
+
+def demo_problems(text: str) -> list[str]:
+    problems = []
+    if len(set(re.findall(r"\bDS-(?!00)\d{2}\b", text))) < 3:
+        problems.append("live-demo.md needs at least three steps (DS-01, DS-02, DS-03)")
+    if "DS-00" not in text:
+        problems.append("live-demo.md has no reset step (DS-00)")
+    return problems + judges_problems(text)
+
+
+def check_adopted(root: Path) -> int:
+    """A lock adopted from a team's plan: the builder's part, the demo and its states. No idea lists are asked for."""
+    folder = root / IDEATION
+    problems: list[str] = []
+    lock_text = re.sub(r"<!--.*?-->", "", (folder / "lock.md").read_text(), flags=re.DOTALL)
+    if "## My part" not in lock_text:
+        problems.append("an adopted lock.md has no \"## My part\" section: the builder's part of the team's plan")
+    for label, ask in MY_PART.items():
+        if not line_value(lock_text, label):
+            problems.append(f"lock.md has no {label.lower()} ({ask}): an adopted lock names the builder's part")
+    for name in ADOPTED_FILES:
+        path = folder / name
+        if not path.is_file():
+            problems.append(f"no {name}: an adopted lock needs it")
+            continue
+        text = re.sub(r"<!--.*?-->", "", path.read_text(), flags=re.DOTALL)
+        empty = FIELD.findall(text)
+        if empty:
+            problems.append(f"{name} has {len(empty)} empty field(s), the first is {empty[0]}")
+        if name == "live-demo.md":
+            problems.extend(demo_problems(text))
+        if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
+            problems.append("completion-bar.md lists fewer than eight states of the hero flow")
+    for problem in problems:
+        print(f"ideation: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print("ideation ok: lock complete, adopted from the team's plan")
+    return 0
+
+
 def check(root: Path, lock: bool) -> int:
     folder = root / IDEATION
+    if lock and adopted(root):
+        return check_adopted(root)
     ideas, problems = read_lists(root)
     lenses = {name.rsplit("-", 1)[0] for name in ideas} - {BUILDER, REPAIRED}
     if len(lenses) < 2:
@@ -518,10 +595,7 @@ def check(root: Path, lock: bool) -> int:
             if empty:
                 problems.append(f"{name} has {len(empty)} empty field(s), the first is {empty[0]}")
             if name == "live-demo.md":
-                if len(set(re.findall(r"\bDS-(?!00)\d{2}\b", text))) < 3:
-                    problems.append("live-demo.md needs at least three steps (DS-01, DS-02, DS-03)")
-                if "DS-00" not in text:
-                    problems.append("live-demo.md has no reset step (DS-00)")
+                problems.extend(demo_problems(text))
             if name == "completion-bar.md" and len(set(re.findall(r"\bBH-\d{3}\b", text))) < 8:
                 problems.append("completion-bar.md lists fewer than eight states of the hero flow")
             if name == "completion-bar.md":

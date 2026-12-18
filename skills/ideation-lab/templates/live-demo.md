@@ -28,6 +28,16 @@ Who has the pain and what hurts: <two or three spoken sentences>
 |---|---|---|
 | DS-00 | <one action that returns the product to the first screen with seeded data> | <what proves it worked> |
 
+## How judges see it
+
+<!-- Copied from the track brief at lock. `ideation.py check --lock` needs the first line, and with "by URL" an address on the second. -->
+<!-- A URL is reserved at lock and goes live as a placeholder page at the first build checkpoint, before the first feature (D-077). -->
+
+- Judges see it: <live on stage | by URL | from a video | from the repository>
+- URL: <the address judges open, or "not applicable">
+- Live since: <when the placeholder page first answered at that address, or "not yet">
+- Checked from another network: <time and device, such as a phone on mobile data, or "not yet">
+
 ## Fallback
 
 - Triggers when: <the live part fails: network, device, crash>

@@ -8,6 +8,9 @@
 | The critic judged every idea and added none | `ideation.py check` | enforced |
 | Every finalist has a case against it (L5) | `ideation.py check` | enforced |
 | A lock has every document and no empty field | `ideation.py check --lock` | enforced |
+| `live-demo.md` says how judges see the demo, and "by URL" names an address (D-077) | `ideation.py check --lock` | enforced |
+| An adopted lock ("- Adopted from:") names the builder's part in four lines and has the demo and the completion bar (D-077) | `ideation.py check --lock` | enforced |
+| The URL answers before the first feature; the UI is designed from the contract before screens | `references/steps/6-lock.md`, `references/design-tools.md` | advisory: nothing fetches the address or reads the design |
 | Generators run in fresh contexts | separate subagents | advisory, weaker on a host without them |
 | The agents invent no problem; the timebox ends in a decision; score and lock decisions are asked in rounds of at most 4 questions, recommendation first | this file | advisory |
 

@@ -54,6 +54,9 @@ FILLED = "# Filled\n\nBH-001 BH-002 BH-003 BH-004 BH-005 BH-006 BH-007 BH-008\n\
 AI_TIER_HEAD = "\n## AI tier\n\n| Component | Chosen tier | Why the tier below fails |\n|---|---|---|\n"
 AI_TIER = AI_TIER_HEAD + "| Fork decision | rules | no tier below: a lookup in the route file does it |\n"
 
+DEMO = "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n\n- Judges see it: live on stage\n"
+
+
 class IdeationCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -320,7 +323,7 @@ class CheckTests(IdeationCase):
     def lock_with(self, first_lines: str) -> None:
         for name in ("scorecard.md", "leverage-map.md", "completion-bar.md"):
             self.write(f".product-studio/ideation/{name}", FILLED + AI_TIER)
-        self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n")
+        self.write(".product-studio/ideation/live-demo.md", DEMO)
         self.write(".product-studio/taste-board.md", "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n")
         self.write(".product-studio/ideation/lock.md", f"# Lock\n\n## Decision\n\n{first_lines}\n")
 
@@ -481,10 +484,88 @@ class CheckTests(IdeationCase):
         self.assertIn("at least three steps", found)
         self.assertIn("no reset step (DS-00)", found)
         self.assertNotIn("taste board", found)
-        self.write(".product-studio/ideation/live-demo.md", "# Live demo\n\nDS-00 reset, DS-01 open, DS-02 tap, DS-03 result\n")
+        self.write(".product-studio/ideation/live-demo.md", DEMO)
         done = self.run_script("check", "--lock")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("lock complete", done.stdout)
+
+
+class JudgesAndAdoptedLockTests(IdeationCase):
+    """D-077: how judges see the demo is decided at lock, and a builder who joins a team locks only their part."""
+
+    problems = CheckTests.problems
+    lock_with = CheckTests.lock_with
+
+    def full_lock(self, demo: str) -> None:
+        self.two_lists_and_a_verdict()
+        self.lock_with("- Idea ID: user-pain-1\n- Overruled gate: none")
+        self.write(".product-studio/ideation/live-demo.md", demo)
+
+    def test_a_lock_says_how_judges_see_the_demo(self):
+        self.full_lock(DEMO.replace("- Judges see it: live on stage\n", ""))
+        self.assertIn("live-demo.md does not say how judges see the demo", self.problems("--lock"))
+        for answer in ("live on stage", "From a video", "from the repository", "by URL"):
+            with self.subTest(answer=answer):
+                self.full_lock(DEMO.replace("live on stage", answer) + "- URL: https://trail-card.pages.dev\n")
+                done = self.run_script("check", "--lock")
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_url_demo_names_its_address_at_lock(self):
+        for address in ("", "not applicable", "<the address judges open>", "trail-card", "https://localhost"):
+            with self.subTest(address=address):
+                self.full_lock(DEMO.replace("live on stage", "by URL") + (f"- URL: {address}\n" if address else ""))
+                self.assertIn("says judges open a URL but names no address", self.problems("--lock"))
+
+    def test_an_answer_outside_the_four_is_refused(self):
+        self.full_lock(DEMO.replace("live on stage", "we will see"))
+        self.assertIn("does not say how judges see the demo", self.problems("--lock"))
+
+    def adopted(self, part: str) -> None:
+        self.write(".product-studio/ideation/lock.md",
+                   "# Lock\n\n## Decision\n\n- Adopted from: docs/PRD.md\n- Project state: event\n\n## My part\n\n" + part)
+        self.write(".product-studio/ideation/live-demo.md", DEMO)
+        self.write(".product-studio/ideation/completion-bar.md", FILLED)
+
+    PART = ("- I deliver: the chat UI wired to the agent\n- I use from others: the agent stream\n"
+            "- Contract: issue #9\n- Contract owner: Engineer A\n")
+
+    def test_an_adopted_lock_needs_no_idea_lists_scorecard_or_leverage_map(self):
+        self.adopted(self.PART)
+        done = self.run_script("check", "--lock")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("adopted from the team's plan", done.stdout)
+
+    def test_an_adopted_lock_names_the_builders_part(self):
+        self.adopted(self.PART.replace("- Contract owner: Engineer A\n", "- Contract owner: <who changes the contract>\n"))
+        found = self.problems("--lock")
+        self.assertIn("lock.md has no contract owner", found)
+        self.adopted("")
+        found = self.problems("--lock")
+        for label in ("i deliver", "i use from others", "contract (", "contract owner"):
+            with self.subTest(label=label):
+                self.assertIn(f"lock.md has no {label}", found)
+
+    def test_an_adopted_lock_still_needs_the_demo_and_its_states(self):
+        self.adopted(self.PART)
+        (self.root / ".product-studio/ideation/completion-bar.md").unlink()
+        self.write(".product-studio/ideation/live-demo.md", DEMO.replace("- Judges see it: live on stage\n", ""))
+        found = self.problems("--lock")
+        self.assertIn("no completion-bar.md: an adopted lock needs it", found)
+        self.assertIn("does not say how judges see the demo", found)
+
+    def test_an_adopted_line_that_is_a_placeholder_is_a_normal_lock(self):
+        self.adopted(self.PART)
+        self.write(".product-studio/ideation/lock.md", "# Lock\n\n- Adopted from: <the team's plan>\n")
+        self.assertIn("no gate-filter.md", self.problems("--lock"))
+
+    def test_the_templates_and_the_step_carry_the_rules(self):
+        self.assertIn("- Judges see it:", (TEMPLATES / "live-demo.md").read_text())
+        self.assertIn("How judges see the demo", (TEMPLATES / "track-brief.md").read_text())
+        self.assertIn("- Adopted from:", (TEMPLATES / "lock.md").read_text())
+        step = (SKILL.parent / "references/steps/6-lock.md").read_text()
+        for heading in ("## How judges see it", "## Adopted lock: joining a team that already chose"):
+            self.assertIn(heading, step)
+        self.assertIn("## Designing against a contract", (SKILL.parent / "references/design-tools.md").read_text())
 
 
 class SealGraderTests(unittest.TestCase):

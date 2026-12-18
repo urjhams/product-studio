@@ -37,6 +37,7 @@ Minimum count to use: <n>
 
 - Form or platform: <where>
 - Required items: <repo, demo link, video, description>
+- How judges see the demo: <live on stage | by URL | from a video | from the repository>, from <the page that says so, or the organiser asked>
 - Video required: <yes or no, length limit>
 
 ## Deadlines

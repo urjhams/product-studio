@@ -460,8 +460,8 @@ def judges_problems(text: str) -> list[str]:
     seen = line_value(text, "Judges see it")
     kind = JUDGES_SEE.get(seen.lower().strip(" ."))
     if not kind:
-        return ["live-demo.md does not say how judges see the demo: \"- Judges see it: live on stage\", \"by URL\", "
-                "\"from a video\" or \"from the repository\", from the track brief"]
+        return ["live-demo.md does not say how judges see the demo: ask the builder now and write \"- Judges see it: "
+                "live on stage\", \"by URL\" (with \"- URL:\" and the address), \"from a video\" or \"from the repository\""]
     if kind == "url" and not ADDRESS.fullmatch(line_value(text, "URL")):
         return ["live-demo.md says judges open a URL but names no address: reserve it at lock (\"- URL: https://...\"), "
                 "so a placeholder page can go live before the first feature"]

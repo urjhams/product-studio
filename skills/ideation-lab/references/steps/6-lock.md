@@ -4,7 +4,7 @@
 
 ## How judges see it
 
-Copy the answer from the track brief into `live-demo.md`. When judges open a URL, the address is reserved now and the first build checkpoint is a placeholder page answering at it, before the first feature: fill "Live since" then, and "Checked from another network" from a device that is not on the team's network. Stop deploying 30 minutes before the submission deadline. A project the judges cannot open scores like one that was not built (seen in a project: Buildathon Berlin, 2026-12-17, D-077).
+Copy the answer from the track brief into `live-demo.md`. When judges open a URL, the address is reserved now and the first build checkpoint is a placeholder page answering at it, before the first feature: fill "Live since" then, and "Checked from another network" from a device that is not on the team's network. Stop deploying 30 minutes before the submission deadline. A project the judges cannot open scores like one that was not built (seen in a project: Buildathon Berlin, 2026-12-17, D-077). A project locked before this line existed is caught at the start of the next session: the session card says the line is missing, and the session asks the builder at once, writes the answer and runs `check --lock` again.
 
 ## Adopted lock: joining a team that already chose
 

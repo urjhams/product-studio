@@ -247,7 +247,7 @@ Version 3.9.0 adds no field to the project file. It asks for one new line in a l
 
 Then in each project, from its root:
 
-1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.8.1 project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, the agents `fixer`, `lens-correctness`, `lens-tests` and `lens-correctness-tests`, and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.8.1 project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `mutation_check.py` (production only), the agents `fixer`, `lens-correctness`, `lens-tests` and `lens-correctness-tests`, and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
 2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` and `.claude/**` are sensitive paths.
 
 **A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`.

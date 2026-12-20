@@ -134,6 +134,7 @@ Blocked twice by the same guard: do not look for a way around it. Read `../produ
 | Read | When |
 |---|---|
 | `references/lenses.md` | before briefing a lens, and when a finding is disputed |
+| `references/bug-fix.md` | the task is a bug, before changing code |
 | `references/ui-proof.md` | a UI change needs a proof file (`profile.review.ui_proof` is `hero` or `on`) |
 | `references/merge-policy.md` | explaining or tuning the policy, the sensitive paths, auto mode |
 | `references/stacking.md` | a pull request was stacked, or a stack is being landed |

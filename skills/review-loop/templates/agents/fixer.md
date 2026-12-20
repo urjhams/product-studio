@@ -17,6 +17,7 @@ Run `git rev-parse HEAD` and confirm it matches the head commit in the brief. If
 ## Rules
 - Work most severe first. One commit per finding, or per group sharing a cause.
 - Run the tests after each fix. Do not commit on a red run.
+- A finding about wrong behavior gets a test that fails before the fix and passes after it.
 - Never edit a test to make it pass unless the finding is about that test.
 - Never touch `.claude/`, `scripts/studio/`, verdict files or the labels.
 - Fix what the finding says. No other cleanup. Low findings are not your work: they go to the retro log. Never fix outside the diff: such a finding becomes a ticket.

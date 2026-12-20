@@ -255,7 +255,9 @@ class InstallTests(ModuleCase):
         text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
         for word in ("docs/agent/proof/", "description", "ui_proof"):
             self.assertIn(word, text)
-        self.assertIn("XCTAttachment", (ROOT / "skills/review-loop/references/ui-proof.md").read_text())
+        proof = (ROOT / "skills/review-loop/references/ui-proof.md").read_text()
+        for word in ("XCTAttachment", "page.screenshot({ path: 'docs/agent/proof/BH-012/", "waitUntil: 'commit'"):  # Apple, web, first value
+            self.assertIn(word, proof)
         self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
 
     def test_the_taste_lens_reads_the_genre_statements_of_the_lock(self):

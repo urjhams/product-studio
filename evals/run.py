@@ -8,6 +8,7 @@
   run.py triggers [--skill NAME] [--runs N]     78 trigger cases: 8 that should and 8 that should not per skill, but graduate 0 and 8, product-studio 16 and 6
   run.py flow NAME [--runs N] [--keep-temp]     setup, ideation-max, ideation-pro, team-forge-max, team-forge-pro
   run.py loop [...]                             one full loop in a scratch project (see loop/run_loop.py)
+  run.py lenses [--check] [...]                 planted bugs: what each review lens catches (see lenses.py; --check is free)
   run.py summary NAME                           print the result of an earlier run again
 
 Trigger cases and flows go through the official `claude plugin eval` command, which runs each case in an
@@ -134,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["loop"]:
         # Its options belong to loop/run_loop.py: hand them over as written.
         return subprocess.run([sys.executable, str(HERE / "loop/run_loop.py"), *argv[1:]]).returncode
+    if argv[:1] == ["lenses"]:
+        return subprocess.run([sys.executable, str(HERE / "lenses.py"), *argv[1:]]).returncode
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("units")

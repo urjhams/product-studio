@@ -1366,3 +1366,12 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** `lock.md` gains "- Measured by:" in the prototype lines, and `ideation.py check --lock` fails a prototype lock where it is missing, a placeholder or says nothing. `prototype-build.md`: what it records works before the first tester session.
 - **A project locked before this:** as with the judges line (D-077), the session card asks at the start of the next session, and `check --lock` fails until the line is there. Nothing else reads the line, so an older lock loads and builds as before. `lock.md` is the builder's (D-017): the card gives them the line.
 - **Label:** enforced that the line is there; that the recording works is advisory.
+
+## D-081 An eval for the review lenses: planted bugs and clean changes (2026-12-20, #62)
+
+- **Kind:** delivery half, allowed by D-078. It measures; it changes no lens.
+- **Failure it answers:** no eval showed whether a lens finds a known bug, so nobody could tell whether a changed brief is better or worse.
+- **Built:** `evals/lenses.py` (`run.py lenses`). Ten small Python changes with one bug each and three clean ones, for the correctness, tests and security lenses. Each passes its own tests. A run opens the installed lens agent (`claude --agent`) in a scratch production project with the usual brief and grades the verdict it recorded: caught, missed, clean, false alarm or no verdict. No judge model.
+- **One case is a baseline on purpose:** `fix-without-a-guard-test` is a bug fix with no test that fails without it. No brief asks for one before #63.
+- **Limits:** Python only, one short file per change, one known bug: a higher score here is not a higher score on a real pull request. The words that count as naming the bug are a pattern, so read a miss before believing it.
+- **Cost:** at most 0.75 USD a run, 9.75 USD for one run of every case. Not run when this was written: the builder approves each paid run.

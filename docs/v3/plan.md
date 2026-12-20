@@ -219,6 +219,21 @@ Built on `dev` at 3.8.0: two bug fixes in the delivery half by the builder's ord
 | 3.8.1-01 | `fix/person-landings-round-cap`, #55 | A landing a person approved is not counted as the policy's; the fixer round limit is at most 3 and `--limit` only lowers it | D-074, D-075 |
 | 3.8.1-02 | `release-3.8.1` | Version 3.8.1 in the three manifests, the README section "Migrating from 3.8.0", this plan and the results | D-076 |
 
+## v3.9.0 (2026-12-20)
+
+Built on `dev` at 3.8.1 with D-077: the gaps found against addyosmani/agent-skills 0.6.20, one issue and one pull request each, stacked, then the release.
+
+| v3.9 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.9-01 | `v3.9/01-exposure`, issue #60 | `graduate` asks what a deployed project exposes | D-078, D-079 |
+| 3.9-02 | `v3.9/02-measured-by`, issue #61 | A prototype lock says how its kill metric is measured | D-080 |
+| 3.9-03 | `v3.9/03-lens-eval`, issue #62 | `evals/lenses.py`: planted bugs and clean changes for the review lenses | D-081 |
+| 3.9-04 | `v3.9/04-bug-method`, issue #63 | `bug-fix.md`, and the lenses look for a guard test | D-082 |
+| 3.9-05 | `v3.9/05-weakened-checks`, issue #64 | The merge policy flags a change that weakens the checks | D-083 |
+| 3.9-06 | `v3.9/06-quality-bars`, issue #65 | Coverage and performance bars that run, a reason for each one not set | D-084 |
+| 3.9-07 | `v3.9/07-web-proof`, issue #66 | A browser path for the UI proof | D-085 |
+| 3.9-08 | `v3.9/08-release`, issue #67 | Version 3.9.0 in the three manifests, the README section "Migrating from 3.8.1", this plan and the results | D-086 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

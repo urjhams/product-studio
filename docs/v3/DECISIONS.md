@@ -1409,3 +1409,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** a Playwright pattern that writes a screenshot per behavior into the same `docs/agent/proof/<BH-id>/`, and the first-value test for the web. The merge policy needs no change: it reads the folder, not the tool.
 - **Run before it was written down:** with Playwright 1.62.1 on a small page, the first-value test passed at 5 seconds, failed at 100 milliseconds and wrote the file.
 - **Not built:** a lint guardrail for Node. `audit-round.md` wants a template to run on a real repository first, and the builder has not named one.
+
+## D-086 Version 3.9.0 (2026-12-20, #67)
+
+- **What is in it:** D-077, which was on `dev` unreleased, and D-078 to D-085.
+- **Why a minor version:** a new doubt in the merge policy, a new lock line, a new eval and two new references. No new field, command or mechanism.
+- **Built:** version 3.9.0 in the three manifests; README "## Migrating from 3.8.1" (its step 1 checked in a scratch folder, on a production, an event and a prototype project made with the 3.8.1 bundle), the version line, the list of versions and the Releasing line; `RELEASED_STUDIO` names e2047a5 as 3.9.0; `docs/v3/plan.md` and `results.md` gain their 3.9.0 sections; the stale lines on which evals ran are corrected in `results.md` and `evals/README.md`.
+- **A name left out of public text:** #60 first named the builder's project and what a review found missing on its server. The builder said it does not belong in this repository's issue, so the issue and D-079 say only what `graduate` lacked.
+- **Order:** the builder, 2026-12-20: "Start the plan".

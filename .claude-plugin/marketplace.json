@@ -11,6 +11,15 @@
       "description": "From \"I have a hackathon or an MVP to build\" to a product that demos itself, on a reviewed and merged codebase: blind ideation with a separate critic, lanes with file ownership, review lenses, and a merge decision made by a script.",
       "version": "3.9.0",
       "category": "workflow"
+    },
+    {
+      "name": "ponytail",
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      },
+      "description": "Recommended beside Product Studio for coding: the least code that works (YAGNI, standard library first, no unrequested abstractions). By Dietrich Gebert, MIT, installed from its own repository.",
+      "category": "development"
     }
   ]
 }

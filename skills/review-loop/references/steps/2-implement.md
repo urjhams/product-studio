@@ -1,6 +1,6 @@
 # Step 2. Implement
 
-**2. Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog.
+**2. Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog. Write the least code that passes: no abstraction, file or dependency the task does not need (the ponytail plugin, when installed, says more).
 
 When the task is a bug, read `references/bug-fix.md` before changing code: reproduce, localize, reduce, fix the cause, and a guard test that fails without the fix.
 

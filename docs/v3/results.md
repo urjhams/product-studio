@@ -749,7 +749,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 - **Settling act:** one Max session with Ultracode off, run by the builder.
 - **State:** open
 
-### Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+### Q-044 Restore lens-validation-impact if a builder's prototype pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
 
 - **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
 - **State:** open

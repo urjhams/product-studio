@@ -302,6 +302,63 @@ ROUTING_TABLE = [
 ]
 
 
+# name, diff, a word of the reason ("" when the change weakens nothing): D-083.
+WEAKENED = [
+    ("a skipped Swift test", diff("Tests/RouteTests.swift", " func testLoads() throws {\n+    throw XCTSkip(\"flaky\")\n     XCTAssertTrue(ok)\n }\n"), "a test is skipped"),
+    ("a skipped JavaScript test", diff("web/route.test.ts", "-it('loads', () => {\n+it.skip('loads', () => {\n   expect(a).toBe(1);\n });\n"), "a test is skipped"),
+    ("a skipped pytest test", diff("tests/test_route.py", "+@pytest.mark.skip(reason='later')\n def test_loads():\n     assert a\n"), "a test is skipped"),
+    ("an expected failure", diff("tests/test_route.py", "+@unittest.expectedFailure\n def test_loads():\n     assert a\n"), "a test is skipped"),
+    ("a deleted test", diff("tests/test_route.py", "-def test_loads():\n-    assert a\n def test_saves():\n     assert b\n"), "a test is deleted"),
+    ("a suppression for the linter", diff("App/Logic/Score.swift", "+// swiftlint:disable:next force_cast\n let a = b as! C\n"), "a checker is silenced"),
+    ("a type checker told to look away", diff("web/a.ts", "+// @ts-ignore\n a = b\n"), "a checker is silenced"),
+    ("a noqa comment", diff("app/a.py", "-import os\n+import os  # noqa: F401\n"), "a checker is silenced"),
+    ("a Python stub", diff("app/a.py", " def total(x):\n+    raise NotImplementedError\n"), "unfinished code"),
+    ("a Swift stub", diff("App/A.swift", "+    fatalError(\"not implemented\")\n"), "unfinished code"),
+    ("an empty JavaScript catch", diff("web/a.ts", "+try { a() } catch (e) {}\n"), "an error is caught and dropped"),
+    ("an empty Swift catch over two lines", diff("App/A.swift", " do {\n     try a()\n+} catch {\n+}\n"), "an error is caught and dropped"),
+    ("a catch whose body was removed", diff("web/a.ts", " try { a() } catch (e) {\n-  report(e);\n }\n"), "an error is caught and dropped"),
+    ("a Python except that passes", diff("app/a.py", " try:\n     a()\n+except ValueError:\n+    pass\n"), "an error is caught and dropped"),
+    # clean changes
+    ("a new test and its code", diff("tests/test_route.py", "+def test_loads():\n+    assert a\n") + diff("app/a.py", "+def a():\n+    return 1\n"), ""),
+    ("a renamed test", diff("tests/test_route.py", "-def test_loads():\n+def test_loads_the_route():\n     assert a\n"), ""),
+    ("a test moved to another file", diff("tests/test_a.py", "-def test_loads():\n-    assert a\n") + diff("tests/test_b.py", "+def test_loads():\n+    assert a\n"), ""),
+    ("a suppression that only moved", diff("app/a.py", "-import os  # noqa: F401\n import sys\n+import os  # noqa: F401\n"), ""),
+    ("a suppression and a skip taken out", diff("app/a.py", "-import os  # noqa\n+import os\n") + diff("tests/test_a.py", "-@pytest.mark.skip\n def test_a():\n     assert a\n"), ""),
+    ("an old empty catch beside the change", diff("web/a.ts", " try { a() } catch (e) {}\n+b();\n"), ""),
+    ("a catch that says why it drops the error", diff("app/a.py", "+except FileNotFoundError:\n+    # no cache yet\n+    pass\n"), ""),
+    ("a catch that handles the error", diff("App/A.swift", "+} catch {\n+    report(error)\n+}\n"), ""),
+    ("an abstract method", diff("app/a.py", "+    @abstractmethod\n+    def a(self):\n+        raise NotImplementedError\n"), ""),
+    ("rows skipped in a test", diff("tests/test_a.py", "+def test_a():\n+    assert rows.skip(1) == []\n"), ""),
+    ("the words in a document", diff("docs/notes.md", "+Use `# noqa` and `it.skip` sparingly.\n"), ""),
+]
+
+
+class WeakenedChecksTests(unittest.TestCase):
+    """D-083: a change that gets to green by weakening the checks is a doubt a person can waive."""
+
+    def test_each_pattern_and_clean_changes(self):
+        for name, text, expected in WEAKENED:
+            with self.subTest(name):
+                found = merge_policy.weakened(text)
+                self.assertEqual(len(found), 1 if expected else 0, found)
+                if expected:
+                    self.assertIn(expected, found[0])
+
+    def test_a_hit_stacks_a_leaf_and_a_person_can_waive_it(self):
+        text = diff("App/Logic/Score.swift", "+// swiftlint:disable:next force_cast\n let a = b as! C\n")
+        change = facts(diff=text)
+        result = merge_policy.decide(change, profile("production"))
+        self.assertEqual((result["decision"], result["class"], result["floor"]), ("stack", "leaf", []))
+        self.assertIn("a checker is silenced", " ".join(result["reasons"]))
+        self.assertEqual(merge_policy.decide({**change, "approved_by_person": True}, profile("production"))["decision"], "merge")
+        self.assertEqual(merge_policy.decide(facts(diff=REFACTOR), profile("production"))["decision"], "merge")
+        self.assertNotIn("silenced", " ".join(merge_policy.decide(change, profile(merge_policy="auto_on_approve"))["doubt"]))
+
+    def test_the_test_paths_are_those_of_revert_and_rerun(self):
+        import mutation_check
+        self.assertEqual(merge_policy.TEST_PATH.pattern, mutation_check.TEST_PATH.pattern)
+
+
 class MergePolicyTests(unittest.TestCase):
     def test_the_routing_table(self):
         for name, given, rules, decision, word in ROUTING_TABLE:

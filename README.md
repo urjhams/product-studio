@@ -146,7 +146,7 @@ integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
 
 Other `land.py` commands: `inbox` reads your comments on waiting pull requests and prints what the next run does (it never merges on a comment), `labels` prints the five ticket-state labels, `ready-for-human` labels a pull request only when its body is a brief, and `release --stage <n> --crash-free <percent>` prints the answer `docs/agent/release.md` gives for that stage (production; `promote` refuses until that file is filled).
 
-An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
+An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, no weakened check (a skipped or deleted test, a suppression comment, a stub, an empty catch), two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 

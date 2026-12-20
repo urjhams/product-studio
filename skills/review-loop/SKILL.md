@@ -91,7 +91,7 @@ Every condition must hold for an automatic merge:
 - every required lens recorded a pass on that commit, and no finding of medium severity or higher is open;
 - the diff is under the size limit (400 changed lines by default);
 - no sensitive path is touched: auth, payments, migrations, CI configuration, secrets, dependency manifests, infrastructure, and the hooks, settings and scripts of this loop;
-- the change is not spine;
+- the change is not spine, and it weakens no check (a skipped or deleted test, a suppression comment, a stub, an empty catch);
 - at least two lenses report high confidence;
 - on a UI pull request, the taste lens passed;
 - the base is the integration branch. The default branch moves only when a person approves;

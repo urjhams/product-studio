@@ -1384,3 +1384,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **A guard test needs no `BH-` tag:** a new tagged test is spine and would stack every fix for the builder. The lenses do not call it an orphan.
 - **Label:** advisory. The lens judges from the code whether the test would fail; only revert-and-rerun proves it, on spine changes.
 - **Briefs:** `lens-correctness-tests` is now 384 words and frozen there (D-044); `lens-correctness` is now 363 words and frozen there (D-044); `lens-tests` is now 382 words and frozen there (D-044). Each gained one sentence for #63 and replaced none.
+
+## D-083 The merge policy flags a change that weakens the checks (2026-12-20, #64)
+
+- **Kind:** delivery half, allowed by D-078. Seen elsewhere: the floor guard of addyosmani/agent-skills 0.6.20 (`constraint-driven-development`), read 2026-12-20. Not seen in a project.
+- **Failure it answers:** an agent gets to green by weakening what checks it. Only a `BH-` tagged test was guarded: any other skipped or deleted test, a suppression comment, a stub or an empty catch landed if no lens noticed.
+- **Built:** `merge_policy.weakened`, pure, from the same diff `classify` reads. A hit is a doubt, so a person can waive it, under every policy but `auto_on_approve`, which trusts the review. In production a leaf with a hit stacks and does not go to the fixer: the fixer could hide it. In trunk mode `land.py commit` lands and prints a note. Only lines the change adds count; a moved line cancels out; a catch with a comment that says why passes.
+- **Limits:** patterns, not a parser. It does not see an assertion made weaker, a test emptied, a threshold lowered in a tool's own configuration, or a test swapped for a worse one in the same file. A lowered bar in `CONSTRAINTS.md` is spine already. A string that holds one of the patterns is a false alarm.

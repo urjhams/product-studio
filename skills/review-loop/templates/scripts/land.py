@@ -1179,6 +1179,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
                   "and name the test that produced it in the message. Nothing was committed.")
             return EXIT["hold"]
+    weaker = merge_policy.weakened(pathspec_diff(paths))
     git("add", "-A", "--", *paths)
     git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
     pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)
@@ -1188,6 +1189,8 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
                          "The commit was undone and the changes are kept: run land.py commit again")
     trace(task=message, outcome="landed", commit=git("rev-parse", "--short=12", "HEAD"), **{"class": change})
     print(f"landed {git('rev-parse', '--short=12', 'HEAD')} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
+        print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
 
 

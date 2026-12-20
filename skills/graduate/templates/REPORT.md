@@ -26,6 +26,18 @@ Evidence that drove it:
 
 - <finding>: <file or measurement>
 
+## What is exposed
+
+Nothing deployed: say so and delete the table. An answer is a file path, a measurement or "not checked".
+
+| Ask | Answer | Evidence |
+|---|---|---|
+| Addresses that answer without signing in | | |
+| Who may call, and whose records | | |
+| Rate limits | | |
+| Spending caps at paid providers | | |
+| Where the keys live | | |
+
 ## Decisions
 
 | ID | ADR | One line |

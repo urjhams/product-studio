@@ -1432,3 +1432,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Order:** the builder, 2026-12-20, on an issue that named one of their projects and what a review found missing on its server: "this is not this repo issue should it?", then "can you handle both?".
 - **Built:** the mechanism ledger (`module.json` and the README rows made from it), `DECISIONS.md`, `OPEN_QUESTIONS.md` and `results.md` say "a builder's project" where they named one, and no longer say which protections it lacked. The dates and what the bundle learned stay.
 - **Rule from here:** an issue, a commit or a document in this public repository says what the bundle lacks and that a project showed it, never which project. Earlier commits keep the old text in the history.
+
+## D-089 Ponytail, recommended for coding, from its own repository (2026-12-21)
+
+- **Order:** the builder, 2026-12-21: "since I want the skill always include it to coding, go as your recommendation", after asking whether ponytail could be included or linked.
+- **Built:** `marketplace.json` lists ponytail (Dietrich Gebert, MIT) from its own GitHub repository, so `claude plugin install ponytail@urjhams` installs it beside Product Studio and it updates from its source. The README's install lines name it. Step 2 and the fixer brief each gain one line: the least code that passes, no abstraction, file or dependency the task does not need.
+- **Not taken:** a copy or a link inside this plugin. A link points at a folder only one machine has. A copy goes stale, and ponytail's start-up instructions would load in every session, far past the frozen always-loaded text (5,982 characters).
+- **Label:** advisory. Nothing checks that ponytail is installed or that a change is small.

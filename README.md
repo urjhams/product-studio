@@ -32,6 +32,7 @@ What is different from "ask an agent to brainstorm and build":
 ```sh
 claude plugin marketplace add urjhams/product-studio
 claude plugin install product-studio@urjhams
+claude plugin install ponytail@urjhams         # recommended for coding: the least code that works
 ```
 
 The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. All but `graduate` also load on their own when a request matches. You start `graduate` by typing `/product-studio:graduate`: it carries `disable-model-invocation: true`, so Claude Code neither keeps its description in context nor starts it, and another host ignores the key. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Update with `claude plugin update product-studio@urjhams`.

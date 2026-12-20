@@ -28,7 +28,7 @@ The brief gives the pull request number, base branch and head commit. Run `git r
 A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise, no summary of the diff. A diff too large to review is a finding: say where to split it.
 
 ## Verdict
-`fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read everything, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Write the findings as JSON outside the repository and record it yourself: `python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings <file>`. Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
+`fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read everything, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Record it, the JSON list on standard input, never a file: `python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings - <<'EOF'`. Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
 A pass lands a UI change with no spine: the before and after screenshots are shown in the next report as proof. A fail, or a new screen, goes to the builder.
 
 ## Reply

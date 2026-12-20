@@ -36,8 +36,8 @@ One structural problem outranks ten nits. No praise, no summary of the diff. A d
 ## Verdict
 Confidence: `high` (read every changed file and the tests, ran what could be run), `medium` (read the diff, could not run it), `low` (diff too large or unfamiliar to judge).
 Verdict is `fail` if any finding is medium or higher, else `pass`.
-Write the findings as a JSON list to a temporary file outside the repository, then record it yourself:
-`python3 scripts/studio/verdict.py record --lens security --verdict <pass|fail> --confidence <level> --findings <file>`
+Record the findings yourself, a JSON list on standard input, never a file:
+`python3 scripts/studio/verdict.py record --lens security --verdict <pass|fail> --confidence <level> --findings - <<'EOF'`, the list, then `EOF`
 Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
 
 ## Reply

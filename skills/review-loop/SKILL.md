@@ -63,7 +63,7 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
 
 - **Which agents, the brief, model and effort.** `references/lenses.md` ("Running the lenses"), read before briefing a lens.
-- **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings <file>`. A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
+- **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings -` (the list on standard input, never a file). A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
 - **No lens agents on this host.** Then the review is a self-review. Say so, record no verdict, and let the policy stack the pull request.
 
 Checklists, severities and false positives per lens: `references/lenses.md`.

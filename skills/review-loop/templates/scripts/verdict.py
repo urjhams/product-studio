@@ -6,7 +6,7 @@ keyed by the commit it was earned on. A new commit has no verdicts: the lenses r
 again. The lens that did the review records its own verdict; nobody records one for
 a commit they did not review.
 
-  verdict.py record --lens tests --verdict pass --confidence high [--findings findings.json]
+  verdict.py record --lens tests --verdict pass --confidence high [--findings - < the JSON list]
   verdict.py show [--sha <sha>]
   verdict.py round --pr 12        # counts fixer rounds; exits 1 when the limit is used up
 """

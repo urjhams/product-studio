@@ -794,7 +794,7 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.
 
 - `python3 evals/run.py triggers`: ran in full on 3.5.0, 78 cases at 3 runs each, in the evals' own configuration folder (D-061).
-- `python3 evals/run.py lenses` (D-081): never run; at most 9.75 USD for one run of each case.
+- `python3 evals/run.py lenses` (D-081): ran once on 2026-12-20, all 13 cases, 0.64 USD at list price, and once more for the correctness cases after D-087, 0.20 USD. Results in D-087. One run each, so not yet a baseline to compare a brief change with.
 - `python3 evals/run.py flow setup`, `flow ideation-pro`, `flow ideation-max` (Q-001), `flow team-forge-pro`, `flow team-forge-max`.
 - `python3 evals/run.py loop` (one full loop in a scratch project with real lens agents).
 

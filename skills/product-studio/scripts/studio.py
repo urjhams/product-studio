@@ -587,6 +587,19 @@ JUDGES_LINE = re.compile(r"^- Judges see it:[ \t]*(.*)$", re.MULTILINE)
 SAYS_NOTHING = {"", "none", "n/a", "na", "tbd", "-", "?"}  # as ideation.py's EMPTY_WORDS
 
 
+def measure_missing(root: Path) -> bool:
+    """A prototype lock that names a kill metric and not how it is measured (D-080). An unreadable file is left to check --lock."""
+    try:
+        text = re.sub(r"<!--.*?-->", "", (root / ".product-studio/ideation/lock.md").read_text(), flags=re.DOTALL)
+    except (OSError, UnicodeDecodeError):
+        return False
+    if not re.search(r"^- Kill metric:", text, re.MULTILINE):
+        return False
+    found = re.search(r"^- Measured by:[ \t]*(.*)$", text, re.MULTILINE)
+    value = found.group(1).strip() if found else ""
+    return value.lower() in SAYS_NOTHING or value.startswith("<")
+
+
 def judges_missing(root: Path) -> bool:
     """An event lock whose live-demo.md does not say how judges see the demo. Unreadable files are left to check --lock."""
     ideation = root / ".product-studio/ideation"
@@ -623,6 +636,11 @@ def card(root: Path) -> str:
         lines.append("The lock predates D-077: `live-demo.md` does not say how judges see the demo. Before other work, ask the "
                      "builder (live on stage, by URL with its address, from a video, or from the repository), write the answer "
                      "under \"How judges see it\", then run `ideation.py check --lock`.")
+    if doc["state"] == "prototype" and measure_missing(root):
+        # D-080: asked once, now, while the recording can still be built, not at graduate.
+        lines.append("The lock does not say how its kill metric is measured. Before other work, ask the builder what is recorded, "
+                     "where it is written and who reads it, give them the line \"- Measured by: ...\" for `lock.md`, then run "
+                     "`ideation.py check --lock`.")
     behind, release, integration = unpromoted(root, doc)
     if behind and doc["state"] == "event":
         # Judges open the release branch. Work that only reached the integration branch is invisible to them.

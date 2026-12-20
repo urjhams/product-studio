@@ -596,6 +596,7 @@ def check(root: Path, lock: bool) -> int:
         problems.extend(genre_problems(re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)))
         if text and project(root).get("state") in PROTOTYPE:
             asks = {"Validation question": "the one question testers answer", "Kill metric": "the number that ends the prototype",
+                    "Measured by": "what is recorded for the kill metric, where it is written and who reads it: ask the builder now",
                     "Return reason": "why a tester comes back a second time", "Deletion test": "what stops working if it is removed"}
             for label, ask in asks.items():
                 found = re.search(rf"^- {label}:[ \t]*(.*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)

@@ -34,7 +34,7 @@ A verdict is `fail` if any finding is medium or higher, else `pass`. A finding i
 - Unknown profile means `pro`.
 - The taste lens runs only on pull requests that touch UI.
 - The demo-impact lens runs only in the event state.
-- A merged agent still records one verdict per lens with its own findings file.
+- A merged agent still records one verdict per lens with its own findings, each list on standard input (`--findings -`). A findings file is never used: two lenses that run side by side can pick the same name, and one records the other's findings.
 
 ## Why a verdict belongs to one commit
 

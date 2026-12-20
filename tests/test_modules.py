@@ -255,7 +255,9 @@ class InstallTests(ModuleCase):
         text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
         for word in ("docs/agent/proof/", "description", "ui_proof"):
             self.assertIn(word, text)
-        self.assertIn("XCTAttachment", (ROOT / "skills/review-loop/references/ui-proof.md").read_text())
+        proof = (ROOT / "skills/review-loop/references/ui-proof.md").read_text()
+        for word in ("XCTAttachment", "page.screenshot({ path: 'docs/agent/proof/BH-012/", "waitUntil: 'commit'"):  # Apple, web, first value
+            self.assertIn(word, proof)
         self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
 
     def test_the_taste_lens_reads_the_genre_statements_of_the_lock(self):
@@ -652,9 +654,9 @@ class StudioCopyTests(ModuleCase):
         self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
-                    "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1"])
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.8.1"], [scaffold.sha(self.BUNDLE)])
+                    "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0"}
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.9.0"], [scaffold.sha(self.BUNDLE)])
         self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})

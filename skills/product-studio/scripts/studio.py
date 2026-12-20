@@ -582,6 +582,38 @@ def save(root: Path, doc: dict[str, Any]) -> None:
         ignore.write_text(have + ("" if not have or have.endswith("\n") else "\n") + "".join(f"{name}\n" for name in missing))
 
 
+# The "- Judges see it:" line of live-demo.md (D-077). ideation.py checks its value; the card only asks when it says nothing.
+JUDGES_LINE = re.compile(r"^- Judges see it:[ \t]*(.*)$", re.MULTILINE)
+SAYS_NOTHING = {"", "none", "n/a", "na", "tbd", "-", "?"}  # as ideation.py's EMPTY_WORDS
+
+
+def measure_missing(root: Path) -> bool:
+    """A prototype lock that names a kill metric and not how it is measured (D-080). An unreadable file is left to check --lock."""
+    try:
+        text = re.sub(r"<!--.*?-->", "", (root / ".product-studio/ideation/lock.md").read_text(), flags=re.DOTALL)
+    except (OSError, UnicodeDecodeError):
+        return False
+    if not re.search(r"^- Kill metric:", text, re.MULTILINE):
+        return False
+    found = re.search(r"^- Measured by:[ \t]*(.*)$", text, re.MULTILINE)
+    value = found.group(1).strip() if found else ""
+    return value.lower() in SAYS_NOTHING or value.startswith("<")
+
+
+def judges_missing(root: Path) -> bool:
+    """An event lock whose live-demo.md does not say how judges see the demo. Unreadable files are left to check --lock."""
+    ideation = root / ".product-studio/ideation"
+    try:
+        if not (ideation / "lock.md").is_file():
+            return False
+        text = re.sub(r"<!--.*?-->", "", (ideation / "live-demo.md").read_text(), flags=re.DOTALL)
+    except (OSError, UnicodeDecodeError):
+        return False
+    found = JUDGES_LINE.search(text)
+    value = found.group(1).strip() if found else ""
+    return value.lower() in SAYS_NOTHING or value.startswith("<")
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -599,6 +631,16 @@ def card(root: Path) -> str:
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
+    if doc["state"] == "event" and judges_missing(root):
+        # D-077: a lock written before the judges line existed. The builder is asked once, now, not at submission.
+        lines.append("The lock predates D-077: `live-demo.md` does not say how judges see the demo. Before other work, ask the "
+                     "builder (live on stage, by URL with its address, from a video, or from the repository), write the answer "
+                     "under \"How judges see it\", then run `ideation.py check --lock`.")
+    if doc["state"] == "prototype" and measure_missing(root):
+        # D-080: asked once, now, while the recording can still be built, not at graduate.
+        lines.append("The lock does not say how its kill metric is measured. Before other work, ask the builder what is recorded, "
+                     "where it is written and who reads it, give them the line \"- Measured by: ...\" for `lock.md`, then run "
+                     "`ideation.py check --lock`.")
     behind, release, integration = unpromoted(root, doc)
     if behind and doc["state"] == "event":
         # Judges open the release branch. Work that only reached the integration branch is invisible to them.
@@ -1634,7 +1676,7 @@ CONSTRAINT_COLUMNS = ("id", "constraint", "number", "check command", "on_fail")
 ON_FAIL = ("block", "warn")
 # id, name, question (empty: no question), on_fail. The default number depends on the stack: see constraint_defaults.
 CONSTRAINT_ROWS = (
-    ("C-1", "coverage on new code", "What share of new lines must tests cover?", "block"),
+    ("C-1", "coverage", "What share of lines must tests cover?", "block"),
     ("C-2", "performance budget", "Which performance budget must hold?", "warn"),
     ("C-3", "accessibility", "Which accessibility bar must hold?", "warn"),
     ("C-4", "security scanning", "What must a security scan never find?", "block"),
@@ -1670,26 +1712,64 @@ def detect_stack(root: Path) -> dict[str, Any]:
     return {"stack": stack, "test_runner": runner, "linters": linters, "ci": ci}
 
 
-def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str]]:
-    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty.
-    init writes the number only together with a command (Q-004: every number has a check)."""
+# Lines of the package's own sources. SwiftPM has no threshold flag, so the second half reads its report.
+SWIFT_COVERAGE = ("swift test --enable-code-coverage && python3 -c \"import json,os;"
+                  "f=json.load(open(os.popen('swift test --show-codecov-path').read().strip()))['data'][0]['files'];"
+                  "c=[x['summary']['lines'] for x in f if os.getcwd()+'/Sources/' in x['filename']];"
+                  "exit(not c or sum(x['covered'] for x in c)<.8*sum(x['count'] for x in c))\"")
+
+
+def coverage_default(stack: str, root: Path, package: str) -> tuple[str, str]:
+    """The coverage command for the runner the project has, or why there is none. The Swift and Node ones were run on a
+    small project that passes and on one that fails (D-084)."""
+    if stack == "python":
+        pyproject = (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else ""
+        if "pytest-cov" in pyproject:
+            return "python3 -m pytest -q --cov --cov-fail-under=80", ""
+        return "", "pytest-cov is not in pyproject.toml"
+    if stack == "swift":
+        if (root / "Package.swift").is_file():
+            return SWIFT_COVERAGE, ""
+        return "", "an Xcode project needs its scheme and destination: give the xcodebuild command"
+    if stack == "node":
+        try:
+            script = str(json.loads(package)["scripts"]["test"])
+        except (ValueError, KeyError, TypeError):
+            script = ""
+        if "node --test" in script:  # the project's own arguments stay: without them it can run no test and still pass
+            return script.replace("node --test", "node --test --experimental-test-coverage --test-coverage-lines=80", 1), ""
+        return "", "only node --test has a known command: give the one of your runner, with its threshold"
+    return "", f"no coverage command is known for the stack {stack}"
+
+
+def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str, str]]:
+    """id -> (default number, check command, why there is no command). A command only where its exit code can tell pass
+    from fail; else empty. init writes the number only together with a command (Q-004: every number has a check)."""
     stack = found["stack"]
     package = (root / "package.json").read_text() if (root / "package.json").is_file() else ""
-    coverage = "python3 -m pytest -q --cov --cov-fail-under=80" if stack == "python" and "pytest-cov" in (
-        (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else "") else ""
+    coverage, no_coverage = coverage_default(stack, root, package)
     perf = ("launch under 2 s, memory under 200 MB, under 1% dropped frames" if stack == "swift"
             else "p95 response under 300 ms")
+    # collect and assert, never `lhci autorun`: that one also uploads the report when the configuration names a target.
+    lighthouse = "@lhci/cli" in package and any("assert" in path.read_text() for path in sorted(root.glob("*lighthouserc.*")))
+    speed = "npx --no-install lhci collect && npx --no-install lhci assert" if lighthouse else ""
     access = "npx --no-install pa11y-ci" if "pa11y" in package else ""
+    lines = "80% of the lines pytest-cov measures" if stack == "python" and coverage else "80% of lines"  # it counts the test files too
     security = ("npm audit --audit-level=high" if stack == "node" else
                 "gitleaks detect --no-banner" if shutil.which("gitleaks") else "")
-    return {"C-1": ("80% of new lines", coverage), "C-2": (perf, ""),
-            "C-3": ("no critical violation (WCAG 2.2 AA)", access),
-            "C-4": ("no high-severity vulnerability, no leaked secret", security),
-            "C-5": ("no import crosses a declared boundary", "")}
+    return {"C-1": (lines, coverage, no_coverage),
+            "C-2": ("the Lighthouse assertions" if speed else perf, speed, "" if speed else
+                    "@lhci/cli is not in package.json with assertions in its lighthouserc" if stack == "node" else
+                    "measuring it needs a test of the project's own: give its command"),
+            "C-3": ("no critical violation (WCAG 2.2 AA)", access, "" if access else
+                    "a UI test that calls performAccessibilityAudit() is needed: give its command" if stack == "swift" else
+                    "pa11y-ci is not in package.json"),
+            "C-4": ("no high-severity vulnerability" if stack == "node" else "no leaked secret", security, "" if security else "gitleaks is not installed"),
+            "C-5": ("no import crosses a declared boundary", "", "the boundaries are the project's own: give a command that checks them")}
 
 
 def _cell(text: str) -> str:
-    return one_line(text, 300).replace("|", "\\|")
+    return one_line(text, 400).replace("|", "\\|")  # SWIFT_COVERAGE is 316 characters
 
 
 def constraint_rows(root: Path) -> list[dict[str, str]]:
@@ -1734,13 +1814,16 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
              f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
              "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
     parked: list[str] = []
+    unset: list[str] = []
     old = {row["id"]: row for row in constraint_rows(root)} if force else {}  # --force keeps what the file holds for a row not named
     for cid, name, question, fail in CONSTRAINT_ROWS:
-        number, command = defaults[cid]
+        number, command, why = defaults[cid]
         kept = cid in old and cid not in numbers and old[cid]["number"].lower() not in NO_NUMBER[:2]
         if kept:
             number, command = old[cid]["number"], old[cid]["check command"]
         command = commands.get(cid, command)
+        if len(command) > 400:  # _cell would cut it, and a cut command can still exit 0
+            raise ValueError(f"the check command of {cid} is over 400 characters: put it in a script and give its path")
         if cid in numbers:
             number = numbers[cid]
             if number.lower() == "none":
@@ -1748,10 +1831,14 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
             elif not command:
                 raise ValueError(f"{cid} has a number and no check command: add --check {cid}=<command>, or leave the number out")
         elif question and floor and mode == "interview" and not kept:
-            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else "no check command for this stack, so not set") + ")")
+            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else f"not set, because {why}") + ")")
         if not command and not kept and number.lower() != "none":
             number = "not set"
+            unset.append(f"- {cid} {name}: {why}.")
         lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, old[cid]["on_fail"] if cid in old else fail))) + " |")
+    lines += ["| " + " | ".join(_cell(row[c]) for c in CONSTRAINT_COLUMNS) + " |" for cid, row in old.items() if cid not in ids]  # the builder's own
+    if unset:
+        lines += ["", "Not set, and why:", "", *unset]
     path.write_text("\n".join(lines) + "\n")
     ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
                   for text in parked]

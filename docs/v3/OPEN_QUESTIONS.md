@@ -330,3 +330,17 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Evidence:** seen elsewhere: the same source as Q-048, also not read.
 - **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
 - **Settling act:** a UI edit in a real project lands on the wrong element.
+
+## Q-050 Fetch the demo address instead of trusting the line (2026-12-18, D-077)
+
+- **Question:** Should a script request the URL in `live-demo.md` at the first build checkpoint and before submission, and fail when it does not answer?
+- **Evidence:** seen in a project: Buildathon Berlin, 2026-12-17, where no address was hosted (D-077). A fetch from the session's machine does not prove another network reaches it.
+- **Chosen for now:** the address is required at lock (`enforced`); that it answers is the builder's "Live since" and "Checked from another network" lines (`advisory`).
+- **Settling act:** a real project fills "Live since" while the address does not answer, or a demo is lost to an address that a check would have caught.
+
+## Q-051 Where an adopted lock hands over (2026-12-18, D-077)
+
+- **Question:** After an adopted lock, should the next phase be team-forge, as after any lock, or go straight to the builder's part, since the team already split the work outside the studio?
+- **Evidence:** none yet: no adopted lock has been run in a real project.
+- **Chosen for now:** step 6's handoff is unchanged. team-forge is frozen by D-067, so no adopted path is built there.
+- **Settling act:** a real project runs an adopted lock and team-forge either helps the builder's part or is skipped by hand.

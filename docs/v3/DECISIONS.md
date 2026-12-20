@@ -1327,3 +1327,102 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Order:** the builder, 2026-12-12: "then bump, release and clean up when done".
 - **Review:** one reviewer agent, read-only, read the release branch before any pull request of it (D-058) and repeated the migration of a production project in its own scratch folder. It found no defect.
 - **Still to come when this was written:** the pull requests into `dev` and `main`, the annotated tag v3.8.1, the GitHub release, and the pull request from `main` back into `dev`.
+
+## D-077 Lock: how judges see the demo, and an adopted lock for a builder who joins a team (2026-12-18)
+
+- **Kind:** new work in the decision half (ideation-lab, the completion bar), which D-067 keeps open. Nothing in review-loop, team-forge, `land.py`, the merge policy or the Pro orchestration changes.
+- **Order:** the builder, 2026-12-18, after two events: "update the repo, working on it, make the PR".
+- **Seen in a project:** Buildathon Berlin by MongoDB and HYPE, 2026-12-17. The product was finished on time and did not reach the final demos: the judges opened a URL and none was hosted. The team's plan already existed when the builder took the UI part, so steps 1 to 5 did not apply, and four screens were drawn before the contract was read, then redrawn as a component catalog. Sync Night, Reonic track, 2026-12-16: the builder joined a team mid-way whose plan came from an earlier event. The bundle was not run at either event: the evidence is the builder's account and that session's work, not a studio trace.
+- **Built, `ideation.py check --lock`:**
+  - In the `event` state, `live-demo.md` must say how judges see the demo: "- Judges see it:" live on stage, by URL, from a video or from the repository (a note in brackets and Markdown emphasis are fine). "By URL" also needs "- URL:" with an `http(s)` address that has a dot in its host, reserved at lock; a Markdown link or `<autolink>` counts, and `FIELD` no longer reads an `<https://...>` autolink as an empty template field. Missing, a placeholder, or another answer fails, with a line that says what to write. A prototype or production lock is not asked: a prototype has testers, not judges.
+  - An adopted lock: `lock.md` with a filled "- Adopted from:" is checked by `check_adopted`, and only in the `event` state: elsewhere it fails, so a solo prototype cannot skip its validation question, kill metric or first value this way. It asks for a "## My part" heading with four lines read from that section alone (I deliver, I use from others, Contract, Contract owner), `live-demo.md` (its steps, reset step and the judges line) and `completion-bar.md` (at least eight states), each without an empty field. It asks for no idea lists, seal, gate filter, scorecard, leverage map or taste board, and runs none of the state rules on `lock.md` (prototype lines, first value, genre): those belong to the team's own plan. A placeholder in "Adopted from" is a normal lock.
+- **Built, text:** the live-demo template's "How judges see it" section (the URL, when it went live, a check from another network); the track brief's "How judges see the demo" line and step 0 asking for it; step 6's "How judges see it" (a placeholder page at the address is the first build checkpoint, deploys stop 30 minutes before the deadline) and "Adopted lock" sections; the lock template's comment; one line in `SKILL.md` and a shorter description sentence that keeps the always-loaded row at 5,982 characters (D-059: the expert sentence was reworded, and "or to lock your part in a team that already chose" was added); `design-tools.md`, "Designing against a contract": the contract before the screens, a catalog with one state per branched value, each missing field an issue for the contract owner, the demo flow last, fixtures that match the contract.
+- **Labels (`references/enforced.md`):** the judges line, the address and the adopted lock's part are `enforced`. That the address answers before the first feature, and that the design follows the contract, are `advisory`: nothing fetches the address or reads a design.
+- **Mechanisms:** none added. Both rules are branches of `check --lock`, and the mechanism count is unchanged.
+- **A project locked before this:** the builder's call (2026-12-18): "if it found that the old project doesn't have it, it should just ask immediately to update the information." `studio.py card`, the session-start hook, adds one line in an `event` project when `lock.md` and `live-demo.md` exist and no filled "- Judges see it:" line does (comments stripped; "TBD", "none" and the like count as empty, as in `ideation.py`; an unreadable file skips the line and keeps the rest of the card): ask the builder before other work, write the answer, run `check --lock`. `check --lock` itself still fails until the line is there, and its message now says to ask the builder. The card line costs nothing in a project that has the line, so the always-loaded row does not move. The release's "Migrating from 3.8.1" section should still mention it. The changed `studio.py` is in `RELEASED_STUDIO` as 3.9.0, not yet released (the D-034 reminder): the version is a guess the release confirms or renames, and its commit joins the test's `releases` then.
+- **Not built:** no fetch of the address at lock or at a checkpoint (Q-050); no change to `studio.py phase` for an adopted lock, which still hands over to team-forge as the step says (Q-051).
+- **Review:** one read-only reviewer agent (D-058) read the branch and asked for changes: the judges line in every state, the adopted lock open to any state, the card's weaker test for "is the line there", plus four nits. All seven were fixed in the same pull request.
+- **Tests:** `JudgesAndAdoptedLockTests` in `tests/test_ideation.py` (thirteen tests: the judges line and its four answers, the usual ways of writing the answer and the address, the address, an answer outside the four, only the event state asking, an adopted lock that passes without lists, scorecard or leverage map, an adopted lock refused outside the event state, the four lines of the part, the part read under its own heading, the demo and the states an adopted lock still needs, eight states in its completion bar, a placeholder that keeps a normal lock, and the templates and step text). Two lock fixtures gained the judges line. `tests/test_bundle.py`: the session card asks for the line in an event project locked without it, or with "TBD" or a commented line, says nothing when the line is there, nothing is locked or the project is a prototype, and keeps its other lines when `live-demo.md` is not UTF-8.
+
+## D-078 3.9.0: the gaps found against addyosmani/agent-skills 0.6.20, and the delivery freeze lifted for five of them (2026-12-20)
+
+- **Order:** the builder, 2026-12-20, after a comparison with addyosmani/agent-skills 0.6.20: "what about we try to do all of them? let plan by issues and work on them", then "Start the plan" to the written plan.
+- **Ruling it carries:** the plan says the D-067 freeze is lifted for its issues 3 to 7 only (GitHub #62 to #66): the reviewer eval, the bug method, the check for weakened checks, the quality bars and the web UI proof. Every other new feature in the delivery half still waits for a real project's use.
+- **Issues:** #60 to #67, one pull request each, stacked on `dev`. #67 is the release.
+- **Evidence for the delivery items:** seen elsewhere (addyosmani/agent-skills 0.6.20, read 2026-12-20). None was seen in a project, so each is convenience unless its own entry says otherwise.
+- **Not taken:** API design, deprecation and migration, CI/CD, simplification, SLOs and on-call: generic, or the builder's to plan (`production-build.md`). No new skill: spec section 6 stands.
+
+## D-079 Graduate asks what a deployed project exposes (2026-12-20, #60)
+
+- **Kind:** decision half, open under D-067.
+- **Seen in a project:** yes. The review found such a gap on its own; no step asked for it.
+- **Built:** `architecture-review.md` step 4, "Check what is exposed": five questions, asked only when something answers outside the builder's machine. The later steps move down by one. `REPORT.md` gains "What is exposed".
+- **Label:** advisory. Nothing reads the report, and no script sends a request.
+
+## D-080 A prototype lock says how its kill metric is measured (2026-12-20, #61)
+
+- **Kind:** decision half, open under D-067.
+- **Failure it answers:** the lock names a number and a target, and `graduate` gives "Measure first" to a prototype with no measurement: found at the end of the 14 days, when the recording can no longer be built.
+- **Built:** `lock.md` gains "- Measured by:" in the prototype lines, and `ideation.py check --lock` fails a prototype lock where it is missing, a placeholder or says nothing. `prototype-build.md`: what it records works before the first tester session.
+- **A project locked before this:** as with the judges line (D-077), the session card asks at the start of the next session, and `check --lock` fails until the line is there. Nothing else reads the line, so an older lock loads and builds as before. `lock.md` is the builder's (D-017): the card gives them the line.
+- **Label:** enforced that the line is there; that the recording works is advisory.
+
+## D-081 An eval for the review lenses: planted bugs and clean changes (2026-12-20, #62)
+
+- **Kind:** delivery half, allowed by D-078. It measures; it changes no lens.
+- **Failure it answers:** no eval showed whether a lens finds a known bug, so nobody could tell whether a changed brief is better or worse.
+- **Built:** `evals/lenses.py` (`run.py lenses`). Ten small Python changes with one bug each and three clean ones, for the correctness, tests and security lenses. Each passes its own tests. A run opens the installed lens agent (`claude --agent`) in a scratch production project with the usual brief and grades the verdict it recorded: caught, missed, clean, false alarm or no verdict. No judge model.
+- **One case is a baseline on purpose:** `fix-without-a-guard-test` is a bug fix with no test that fails without it. No brief asks for one before #63.
+- **Limits:** Python only, one short file per change, one known bug: a higher score here is not a higher score on a real pull request. The words that count as naming the bug are a pattern, so read a miss before believing it.
+- **Cost:** at most 0.75 USD a run, 9.75 USD for one run of every case. Not run when this was written: the builder approves each paid run.
+
+## D-082 A method for a bug, read only when the task is one (2026-12-20, #63)
+
+- **Kind:** delivery half, allowed by D-078. Seen elsewhere: addyosmani/agent-skills 0.6.20, `debugging-and-error-recovery`, read 2026-12-20. Not seen in a project.
+- **Failure it answers:** step 2 spoke of tasks that serve a behavior and never of a bug. Off the spine, nothing asked for a test that fails without the fix: revert-and-rerun runs on spine changes only.
+- **Built:** `references/bug-fix.md`: reproduce, localize, reduce, fix the cause, guard. Step 2 and the reference map point to it. The tests lens looks for the guard test of a change titled `fix`; the correctness lens does where no tests lens runs, and so does the merged lens. The fixer writes one for wrong behavior.
+- **A guard test needs no `BH-` tag:** a new tagged test is spine and would stack every fix for the builder. The lenses do not call it an orphan.
+- **Label:** advisory. The lens judges from the code whether the test would fail; only revert-and-rerun proves it, on spine changes.
+- **Briefs:** `lens-correctness-tests` is now 388 words and frozen there (D-044); `lens-correctness` is now 363 words and frozen there (D-044); `lens-tests` is now 382 words and frozen there (D-044). Each gained one sentence for #63 and replaced none.
+
+## D-083 The merge policy flags a change that weakens the checks (2026-12-20, #64)
+
+- **Kind:** delivery half, allowed by D-078. Seen elsewhere: the floor guard of addyosmani/agent-skills 0.6.20 (`constraint-driven-development`), read 2026-12-20. Not seen in a project.
+- **Failure it answers:** an agent gets to green by weakening what checks it. Only a `BH-` tagged test was guarded: any other skipped or deleted test, a suppression comment, a stub or an empty catch landed if no lens noticed.
+- **Built:** `merge_policy.weakened`, pure, from the same diff `classify` reads. A hit is a doubt, so a person can waive it, under every policy but `auto_on_approve`, which trusts the review. In production a leaf with a hit stacks and does not go to the fixer: the fixer could hide it. In trunk mode `land.py commit` lands and prints a note. Only lines the change adds count; a moved line cancels out; a catch with a comment that says why passes.
+- **Limits:** patterns, not a parser. It does not see an assertion made weaker, a test emptied, a threshold lowered in a tool's own configuration, a test swapped for a worse one in the same file, a skip or a suppression moved from one place to another, a function body that is only `pass`, or Swift's `try?`. A base class that raises `NotImplementedError` without `@abstractmethod` is flagged. A lowered bar in `CONSTRAINTS.md` is spine already. A string that holds one of the patterns is a false alarm.
+
+## D-084 Quality bars that run for a Swift package and for Node, and a reason for each one not set (2026-12-20, #65)
+
+- **Kind:** allowed by D-078.
+- **Failure it answers:** `constraints init` had a coverage command for Python only and never one for performance, so most projects got "not set" with no word on what would set it.
+- **Built:** coverage for a Swift package (`swift test` and its own report, 80% of the lines under `Sources/`) and for `node --test`; performance from `@lhci/cli` when its configuration holds assertions (`collect` and `assert`, not `autorun`, which can upload the report). Each fills in only where the project already has the tool. Each row left "not set" has its reason under the table and in its parked question.
+- **Run before it was written down (Q-004):** the Swift, `node --test` and Lighthouse commands each passed on a small project that meets the bar and failed on one that does not.
+- **The number says what is checked:** "80% of lines", because these commands measure all lines, not only new ones; for Python "of the lines pytest-cov measures", which holds the test files unless its configuration leaves them out. The security row names the one half its command checks. `--force` now keeps a row the builder added.
+- **Left out:** vitest (the threshold was seen to fail a run; a passing run was not seen, because the only copy at hand mixed two versions) and jest (no copy at hand). An Xcode project needs its scheme. Accessibility for Swift needs a UI test of the project's own. These rows say so.
+- **Fixed:** `test_init_writes_a_number_only_with_a_check_command` failed on a machine with gitleaks installed.
+
+## D-085 UI proof for a web app, in a browser (2026-12-20, #66)
+
+- **Kind:** delivery half, allowed by D-078.
+- **Failure it answers:** `ui-proof.md` had the simulator only. A web project asked for a proof had no way to make one, so its taste changes stacked or were judged from a description.
+- **Built:** a Playwright pattern that writes a screenshot per behavior into the same `docs/agent/proof/<BH-id>/`, and the first-value test for the web. The merge policy needs no change: it reads the folder, not the tool.
+- **Run before it was written down:** with Playwright 1.62.1 on a small page, the first-value test passed at 5 seconds, failed at 100 milliseconds and wrote the file.
+- **Not built:** a lint guardrail for Node. `audit-round.md` wants a template to run on a real repository first, and the builder has not named one.
+
+## D-086 Version 3.9.0 (2026-12-20, #67)
+
+- **What is in it:** D-077, which was on `dev` unreleased, and D-078 to D-085.
+- **Why a minor version:** a new doubt in the merge policy, a new lock line, a new eval and two new references. No new field, command or mechanism.
+- **Built:** version 3.9.0 in the three manifests; README "## Migrating from 3.8.1" (its step 1 checked in a scratch folder, on a production, an event and a prototype project made with the 3.8.1 bundle), the version line, the list of versions and the Releasing line; `RELEASED_STUDIO` names 32d6b02 as 3.9.0; `docs/v3/plan.md` and `results.md` gain their 3.9.0 sections; the stale lines on which evals ran are corrected in `results.md` and `evals/README.md`.
+- **A name left out of public text:** #60 first named the builder's project and what a review found missing on its server. The builder said it does not belong in this repository's issue, so the issue and D-079 say only what `graduate` lacked.
+- **Order:** the builder, 2026-12-20: "Start the plan".
+- **Review:** one reviewer agent, read-only, read the release branch and reported 15 points; 14 were in this release. Fixed: a Node coverage command that could pass with no test run, number texts that said more than their command checks, `--force` deleting a builder's own row, a check command cut without a word, moved and missed patterns in the check for weakened checks, the lens eval reading other lenses' verdicts and matching too loosely, a merged brief that called a guard test an orphan, and text. Written down as limits, not fixed: the patterns D-083 lists. The last point, the builder's project named in older documents and in `module.json`, is the builder's to rule.
+
+## D-087 A lens pipes its findings into verdict.py, never through a file (2026-12-20)
+
+- **Kind:** a bug fix in the delivery half, found by the first run of the lens eval (D-081).
+- **Seen in the bundle:** `run.py lenses`, 13 cases with 4 at once, on `dev` after #68 to #75. The page case's lens caught its bug and said so in its reply, yet its recorded verdict held the findings of the average case, written in the same second. Every brief said to write the findings "to a temporary file outside the repository", so two lenses that run side by side can pick the same name and record each other's findings. Lenses run side by side in a real project too.
+- **Built:** the eight lens briefs, `SKILL.md`, `lenses.md` and `verdict.py`'s usage line say `--findings -` with the list on standard input (a heredoc), never a file. `verdict.py` already read `-`. Each brief kept its word count or lost words (`lens-security-scope` frozen at 365).
+- **Results, at list price:** the run of all 13 cases, before the fix: correctness 2 caught, 1 missed, 1 false alarm; tests 4 caught, 1 clean; security 3 caught, 1 clean; 0.64 USD. The miss was this collision, not the lens. The false alarm: the lens gave a medium finding for a page number below 1, which no behavior defines. One run, so that one may be noise. After the fix, the 4 correctness cases again, 4 at once: 3 caught, 1 clean, 0.20 USD.
+- **Not verified:** the heredoc against the auto mode permission rule in a session that is not the eval's.

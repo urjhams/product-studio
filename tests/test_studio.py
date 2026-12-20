@@ -1532,17 +1532,70 @@ class ConstraintsTests(unittest.TestCase):
 
     def test_init_writes_a_number_only_with_a_check_command(self):
         root = self.project("production")
-        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        bare = {**os.environ, "PATH": "/usr/bin:/bin"}  # a gitleaks on this machine would fill C-4
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root, env=bare).returncode, 0)
         for row in studio.constraint_rows(root):  # an empty project: no check can be filled
             self.assertEqual((row["number"], row["check command"]), ("not set", ""), row)
+            self.assertRegex((root / "CONSTRAINTS.md").read_text(), rf"(?m)^- {row['id']} .+: .+\.$")  # and it says why
         self.assertEqual(run("constraints", "check", cwd=root).returncode, 0)  # a note, not a failure
         self.assertEqual(len((root / studio.OPEN_QUESTIONS).read_text().split("\n## Q-")) - 1, 4)  # C-5 has no question
         (root / "package.json").write_text("{}")
         run("constraints", "init", "--force", "--check", "C-2=true", cwd=root)
         rows = {row["id"]: row for row in studio.constraint_rows(root)}
         self.assertEqual(rows["C-2"]["number"], "p95 response under 300 ms")
-        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability, no leaked secret", "npm audit --audit-level=high"))
+        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability", "npm audit --audit-level=high"))
         self.assertEqual(rows["C-3"]["number"], "not set")
+
+    def test_coverage_and_performance_are_filled_only_where_the_project_has_the_tool(self):
+        lighthouse = '{"devDependencies": {"@lhci/cli": "0.15"}}'
+        cases = [
+            ({"Package.swift": ""}, "C-1", "swift test --enable-code-coverage"),
+            ({"App.xcodeproj/x": ""}, "C-1", ""),
+            ({"package.json": '{"scripts": {"test": "tsc && node --test dist/"}}'}, "C-1",
+             "tsc && node --test --experimental-test-coverage --test-coverage-lines=80 dist/"),  # its own arguments stay
+            ({"package.json": '{"devDependencies": {"jest": "30"}}'}, "C-1", ""),
+            ({"pyproject.toml": "pytest-cov"}, "C-1", "python3 -m pytest -q --cov"),
+            ({"package.json": lighthouse, "lighthouserc.json": '{"ci": {"assert": {}}}'}, "C-2", "npx --no-install lhci collect"),
+            ({"package.json": lighthouse, "lighthouserc.json": '{"ci": {"upload": {}}}'}, "C-2", ""),
+            ({"package.json": lighthouse}, "C-2", ""),
+        ]
+        for files, cid, command in cases:
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name, text in files.items():
+                    (root / name).parent.mkdir(exist_ok=True)
+                    (root / name).write_text(text)
+                _, found, why = studio.constraint_defaults(studio.detect_stack(root), root)[cid]
+                self.assertTrue(found.startswith(command) if command else found == "", found)
+                self.assertEqual(bool(found), not why)
+
+    def test_the_swift_coverage_command_survives_the_table_and_holds_80_percent_of_the_sources(self):
+        root = self.project("production").resolve()
+        (root / "Package.swift").write_text("")
+        (root / "bin").mkdir()
+        (root / "bin/swift").write_text('#!/bin/sh\ncase "$*" in *--show-codecov-path*) echo "$PWD/cov.json";; esac\n')
+        (root / "bin/swift").chmod(0o755)
+        self.assertEqual(run("constraints", "init", "--floor", cwd=root).returncode, 0)
+        row = {row["id"]: row for row in studio.constraint_rows(root)}["C-1"]
+        self.assertEqual((row["number"], row["check command"]), ("80% of lines", studio.SWIFT_COVERAGE))
+        own, dependency = str(root / "Sources/A/A.swift"), str(root / ".build/checkouts/B/Sources/B.swift")
+        env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}"}
+        for files, code in (([(own, 8, 10), (dependency, 0, 99)], 0), ([(own, 7, 10), (dependency, 99, 99)], 1), ([(dependency, 9, 9)], 1)):
+            with self.subTest(files=files):
+                (root / "cov.json").write_text(json.dumps({"data": [{"files": [
+                    {"filename": name, "summary": {"lines": {"covered": covered, "count": count}}} for name, covered, count in files]}]}))
+                self.assertEqual(subprocess.run(row["check command"], shell=True, cwd=root, env=env, capture_output=True).returncode, code)
+
+    def test_force_keeps_a_row_the_builder_added_and_a_long_command_is_refused(self):
+        root = self.project("production")
+        run("constraints", "init", cwd=root)
+        path = root / "CONSTRAINTS.md"
+        path.write_text(path.read_text().replace("| C-5 |", "| C-6 | bundle size | 200 kB | true | warn |\n| C-5 |"))
+        self.assertEqual(run("constraints", "init", "--force", cwd=root).returncode, 0)
+        self.assertEqual({row["id"]: row for row in studio.constraint_rows(root)}["C-6"]["check command"], "true")
+        before = path.read_text()
+        self.assertEqual(run("constraints", "init", "--force", "--check", "C-2=true " + "x" * 400, cwd=root).returncode, 2)
+        self.assertEqual(path.read_text(), before)
 
     def test_a_number_given_with_no_check_is_refused(self):
         root = self.project("production")

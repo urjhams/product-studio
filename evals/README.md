@@ -20,6 +20,8 @@ python3 evals/run.py flow ideation-max      # Big Berlin Hack replay, from no id
 python3 evals/run.py flow ideation-pro      # the same on the pro plan profile
 python3 evals/run.py flow team-forge-max    # from a lock to a checked team plan
 python3 evals/run.py flow team-forge-pro    # the same on pro
+python3 evals/run.py lenses --check         # the 13 planted changes apply and pass their own tests. No model call
+python3 evals/run.py lenses                 # what the correctness, tests and security lenses catch: 10 planted bugs, 3 clean changes
 python3 evals/run.py loop                   # one full loop in a scratch project: task, pull request, lenses, merge or stack
 ```
 
@@ -39,6 +41,7 @@ Every model-backed run above uses the evals' own Claude Code configuration folde
 | `run.py replay event`, `replay prototype` | 2 | 20 leaf slices land with no pull request; one batch review per checkpoint; at most 3 questions and 250 words per report; the default branch is at each new checkpoint tag |
 | `validate_bundle.py --budget` | 5 ceilings | the context budget (spec 8.3): always loaded at most 2,100 tokens, and frozen at 5,982 characters so it may not grow (D-059) (the listing lines of the skills the model may start, of the wait-what command and of the plugin's agent types, the longest pinned block, the session card); at most 6,000 tokens per skill before work, for product-studio in the build phase, and on a first run in a project, measured per state; SKILL.md at most 500 lines (a warning over 200); every agent brief at most 400 words, and a brief at or above 90% frozen at its word count (D-044, D-059). The sixth ceiling, a report of at most 250 words and 3 questions, is asserted by the replays. Tokens are real tokens: characters / the ratio of each kind of text (SKILL.md, reference, template, pin, card, listing) in `scripts/token_ratios.json`, rounded up. `python3 scripts/calibrate_tokens.py` measures the ratios again with the host's own count (`claude -p /context`, no model call) and rewrites the file (D-056). The validator also fails when `event-state.md`, `prototype-state.md`, their `-build.md` files or a file they name points at a `production-*` reference, and when a file that a skill's before-work sections name, or that a file a row counts names, is counted by no row of that skill and state and is not listed in `READ_LATER` (D-031) |
 | `loop/` | 2 tasks | the whole loop with real hooks, real lens agents and real git merges: a clean task lands on the integration branch on its own, a CI change is stacked for a person, and the default branch does not move |
+| `lenses.py` | 10 bugs, 3 clean changes | whether a lens agent, installed and briefed as in a production project, records a finding that names the planted bug, and stays quiet on a clean change. Every change passes its own tests. Graded from the recorded verdict, with no judge model: the file, words about the bug, medium severity or higher. At most 0.75 USD a run (D-081) |
 | `tests/` (repository root) | every script and hook | stdin fixtures and expected exit codes for each hook; the merge policy as a table with one row per rule; the scaffold, the project file, the ideation checks |
 
 ## How the model-backed parts run
@@ -58,7 +61,7 @@ Trigger cases and flows go through the official `claude plugin eval` command. Ea
 
 The results of the runs made before version 2.0.0 was merged are in [docs/research/2026-11-eval-results.md](../docs/research/2026-11-eval-results.md).
 
-No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). The `product-studio` trigger cases ran once on 3.4.0 (D-048), and `pinned.py` five times (D-049, D-050, `--near-miss` for D-051, and both modes for D-052); no other skill's trigger cases and no loop have run since. [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
+No model-backed run (`triggers`, `flow`, `loop`) was made from the first change of version 3.0.0, which changed two skill descriptions, until `flow ideation-pro` on 3.4 (D-046). The `product-studio` trigger cases ran once on 3.4.0 (D-048), and `pinned.py` five times (D-049, D-050, `--near-miss` for D-051, and both modes for D-052). All 78 trigger cases ran on 3.5.0 (D-061). No loop has run since 3.0.0, and `lenses` ran once on 3.9.0 (D-087). [docs/v3/results.md](../docs/v3/results.md) lists what was not run and the command that would settle each.
 
 ## One thing to know in a worktree session
 

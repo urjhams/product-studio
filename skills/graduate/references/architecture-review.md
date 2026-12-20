@@ -21,7 +21,19 @@ Rule: every finding points at a file path or a measurement. A finding with neith
 
 3. **Test at ten times.** For each hot path ask what breaks at ten times the data or users: unbounded lists, full-table loads, main-thread work, per-request calls with no cache, rate limits, a single writer. Prefer a measurement (a timing, a row count, a payload size) over a guess. If you cannot measure it, write "not measured" and say how.
 
-4. **Classify each part** in a keep / rewrite / throw away table. One line of evidence per row, with a file path.
+4. **Check what is exposed.** Only when something answers outside the builder's machine: a server, a public URL, a function, a store build that calls one. Each answer is a file path or a measurement (a request and its status), or "not checked" and how to check it. Send a plain request only to the project's own deployment, never a load test.
+
+| Ask | A finding when |
+|---|---|
+| Which addresses answer without signing in? | one returns or changes data that is not meant to be public |
+| Does each call check who is asking, and that the record is theirs? | it checks the sign-in only, or nothing |
+| What limits how often one caller can ask? | nothing does, on a sign-in or on a call that costs money |
+| What stops the bill: a spending cap at each paid provider? | no cap, or a key with no limit in a client app |
+| Where do the keys live? | in the client, the repository or a log |
+
+   An open address with a paid call behind it goes into the top five risks, whatever its rank on the hero flow.
+
+5. **Classify each part** in a keep / rewrite / throw away table. One line of evidence per row, with a file path.
 
 | Part | Verdict | Evidence |
 |---|---|---|
@@ -31,11 +43,11 @@ Rule: every finding points at a file path or a measurement. A finding with neith
    - Rewrite: the idea is right and the structure is wrong. Say what is wrong.
    - Throw away: demo-only, dead or duplicated. Say what replaces it, if anything.
 
-5. **Name the top five risks.** Rank by impact on the hero flow times likelihood. Each risk gets a file or a measurement, a first sign you would see, and a mitigation. These feed the risk list in `REPORT.md` and the first three days of the two-week plan.
+6. **Name the top five risks.** Rank by impact on the hero flow times likelihood. Each risk gets a file or a measurement, a first sign you would see, and a mitigation. These feed the risk list in `REPORT.md` and the first three days of the two-week plan.
 
 ## Output
 
-The findings go into the architecture section of `REPORT.md`. A choice that changes a boundary or adds a dependency becomes an ADR (see `adr.md`). A stack question goes to `stack-evaluation.md`.
+The findings go into the architecture section of `REPORT.md`, and the answers of step 4 into "What is exposed". A choice that changes a boundary or adds a dependency becomes an ADR (see `adr.md`). A stack question goes to `stack-evaluation.md`.
 
 ## Do not
 

@@ -12,13 +12,22 @@ This file records the one decision that ends ideation and starts the build.
 - Overruled gate: <none. Only the builder can overrule an idea gate: then name the gate and their reason here>
 - Project state: <event | prototype | production>
 - Track: <track, or "the validation question" in the prototype state>
-<!-- Prototype state: add five more lines here, all required by `ideation.py check --lock`:
+<!-- Prototype state: add six more lines here, all required by `ideation.py check --lock`:
 - Validation question: the one question real users will answer, and who the testers are
 - Kill metric: the number that ends the prototype, with its target
+- Measured by: <what is recorded, where it is written, who reads it, such as "one row per tester in docs/validation.md, written by me while they use it">
 - Return reason: <why a tester comes back a second time>
 - Deletion test: <what stops working if it is removed>
 - First value within: <N> seconds
 Production state: add the last line only. N is the seconds from first launch to visible value; BH-001 in completion-bar.md repeats it.
+Joining a team that already chose its idea (an adopted lock): replace the Idea ID and Overruled gate lines with
+- Adopted from: <the team's plan, a file or a link>
+and add a section "## My part" with four lines, all required by `ideation.py check --lock`:
+- I deliver: <what this builder hands over, such as the chat UI wired to the agent>
+- I use from others: <what the part needs from teammates>
+- Contract: <where the shapes at the boundary are written, or "none, I own both sides">
+- Contract owner: <who changes the contract>
+An adopted lock needs live-demo.md and completion-bar.md, and no scorecard, leverage map or taste board.
 Any state, optional: - Distribution: closed source | open source | not distributed
 Absent means closed source and distributed: a copyleft asset then blocks `studio.py licences` in production unless the builder lands, one line per asset (it counts once it is on the integration branch):
 - Licence exception: <asset>: <reason>   (the asset is the library when the row names one, else the component)

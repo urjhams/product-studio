@@ -2,4 +2,6 @@
 
 **2. Implement.** Cite what the task serves: a `BH-###`, a `DS-##` demo step or a contract. A task that serves none of them goes to the backlog.
 
+When the task is a bug, read `references/bug-fix.md` before changing code: reproduce, localize, reduce, fix the cause, and a guard test that fails without the fix.
+
 Before a task the classifier would call spine is built, and when `.claude/agents/lens-doubt.md` exists, the session that builds it spawns `lens-doubt` with the task's behaviour, check and plan only; it writes the surviving objections into the plan under "Doubt" and never hands the reply to a builder agent.

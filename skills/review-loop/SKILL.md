@@ -63,7 +63,7 @@ A lens is a reviewer with one question and a fresh context. It has not seen how 
 | `demo-impact` | which demo step does it improve, which does it put at risk | `event` state |
 
 - **Which agents, the brief, model and effort.** `references/lenses.md` ("Running the lenses"), read before briefing a lens.
-- **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings <file>`. A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
+- **Verdicts.** A lens records its own: `verdict.py record --lens <name> --verdict pass|fail --confidence high|medium|low --findings -` (the list on standard input, never a file). A verdict belongs to one commit: any new commit needs new verdicts. Only a lens agent can record one. The session that wrote the code cannot, and a hook holds that.
 - **No lens agents on this host.** Then the review is a self-review. Say so, record no verdict, and let the policy stack the pull request.
 
 Checklists, severities and false positives per lens: `references/lenses.md`.
@@ -91,7 +91,7 @@ Every condition must hold for an automatic merge:
 - every required lens recorded a pass on that commit, and no finding of medium severity or higher is open;
 - the diff is under the size limit (400 changed lines by default);
 - no sensitive path is touched: auth, payments, migrations, CI configuration, secrets, dependency manifests, infrastructure, and the hooks, settings and scripts of this loop;
-- the change is not spine;
+- the change is not spine, and it weakens no check (a skipped or deleted test, a suppression comment, a stub, an empty catch);
 - at least two lenses report high confidence;
 - on a UI pull request, the taste lens passed;
 - the base is the integration branch. The default branch moves only when a person approves;
@@ -134,6 +134,7 @@ Blocked twice by the same guard: do not look for a way around it. Read `../produ
 | Read | When |
 |---|---|
 | `references/lenses.md` | before briefing a lens, and when a finding is disputed |
+| `references/bug-fix.md` | the task is a bug, before changing code |
 | `references/ui-proof.md` | a UI change needs a proof file (`profile.review.ui_proof` is `hero` or `on`) |
 | `references/merge-policy.md` | explaining or tuning the policy, the sensitive paths, auto mode |
 | `references/stacking.md` | a pull request was stacked, or a stack is being landed |

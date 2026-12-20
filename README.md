@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.8.1) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.9.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -92,7 +92,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
 | Private data paths (`profile.merge.private_paths`) | a rule in prose | a rule; the guard once real user data is collected | the guard always, and a test that reads them fails the gate |
 | Licences (`studio.py licences`) | silent, recorded in `docs/ATTRIBUTION.md` | flagged | `NC`, `research-only` or unwaived `copyleft` blocks `graduate` |
-| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note; a row with a number must have a check command, or the merge is stopped; `not set` on a `block` row stops `promote` and `release`, `none` does not |
+| Constraints (`CONSTRAINTS.md`, checked by `studio.py constraints check`) | none | the defaults, no question | four questions at setup; a `block` row stops the merge, a `warn` is a note; a row with a number must have a check command, or the merge is stopped; a row left `not set` says why; `not set` on a `block` row stops `promote` and `release`, `none` does not |
 | Retro (`profile.retro`): `studio.py retro --due` | one, at `graduate` | one, at `graduate` | about 1 session in 5, friction first; one change per checkpoint |
 | Growth loop (`learning`): one lesson offer and one explain-back per report at most, from the builder's own questions | off | on | on |
 | CI | not required | not required | required |
@@ -146,7 +146,7 @@ integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
 
 Other `land.py` commands: `inbox` reads your comments on waiting pull requests and prints what the next run does (it never merges on a comment), `labels` prints the five ticket-state labels, `ready-for-human` labels a pull request only when its body is a brief, and `release --stage <n> --crash-free <percent>` prints the answer `docs/agent/release.md` gives for that stage (production; `promote` refuses until that file is filled).
 
-An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
+An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, no weakened check (a skipped or deleted test, a suppression comment, a stub, an empty catch), two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 
@@ -233,6 +233,26 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.8.1
+
+Version 3.9.0 adds no field to the project file. It asks for one new line in a lock and stacks one new kind of change. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.1 project meets:
+
+- **An event lock needs "- Judges see it:"** in `live-demo.md` (D-077): live on stage, by URL, from a video or from the repository. "By URL" also needs "- URL:".
+- **A prototype lock needs "- Measured by:"** in `lock.md` (D-080): how the kill metric's number is recorded. For both lines, `check --lock` fails until the line is there, and the session card gives you the line to fill. Nothing else stops.
+- **A change that weakens the checks is stacked for you** (D-083): a skipped or deleted test, a suppression comment, a stub, an empty catch. You can waive it like any other doubt. In trunk mode `land.py commit` lands it and prints a note.
+- **A bug fix without a guard test fails its lens** (D-082): a pull request titled `fix` needs a test that fails without the fix, or a reason why there is none.
+- **`constraints init` fills more rows** (D-084): coverage for a Swift package and for `node --test`, performance from Lighthouse assertions. An existing `CONSTRAINTS.md` is not touched; `constraints init --force` (in a prototype, `--floor --force`) fills the rows that are `not set` and keeps every other row, but not text you wrote outside the table. The file is spine, so that change waits for you.
+- **`graduate` asks what a deployed project exposes** (D-079), and a web app can prove its UI with Playwright (D-085).
+
+Then in each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.8.1 project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `mutation_check.py` (production only), the agents `fixer`, `lens-correctness`, `lens-tests` and `lens-correctness-tests`, and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
+2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` and `.claude/**` are sensitive paths.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`.
+
+Checked once in a scratch folder: a production, an event and a prototype project made with the 3.8.1 bundle and its review-loop install, then step 1 and a second install that changes nothing. Step 2 was not run on a real GitHub repository.
 
 ## Migrating from 3.8.0
 
@@ -446,7 +466,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0 and 3.8.1 were made (D-060, D-062, D-068, D-071, D-073, D-076), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -463,7 +483,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0 and 3.8.1 were made (D-060, D-06
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0 and 3.8.1. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

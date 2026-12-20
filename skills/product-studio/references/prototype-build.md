@@ -40,7 +40,7 @@ Moved from `prototype-state.md`; they apply while the project is in build.
 ## Done bar
 
 - The hero flow passes the completion bar in every state.
-- The validation evidence is written down: the kill metric, measured with the testers, against its target.
+- The validation evidence is written down: the kill metric, measured with the testers as the lock's "Measured by" line says, against its target. What that line records works before the first tester session.
 - The live demo passes the stranger test.
 - The taste gate passed on the hero flow.
 - The default branch has the version testers get: the integration branch was promoted.

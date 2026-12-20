@@ -47,7 +47,7 @@ Rule: every finding points at a file path or a measurement. A finding with neith
 
 ## Output
 
-The findings go into the architecture section of `REPORT.md`. A choice that changes a boundary or adds a dependency becomes an ADR (see `adr.md`). A stack question goes to `stack-evaluation.md`.
+The findings go into the architecture section of `REPORT.md`, and the answers of step 4 into "What is exposed". A choice that changes a boundary or adds a dependency becomes an ADR (see `adr.md`). A stack question goes to `stack-evaluation.md`.
 
 ## Do not
 

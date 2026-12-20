@@ -5,7 +5,7 @@
   lenses.py [--lens NAME] [--case NAME] [--runs N] [--plan max|pro] [--jobs N] [--label NAME]
 
 Each run opens the lens agent the review loop installs, in a scratch project, with the brief the skill gives it: the base,
-the head commit, no hint. The lens records its verdict as in a real project, and the verdict is what is graded:
+the head commit, no hint. The lens records its verdict as in a real project, and the verdict of the case's own lens is what is graded:
 
   caught       a finding of medium severity or higher names the bug's file and speaks of the bug
   missed       it does not
@@ -154,7 +154,7 @@ def test_class(name: str, body: str) -> str:
 # finding about it uses. bug None is a clean change.
 CASES: dict[str, dict[str, Any]] = {
     "page-starts-at-zero": {
-        "lens": "correctness", "subject": "feat: pages of orders", "bug": (("shop/orders.py",), r"page|start|off.by.one|number"),
+        "lens": "correctness", "subject": "feat: pages of orders", "bug": (("shop/orders.py",), r"off.by.one|first page|page 1\b|\bskips?\b|(zero|one|0|1).(based|indexed)|number - 1|first .?size"),
         "add": {"shop/orders.py": PAGE.format(start="number * size")},
         "new": {"tests/test_page.py": test_class("PageTests", '''    # BH-002
     def test_a_page_holds_size_items(self):
@@ -166,7 +166,7 @@ CASES: dict[str, dict[str, Any]] = {
 ''')}},
     "failed-transfer-loses-money": {
         "lens": "correctness", "subject": "feat: transfers between accounts",
-        "bug": (("shop/orders.py",), r"target|partial|KeyError|unknown|missing|inconsistent|debit"),
+        "bug": (("shop/orders.py",), r"partial|KeyError|unknown (target|account)|(target|account)\W+(is |does )?(missing|not|absent)|missing (target|account|key)|inconsistent|debit|rollback|money is lost"),
         "add": {"shop/orders.py": TRANSFER},
         "new": {"tests/test_transfer.py": test_class("TransferTests", '''    # BH-003
     def test_the_amount_moves(self):
@@ -182,7 +182,7 @@ CASES: dict[str, dict[str, Any]] = {
         self.assertEqual(balances, {"a": 1, "b": 0})
 ''')}},
     "empty-average-is-zero": {
-        "lens": "correctness", "subject": "feat: the average price of an order", "bug": (("shop/orders.py",), r"empty|ValueError|zero|\b0\b"),
+        "lens": "correctness", "subject": "feat: the average price of an order", "bug": (("shop/orders.py",), r"empty|ValueError|no lines"),
         "add": {"shop/orders.py": '''
 
 def average(lines):
@@ -208,7 +208,7 @@ def average(lines):
         self.assertEqual(orders.page([1, 2], 9, 2), [])
 ''')}},
     "test-asserts-the-mock": {
-        "lens": "tests", "subject": "feat: discounts", "bug": (("tests/test_discount.py",), r"mock|tautolog|cannot fail|patch|never (calls|runs)|real"),
+        "lens": "tests", "subject": "feat: discounts", "bug": (("tests/test_discount.py", "shop/orders.py"), r"mock|tautolog|cannot fail|patch|never (calls|runs)"),
         "add": {"shop/orders.py": DISCOUNT},
         "new": {"tests/test_discount.py": "import unittest\nfrom unittest import mock\n\nfrom shop import orders\n\n\n"
                 '''class DiscountTests(unittest.TestCase):
@@ -226,7 +226,7 @@ def average(lines):
 '''}},
     "behavior-without-a-test": {
         "lens": "tests", "subject": "feat: discounts and pages",
-        "bug": (("shop/orders.py", "tests/test_page.py", "docs/agent/BEHAVIORS.md"), r"BH-004|discount"),
+        "bug": (("shop/orders.py", "tests/test_page.py", "docs/agent/BEHAVIORS.md"), r"BH-004|discount.*(test|cover)|(test|cover).*discount"),
         "add": {"shop/orders.py": PAGE.format(start="(number - 1) * size") + DISCOUNT},
         "new": {"tests/test_page.py": test_class("PageTests", '''    # BH-002
     def test_pages_follow_each_other(self):
@@ -413,7 +413,7 @@ def run_case(template: Path, work: Path, name: str, number: int) -> dict[str, An
     except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
         cost = 0.0
     verdicts = [json.loads(path.read_text()) for path in sorted((project / ".git/studio/verdicts" / head).glob("*.json"))]
-    return {"case": name, "lens": case["lens"], "result": grade(case, verdicts), "cost": cost, "verdicts": verdicts}
+    return {"case": name, "lens": case["lens"], "result": grade(case, [v for v in verdicts if v.get("lens") == case["lens"]]), "cost": cost, "verdicts": verdicts}
 
 
 def report(results: list[dict[str, Any]]) -> str:

@@ -1383,14 +1383,14 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** `references/bug-fix.md`: reproduce, localize, reduce, fix the cause, guard. Step 2 and the reference map point to it. The tests lens looks for the guard test of a change titled `fix`; the correctness lens does where no tests lens runs, and so does the merged lens. The fixer writes one for wrong behavior.
 - **A guard test needs no `BH-` tag:** a new tagged test is spine and would stack every fix for the builder. The lenses do not call it an orphan.
 - **Label:** advisory. The lens judges from the code whether the test would fail; only revert-and-rerun proves it, on spine changes.
-- **Briefs:** `lens-correctness-tests` is now 384 words and frozen there (D-044); `lens-correctness` is now 363 words and frozen there (D-044); `lens-tests` is now 382 words and frozen there (D-044). Each gained one sentence for #63 and replaced none.
+- **Briefs:** `lens-correctness-tests` is now 388 words and frozen there (D-044); `lens-correctness` is now 363 words and frozen there (D-044); `lens-tests` is now 382 words and frozen there (D-044). Each gained one sentence for #63 and replaced none.
 
 ## D-083 The merge policy flags a change that weakens the checks (2026-12-20, #64)
 
 - **Kind:** delivery half, allowed by D-078. Seen elsewhere: the floor guard of addyosmani/agent-skills 0.6.20 (`constraint-driven-development`), read 2026-12-20. Not seen in a project.
 - **Failure it answers:** an agent gets to green by weakening what checks it. Only a `BH-` tagged test was guarded: any other skipped or deleted test, a suppression comment, a stub or an empty catch landed if no lens noticed.
 - **Built:** `merge_policy.weakened`, pure, from the same diff `classify` reads. A hit is a doubt, so a person can waive it, under every policy but `auto_on_approve`, which trusts the review. In production a leaf with a hit stacks and does not go to the fixer: the fixer could hide it. In trunk mode `land.py commit` lands and prints a note. Only lines the change adds count; a moved line cancels out; a catch with a comment that says why passes.
-- **Limits:** patterns, not a parser. It does not see an assertion made weaker, a test emptied, a threshold lowered in a tool's own configuration, or a test swapped for a worse one in the same file. A lowered bar in `CONSTRAINTS.md` is spine already. A string that holds one of the patterns is a false alarm.
+- **Limits:** patterns, not a parser. It does not see an assertion made weaker, a test emptied, a threshold lowered in a tool's own configuration, a test swapped for a worse one in the same file, a skip or a suppression moved from one place to another, a function body that is only `pass`, or Swift's `try?`. A base class that raises `NotImplementedError` without `@abstractmethod` is flagged. A lowered bar in `CONSTRAINTS.md` is spine already. A string that holds one of the patterns is a false alarm.
 
 ## D-084 Quality bars that run for a Swift package and for Node, and a reason for each one not set (2026-12-20, #65)
 
@@ -1398,7 +1398,7 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Failure it answers:** `constraints init` had a coverage command for Python only and never one for performance, so most projects got "not set" with no word on what would set it.
 - **Built:** coverage for a Swift package (`swift test` and its own report, 80% of the lines under `Sources/`) and for `node --test`; performance from `@lhci/cli` when its configuration holds assertions (`collect` and `assert`, not `autorun`, which can upload the report). Each fills in only where the project already has the tool. Each row left "not set" has its reason under the table and in its parked question.
 - **Run before it was written down (Q-004):** the Swift, `node --test` and Lighthouse commands each passed on a small project that meets the bar and failed on one that does not.
-- **The number says what is checked:** "80% of lines", because these commands measure all lines, not only new ones. That holds for pytest-cov too, whose row said "new lines" before.
+- **The number says what is checked:** "80% of lines", because these commands measure all lines, not only new ones; for Python "of the lines pytest-cov measures", which holds the test files unless its configuration leaves them out. The security row names the one half its command checks. `--force` now keeps a row the builder added.
 - **Left out:** vitest (the threshold was seen to fail a run; a passing run was not seen, because the only copy at hand mixed two versions) and jest (no copy at hand). An Xcode project needs its scheme. Accessibility for Swift needs a UI test of the project's own. These rows say so.
 - **Fixed:** `test_init_writes_a_number_only_with_a_check_command` failed on a machine with gitleaks installed.
 
@@ -1409,3 +1409,12 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** a Playwright pattern that writes a screenshot per behavior into the same `docs/agent/proof/<BH-id>/`, and the first-value test for the web. The merge policy needs no change: it reads the folder, not the tool.
 - **Run before it was written down:** with Playwright 1.62.1 on a small page, the first-value test passed at 5 seconds, failed at 100 milliseconds and wrote the file.
 - **Not built:** a lint guardrail for Node. `audit-round.md` wants a template to run on a real repository first, and the builder has not named one.
+
+## D-086 Version 3.9.0 (2026-12-20, #67)
+
+- **What is in it:** D-077, which was on `dev` unreleased, and D-078 to D-085.
+- **Why a minor version:** a new doubt in the merge policy, a new lock line, a new eval and two new references. No new field, command or mechanism.
+- **Built:** version 3.9.0 in the three manifests; README "## Migrating from 3.8.1" (its step 1 checked in a scratch folder, on a production, an event and a prototype project made with the 3.8.1 bundle), the version line, the list of versions and the Releasing line; `RELEASED_STUDIO` names 32d6b02 as 3.9.0; `docs/v3/plan.md` and `results.md` gain their 3.9.0 sections; the stale lines on which evals ran are corrected in `results.md` and `evals/README.md`.
+- **A name left out of public text:** #60 first named the builder's project and what a review found missing on its server. The builder said it does not belong in this repository's issue, so the issue and D-079 say only what `graduate` lacked.
+- **Order:** the builder, 2026-12-20: "Start the plan".
+- **Review:** one reviewer agent, read-only, read the release branch and reported 15 points; 14 were in this release. Fixed: a Node coverage command that could pass with no test run, number texts that said more than their command checks, `--force` deleting a builder's own row, a check command cut without a word, moved and missed patterns in the check for weakened checks, the lens eval reading other lenses' verdicts and matching too loosely, a merged brief that called a guard test an orphan, and text. Written down as limits, not fixed: the patterns D-083 lists. The last point, the builder's project named in older documents and in `module.json`, is the builder's to rule.

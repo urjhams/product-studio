@@ -488,6 +488,25 @@ The gate on the release commit (20cddc1; only this file and `DECISIONS.md` chang
 
 Not verified in 3.8.1: no real GitHub repository was used with the changed scripts; `land.py` was tested against scratch repositories and the fake `gh`. No paid or model-backed eval ran. The source named for Q-048 and Q-049 was not found, so it was not read. The migration of a 3.8.0 project was checked once, in a scratch folder, without its pull request.
 
+## v3.9.0
+
+Eight layers on `dev` at 3.8.1 with D-077. The decisions are D-077 to D-086. Paid runs: none.
+
+| v3.9 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.9-01 | `2a699d0` | the touched test files and the validator; D-078, D-079 | the review text is prose; the bundle check |
+| 3.9-02 | `705c281` | the touched test files and the validator; D-080 | test_ideation and test_bundle: the measured-by cases |
+| 3.9-03 | `7c0612a` | the touched test files and the validator; D-081 | test_lenses_eval |
+| 3.9-04 | `0c24159` | the touched test files and the validator; D-082 | test_bundle and test_modules (budgets and briefs) |
+| 3.9-05 | `edb1d8e` | the touched test files and the validator; D-083 | test_merge_policy: WeakenedChecksTests |
+| 3.9-06 | `e2047a5` | the touched test files and the validator; D-084 | test_studio: the two coverage tests |
+| 3.9-07 | `bcbad2f` | the touched test files and the validator; D-085 | test_modules: test_the_taste_lens_opens_the_proof_and_fails_a_description |
+| 3.9-08 | the commit of D-086 | the gate below; D-086 | test_release: test_all_three_manifests_say_3_9_0, test_the_readme_lists_what_a_3_8_1_project_must_change |
+
+The gate on the release tree, after the review fixes (5aced73; only this file changed after): `python3 -m pytest -q` on Python 3.12.12, 818 passed and 1,777 subtests passed in 3 min 40 s, with 5 workers. `validate_bundle.py --report --budget`, `evals/run.py policy`, `replay event`, `replay prototype`, `replay production` and `lenses --check` exit 0 on Python 3.12.12 and on `/usr/bin/python3` 3.9.6. Always loaded is unchanged (5,982 characters); review-loop before work is the only such row the delivery layers grew, to 5,018 of 6,000.
+
+Not verified in 3.9.0: the lens eval (`run.py lenses`) has not run, so nothing shows that the changed briefs make a lens better or worse, and no full loop ran. No model was seen to follow the bug method, the exposure questions or the web proof. The coverage and Lighthouse commands ran on small projects made for it, not on a real one. The check for weakened checks was never run over a real project's history, so its rate of false alarms is not known. No real GitHub repository was used with the changed scripts.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.
@@ -775,12 +794,13 @@ Every `Q-` in `docs/v3/OPEN_QUESTIONS.md` (49 entries), with its settling act. "
 None of these ran after any change in this stack. Each costs usage and each prints its ceiling first.
 
 - `python3 evals/run.py triggers`: ran in full on 3.5.0, 78 cases at 3 runs each, in the evals' own configuration folder (D-061).
+- `python3 evals/run.py lenses` (D-081): never run; at most 9.75 USD for one run of each case.
 - `python3 evals/run.py flow setup`, `flow ideation-pro`, `flow ideation-max` (Q-001), `flow team-forge-pro`, `flow team-forge-max`.
 - `python3 evals/run.py loop` (one full loop in a scratch project with real lens agents).
 
 ## Not verified
 
-- No model-backed eval ran after any change: not the triggers, not the flows, not the loop. Every layer was proved by unit tests and the two no-model replays (`replay event`, `replay production`) only.
+- Written at 3.0.0 and corrected at 3.9.0: the trigger cases ran in full on 3.5.0 (D-061) and one ideation flow on 3.4 (D-046). No other flow and no loop has run since version 3 began; the rest is proved by unit tests and the no-model replays only.
 - Nothing ran against real GitHub. The tests use a scratch repository and a fake `gh`.
 - Nothing ran in a real sandbox, so the Bash sandbox and its network allowlist are settings that were written and checked as text, not shown to confine a command.
 - Nothing ran on a simulator: UI proof is checked as a file under `docs/agent/proof/`, not as a real screenshot.

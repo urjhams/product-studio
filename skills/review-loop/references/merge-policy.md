@@ -35,7 +35,7 @@ A reason is one of two kinds.
 | Size | additions plus deletions are at most 400 | `profile.merge.max_diff_lines=600` |
 | Sensitive paths | none touched (list below) | `profile.merge.sensitive_paths=["vault/**"]` adds to the list; nothing removes from it |
 | Spine | the change is not spine: no intent file, no `BH-` tagged test, no spine path (see "Spine, taste and leaf") | `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the path list; nothing removes from it |
-| Weakened checks (D-083) | the diff skips or deletes no test, adds no suppression comment (`swiftlint:disable`, `# noqa`, `@ts-ignore`), no stub and no empty catch. A line that only moved does not count, nor does a catch with a comment that says why. `land.py commit` prints it as a note in trunk mode | none; the builder waives it |
+| Weakened checks (D-083) | the diff skips or deletes no test, adds no suppression comment (`swiftlint:disable`, `# noqa`, `@ts-ignore`), no stub and no empty catch. A line that only moved does not count, nor does an edit to a line that was silenced before, nor a catch with a comment that says why. `land.py commit` prints it as a note in trunk mode | none; the builder waives it |
 | Confidence | at least two lenses passed with high confidence | `profile.merge.min_high_confidence` |
 | Taste | on a UI pull request (`profile.merge.ui_paths`), the taste lens is required; a new UI file is a new screen, which the builder judges | `profile.merge.ui_paths` |
 | Diff | `land.py` could read the diff of this commit with git | none |

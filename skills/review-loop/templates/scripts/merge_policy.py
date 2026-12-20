@@ -25,6 +25,9 @@ Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. 
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
 
+Weakened checks (D-083): `weakened` reads the diff for a skipped or deleted test, a suppression comment, a stub and an empty
+catch. Each is a doubt, so a person can waive it; `auto_on_approve` leaves it to the review.
+
 Constraints (spec P1-13): `facts["constraints"]` comes from `studio.py constraints check`, run by land.py when
 `profile.constraints` is not `none` (never in the event state). A `block` and a numbered row with no check
 command (`no_check`, Q-004) are floor reasons, a `warn` or an unchecked row (no number) is a note, and a run that did not happen on this commit is a doubt. Answers: a quality bar nobody checks is a wish.
@@ -38,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections import Counter
 from typing import Any
 
 POLICIES = ("never", "ask", "auto_on_approve", "auto_on_gates", "stack_on_doubt", "trunk_gate")
@@ -95,6 +99,21 @@ HEADER = ("//", "#", "/*", "*", "@", "--")  # a comment or an attribute above a 
 ATTRIBUTE = ("@", "#[")
 CLOSERS = ("}", ")", "]")
 SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|test)\s*\(|mark\.skip|unittest\.skip|#\[ignore\]|\.Skip\(")
+
+# A change that weakens the checks (D-083). Answers: an agent gets to green by skipping a test or silencing a checker.
+# The same test paths as mutation_check.py TEST_PATH; a test keeps them equal.
+TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
+                       r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec)\.\w+)$")
+CODE_PATH = re.compile(r"\.(?:swift|m|mm|h|c|cc|cpp|py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|go|rs|kt|kts|java|rb|php|cs|dart|sh)$")
+SKIPPED = re.compile(r"XCTSkip|\.disabled\s*\(|@Disabled\b|@Ignore\b|\b(?:it|test|describe|context|suite)\.skip\b|\bx(?:it|test|describe)\s*\("
+                     r"|\bmark\.(?:skip|xfail)|\bunittest\.(?:skip|expectedFailure)|\bpytest\.skip|\.skipTest\s*\(|#\[ignore|\bt\.Skip")
+SUPPRESSED = re.compile(r"swiftlint:disable|eslint-disable|@ts-(?:ignore|nocheck|expect-error)|biome-ignore|#\s*noqa|#\s*type:\s*ignore"
+                        r"|pylint:\s*disable|(?:istanbul|c8|v8) ignore|pragma:\s*no cover|nosemgrep|#\s*nosec|gitleaks:allow|//\s*nolint"
+                        r"|@SuppressWarnings|@Suppress\(|#!?\[allow\(|rubocop:disable", re.IGNORECASE)
+STUB = re.compile(r"raise NotImplementedError|(?:fatalError|panic|new Error)\s*\(\s*[\"'`](?:not (?:yet )?implemented|todo)"
+                  r"|^\s*(?:return\s+)?TODO\(|\b(?:todo|unimplemented)!\(", re.IGNORECASE)
+EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
+CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
 
 
 def glob_match(path: str, pattern: str) -> bool:
@@ -277,6 +296,69 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> t
     if ui:
         return "taste", [named("UI changed", ui)]
     return "leaf", []
+
+
+def empty_catches(lines: list[tuple[str, str]]) -> int:
+    """Catch blocks this change leaves with nothing in them. A comment that says why is something: it is not counted."""
+    found = 0
+    for start, (mark, text) in enumerate(lines):
+        if mark not in " +":
+            continue
+        if EMPTY_CATCH.search(text):
+            found += mark == "+"
+            continue
+        closes = "}" if CATCH_OPEN.search(text) else "pass" if EXCEPT_OPEN.match(text) else ""
+        if not closes:
+            continue
+        for end in range(start + 1, len(lines)):
+            if lines[end][0] == "@":
+                break
+            if lines[end][0] == "-" or not lines[end][1].strip():
+                continue
+            body = lines[end][1].strip()
+            if (body.startswith("}") if closes == "}" else body == "pass") and any(m in "+-" for m, _ in lines[start:end + 1]):
+                found += 1
+            break
+    return found
+
+
+def weakened(diff_text: str) -> list[str]:
+    """What this change does to the checks themselves: a test skipped or gone, a checker silenced, a stub, an empty catch.
+    Only what the change adds counts. A line that only moved, inside a file or between files, is not a change."""
+    parsed = [item for item in diff_files(diff_text) if CODE_PATH.search(item["path"])]
+    count = lambda sign: Counter(text.strip() for item in parsed for mark, text in item["lines"] if mark == sign)  # noqa: E731
+    added, removed = count("+"), count("-")
+    moved = added & removed
+    reasons: dict[str, list[str]] = {}
+
+    def own(item: dict[str, Any], sign: str) -> list[str]:
+        left, found = Counter(moved), []
+        for mark, text in item["lines"]:
+            if mark != sign:
+                continue
+            if left[text.strip()]:
+                left[text.strip()] -= 1
+            else:
+                found.append(text)
+        return found
+
+    for item in parsed:
+        path, plus = item["path"], own(item, "+")
+        if TEST_PATH.search(path):
+            if any(SKIPPED.search(text) for text in plus):
+                reasons.setdefault("a test is skipped", []).append(path)
+            starts = lambda texts: sum(1 for text in texts if TEST_START.match(text))  # noqa: E731
+            if starts(own(item, "-")) > starts(plus):
+                reasons.setdefault("a test is deleted", []).append(path)
+        else:
+            abstract = any("abstractmethod" in text for _, text in item["lines"])
+            if any(STUB.search(text) and not (abstract and "NotImplementedError" in text) for text in plus):
+                reasons.setdefault("unfinished code (a stub)", []).append(path)
+            if empty_catches(item["lines"]):
+                reasons.setdefault("an error is caught and dropped (an empty catch)", []).append(path)
+        if any(SUPPRESSED.search(text) for text in plus):
+            reasons.setdefault("a checker is silenced (a suppression comment)", []).append(path)
+    return [named(what, sorted(paths)) for what, paths in reasons.items()]
 
 
 def hero_ids(behaviors: str) -> list[str]:
@@ -525,6 +607,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         limit = int(merge.get("max_diff_lines", 400))
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
+        doubt += weakened(diff_text)
         confident = [lens for lens, verdict in verdicts.items()
                      if verdict.get("verdict") == "pass" and verdict.get("confidence") == "high"]
         needed = int(merge.get("min_high_confidence", 2))

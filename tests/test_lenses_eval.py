@@ -43,6 +43,12 @@ class LensEvalTests(unittest.TestCase):
             with self.subTest(verdicts=verdicts):
                 self.assertEqual(lenses.grade(case, verdicts), expected)
 
+    def test_naming_the_function_is_not_naming_the_bug(self):
+        for case, summary in (("page-starts-at-zero", "page has no type hints"), ("behavior-without-a-test", "discounted has a long docstring")):
+            path = lenses.CASES[case]["bug"][0][0]
+            self.assertEqual(lenses.grade(lenses.CASES[case], [verdict(finding(path, summary))]), "missed")
+        self.assertEqual(lenses.grade(lenses.CASES["page-starts-at-zero"], [verdict(finding("shop/orders.py", "page 1 skips the first items"))]), "caught")
+
     def test_a_clean_change_is_a_false_alarm_only_at_medium_or_higher(self):
         case = lenses.CASES["clean-invoice"]
         self.assertEqual(lenses.grade(case, [verdict(finding("shop/store.py", "a nit", "low"), result="pass")]), "clean")

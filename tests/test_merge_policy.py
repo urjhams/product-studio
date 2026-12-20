@@ -318,7 +318,19 @@ WEAKENED = [
     ("an empty Swift catch over two lines", diff("App/A.swift", " do {\n     try a()\n+} catch {\n+}\n"), "an error is caught and dropped"),
     ("a catch whose body was removed", diff("web/a.ts", " try { a() } catch (e) {\n-  report(e);\n }\n"), "an error is caught and dropped"),
     ("a Python except that passes", diff("app/a.py", " try:\n     a()\n+except ValueError:\n+    pass\n"), "an error is caught and dropped"),
+    ("a Swift test turned off by a trait", diff("Tests/A.swift", "-@Test func a() {\n+@Test(.disabled(\"later\")) func a() {\n"), "a test is skipped"),
+    ("a Swift test that never runs", diff("Tests/A.swift", "-@Test func a() {\n+@Test(.enabled(if: false)) func a() {\n"), "a test is skipped"),
+    ("a test turned into a todo", diff("web/a.test.ts", "-it('a', () => {\n-  expect(a).toBe(1);\n-});\n+it.todo('a');\n"), "a test is skipped"),
+    ("a skip in a Cypress test", diff("cypress/e2e/a.cy.ts", "-it('a', () => {\n+it.skip('a', () => {\n"), "a test is skipped"),
+    ("a whole file silenced", diff("app/a.py", "+# ruff: noqa\n"), "a checker is silenced"),
+    ("a stub far from an abstract method", diff("app/a.py", " @abstractmethod\n def a(self): ...\n" + " x = 1\n" * 8 + "+    raise NotImplementedError\n"), "unfinished code"),
+    ("two new suppressions, one taken out elsewhere", diff("app/a.py", "+import os  # noqa\n") + diff("app/b.py", "+import os  # noqa\n") + diff("app/c.py", "-import os  # noqa\n"), "a checker is silenced"),
     # clean changes
+    ("an old empty catch indented", diff("web/a.ts", "-try { a() } catch (e) {}\n+  try { a() } catch (e) {}\n"), ""),
+    ("an old except moved under an if", diff("app/a.py", "-try:\n-    a()\n-except ValueError:\n-    pass\n+if b:\n+    try:\n+        a()\n+    except ValueError:\n+        pass\n"), ""),
+    ("a line edited that was silenced before", diff("app/a.py", "-import os  # noqa: F401\n+import os, sys  # noqa: F401\n"), ""),
+    ("a view modifier in a test file", diff("Tests/A.swift", "+        Button(\"a\") {}.disabled(true)\n"), ""),
+    ("a wrong type tested on purpose", diff("web/a.test.ts", "+// @ts-expect-error a number is refused\n+a('x');\n"), ""),
     ("a new test and its code", diff("tests/test_route.py", "+def test_loads():\n+    assert a\n") + diff("app/a.py", "+def a():\n+    return 1\n"), ""),
     ("a renamed test", diff("tests/test_route.py", "-def test_loads():\n+def test_loads_the_route():\n     assert a\n"), ""),
     ("a test moved to another file", diff("tests/test_a.py", "-def test_loads():\n-    assert a\n") + diff("tests/test_b.py", "+def test_loads():\n+    assert a\n"), ""),
@@ -550,10 +562,10 @@ class MergePolicyTests(unittest.TestCase):
         # (state, constraints fact): (decision, floor mentions, notes mention)
         ran = lambda block=(), warn=(), no_check=(): {"status": "ran", "block": list(block), "warn": list(warn), "no_check": list(no_check)}  # noqa: E731
         cases = [
-            ("production", ran(block=["C-1 coverage on new code (80%): 3 tests failed"]), "stack", "C-1", ""),
+            ("production", ran(block=["C-1 coverage (80%): 3 tests failed"]), "stack", "C-1", ""),
             ("production", ran(warn=["C-2 performance budget (p95): no check command"]), "merge", "", "C-2"),
             ("prototype", ran(block=["C-4 security scanning (none): found one"]), "stack", "C-4", ""),
-            ("event", ran(block=["C-1 coverage on new code (80%): failed"]), "", "", ""),  # the event state skips it
+            ("event", ran(block=["C-1 coverage (80%): failed"]), "", "", ""),  # the event state skips it
             ("production", ran(no_check=["no check for C-2: add its check command or remove the number"]), "stack", "no check for C-2", ""),
             ("production", ran(warn=["C-5 architecture boundaries (not set): no number and no check command"]), "merge", "", "C-5"),
             ("production", ran(), "merge", "", ""),
@@ -569,7 +581,7 @@ class MergePolicyTests(unittest.TestCase):
                 self.assertEqual(bool(result["notes"]), bool(note))
 
     def test_a_block_beats_a_persons_approval(self):
-        blocked = {"status": "ran", "block": ["C-1 coverage on new code (80%): failed"], "warn": []}
+        blocked = {"status": "ran", "block": ["C-1 coverage (80%): failed"], "warn": []}
         result = merge_policy.decide(facts(constraints=blocked, approved_by_person=True), profile("production"))
         self.assertNotEqual(result["decision"], "merge")
 

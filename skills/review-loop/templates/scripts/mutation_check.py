@@ -34,7 +34,7 @@ STATUSES = ("pinned", "unpinned", "no_drill", "skipped")
 # A test file by its path: a test folder (tests/, Tests/, __tests__/, spec/, ScoreTests/) or a test file name
 # (test_x.py, x_test.go, ScoreTests.swift, ScoreTest.kt, x.test.ts, x.spec.js).
 TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
-                       r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec)\.\w+)$")
+                       r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
 
 
 def is_test(path: str) -> bool:

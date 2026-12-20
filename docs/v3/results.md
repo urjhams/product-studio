@@ -503,7 +503,7 @@ Eight layers on `dev` at 3.8.1 with D-077. The decisions are D-077 to D-086. Pai
 | 3.9-07 | `bcbad2f` | the touched test files and the validator; D-085 | test_modules: test_the_taste_lens_opens_the_proof_and_fails_a_description |
 | 3.9-08 | the commit of D-086 | the gate below; D-086 | test_release: test_all_three_manifests_say_3_9_0, test_the_readme_lists_what_a_3_8_1_project_must_change |
 
-GATE_PLACEHOLDER
+The gate on the release tree, after the review fixes: running when this was written.
 
 Not verified in 3.9.0: the lens eval (`run.py lenses`) has not run, so nothing shows that the changed briefs make a lens better or worse, and no full loop ran. No model was seen to follow the bug method, the exposure questions or the web proof. The coverage and Lighthouse commands ran on small projects made for it, not on a real one. The check for weakened checks was never run over a real project's history, so its rate of false alarms is not known. No real GitHub repository was used with the changed scripts.
 

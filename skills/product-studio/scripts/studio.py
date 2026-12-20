@@ -1676,7 +1676,7 @@ CONSTRAINT_COLUMNS = ("id", "constraint", "number", "check command", "on_fail")
 ON_FAIL = ("block", "warn")
 # id, name, question (empty: no question), on_fail. The default number depends on the stack: see constraint_defaults.
 CONSTRAINT_ROWS = (
-    ("C-1", "coverage on new code", "What share of new lines must tests cover?", "block"),
+    ("C-1", "coverage", "What share of lines must tests cover?", "block"),
     ("C-2", "performance budget", "Which performance budget must hold?", "warn"),
     ("C-3", "accessibility", "Which accessibility bar must hold?", "warn"),
     ("C-4", "security scanning", "What must a security scan never find?", "block"),
@@ -1732,8 +1732,12 @@ def coverage_default(stack: str, root: Path, package: str) -> tuple[str, str]:
             return SWIFT_COVERAGE, ""
         return "", "an Xcode project needs its scheme and destination: give the xcodebuild command"
     if stack == "node":
-        if "node --test" in package:
-            return "node --test --experimental-test-coverage --test-coverage-lines=80", ""
+        try:
+            script = str(json.loads(package)["scripts"]["test"])
+        except (ValueError, KeyError, TypeError):
+            script = ""
+        if "node --test" in script:  # the project's own arguments stay: without them it can run no test and still pass
+            return script.replace("node --test", "node --test --experimental-test-coverage --test-coverage-lines=80", 1), ""
         return "", "only node --test has a known command: give the one of your runner, with its threshold"
     return "", f"no coverage command is known for the stack {stack}"
 
@@ -1750,21 +1754,22 @@ def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[st
     lighthouse = "@lhci/cli" in package and any("assert" in path.read_text() for path in sorted(root.glob("*lighthouserc.*")))
     speed = "npx --no-install lhci collect && npx --no-install lhci assert" if lighthouse else ""
     access = "npx --no-install pa11y-ci" if "pa11y" in package else ""
+    lines = "80% of the lines pytest-cov measures" if stack == "python" and coverage else "80% of lines"  # it counts the test files too
     security = ("npm audit --audit-level=high" if stack == "node" else
                 "gitleaks detect --no-banner" if shutil.which("gitleaks") else "")
-    return {"C-1": ("80% of lines" if coverage else "80% of new lines", coverage, no_coverage),
+    return {"C-1": (lines, coverage, no_coverage),
             "C-2": ("the Lighthouse assertions" if speed else perf, speed, "" if speed else
                     "@lhci/cli is not in package.json with assertions in its lighthouserc" if stack == "node" else
                     "measuring it needs a test of the project's own: give its command"),
             "C-3": ("no critical violation (WCAG 2.2 AA)", access, "" if access else
                     "a UI test that calls performAccessibilityAudit() is needed: give its command" if stack == "swift" else
                     "pa11y-ci is not in package.json"),
-            "C-4": ("no high-severity vulnerability, no leaked secret", security, "" if security else "gitleaks is not installed"),
+            "C-4": ("no high-severity vulnerability" if stack == "node" else "no leaked secret", security, "" if security else "gitleaks is not installed"),
             "C-5": ("no import crosses a declared boundary", "", "the boundaries are the project's own: give a command that checks them")}
 
 
 def _cell(text: str) -> str:
-    return one_line(text, 400).replace("|", "\\|")  # SWIFT_COVERAGE is 316 characters: a cut command would not run
+    return one_line(text, 400).replace("|", "\\|")  # SWIFT_COVERAGE is 316 characters
 
 
 def constraint_rows(root: Path) -> list[dict[str, str]]:
@@ -1817,6 +1822,8 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
         if kept:
             number, command = old[cid]["number"], old[cid]["check command"]
         command = commands.get(cid, command)
+        if len(command) > 400:  # _cell would cut it, and a cut command can still exit 0
+            raise ValueError(f"the check command of {cid} is over 400 characters: put it in a script and give its path")
         if cid in numbers:
             number = numbers[cid]
             if number.lower() == "none":
@@ -1829,6 +1836,7 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
             number = "not set"
             unset.append(f"- {cid} {name}: {why}.")
         lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, old[cid]["on_fail"] if cid in old else fail))) + " |")
+    lines += ["| " + " | ".join(_cell(row[c]) for c in CONSTRAINT_COLUMNS) + " |" for cid, row in old.items() if cid not in ids]  # the builder's own
     if unset:
         lines += ["", "Not set, and why:", "", *unset]
     path.write_text("\n".join(lines) + "\n")

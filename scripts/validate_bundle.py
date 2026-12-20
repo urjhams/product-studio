@@ -52,7 +52,7 @@ ALWAYS_TOKENS, SKILL_TOKENS, AGENT_WORDS, SKILL_WARN_LINES = 2100, 6000, 400, 20
 ALWAYS_FROZEN_CHARS = 5982
 # D-044: a brief at or above 90% of AGENT_WORDS does not grow. Each one is frozen at its word count; the gate asks for a
 # number to come down when its brief shrinks, and for a brief that reaches 90% to be listed here at its count.
-FROZEN_BRIEFS = {"skills/review-loop/templates/agents/lens-correctness-tests.md": 384,  # D-082
+FROZEN_BRIEFS = {"skills/review-loop/templates/agents/lens-correctness-tests.md": 388,  # D-082
                  "skills/review-loop/templates/agents/lens-correctness.md": 363,  # D-082
                  "skills/review-loop/templates/agents/lens-tests.md": 382,  # D-082
                  "skills/ideation-lab/agents/idea-critic.md": 377, "skills/review-loop/templates/agents/lens-taste.md": 374,

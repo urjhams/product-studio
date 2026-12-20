@@ -236,13 +236,13 @@ docs/research/                  what was verified before version 2 was written, 
 
 ## Migrating from 3.8.1
 
-Version 3.9.0 adds no field to the project file. It asks two new lines of a lock and stacks one new kind of change. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.1 project meets:
+Version 3.9.0 adds no field to the project file. It asks for one new line in a lock and stacks one new kind of change. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.1 project meets:
 
 - **An event lock needs "- Judges see it:"** in `live-demo.md` (D-077): live on stage, by URL, from a video or from the repository. "By URL" also needs "- URL:".
 - **A prototype lock needs "- Measured by:"** in `lock.md` (D-080): how the kill metric's number is recorded. For both lines, `check --lock` fails until the line is there, and the session card gives you the line to fill. Nothing else stops.
 - **A change that weakens the checks is stacked for you** (D-083): a skipped or deleted test, a suppression comment, a stub, an empty catch. You can waive it like any other doubt. In trunk mode `land.py commit` lands it and prints a note.
 - **A bug fix without a guard test fails its lens** (D-082): a pull request titled `fix` needs a test that fails without the fix, or a reason why there is none.
-- **`constraints init` fills more rows** (D-084): coverage for a Swift package and for `node --test`, performance from Lighthouse assertions. An existing `CONSTRAINTS.md` is not touched; `constraints init --force` fills the rows that are `not set`, and the file is spine, so that change waits for you.
+- **`constraints init` fills more rows** (D-084): coverage for a Swift package and for `node --test`, performance from Lighthouse assertions. An existing `CONSTRAINTS.md` is not touched; `constraints init --force` (in a prototype, `--floor --force`) fills the rows that are `not set` and keeps every other row, but not text you wrote outside the table. The file is spine, so that change waits for you.
 - **`graduate` asks what a deployed project exposes** (D-079), and a web app can prove its UI with Playwright (D-085).
 
 Then in each project, from its root:

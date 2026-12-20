@@ -89,6 +89,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_results_says_what_was_not_verified(self):
         results = read("docs/v3/results.md")
+        self.assertNotRegex(results, r"PLACEHOLDER|GATE_LINE")
         for words in ("No model-backed eval ran", "real GitHub", "real sandbox", "simulator", "model switch",
                       "product-studio/v2", "evals/run.py triggers"):
             self.assertIn(words, results)

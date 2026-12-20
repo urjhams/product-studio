@@ -57,7 +57,7 @@ Give your verdict with the three facts that drove it, and let the builder decide
 
 ## 4. Architecture review
 
-Follow `references/architecture-review.md`: build the inventory from the code and not from the README, find where demo shortcuts leaked into the core, test each hot path at ten times the load, and classify every part as keep, rewrite or throw away with one line of evidence. A finding with no file path and no measurement is deleted.
+Follow `references/architecture-review.md`: build the inventory from the code and not from the README, find where demo shortcuts leaked into the core, test each hot path at ten times the load, check what is exposed, and classify every part as keep, rewrite or throw away with one line of evidence. A finding with no file path and no measurement is deleted.
 
 ## 5. Decisions as ADRs
 

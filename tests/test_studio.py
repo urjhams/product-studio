@@ -1543,7 +1543,7 @@ class ConstraintsTests(unittest.TestCase):
         run("constraints", "init", "--force", "--check", "C-2=true", cwd=root)
         rows = {row["id"]: row for row in studio.constraint_rows(root)}
         self.assertEqual(rows["C-2"]["number"], "p95 response under 300 ms")
-        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability, no leaked secret", "npm audit --audit-level=high"))
+        self.assertEqual((rows["C-4"]["number"], rows["C-4"]["check command"]), ("no high-severity vulnerability", "npm audit --audit-level=high"))
         self.assertEqual(rows["C-3"]["number"], "not set")
 
     def test_coverage_and_performance_are_filled_only_where_the_project_has_the_tool(self):
@@ -1551,7 +1551,8 @@ class ConstraintsTests(unittest.TestCase):
         cases = [
             ({"Package.swift": ""}, "C-1", "swift test --enable-code-coverage"),
             ({"App.xcodeproj/x": ""}, "C-1", ""),
-            ({"package.json": '{"scripts": {"test": "node --test"}}'}, "C-1", "node --test --experimental-test-coverage"),
+            ({"package.json": '{"scripts": {"test": "tsc && node --test dist/"}}'}, "C-1",
+             "tsc && node --test --experimental-test-coverage --test-coverage-lines=80 dist/"),  # its own arguments stay
             ({"package.json": '{"devDependencies": {"jest": "30"}}'}, "C-1", ""),
             ({"pyproject.toml": "pytest-cov"}, "C-1", "python3 -m pytest -q --cov"),
             ({"package.json": lighthouse, "lighthouserc.json": '{"ci": {"assert": {}}}'}, "C-2", "npx --no-install lhci collect"),
@@ -1584,6 +1585,17 @@ class ConstraintsTests(unittest.TestCase):
                 (root / "cov.json").write_text(json.dumps({"data": [{"files": [
                     {"filename": name, "summary": {"lines": {"covered": covered, "count": count}}} for name, covered, count in files]}]}))
                 self.assertEqual(subprocess.run(row["check command"], shell=True, cwd=root, env=env, capture_output=True).returncode, code)
+
+    def test_force_keeps_a_row_the_builder_added_and_a_long_command_is_refused(self):
+        root = self.project("production")
+        run("constraints", "init", cwd=root)
+        path = root / "CONSTRAINTS.md"
+        path.write_text(path.read_text().replace("| C-5 |", "| C-6 | bundle size | 200 kB | true | warn |\n| C-5 |"))
+        self.assertEqual(run("constraints", "init", "--force", cwd=root).returncode, 0)
+        self.assertEqual({row["id"]: row for row in studio.constraint_rows(root)}["C-6"]["check command"], "true")
+        before = path.read_text()
+        self.assertEqual(run("constraints", "init", "--force", "--check", "C-2=true " + "x" * 400, cwd=root).returncode, 2)
+        self.assertEqual(path.read_text(), before)
 
     def test_a_number_given_with_no_check_is_refused(self):
         root = self.project("production")

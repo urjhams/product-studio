@@ -13,7 +13,7 @@ Two lenses, one pass, two verdicts. Leave security and scope alone.
 ## Lens 1: tests
 Read the tests before the implementation.
 - Each active `BH-###` the diff touches has a test naming it; a missing one is a finding.
-- Orphan: a test that names no behavior.
+- Orphan: a test that names no behavior and guards no fix.
 - Tautological: a test that cannot fail when the behavior is wrong (asserts the mock or a constant, or nothing).
 - Error paths and boundaries the behavior names are tested.
 - Run `python3 scripts/studio/studio.py show profile.testing.fast_cmd` (empty or missing: `gates.test_cmd`), plus `gates.test_cmd` if the diff matches `testing.e2e_trigger` (empty: `merge.ui_paths`). Failing: at least `high`. Flaky: seek its cause (alone, on base); never rerun. None: confidence `medium`.

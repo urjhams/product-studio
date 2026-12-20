@@ -417,6 +417,26 @@ class OnlyTheBuilderStartsGraduateTests(unittest.TestCase):
         self.assertIn("ask them to type `/product-studio:graduate`", card)
         self.assertTrue((ROOT / "skills/graduate/references/audit-round.md").is_file())
 
+    def test_the_session_card_asks_how_the_kill_metric_is_measured(self):
+        """D-080: a prototype locked before the line existed is asked at the start of the next session."""
+        studio, asks = self.studio(), "does not say how its kill metric is measured"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            studio.save(root, studio.new_project("Demo", "prototype", "pro"))
+            self.assertNotIn(asks, studio.card(root))  # nothing locked yet
+            lock = root / ".product-studio/ideation/lock.md"
+            lock.parent.mkdir(parents=True)
+            for line, asked in (("", True), ("- Measured by: TBD\n", True), ("<!--\n- Measured by: a log\n-->\n", True),
+                                ("- Measured by: one row per tester in docs/validation.md\n", False)):
+                with self.subTest(line=line):
+                    lock.write_text("# Lock\n\n- Kill metric: 7 of 10 finish\n" + line)
+                    (self.assertIn if asked else self.assertNotIn)(asks, studio.card(root))
+            lock.write_bytes(b"- Kill metric: \xff\n")
+            self.assertIn("Product Studio project", studio.card(root))
+            lock.write_text("# Lock\n\n- Kill metric: 7 of 10 finish\n")
+            studio.save(root, studio.new_project("Demo", "event", "pro"))
+            self.assertNotIn(asks, studio.card(root))
+
     def test_the_session_card_asks_for_the_judges_line_in_a_lock_written_without_it(self):
         """D-077: a project locked before the line existed is asked once, at the start of the next session."""
         studio = self.studio()

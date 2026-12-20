@@ -12,7 +12,7 @@ An answer. The deliverable is one hero flow that testers can use, and the eviden
 
 | Rule | What it says |
 |---|---|
-| Validation question | Written at lock, with the testers, a kill metric ("7 of 10 finish the flow"), a return reason and a deletion test. Without them the lock fails (`ideation.py check --lock`). |
+| Validation question | Written at lock, with the testers, a kill metric ("7 of 10 finish the flow") with how it is measured, a return reason and a deletion test. Without them the lock fails (`ideation.py check --lock`). |
 | Timebox | `timebox_days` in the profile, 14 by default. When it ends, the builder types `/product-studio:graduate` with the evidence, even if the question is not answered. |
 | Research | Required. Cover the idea, the testers, libraries and design tools. Record every source with its access date. Agents do the reading, so it costs tokens, not the builder's time. |
 | Lived problem | The builder's lived problems come first. |

@@ -765,13 +765,28 @@ class PrototypeLockTests(IdeationCase):
             if state == "event":
                 self.assertEqual(done.returncode, 0, done.stdout)
 
+    def test_a_prototype_lock_says_how_the_kill_metric_is_measured(self):
+        """D-080: a number nobody records ends a prototype with no evidence."""
+        base = "- Idea ID: user-pain-1\n- Overruled gate: none\n- Kill metric: 7 of 10 finish"
+        for line in ("", "\n- Measured by:", "\n- Measured by: TBD", "\n- Measured by: <what is recorded>", "\n<!-- - Measured by: a log -->"):
+            with self.subTest(line=line):
+                self.lock_with(base + line)
+                self.assertIn("lock.md has no measured by", self.problems("--lock"))
+        self.lock_with(base + "\n- Measured by: one row per tester in docs/validation.md")
+        self.assertNotIn("measured by", self.problems("--lock"))
+        for state in ("event", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "pro")))
+            self.lock_with(base)
+            self.assertNotIn("measured by", self.run_script("check", "--lock").stderr)
+
     def test_the_lock_template_names_both_lines_inside_the_comment(self):
         text = (TEMPLATES / "lock.md").read_text()
         text = text[text.index("## Decision"):]
         comment = text[text.index("<!--"):text.index("-->") + 3]
         self.assertIn("- Return reason: <why a tester comes back a second time>", comment)
         self.assertIn("- Deletion test: <what stops working if it is removed>", comment)
-        self.assertIn("add five more lines", comment)
+        self.assertIn("- Measured by: <what is recorded, where it is written, who reads it", comment)
+        self.assertIn("add six more lines", comment)
 
     def test_a_lock_with_both_passes_and_an_event_lock_needs_neither(self):
         self.first_value("\n- First value within: 5 seconds")
@@ -782,6 +797,7 @@ class PrototypeLockTests(IdeationCase):
 
     bar = CheckTests.bar
     QUESTIONS = ("- Idea ID: user-pain-1\n- Overruled gate: none\n- Validation question: will hikers use it offline\n- Kill metric: 7 of 10 testers finish the flow"
+                 "\n- Measured by: one row per tester in docs/validation.md, written by the builder"
                  "\n- Return reason: the trail changes every week\n- Deletion test: the saved route card stops working")
     THEN = "the route card within 5 seconds, no account, no key, sample route labelled"
 

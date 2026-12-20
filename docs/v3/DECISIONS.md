@@ -1358,3 +1358,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Seen in a project:** yes. The review found such a gap on its own; no step asked for it.
 - **Built:** `architecture-review.md` step 4, "Check what is exposed": five questions, asked only when something answers outside the builder's machine. The later steps move down by one. `REPORT.md` gains "What is exposed".
 - **Label:** advisory. Nothing reads the report, and no script sends a request.
+
+## D-080 A prototype lock says how its kill metric is measured (2026-12-20, #61)
+
+- **Kind:** decision half, open under D-067.
+- **Failure it answers:** the lock names a number and a target, and `graduate` gives "Measure first" to a prototype with no measurement: found at the end of the 14 days, when the recording can no longer be built.
+- **Built:** `lock.md` gains "- Measured by:" in the prototype lines, and `ideation.py check --lock` fails a prototype lock where it is missing, a placeholder or says nothing. `prototype-build.md`: what it records works before the first tester session.
+- **A project locked before this:** as with the judges line (D-077), the session card asks at the start of the next session, and `check --lock` fails until the line is there. Nothing else reads the line, so an older lock loads and builds as before. `lock.md` is the builder's (D-017): the card gives them the line.
+- **Label:** enforced that the line is there; that the recording works is advisory.

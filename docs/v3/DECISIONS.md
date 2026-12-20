@@ -1391,3 +1391,13 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Failure it answers:** an agent gets to green by weakening what checks it. Only a `BH-` tagged test was guarded: any other skipped or deleted test, a suppression comment, a stub or an empty catch landed if no lens noticed.
 - **Built:** `merge_policy.weakened`, pure, from the same diff `classify` reads. A hit is a doubt, so a person can waive it, under every policy but `auto_on_approve`, which trusts the review. In production a leaf with a hit stacks and does not go to the fixer: the fixer could hide it. In trunk mode `land.py commit` lands and prints a note. Only lines the change adds count; a moved line cancels out; a catch with a comment that says why passes.
 - **Limits:** patterns, not a parser. It does not see an assertion made weaker, a test emptied, a threshold lowered in a tool's own configuration, or a test swapped for a worse one in the same file. A lowered bar in `CONSTRAINTS.md` is spine already. A string that holds one of the patterns is a false alarm.
+
+## D-084 Quality bars that run for a Swift package and for Node, and a reason for each one not set (2026-12-20, #65)
+
+- **Kind:** allowed by D-078.
+- **Failure it answers:** `constraints init` had a coverage command for Python only and never one for performance, so most projects got "not set" with no word on what would set it.
+- **Built:** coverage for a Swift package (`swift test` and its own report, 80% of the lines under `Sources/`) and for `node --test`; performance from `@lhci/cli` when its configuration holds assertions (`collect` and `assert`, not `autorun`, which can upload the report). Each fills in only where the project already has the tool. Each row left "not set" has its reason under the table and in its parked question.
+- **Run before it was written down (Q-004):** the Swift, `node --test` and Lighthouse commands each passed on a small project that meets the bar and failed on one that does not.
+- **The number says what is checked:** "80% of lines", because these commands measure all lines, not only new ones. That holds for pytest-cov too, whose row said "new lines" before.
+- **Left out:** vitest (the threshold was seen to fail a run; a passing run was not seen, because the only copy at hand mixed two versions) and jest (no copy at hand). An Xcode project needs its scheme. Accessibility for Swift needs a UI test of the project's own. These rows say so.
+- **Fixed:** `test_init_writes_a_number_only_with_a_check_command` failed on a machine with gitleaks installed.

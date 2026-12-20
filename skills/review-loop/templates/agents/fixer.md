@@ -20,6 +20,7 @@ Run `git rev-parse HEAD` and confirm it matches the head commit in the brief. If
 - A finding about wrong behavior gets a test that fails before the fix and passes after it.
 - Never edit a test to make it pass unless the finding is about that test.
 - Never touch `.claude/`, `scripts/studio/`, verdict files or the labels.
+- The least code that fixes it: no new abstraction, file or dependency.
 - Fix what the finding says. No other cleanup. Low findings are not your work: they go to the retro log. Never fix outside the diff: such a finding becomes a ticket.
 - Do not record verdicts. New commits invalidate the old ones, and the lenses review again.
 

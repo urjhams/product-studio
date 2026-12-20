@@ -1375,3 +1375,12 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **One case is a baseline on purpose:** `fix-without-a-guard-test` is a bug fix with no test that fails without it. No brief asks for one before #63.
 - **Limits:** Python only, one short file per change, one known bug: a higher score here is not a higher score on a real pull request. The words that count as naming the bug are a pattern, so read a miss before believing it.
 - **Cost:** at most 0.75 USD a run, 9.75 USD for one run of every case. Not run when this was written: the builder approves each paid run.
+
+## D-082 A method for a bug, read only when the task is one (2026-12-20, #63)
+
+- **Kind:** delivery half, allowed by D-078. Seen elsewhere: addyosmani/agent-skills 0.6.20, `debugging-and-error-recovery`, read 2026-12-20. Not seen in a project.
+- **Failure it answers:** step 2 spoke of tasks that serve a behavior and never of a bug. Off the spine, nothing asked for a test that fails without the fix: revert-and-rerun runs on spine changes only.
+- **Built:** `references/bug-fix.md`: reproduce, localize, reduce, fix the cause, guard. Step 2 and the reference map point to it. The tests lens looks for the guard test of a change titled `fix`; the correctness lens does where no tests lens runs, and so does the merged lens. The fixer writes one for wrong behavior.
+- **A guard test needs no `BH-` tag:** a new tagged test is spine and would stack every fix for the builder. The lenses do not call it an orphan.
+- **Label:** advisory. The lens judges from the code whether the test would fail; only revert-and-rerun proves it, on spine changes.
+- **Briefs:** `lens-correctness-tests` is now 384 words and frozen there (D-044); `lens-correctness` is now 363 words and frozen there (D-044); `lens-tests` is now 382 words and frozen there (D-044). Each gained one sentence for #63 and replaced none.

@@ -156,7 +156,7 @@
     {
       "src": "agents/lens-security.md",
       "dst": ".claude/agents/lens-security.md",
-      "answers": "seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8",
+      "answers": "seen in a project: a deployed server had a gap this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; a graduate run on a builder's project. Also seen in the bundle: the security lens ran real bypasses (gh api writes, push spellings, a verdict store reached through a variable) that the author missed; 2026-11-29; docs/research/2026-11-eval-results.md section 8",
       "kind": "safety"
     },
     {
@@ -180,7 +180,7 @@
     {
       "src": "agents/lens-security-scope.md",
       "dst": ".claude/agents/lens-security-scope.md",
-      "answers": "seen in a project: the deployed server had no auth, which this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; WonderBook, graduate run. Also seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8",
+      "answers": "seen in a project: a deployed server had a gap this lens checks (authorization), and no lens ran because the bundle was not used during the build; 2026-12-07; a graduate run on a builder's project. Also seen in the bundle: five of nine pull requests failed a lens finding in the stack review (#9, #10, #11, #14, #16); 2026-11-29; docs/research/2026-11-eval-results.md section 8",
       "kind": "safety"
     },
     {

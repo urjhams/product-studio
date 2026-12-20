@@ -257,7 +257,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 ## Q-039 A short decision brief at each decision point (2026-12-07, 3.6.0 PR 5)
 
 - **Question:** at each decision point (lock, verdict, the move to production), should the skill write a short brief (the decision, the options, the evidence, whether it can be undone) that the builder can take to any reviewer?
-- **Evidence:** 2026-12-07 graduate on WonderBook: the table read literally gave Stop, the run invented "Continue, gated", and the report kept the choice but not the recommendation (D-063 fixes the record, not the brief).
+- **Evidence:** 2026-12-07 graduate on a builder's project: the table read literally gave Stop, the run invented "Continue, gated", and the report kept the choice but not the recommendation (D-063 fixes the record, not the brief).
 - **Chosen for now:** nothing built.
 - **Settling act:** the builder says yes or no.
 
@@ -271,14 +271,14 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 ## Q-041 Teams of several people with their own agents and branches (2026-12-07, 3.6.0 PR 5)
 
 - **Question:** land.py and the merge policy assume one builder who approves. A team of several people, each with their own agents and branches, merges in other ways. What should the bundle support?
-- **Evidence:** 2026-12-05 XDESIGN hackathon (WonderBook): three people committed on separate branches and merged at 16:21; the bundle was not used. Frozen by D-067 until a real project uses the delivery half.
+- **Evidence:** 2026-12-05 hackathon: three people committed on separate branches and merged at 16:21; the bundle was not used. Frozen by D-067 until a real project uses the delivery half.
 - **Chosen for now:** nothing built.
 - **Settling act:** a real team project uses the bundle, or the builder asks.
 
 ## Q-042 The safety floor outside a studio project (2026-12-07, 3.6.0 PR 5)
 
 - **Question:** the safety floor (the guards, the deny rules, the sandbox) exists only after setup, and the session card says nothing outside a studio project. Should the card offer a one-minute setup, within the always-loaded freeze (a new line replaces one)?
-- **Evidence:** 2026-12-05 WonderBook: `.product-studio/` stayed empty, so no setup, no lock, no land.py, no safety floor; 2026-12-07 graduate then found no auth and no spending cap on the deployed server.
+- **Evidence:** 2026-12-05, a builder's project: `.product-studio/` stayed empty, so no setup, no lock, no land.py, no safety floor; 2026-12-07 graduate then found gaps on the deployed server that no step had asked about.
 - **Chosen for now:** nothing built; the card is unchanged.
 - **Settling act:** the builder says yes, with the line it replaces, or no.
 
@@ -289,9 +289,9 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 - **Chosen for now:** untested.
 - **Settling act:** one Max session with Ultracode off, run by the builder.
 
-## Q-044 Restore lens-validation-impact if the WonderBook pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
+## Q-044 Restore lens-validation-impact if a builder's prototype pilot runs through review-loop (2026-12-08, 3.6.0 PR 6)
 
-- **Question:** D-065 removed `lens-validation-impact`, the prototype lens that says whether a change serves the validation question and the kill metric. The WonderBook pilot is a prototype-state validation: whether children ask to play again. If that pilot runs through review-loop, should the lens come back, and as safety or convenience?
+- **Question:** D-065 removed `lens-validation-impact`, the prototype lens that says whether a change serves the validation question and the kill metric. A builder's pilot is a prototype-state validation. If that pilot runs through review-loop, should the lens come back, and as safety or convenience?
 - **Evidence:** its only source was the bundle's own spec (spec P0-7; D-064, "Doubt kept in view"). No project has run a prototype through review-loop, so its use was never observed. Frozen by D-067 until a real project uses the delivery half; the pilot would be that project.
 - **Chosen for now:** removed (D-065); a prototype runs the correctness, security and taste lenses.
 - **Settling act:** the pilot runs through review-loop in the prototype state; then restore the lens (b002357 has it) and decide its kind.
@@ -306,7 +306,7 @@ A `Q-` is something the spec did not answer or the run could not do. Each one sa
 ## Q-046 Stop the fixer early when a round repeats the findings of the round before (2026-12-12, after 3.8.0)
 
 - **Question:** When a fixer round ends with the same findings as the round before, should the loop stop there and not use the rounds that are left?
-- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same. Read on 2026-12-12 in the WonderBook project, the only one on the builder's machine with such records: its pull requests 61 to 65 all landed with 0 rounds counted, so nothing is settled. On 65 the correctness lens failed on one commit and passed on the next, and the counter still says 0.
+- **Evidence:** none yet. A leaf whose only doubt is a lens finding is held when its rounds are used up (D-075), so it leaves no line in the trace. The round counter and the verdicts of each commit are kept for it all the same. Read on 2026-12-12 in a builder's project, the only one on the builder's machine with such records: its pull requests 61 to 65 all landed with 0 rounds counted, so nothing is settled. On 65 the correctness lens failed on one commit and passed on the next, and the counter still says 0.
 - **Chosen for now:** nothing built. Frozen by D-067 until a real project shows the need.
 - **Settling act:** in a real project, pull requests that used every round, held or stacked, ended with the findings of the round before. Read the rounds in `studio/rounds/<pr>.json` and the findings of each commit in `studio/verdicts/<sha>/`, both under the git common directory of the clone that ran them. `runs.jsonl` alone cannot show it: a held pull request writes no line there. Compare the verdicts from commit to commit as well: the counter moves only when a session runs `verdict.py round`, so a fix made without it is not counted.
 

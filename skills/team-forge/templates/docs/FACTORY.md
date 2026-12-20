@@ -36,5 +36,5 @@ Verify every row for the installed version before relying on it.
 |---|---|---|
 | research, docs, ideation, planning, review lenses on a diff | a cloud session (Claude Code on the web) or a scheduled task. Verify for the installed version. | no local toolchain needed; keeps running with the laptop closed |
 | anything that needs `xcodebuild`, the simulator or signing | the builder's Mac (local or a self-hosted runner), or a macOS CI runner (Xcode Cloud or GitHub macOS runners). Verify for the installed version. | iOS builds need macOS. Cloud sessions run Linux as far as this spec knows: not verified, check before relying on it |
-| UI proof | the Mac or macOS CI, with the simulator. Verify for the installed version. | same reason |
+| UI proof of an Apple app (a web app's runs on any machine with a browser) | the Mac or macOS CI, with the simulator. Verify for the installed version. | same reason |
 | large fan-out (audits, migrations, cross-checked research) | a dynamic workflow on `max`, or with approval on `pro`. Verify for the installed version. | about 15 times the tokens of a chat: only where the work is parallel |

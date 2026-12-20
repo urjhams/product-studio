@@ -1401,3 +1401,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **The number says what is checked:** "80% of lines", because these commands measure all lines, not only new ones. That holds for pytest-cov too, whose row said "new lines" before.
 - **Left out:** vitest (the threshold was seen to fail a run; a passing run was not seen, because the only copy at hand mixed two versions) and jest (no copy at hand). An Xcode project needs its scheme. Accessibility for Swift needs a UI test of the project's own. These rows say so.
 - **Fixed:** `test_init_writes_a_number_only_with_a_check_command` failed on a machine with gitleaks installed.
+
+## D-085 UI proof for a web app, in a browser (2026-12-20, #66)
+
+- **Kind:** delivery half, allowed by D-078.
+- **Failure it answers:** `ui-proof.md` had the simulator only. A web project asked for a proof had no way to make one, so its taste changes stacked or were judged from a description.
+- **Built:** a Playwright pattern that writes a screenshot per behavior into the same `docs/agent/proof/<BH-id>/`, and the first-value test for the web. The merge policy needs no change: it reads the folder, not the tool.
+- **Run before it was written down:** with Playwright 1.62.1 on a small page, the first-value test passed at 5 seconds, failed at 100 milliseconds and wrote the file.
+- **Not built:** a lint guardrail for Node. `audit-round.md` wants a template to run on a real repository first, and the builder has not named one.

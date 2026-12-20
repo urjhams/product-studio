@@ -1712,26 +1712,59 @@ def detect_stack(root: Path) -> dict[str, Any]:
     return {"stack": stack, "test_runner": runner, "linters": linters, "ci": ci}
 
 
-def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str]]:
-    """id -> (default number, check command). A command only where its exit code can tell pass from fail; else empty.
-    init writes the number only together with a command (Q-004: every number has a check)."""
+# Lines of the package's own sources. SwiftPM has no threshold flag, so the second half reads its report.
+SWIFT_COVERAGE = ("swift test --enable-code-coverage && python3 -c \"import json,os;"
+                  "f=json.load(open(os.popen('swift test --show-codecov-path').read().strip()))['data'][0]['files'];"
+                  "c=[x['summary']['lines'] for x in f if os.getcwd()+'/Sources/' in x['filename']];"
+                  "exit(not c or sum(x['covered'] for x in c)<.8*sum(x['count'] for x in c))\"")
+
+
+def coverage_default(stack: str, root: Path, package: str) -> tuple[str, str]:
+    """The coverage command for the runner the project has, or why there is none. The Swift and Node ones were run on a
+    small project that passes and on one that fails (D-084)."""
+    if stack == "python":
+        pyproject = (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else ""
+        if "pytest-cov" in pyproject:
+            return "python3 -m pytest -q --cov --cov-fail-under=80", ""
+        return "", "pytest-cov is not in pyproject.toml"
+    if stack == "swift":
+        if (root / "Package.swift").is_file():
+            return SWIFT_COVERAGE, ""
+        return "", "an Xcode project needs its scheme and destination: give the xcodebuild command"
+    if stack == "node":
+        if "node --test" in package:
+            return "node --test --experimental-test-coverage --test-coverage-lines=80", ""
+        return "", "only node --test has a known command: give the one of your runner, with its threshold"
+    return "", f"no coverage command is known for the stack {stack}"
+
+
+def constraint_defaults(found: dict[str, Any], root: Path) -> dict[str, tuple[str, str, str]]:
+    """id -> (default number, check command, why there is no command). A command only where its exit code can tell pass
+    from fail; else empty. init writes the number only together with a command (Q-004: every number has a check)."""
     stack = found["stack"]
     package = (root / "package.json").read_text() if (root / "package.json").is_file() else ""
-    coverage = "python3 -m pytest -q --cov --cov-fail-under=80" if stack == "python" and "pytest-cov" in (
-        (root / "pyproject.toml").read_text() if (root / "pyproject.toml").is_file() else "") else ""
+    coverage, no_coverage = coverage_default(stack, root, package)
     perf = ("launch under 2 s, memory under 200 MB, under 1% dropped frames" if stack == "swift"
             else "p95 response under 300 ms")
+    # collect and assert, never `lhci autorun`: that one also uploads the report when the configuration names a target.
+    lighthouse = "@lhci/cli" in package and any("assert" in path.read_text() for path in sorted(root.glob("*lighthouserc.*")))
+    speed = "npx --no-install lhci collect && npx --no-install lhci assert" if lighthouse else ""
     access = "npx --no-install pa11y-ci" if "pa11y" in package else ""
     security = ("npm audit --audit-level=high" if stack == "node" else
                 "gitleaks detect --no-banner" if shutil.which("gitleaks") else "")
-    return {"C-1": ("80% of new lines", coverage), "C-2": (perf, ""),
-            "C-3": ("no critical violation (WCAG 2.2 AA)", access),
-            "C-4": ("no high-severity vulnerability, no leaked secret", security),
-            "C-5": ("no import crosses a declared boundary", "")}
+    return {"C-1": ("80% of lines" if coverage else "80% of new lines", coverage, no_coverage),
+            "C-2": ("the Lighthouse assertions" if speed else perf, speed, "" if speed else
+                    "@lhci/cli is not in package.json with assertions in its lighthouserc" if stack == "node" else
+                    "measuring it needs a test of the project's own: give its command"),
+            "C-3": ("no critical violation (WCAG 2.2 AA)", access, "" if access else
+                    "a UI test that calls performAccessibilityAudit() is needed: give its command" if stack == "swift" else
+                    "pa11y-ci is not in package.json"),
+            "C-4": ("no high-severity vulnerability, no leaked secret", security, "" if security else "gitleaks is not installed"),
+            "C-5": ("no import crosses a declared boundary", "", "the boundaries are the project's own: give a command that checks them")}
 
 
 def _cell(text: str) -> str:
-    return one_line(text, 300).replace("|", "\\|")
+    return one_line(text, 400).replace("|", "\\|")  # SWIFT_COVERAGE is 316 characters: a cut command would not run
 
 
 def constraint_rows(root: Path) -> list[dict[str, str]]:
@@ -1776,9 +1809,10 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
              f"linters {', '.join(found['linters']) or 'none'}; CI {found['ci']}.", "",
              "| " + " | ".join(CONSTRAINT_COLUMNS) + " |", "|" + "---|" * len(CONSTRAINT_COLUMNS)]
     parked: list[str] = []
+    unset: list[str] = []
     old = {row["id"]: row for row in constraint_rows(root)} if force else {}  # --force keeps what the file holds for a row not named
     for cid, name, question, fail in CONSTRAINT_ROWS:
-        number, command = defaults[cid]
+        number, command, why = defaults[cid]
         kept = cid in old and cid not in numbers and old[cid]["number"].lower() not in NO_NUMBER[:2]
         if kept:
             number, command = old[cid]["number"], old[cid]["check command"]
@@ -1790,10 +1824,13 @@ def init_constraints(root: Path, mode: str, *, floor: bool, numbers: dict[str, s
             elif not command:
                 raise ValueError(f"{cid} has a number and no check command: add --check {cid}=<command>, or leave the number out")
         elif question and floor and mode == "interview" and not kept:
-            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else "no check command for this stack, so not set") + ")")
+            parked.append(f"{cid} {name}: {question} (floor applied: " + (number if command else f"not set, because {why}") + ")")
         if not command and not kept and number.lower() != "none":
             number = "not set"
+            unset.append(f"- {cid} {name}: {why}.")
         lines.append("| " + " | ".join(_cell(c) for c in (cid, name, number, command, on_fail.get(cid, old[cid]["on_fail"] if cid in old else fail))) + " |")
+    if unset:
+        lines += ["", "Not set, and why:", "", *unset]
     path.write_text("\n".join(lines) + "\n")
     ids_parked = [park(root, text, f"the builder's answer, then `studio.py constraints init --force --set {text.split()[0]}=...`", "slice-0")
                   for text in parked]

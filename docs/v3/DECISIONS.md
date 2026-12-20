@@ -1343,3 +1343,18 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Not built:** no fetch of the address at lock or at a checkpoint (Q-050); no change to `studio.py phase` for an adopted lock, which still hands over to team-forge as the step says (Q-051).
 - **Review:** one read-only reviewer agent (D-058) read the branch and asked for changes: the judges line in every state, the adopted lock open to any state, the card's weaker test for "is the line there", plus four nits. All seven were fixed in the same pull request.
 - **Tests:** `JudgesAndAdoptedLockTests` in `tests/test_ideation.py` (thirteen tests: the judges line and its four answers, the usual ways of writing the answer and the address, the address, an answer outside the four, only the event state asking, an adopted lock that passes without lists, scorecard or leverage map, an adopted lock refused outside the event state, the four lines of the part, the part read under its own heading, the demo and the states an adopted lock still needs, eight states in its completion bar, a placeholder that keeps a normal lock, and the templates and step text). Two lock fixtures gained the judges line. `tests/test_bundle.py`: the session card asks for the line in an event project locked without it, or with "TBD" or a commented line, says nothing when the line is there, nothing is locked or the project is a prototype, and keeps its other lines when `live-demo.md` is not UTF-8.
+
+## D-078 3.9.0: the gaps found against addyosmani/agent-skills 0.6.20, and the delivery freeze lifted for five of them (2026-12-20)
+
+- **Order:** the builder, 2026-12-20, after a comparison with addyosmani/agent-skills 0.6.20: "what about we try to do all of them? let plan by issues and work on them", then "Start the plan" to the written plan.
+- **Ruling it carries:** the plan says the D-067 freeze is lifted for its issues 3 to 7 only (GitHub #62 to #66): the reviewer eval, the bug method, the check for weakened checks, the quality bars and the web UI proof. Every other new feature in the delivery half still waits for a real project's use.
+- **Issues:** #60 to #67, one pull request each, stacked on `dev`. #67 is the release.
+- **Evidence for the delivery items:** seen elsewhere (addyosmani/agent-skills 0.6.20, read 2026-12-20). None was seen in a project, so each is convenience unless its own entry says otherwise.
+- **Not taken:** API design, deprecation and migration, CI/CD, simplification, SLOs and on-call: generic, or the builder's to plan (`production-build.md`). No new skill: spec section 6 stands.
+
+## D-079 Graduate asks what a deployed project exposes (2026-12-20, #60)
+
+- **Kind:** decision half, open under D-067.
+- **Seen in a project:** yes. The review found such a gap on its own; no step asked for it.
+- **Built:** `architecture-review.md` step 4, "Check what is exposed": five questions, asked only when something answers outside the builder's machine. The later steps move down by one. `REPORT.md` gains "What is exposed".
+- **Label:** advisory. Nothing reads the report, and no script sends a request.

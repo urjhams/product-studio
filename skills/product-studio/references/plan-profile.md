@@ -28,6 +28,7 @@ Effort: `low` for lookups, `medium` by default, `high` for judges.
 
 - The per-role table is `show capabilities.budget.roles`. Generated agent files get their `model` and `effort` from it.
 - Every spawn names a model and an effort, including one-off subagents. If the role is not in the table, pick the lowest tier that fits and say why in one line.
+- In `event` and `prototype` the install sets `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`: an agent with no named model runs on it, not on the session's model. A value the project's settings already have stays. The strong tier stays `opus`, also when the session runs on a stronger model.
 - To map the strong tier to another model: `studio.py set budget.models.strong=<alias>`. One place, every role follows.
 - Subagent frontmatter has no `temperature` field and ignores unknown fields without an error. Variety comes from structure: different lenses, fresh contexts, a separate critic.
 
@@ -43,11 +44,15 @@ When a workflow is not available, is switched off, or would pass the guard, use 
 
 ## The guard
 
-The guard is `advisory`: watch the usage window and stop fanning out at the percentage.
+The guard is `advisory`: watch the usage window and stop fanning out at the percentage. With a live delegate grant, wait there for the window to reset and go on.
+
+## Under Ultracode
+
+The workflow's own concurrency limit applies, not `concurrency`. Count writers separately: at most as many as there are lanes with their own files.
 
 ## Plan profile and agents
 
 - **Choose the model tier and the effort before writing a brief.** Small for lookups and mechanical work, mid for building and review, strong only where judgment decides the result (the critic, the taste lens, the lead on `max`). The table is `python3 scripts/studio/studio.py show capabilities.budget.roles`.
 - Every agent definition and every spawn names both. Nothing inherits a strong model or a high effort by default.
-- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report.
+- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report; with a live delegate grant, wait for the reset and go on.
 - When a workflow is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).

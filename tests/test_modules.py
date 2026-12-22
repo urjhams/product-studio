@@ -180,6 +180,23 @@ class InstallTests(ModuleCase):
                     self.assertEqual('warning: add "baseRef": "head"' in text, warns, text)
                 self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["worktree"], own)
 
+    def test_an_unnamed_subagent_runs_on_sonnet_in_event_and_prototype_and_an_own_value_stays(self):
+        key = "CLAUDE_CODE_SUBAGENT_MODEL"
+        for state, expected in (("event", "sonnet"), ("prototype", "sonnet"), ("production", None)):
+            dest = self.project(state)
+            self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(key), expected, state)
+        dest = self.project()
+        (dest / ".claude").mkdir()
+        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku"}}))
+        for _ in range(2):
+            self.assertEqual(self.install(dest, REVIEW)[0], 0)
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
+        with redirect_stdout(io.StringIO()):
+            scaffold.uninstall(dest, "review-loop")
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
+        self.assertEqual(studio.MODELS["strong"], "opus")  # the strong tier stays off the session's model
+
     def test_promote_prompts_in_trunk_mode_where_it_moves_the_default_branch_and_is_allowed_in_pr_mode(self):
         # In trunk mode promote fast-forwards the default branch: its prompt is the person's approval (CV-7).
         for state, trunk in (("event", True), ("prototype", True), ("production", False)):

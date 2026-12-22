@@ -202,19 +202,21 @@ A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rul
 | rule auto-land allow rules (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
 | rule trunk-mode land rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
 | rule agent worktrees start at HEAD (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: Claude Code makes an agent's worktree from the default branch unless worktree.baseRef is head, and in trunk mode that branch is behind the integration branch; 2026-12-22; code.claude.com/docs/en/worktrees |
+| rule subagents default to sonnet (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; code.claude.com/docs/en/sub-agents |
 | rule promote allow rule outside trunk (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
 | agent researcher.md (team) | convenience | agent (model review) | seen in the bundle: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known |
 | hook task_admission.py (team) | convenience | hook (deterministic check) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 | rule task admission hook (team) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 
-Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 8. None observed: 0.
-Safety: 14. Convenience: 15.
+Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 9. None observed: 0.
+Safety: 14. Convenience: 16.
 
-Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (3 of 15); safety mechanisms are never listed:
+Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (4 of 16); safety mechanisms are never listed:
 
 - lint swiftlint.standard.yml (guardrails-swift)
 - lint swiftlint.ratchet (guardrails-swift)
 - rule agent worktrees start at HEAD (review-loop)
+- rule subagents default to sonnet (review-loop)
 <!-- ledger:end -->
 
 ## Repository layout

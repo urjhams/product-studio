@@ -1391,6 +1391,7 @@ class DelegateTests(unittest.TestCase):
         grant = studio.granted(self.root, self.doc())
         says = "The grant is the builder's approval for the default branch: `land.py checkpoint` promotes."
         for text in (run("card", cwd=self.root).stdout, studio.render_pin(self.doc(), grant)):
+            self.assertIn("At the usage guard, wait for the reset and go on.", text)
             self.assertIn(says, text)
         doc = self.doc()
         studio.set_value(doc, "profile.merge.release_branch", "main")

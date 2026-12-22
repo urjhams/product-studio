@@ -736,10 +736,11 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None) -> s
 
 def grant_note(profile: dict[str, Any]) -> str:
     """What a live grant says of the release branch in trunk mode: the pinned rule stays true, the grant is the approval."""
+    wait = " At the usage guard, wait for the reset and go on."
     if profile.get("integration", {}).get("mode") != "trunk":
-        return ""
+        return wait
     release = one_line(profile["merge"]["release_branch"])
-    return (f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
+    return (wait + f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
             " `land.py checkpoint` promotes.")
 
 

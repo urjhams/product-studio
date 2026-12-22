@@ -638,14 +638,17 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
-def _git(root: Path, *args: str) -> tuple[bool, str]:
-    import subprocess
-
+def _call(root: Path, *command: str) -> tuple[bool, str]:
+    """One command in the project: whether it passed, and its output, or its error when it did not."""
     try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
         return False, str(error)
     return done.returncode == 0, (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip()
+
+
+def _git(root: Path, *args: str) -> tuple[bool, str]:
+    return _call(root, "git", *args)
 
 
 def granted(root: Path, doc: dict[str, Any]) -> dict[str, Any] | None:
@@ -1807,6 +1810,133 @@ def private_in_tests(root: Path, profile: dict[str, Any]) -> list[str]:
     return sorted(found)
 
 
+# --- preflight ------------------------------------------------------------------
+# What only the builder can fix, each checked by a real call before they leave (3.10.0). No value is printed, .env is never read.
+WEB_FILES = re.compile(r"\.(html|css|scss|jsx|tsx|vue|svelte)$")
+ENV_TEMPLATES = ("env.example", ".env.example")
+ENV_NAME = re.compile(r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=", re.MULTILINE)
+COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
+GOAL_LIMIT = 4000
+
+
+def _answers(host: str) -> str:
+    """Empty when the host answers over HTTPS with any status, else why it did not."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://{host}/", headers={"User-Agent": "product-studio"}), timeout=20).close()
+    except urllib.error.HTTPError:
+        return ""
+    except (OSError, ValueError) as error:
+        return one_line(error)
+    return ""
+
+
+def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], dict[str, Any] | None]:
+    """Every check as (passed, line), all of them run, and the grant as origin records it."""
+    checks: list[tuple[bool, str]] = []
+
+    def check(passed: bool, line: str, fix: str = "") -> None:
+        checks.append((passed, line if passed or not fix else f"{line}: {fix}"))
+
+    profile = doc["profile"]
+    merge = profile["merge"]
+    integration = merge["integration_branch"]
+    check(_call(root, "gh", "auth", "status")[0], "gh is signed in", "run `gh auth login`")
+
+    listed, text = _call(root, "git", "ls-remote", "--symref", "origin")
+    head = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", text, re.MULTILINE)
+    release = merge["release_branch"] or (head.group(1) if head else "main")
+    for branch in (integration, release):
+        check(listed and f"\trefs/heads/{branch}\n" in text + "\n", f"origin has the branch {branch}",
+              "push it" if listed else f"git ls-remote failed: {one_line(text)}")
+
+    _git(root, "fetch", "--quiet", "origin", integration)
+    grant = granted(root, doc)
+    check(bool(grant), f"a delegate grant is live on origin/{integration}",
+          "production never gets one" if doc["state"] == "production" else
+          "run `studio.py delegate on`; the grant's domains, packages and paid cap were not checked")
+
+    templates = [name for name in ENV_TEMPLATES if (root / name).exists()]
+    names: list[str] = []
+    for name in templates:
+        try:
+            names += ENV_NAME.findall((root / name).read_text(errors="ignore"))
+        except OSError as error:
+            check(False, f"{name} can be read", one_line(error))
+    for name in dict.fromkeys(names):
+        check(bool(os.environ.get(name)), f"{name} is set in the environment", "export it in the shell that starts the session")
+
+    tracked = _call(root, "git", "ls-files")[1].splitlines()
+    if any(WEB_FILES.search(path) for path in tracked):
+        check(_call(root, "npx", "--no-install", "playwright", "--version")[0], "the test browser (playwright) runs",
+              "add @playwright/test and run `npx playwright install`")
+
+    allowed = profile["isolation"]["allowed_domains"]
+
+    def allows(host: str) -> bool:
+        return host in allowed or any(item.startswith("*.") and host.endswith(item[1:]) for item in allowed)
+
+    add = "add it to profile.isolation.allowed_domains (`studio.py set`), run the scaffold again and push"
+    packages, domains = (grant["packages"], grant["domains"]) if grant else ([], [])
+    if packages or any(path.rpartition("/")[2] == "package.json" for path in tracked):
+        # land.py asks the registry about every package the grant does not list.
+        check(allows("registry.npmjs.org"), "registry.npmjs.org is an allowed domain", add)
+    for domain in domains:
+        check(allows(domain), f"{domain} is an allowed domain", add)
+        why = _answers(domain.removeprefix("*."))
+        check(not why, f"{domain} answers over HTTPS", why)
+    for package in packages:
+        found, text = _call(root, "npm", "view", package, "version")
+        check(found and bool(text), f"npm knows the package {package}", "check the name")
+    if grant:
+        cap, spent = float(grant["paid_cap_usd"]), ledger_total(root)
+        check(cap > spent or cap == spent == 0, f"the paid cap {cap:g} USD is above the {spent:.2f} USD already spent",
+              "turn the grant on again with a higher --paid-cap")
+
+    gates = profile["gates"]
+    live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
+    check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
+          "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
+    return checks, grant
+
+
+def run_prompt(grant: dict[str, Any]) -> str:
+    return "\n".join([
+        "ultracode",
+        f"Build this project until every state in {COMPLETION_BAR} is verified and the live demo "
+        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and promote "
+        "with `land.py checkpoint`. At the usage guard, wait for the reset and go on.",
+        f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
+        f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
+        "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
+        "CONSTRAINTS.md, CLAUDE.md, AGENTS.md, team.json, auth, payment and secret paths. A failing check never merges. "
+        "Never remove a needs-human label.",
+        "- A local gate fails: at most 3 tries. Stop a fixer early when a round repeats its findings. Then one fresh agent "
+        "starts from the task statement. If that fails, cut the slice or use the demo fallback, and report it.",
+        "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
+        "desktop and at 380 px. Turn what it finds into fix slices.",
+        "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "
+        "list it in the report. Interrupt only for money above the cap, a secret, a login, or something published under the "
+        "builder's name.",
+    ])
+
+
+def goal_condition(root: Path, doc: dict[str, Any], grant: dict[str, Any]) -> str:
+    """The /goal line from the done bar and the completion bar, under GOAL_LIMIT characters, the grant's end last."""
+    path = root / COMPLETION_BAR
+    rows = [row for row in table_cells(path.read_text() if path.is_file() else "")
+            if len(row) >= 5 and re.fullmatch(r"BH-\d{3}", row[0]) and "not applicable" not in " ".join(row).lower()]
+    start = "/goal All of this holds: " + "; ".join(doc["profile"]["done_bar"]) + "."
+    start += f" Every applicable state in {COMPLETION_BAR} is verified, with a screenshot path or a test name as evidence"
+    end = f". Past the grant end this goal is over: stop and report, done or not. Grant end: {grant['until']}"
+    states = "".join(f"; {row[0]} {row[1]}: {row[4]}" for row in rows)
+    if len(start + states + end) >= GOAL_LIMIT:
+        states = ": " + ", ".join(row[0] for row in rows)
+    return (start + states)[:GOAL_LIMIT - 1 - len(end)] + end
+
+
 # --- constraints ------------------------------------------------------------------
 # P1-13: the quality bar as numbers, decided once, enforced by checks. Answers: "an agent writes more in an afternoon
 # than you will read that week" (addy constraint-driven-development): a bar nobody checks is a wish.
@@ -2536,6 +2666,7 @@ def main(argv: list[str] | None = None) -> int:
     on.add_argument("--packages", required=True, help="comma-separated npm names")
     on.add_argument("--domains", required=True, help="comma-separated")
     switch.add_parser("off")
+    sub.add_parser("preflight", help="before a delegate run: check what only the builder can fix, then print the run prompt and the /goal line")
     p = sub.add_parser("phase", help="record the current phase and the next one")
     p.add_argument("current")
     p.add_argument("--next", default="")
@@ -2779,6 +2910,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "delegate":
             grant = grant_from(args.until, args.paid_cap, args.packages, args.domains) if args.action == "on" else None
             print(delegate(root, doc, grant))
+            return 0
+        if args.command == "preflight":
+            checks, grant = preflight(root, doc)
+            print("\n".join(f"{'ok  ' if passed else 'FAIL'} {line}" for passed, line in checks))
+            failed = sum(not passed for passed, _ in checks)
+            if failed or not grant:
+                print(f"preflight: {failed} check(s) failed", file=sys.stderr)
+                return 1
+            print(f"\nPaste this as the run prompt (typed by you, so the first word counts):\n\n{run_prompt(grant)}\n\n"
+                  f"Then paste this:\n\n{goal_condition(root, doc, grant)}")
             return 0
         if args.command == "show":
             value = lookup(doc, args.field) if args.field else doc

@@ -1,7 +1,9 @@
 """Tests for the project file compiler: states, plan profiles, decisions, the pin."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/product-studio/scripts"
@@ -1430,6 +1433,74 @@ class DelegateTests(unittest.TestCase):
         self.assertNotIn("delegate", doc["overrides"]["profile"])
         self.assertNotIn("delegate", studio.compile_profile("production", {"delegate": grant}))
 
+
+class PreflightTests(unittest.TestCase):
+    """3.10.0: `studio.py preflight`, with stand-ins for gh, npm and npx on PATH and no network."""
+    setUp, git, doc = DelegateTests.setUp, DelegateTests.git, DelegateTests.doc
+    BAR = ("| ID | State | Given | When | Then | Status | Evidence |\n|---|---|---|---|---|---|---|\n"
+           "| BH-001 | Cold start | new | open | the list shows | planned | |\n"
+           "| BH-008 | Permission denied | not applicable | - | - | planned | |\n")
+
+    def prepare(self, *failing: str) -> None:
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for tool in ("gh", "npm", "npx"):
+            (bin_dir / tool).write_text(f"#!/bin/sh\necho 1.0.0\nexit {int(tool in failing)}\n")
+            (bin_dir / tool).chmod(0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def preflight(self, unreachable: str = "") -> tuple[int, str]:
+        out = io.StringIO()
+        with mock.patch.object(studio, "_answers", lambda host: unreachable), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = studio.main(["--dir", str(self.root), "preflight"])
+        return code, out.getvalue()
+
+    def test_every_failure_is_reported_and_nothing_is_printed_to_paste(self):
+        self.prepare("gh", "npm", "npx")
+        (self.root / "env.example").write_text("# keys\nPF_TEST_KEY=\n")
+        (self.root / ".env").write_text("PF_TEST_KEY=hidden\n")
+        (self.root / "index.html").write_text("<p>")
+        self.git("add", "index.html")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        for says in ("FAIL gh is signed in", "ok   origin has the branch dev", "ok   origin has the branch main",
+                     "FAIL a delegate grant is live", "FAIL PF_TEST_KEY is set", "FAIL the test browser",
+                     "FAIL gates.smoke_cmd is set"):
+            self.assertIn(says, out)
+        for never in ("hidden", "ultracode", "/goal"):
+            self.assertNotIn(never, out)
+
+    def test_a_grant_is_checked_and_a_pass_prints_the_two_blocks(self):
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        code, out = self.preflight(unreachable="no route")
+        self.assertEqual(code, 1, out)
+        for says in ("FAIL api.example.com is an allowed domain", "FAIL api.example.com answers over HTTPS: no route",
+                     "FAIL registry.npmjs.org is an allowed domain", "ok   npm knows the package @types/node",
+                     "ok   the paid cap 20 USD"):
+            self.assertIn(says, out)
+        doc = self.doc()
+        domains = [*doc["profile"]["isolation"]["allowed_domains"], "*.example.com", "registry.npmjs.org"]
+        self.assertEqual(run("set", f"profile.isolation.allowed_domains={json.dumps(domains)}",
+                             "profile.gates.smoke_cmd=true", cwd=self.root).returncode, 0)
+        bar = self.root / studio.COMPLETION_BAR
+        bar.parent.mkdir(parents=True)
+        bar.write_text(self.BAR)
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        prompt, goal = out.split("\nultracode\n")[1].split("\n/goal ")
+        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "at most 3 tries", "380 px", "A- entry"):
+            self.assertIn(says, prompt)
+        self.assertIn("BH-001 Cold start: the list shows", goal)
+        self.assertNotIn("BH-008", goal)
+        self.assertTrue(goal.strip().endswith(DelegateTests.UNTIL))
+        bar.write_text(self.BAR + "".join(f"| BH-{n:03} | S | g | w | {'long ' * 40}| planned | |\n" for n in range(20, 60)))
+        line = studio.goal_condition(self.root, self.doc(), studio.granted(self.root, self.doc()))
+        self.assertLess(len(line), 4000)
+        self.assertTrue("BH-059" in line and line.endswith(DelegateTests.UNTIL))
 
 class FrictionTests(unittest.TestCase):
     def test_a_repeat_is_reported_and_only_a_read_only_command_gets_an_allow_candidate(self):

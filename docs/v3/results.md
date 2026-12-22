@@ -507,6 +507,25 @@ The gate on the release tree, after the review fixes (5aced73; only this file ch
 
 Not verified in 3.9.0: the lens eval (`run.py lenses`) has not run, so nothing shows that the changed briefs make a lens better or worse, and no full loop ran. No model was seen to follow the bug method, the exposure questions or the web proof. The coverage and Lighthouse commands ran on small projects made for it, not on a real one. The check for weakened checks was never run over a real project's history, so its rate of false alarms is not known. No real GitHub repository was used with the changed scripts.
 
+## v3.10.0
+
+Delegate mode on `dev` at 3.9.0. The decisions are D-090 and D-091. Paid runs: none.
+
+| v3.10 layer | Commit | Gate that passed | Tests that prove it |
+|---|---|---|---|
+| 3.10-01 | `06aa90c` | the touched test files and the validator; D-090 | test_studio: DelegateTests |
+| 3.10-02 | `457de8f` | the touched test files and the validator; D-090 | test_merge_policy: DelegateGrantTests; test_land: TrunkGrantTests |
+| 3.10-03 | `a47a2e8` | the touched test files and the validator; D-090 | test_land: LandBranchTests |
+| 3.10-04 | `f6ca337` | the touched test files and the validator; D-090 | test_modules |
+| 3.10-05 | `5afb791` | the touched test files and the validator; D-090 | test_land: GrantPromoteTests |
+| 3.10-06 | `82b6351` | the touched test files and the validator; D-090 | test_modules |
+| 3.10-07 | `0859e72` | the touched test files and the validator; D-090 | test_studio: PreflightTests |
+| 3.10-08 | the commit of D-091 | the gate below; D-091 | test_replay; test_release: test_all_three_manifests_say_3_10_0, test_the_readme_lists_what_a_3_9_0_project_must_change |
+
+The gate on the release tree (only this file changed after): `python3 -m pytest -q` on Python 3.12.12, 865 passed and 1,852 subtests passed in 15 min 30 s. `validate_bundle.py --report --budget`, `evals/run.py policy`, `replay event` (with its grant scenario), `replay prototype` and `replay production` exit 0 on Python 3.12.12 and on `/usr/bin/python3` 3.9.6; `lenses --check` and `claude plugin validate . --strict` exit 0. Always loaded is unchanged (5,982 characters); review-loop before work is at 5,168 of 6,000.
+
+Not verified in 3.10.0: no model has run under a grant, and no full loop ran. No real GitHub repository, npm registry lookup, deploy, public address or sandbox was used; the tests use scratch repositories, a fake `gh`, a fake `npm` and patched registry answers. The `delegate` ask rule and the changed `guard_merge` never ran in a real Claude Code session. That `worktree.baseRef: "head"` and `CLAUDE_CODE_SUBAGENT_MODEL` act as D-090 says is read from the documentation. No release reviewer agent had run.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

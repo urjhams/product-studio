@@ -234,6 +234,21 @@ Built on `dev` at 3.8.1 with D-077: the gaps found against addyosmani/agent-skil
 | 3.9-07 | `v3.9/07-web-proof`, issue #66 | A browser path for the UI proof | D-085 |
 | 3.9-08 | `v3.9/08-release`, issue #67 | Version 3.9.0 in the three manifests, the README section "Migrating from 3.8.1", this plan and the results | D-086 |
 
+## v3.10.0 (2026-12-22)
+
+Built on `dev` at 3.9.0: delegate mode for `event` and `prototype`, from the builder's written request, one branch each, stacked, then the release. No GitHub issue was opened.
+
+| v3.10 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.10-01 | `v3.10/01-grant` | `studio.py delegate on\|off`, the grant read from origin, its ask rule | D-090 |
+| 3.10-02 | `v3.10/02-policy` | The merge policy reads the grant | D-090 |
+| 3.10-03 | `v3.10/03-land-worktree` | `land.py land <branch>`, one landing at a time | D-090 |
+| 3.10-04 | `v3.10/04-worktree-base` | Trunk mode starts agent worktrees from HEAD | D-090 |
+| 3.10-05 | `v3.10/05-promote` | The checkpoint promotes under a grant, `gates.live_cmd`, the restore | D-090 |
+| 3.10-06 | `v3.10/06-models` | Unnamed subagents on `sonnet`; a granted run waits at the usage guard | D-090 |
+| 3.10-07 | `v3.10/07-preflight` | `studio.py preflight`, the run prompt and the `/goal` line | D-090 |
+| 3.10-08 | `v3.10/08-release` | The replay with a grant, version 3.10.0, README, this plan and the results | D-091 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.9.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.10.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -22,7 +22,7 @@ What is different from "ask an agent to brainstorm and build":
 - **A field expert on demand.** Name the field, and the skill writes an agent with that profession's working life to research it and give a sourced verdict.
 - **The demo is the spec.** The lock is a live demo script and a completion bar for one hero flow. Slides are not the pitch.
 - **Your taste is a checkable bar.** A taste board of yes or no statements that a review lens holds every UI change against.
-- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve.
+- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve, and a delegate grant you turn on is that approval ([Delegate mode](#delegate-mode-event-and-prototype)).
 - **Usage is a budget.** A plan profile caps how many agents run at once and which model tier each role gets. Nothing assumes the large plan.
 
 ## Install
@@ -37,7 +37,7 @@ claude plugin install ponytail@urjhams         # recommended for coding: the lea
 
 The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. All but `graduate` also load on their own when a request matches. You start `graduate` by typing `/product-studio:graduate`: it carries `disable-model-invocation: true`, so Claude Code neither keeps its description in context nor starts it, and another host ignores the key. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Update with `claude plugin update product-studio@urjhams`.
 
-Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI.
+Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI. `land.py` needs macOS or Linux (it locks with `fcntl`).
 
 ### Codex, OpenCode and other hosts
 
@@ -87,7 +87,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint | lands; the taste lens judges it at the checkpoint | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
 | Review lenses | demo impact, correctness, security; taste on UI | correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact is event only) |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
-| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
+| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting; by the checkpoint under a delegate grant | when you approve, asked at every checkpoint, so testers install from it; by the checkpoint under a delegate grant | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
 | Isolation | secret deny rules; the Bash sandbox on, with the partner domains of the track brief in its allowlist; it warns and continues when it cannot start | secret deny rules; the Bash sandbox on and a network allowlist, required once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
@@ -137,6 +137,9 @@ In trunk mode (`event` and `prototype`) a leaf slice skips the pull request:
 integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
                         the free gate: format, secrets, build, tests, smoke test; a sensitive or spine path is refused
                         and goes through the pull request loop above
+                   -&gt; scripts/studio/land.py land <branch>
+                        the same for a branch built in its own worktree: merged and gated in a temporary worktree,
+                        one branch at a time
                    -> scripts/studio/land.py checkpoint
                         one batch review of the range since the last checkpoint-N tag, findings become fix
                         slices, smoke test, tag checkpoint-N+1, one report with at most 3 questions; the first asks
@@ -150,6 +153,24 @@ Other `land.py` commands: `inbox` reads your comments on waiting pull requests a
 An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, no weakened check (a skipped or deleted test, a suppression comment, a stub, an empty catch), two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
+
+## Delegate mode (event and prototype)
+
+You approve one bounded grant, then leave. Production never gets it.
+
+```sh
+scripts/studio/studio.py delegate on --until 2027-01-10T18:00+01:00 --paid-cap 20 --packages zod,date-fns --domains api.example.com
+scripts/studio/studio.py preflight      # fails until everything only you can do is done
+scripts/studio/studio.py delegate off
+```
+
+- **The grant** is one commit of `project.json` and a `D-` entry, pushed to the integration branch: run it there, on a clean tree that matches origin. Running it is your approval, so it prompts. It is read from the integration branch on origin, never from the checkout, and reads as off after `--until`. All four options are required; an empty list is `""`. `--domains` records what `preflight` checks; it does not open the sandbox (`profile.isolation.allowed_domains` does).
+- **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
+- **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**`, `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A failing check never merges, and no `needs-human` label is removed.
+- **Promotion:** `land.py checkpoint` promotes by itself when the smoke test is set and passes and no finding is high or critical. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
+- **The run:** `preflight` checks `gh`, the branches, the grant, the names in `env.example`, a test browser for a web project, the domains, the packages, the paid cap and `smoke_cmd`. On success it prints two things to paste: a run prompt whose first line is `ultracode`, and a `/goal` condition that ends with the grant. You type them yourself.
+
+Three parts of the run are text in that prompt, held by nothing: the attempts at a failing gate, the stranger agent that walks the demo after a promotion, and the default an agent takes on a question.
 
 ## What a project gets
 
@@ -238,6 +259,25 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.9.0
+
+Version 3.10.0 adds delegate mode (D-090) and `profile.gates.live_cmd`, empty by default. A 3.9.0 project file loads unchanged. Update the plugin first (`claude plugin update product-studio@urjhams`). Without a grant, a 3.9.0 project meets this:
+
+- **`land.py land <branch>`** lands a branch from its own worktree, with no pull request (trunk mode).
+- **In trunk mode, agent worktrees start at HEAD** (`"worktree": {"baseRef": "head"}`). A `worktree` setting of your own is kept, and the install warns when it lacks `baseRef: head`.
+- **In `event` and `prototype`, a subagent with no named model runs on `sonnet`** (`env.CLAUDE_CODE_SUBAGENT_MODEL`). A value already in the project's settings is kept; the project value takes precedence over one in your own user settings. Before Claude Code 2.1.251 the variable also overrode a model named by an agent or a spawn, which puts the opus roles on sonnet: update Claude Code, or remove the line. It stays after a move to production: remove it there if you do not want it.
+- **`commit`, `land` and `checkpoint` run one at a time**, and each gate command is stopped after 30 minutes. `land` and `checkpoint` are blocked while the checkout's `scripts/studio` differs from the integration branch on origin.
+- **`studio.py delegate` always prompts.** Nothing is delegated until you turn a grant on.
+
+Then in each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.9.0 event project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `guard_merge.py`, `.claude/settings.json` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
+2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` and `.claude/**` are sensitive paths.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`. It can turn a grant on, but nothing lands or promotes without the install.
+
+Checked once in a scratch folder: an event project made with the 3.9.0 bundle and its review-loop install, then step 1 and a second install that changes nothing. Step 2 was not run on a real GitHub repository.
 
 ## Migrating from 3.8.1
 
@@ -471,7 +511,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -488,7 +528,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0 were made (D-06
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

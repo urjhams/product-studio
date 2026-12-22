@@ -24,6 +24,8 @@ class TrunkReplayTests(unittest.TestCase):
             self.assertIn("ok   0 pull request(s) opened", text)
             self.assertIn(f"ok   {checkpoints} batch review(s) for {checkpoints} checkpoint(s)", text)
             self.assertNotIn("FAIL", text)
+            if state == "event":
+                self.assertIn("replay event with a delegate grant: passed", text)
             # spec 8.3: a report is one screen (250 words) and at most 3 questions
             self.assertRegex(text, r"ok   checkpoint-1: the report is \d+ words, at most 250")
             self.assertRegex(text, r"ok   checkpoint-2: 3 question\(s\), at most 3")

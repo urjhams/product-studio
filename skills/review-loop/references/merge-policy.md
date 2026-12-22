@@ -90,7 +90,7 @@ The label is bound to a commit. When `land.py` stacks a pull request it records 
 
 ## The delegate grant
 
-`studio.py delegate on` (event and prototype only) lets some doubts clear without a person until the grant ends. It is read only from the project file on the base branch, and only when the base is the integration branch; in trunk mode, from `origin/<integration>`. It clears per path and per reason, so anything else on the same file or another still holds. Findings, confidence, weakened checks, an unpinned change, taste, a new screen and size stay as they are; only the lock lines of a cleared dependency change do not count toward the size.
+`studio.py delegate on` (event and prototype only) lets some doubts clear without a person until the grant ends; `studio.py preflight` then checks what only the builder can fix and prints the run prompt and the `/goal` line. It is read only from the project file on the base branch, and only when the base is the integration branch; in trunk mode, from `origin/<integration>`. It clears per path and per reason, so anything else on the same file or another still holds. Findings, confidence, weakened checks, an unpinned change, taste, a new screen and size stay as they are; only the lock lines of a cleared dependency change do not count toward the size.
 
 | Held today | Cleared by a live grant when |
 |---|---|

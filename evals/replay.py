@@ -10,7 +10,8 @@ the commit each checkpoint reviews. What it asserts (spec P0-1, eval item 1):
 - promotion at each checkpoint: the checkpoint asks and leaves the default branch alone; the replay
   plays the builder and runs `land.py promote`, which moves the default branch to the new tag.
 
-  run.py replay event        a checkpoint every 5 slices (every 3 hours at an event), with a smoke test set
+  run.py replay event        a checkpoint every 5 slices (every 3 hours at an event), with a smoke test set; then
+                             the delegate grant below
   run.py replay prototype    a checkpoint every 10 slices (daily), with no smoke test set
 
 Production replay (spec P0-5, eval item 2): every slice is a pull request, and the class comes from the diff.
@@ -23,6 +24,10 @@ Production replay (spec P0-5, eval item 2): every slice is a pull request, and t
 - a spine change a test pins stacks with the status `pinned`. mutation_check.py runs for real, as in production.
 
   run.py replay production
+
+The delegate grant (3.10.0), after the event replay: `studio.py delegate on`, then a listed npm package, a new `BH-` test,
+a contract change and three branches landed at the same time all reach the integration branch with no person and no pull
+request, and a gate file change is still refused.
 """
 from __future__ import annotations
 
@@ -127,6 +132,100 @@ def one_screen(report: str) -> tuple[int, int]:
     return len(report.split()), len(re.findall(r"^\s*\d+\. ", report, re.MULTILINE))
 
 
+def grant() -> int:
+    failures: list[str] = []
+
+    def check(ok: bool, what: str, done: str = "") -> None:
+        print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok or not done else f"\n{done.strip()}"))
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, env = setup(Path(tmp), "event")
+        fake = Path(env["REPLAY_GH"])
+        npm = fake / "bin/npm"  # `land.py land` runs `npm ci` when there is a lock file: no network here
+        npm.write_text("#!/bin/sh\nexit 0\n")
+        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
+
+        def write(tree: Path, files: dict[str, str]) -> None:
+            for path, text in files.items():
+                (tree / path).parent.mkdir(parents=True, exist_ok=True)
+                (tree / path).write_text(text)
+
+        def push(message: str) -> None:
+            sh(repo, "git", "add", "-A")
+            sh(repo, "git", "commit", "-q", "-m", message)
+            sh(repo, "git", "push", "-q", "origin", "dev")
+
+        def lane(name: str, files: dict[str, str], message: str) -> Path:
+            tree = repo.parent / name
+            sh(repo, "git", "worktree", "add", "-q", "-b", name, str(tree), "dev")
+            write(tree, files)
+            sh(tree, "git", "add", "-A")
+            sh(tree, "git", "commit", "-q", "-m", message)
+            return tree
+
+        def start(tree: Path) -> subprocess.Popen:
+            return subprocess.Popen([sys.executable, "scripts/studio/land.py", "land", tree.name], cwd=tree, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+        def finish(process: subprocess.Popen) -> tuple[int, str]:
+            out = process.communicate()[0]
+            return process.returncode, out
+
+        def on_origin(path: str) -> str:
+            sh(repo, "git", "fetch", "-q", "origin")
+            return sh(repo, "git", "show", f"origin/dev:{path}", check=False).stdout
+
+        def commit(message: str, files: dict[str, str]) -> subprocess.CompletedProcess[str]:
+            write(repo, files)
+            return sh(repo, sys.executable, "scripts/studio/land.py", "commit", "-m", message, "--", *files, env=env, check=False)
+
+        empty = {"lockfileVersion": 3, "packages": {"": {}}}
+        write(repo, {"package.json": "{}", "package-lock.json": json.dumps(empty),
+                     "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n"})
+        push("an npm project and its contract")
+        on = sh(repo, sys.executable, "scripts/studio/studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00+00:00",
+                "--paid-cap", "0", "--packages", "left-pad", "--domains", "", env=env, check=False)
+        check(on.returncode == 0, "the builder turns the grant on", on.stdout + on.stderr)
+
+        package = {"dependencies": {"left-pad": "1.3.0"}}
+        entry = {"version": "1.3.0", "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", "integrity": "sha512-x"}
+        done = commit("add left-pad", {"package.json": json.dumps(package), "package-lock.json": json.dumps(
+            {"lockfileVersion": 3, "packages": {"": package, "node_modules/left-pad": entry}})})
+        check(done.returncode == 0 and "left-pad" in on_origin("package.json"), "a listed package lands", done.stdout + done.stderr)
+
+        done = commit("pad a score", {"tests/test_pad.py": "def test_BH_004_pads():\n    assert True\n"})
+        check(done.returncode == 0 and "BH_004" in on_origin("tests/test_pad.py"), "a new BH- test lands", done.stdout + done.stderr)
+
+        log = (repo / "docs/agent/DECISIONS.md").read_text()
+        newest = max(map(int, re.findall(r"D-(\d+)", log)))
+        entry_id = f"D-{newest + 1:03d}"
+        tree = lane("contract", {"docs/agent/CONTRACTS.md": on_origin("docs/agent/CONTRACTS.md") + "- name: at most 80 characters\n",
+                                 "docs/agent/DECISIONS.md": f"{log}\n## {entry_id} A route name has at most 80 characters\n"},
+                    f"{entry_id}: a route name has a limit")
+        sh(tree, sys.executable, "scripts/studio/verdict.py", "record", "--lens", "correctness", "--verdict", "pass", "--confidence", "high",
+           env=env)
+        code, out = finish(start(tree))
+        check(code == 0 and "80 characters" in on_origin("docs/agent/CONTRACTS.md"), "a contract change lands", out)
+
+        trees = [lane(f"lane-{n}", {f"app/lane{n}.txt": f"lane {n}\n"}, f"lane {n}") for n in (1, 2, 3)]
+        running = [start(tree) for tree in trees]  # all three at once, each from its own worktree
+        for number, (code, out) in enumerate(map(finish, running), 1):
+            check(code == 0 and on_origin(f"app/lane{number}.txt") == f"lane {number}\n", f"branch {number} of 3 in parallel lands", out)
+
+        gate_file = {".github/workflows/deploy.yml": "on: push\n"}
+        code, out = finish(start(lane("gate-file", gate_file, "a workflow")))
+        check(code == 11 and ".github/workflows/deploy.yml" in out and not on_origin(".github/workflows/deploy.yml"),
+              "a gate file change on a branch is still refused", out)
+        done = commit("a workflow", gate_file)
+        check(done.returncode == 11 and not on_origin(".github/workflows/deploy.yml"), "and by land.py commit", done.stdout + done.stderr)
+        calls = fake / "calls.jsonl"
+        check(not calls.exists() or '"create"' not in calls.read_text(), "no pull request was opened")
+    print(f"replay event with a delegate grant: {'passed' if not failures else f'{len(failures)} failed'}")
+    return 1 if failures else 0
+
+
 def replay(state: str) -> int:
     if state == "production":
         return production()
@@ -200,7 +299,7 @@ def replay(state: str) -> int:
         check(checkpoints == SLICES // EVERY[state] and reviews == checkpoints, f"{reviews} batch review(s) for {checkpoints} checkpoint(s)")
         check(len(slices) == checkpoints, f"{len(slices)} fix slice(s), one per correctness finding")
     print(f"replay {state}: {'passed' if not failures else f'{len(failures)} failed'}")
-    return 1 if failures else 0
+    return (1 if failures else 0) | (grant() if state == "event" else 0)
 
 
 def production() -> int:

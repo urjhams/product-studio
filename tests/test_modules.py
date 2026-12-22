@@ -163,6 +163,23 @@ class InstallTests(ModuleCase):
                          "Bash(scripts/studio/land.py land:*)", "Bash(python3 scripts/studio/land.py land:*)"):
                 self.assertEqual(rule in allow, expected, (state, rule))
 
+    def test_agent_worktrees_start_at_head_in_trunk_mode_and_an_own_worktree_key_without_it_warns(self):
+        for state, expected in (("event", {"baseRef": "head"}), ("prototype", {"baseRef": "head"}), ("production", None)):
+            dest = self.project(state)
+            code, text = self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("worktree"), expected, state)
+            self.assertNotIn("baseRef", text)
+        for own, warns in (({"sparsePaths": ["src"]}, True), ({"baseRef": "fresh"}, True), ({"baseRef": "head"}, False)):
+            with self.subTest(own=own):
+                dest = self.project()
+                (dest / ".claude").mkdir()
+                (dest / ".claude/settings.json").write_text(json.dumps({"worktree": own}))
+                for _ in range(2):  # the second run warns too: the key is still the project's
+                    code, text = self.install(dest, REVIEW)
+                    self.assertEqual(code, 0, text)
+                    self.assertEqual('warning: add "baseRef": "head"' in text, warns, text)
+                self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["worktree"], own)
+
     def test_promote_prompts_in_trunk_mode_where_it_moves_the_default_branch_and_is_allowed_in_pr_mode(self):
         # In trunk mode promote fast-forwards the default branch: its prompt is the person's approval (CV-7).
         for state, trunk in (("event", True), ("prototype", True), ("production", False)):

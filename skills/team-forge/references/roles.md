@@ -52,6 +52,8 @@ Every role gets its model and its effort from the plan profile when the file is 
 
 Read the table with `studio.py show capabilities.budget.roles`.
 
+In trunk mode (`studio.py show profile.integration.mode`), give each `builder-<lane>` `isolation: worktree` in its frontmatter and tell it to land with `scripts/studio/land.py land <its branch>` from its worktree, after it commits: only committed, tracked files are landed. The main session stays on the integration branch, where `worktree.baseRef` `head` starts each new worktree.
+
 ## A team of people
 
 - Each person owns one or more lanes. The owner in the plan is their name, and the mechanism is `person` or `session`.

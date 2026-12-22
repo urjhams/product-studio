@@ -508,6 +508,24 @@
       }
     },
     {
+      "name": "agent worktrees start at HEAD",
+      "answers": "seen elsewhere: Claude Code makes an agent's worktree from the default branch unless worktree.baseRef is head, and in trunk mode that branch is behind the integration branch; 2026-12-22; code.claude.com/docs/en/worktrees",
+      "kind": "convenience",
+      "when": {
+        "field": "profile.integration.mode",
+        "in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "set": {
+          "worktree": {
+            "baseRef": "head"
+          }
+        }
+      }
+    },
+    {
       "name": "promote allow rule outside trunk",
       "answers": "seen in the bundle: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4",
       "kind": "convenience",

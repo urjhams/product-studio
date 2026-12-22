@@ -463,6 +463,10 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             for key in fragment.get("set", {}):
                 if key not in added["set"] and key not in previous.get("set", {}):
                     print(f"kept (the project already sets it): {key} in {SETTINGS}")
+            worktree = settings.get("worktree")
+            if "worktree" in fragment.get("set", {}) and not (isinstance(worktree, dict) and worktree.get("baseRef") == "head"):
+                print(f'warning: add "baseRef": "head" under worktree in {SETTINGS}: without it an agent worktree starts from the '
+                      "default branch, which is behind the integration branch")
     if blocked:
         return refused()
     if not dry_run:

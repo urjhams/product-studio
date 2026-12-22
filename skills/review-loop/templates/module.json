@@ -247,7 +247,9 @@
           ],
           "ask": [
             "Bash(scripts/studio/land.py approved:*)",
-            "Bash(python3 scripts/studio/land.py approved:*)"
+            "Bash(python3 scripts/studio/land.py approved:*)",
+            "Bash(scripts/studio/studio.py delegate:*)",
+            "Bash(python3 scripts/studio/studio.py delegate:*)"
           ],
           "allow": [
             "Bash(python3 scripts/studio/studio.py show:*)",

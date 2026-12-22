@@ -333,6 +333,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     if name not in PRESETS:
         raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
     profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
+    if name == "production":
+        profile.pop("delegate", None)  # production never gets delegate mode
     merge = profile["merge"]
     isolation = profile["isolation"]
     if isolation.get("sandbox") in OLD_SANDBOX_MODES:
@@ -614,6 +616,120 @@ def judges_missing(root: Path) -> bool:
     return value.lower() in SAYS_NOTHING or value.startswith("<")
 
 
+# --- delegate mode --------------------------------------------------------------
+NPM_NAME = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*")
+
+
+def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
+    """The delegate grant while it holds, else None. merge_policy.py has the same function; a test keeps them equal."""
+    grant = profile.get("delegate") if isinstance(profile, dict) else None
+    if state not in ("event", "prototype") or not isinstance(grant, dict):
+        return None
+    try:
+        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    cap = grant.get("paid_cap_usd")
+    if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
+        return None
+    lists = (grant.get("packages"), grant.get("domains"))
+    return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
+
+
+def _git(root: Path, *args: str) -> tuple[bool, str]:
+    import subprocess
+
+    try:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+    return done.returncode == 0, (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip()
+
+
+def granted(root: Path, doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The live grant as origin/<integration> records it: one that only this checkout holds is off."""
+    if doc.get("state") == "production":
+        return None
+    ok, text = _git(root, "show", f"origin/{doc['profile']['merge']['integration_branch']}:{STATE.as_posix()}")
+    try:
+        base = json.loads(text) if ok else {}
+        return live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def grant_from(until: str, paid_cap: float, packages: str, domains: str) -> dict[str, Any]:
+    try:
+        end = dt.datetime.fromisoformat(until.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"--until {until!r} is not ISO 8601, such as 2027-01-31T18:00+07:00") from None
+    if end.tzinfo is None:
+        raise ValueError("--until needs a time zone: an offset such as +07:00, or Z")
+    if end <= dt.datetime.now(dt.timezone.utc):
+        raise ValueError(f"--until {until} is in the past")
+    if not 0 <= paid_cap < float("inf"):
+        raise ValueError("--paid-cap is a number of US dollars, 0 or more")
+    lists = {"packages": (packages, NPM_NAME), "domains": (domains, DOMAIN)}
+    grant: dict[str, Any] = {"until": end.isoformat(), "paid_cap_usd": paid_cap}
+    for key, (raw, shape) in lists.items():
+        grant[key] = [item.strip() for item in raw.split(",") if item.strip()]
+        bad = [item for item in grant[key] if not shape.fullmatch(item)]
+        if bad:
+            raise ValueError(f"--{key}: not a name: {', '.join(bad)}")
+    return grant
+
+
+def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None) -> str:
+    """Turn the grant on (or off, with None), as one commit of the project file and the decision log, pushed to the
+    integration branch. Running this is the builder's approval: the settings and guard_merge.py ask for it."""
+    merge = doc["profile"]["merge"]
+    integration = merge["integration_branch"]
+    release = (merge["release_branch"]
+               or _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")[1].removeprefix("origin/"))
+    if grant and doc["state"] == "production":
+        raise ValueError("delegate mode is for event and prototype only: production never gets it")
+    if not grant and "delegate" not in doc.get("overrides", {}).get("profile", {}):
+        raise ValueError("there is no grant to turn off")
+    if integration == release or _git(root, "symbolic-ref", "--short", "HEAD")[1] != integration:
+        raise ValueError(f"delegate runs only on the integration branch {integration}, never on the default branch")
+    if _git(root, "status", "--porcelain", "--untracked-files=no") != (True, ""):
+        raise ValueError("delegate needs a clean tree: commit or set aside the tracked changes first")
+    fetched, note = _git(root, "fetch", "--quiet", "origin", integration)
+    head, remote = _git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", f"origin/{integration}")
+    if not fetched or head != remote:
+        raise ValueError(f"delegate needs HEAD at origin/{integration}: {note or 'pull or push first'}")
+    paths = [STATE.as_posix(), DECISIONS.as_posix()]
+    before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
+    over = doc.setdefault("overrides", {}).setdefault("profile", {})
+    if grant:
+        over["delegate"] = grant
+        text = (f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD, "
+                f"packages {', '.join(grant['packages']) or 'none'}, domains {', '.join(grant['domains']) or 'none'}")
+    else:
+        del over["delegate"]
+        text = "Delegate grant off"
+    try:
+        recompile(doc)
+        save(root, doc)
+        new_id = decide(root, text, "the builder ran studio.py delegate")
+        for args in (("add", "--", *paths), ("commit", "--quiet", "-m", f"{new_id}: {text}", "--", *paths),
+                     ("push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")):
+            ok, note = _git(root, *args)
+            if not ok:
+                raise ValueError(f"git {args[0]} failed, the grant is unchanged: {note}")
+    except ValueError:
+        if _git(root, "rev-parse", "HEAD") != head:
+            _git(root, "reset", "--quiet", "--soft", head[1])
+        _git(root, "reset", "--quiet", "--", *paths)
+        for path, data in before.items():
+            if data is None:
+                (root / path).unlink(missing_ok=True)
+            else:
+                (root / path).write_bytes(data)
+        raise
+    return f"{new_id}: {text}. Committed and pushed to {integration}"
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -628,6 +744,9 @@ def card(root: Path) -> str:
         lines.append(f"An audit round is due ({one_line(doc['audit']['reason'])}). Before other work, load `product-studio` and follow `graduate/references/audit-round.md`.")
     if phase.get("next") == "graduate":
         lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
+    grant = granted(root, doc)
+    if grant:
+        lines.append(f"A delegate grant is on until {one_line(grant['until'])}.")
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
@@ -668,6 +787,8 @@ def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
 
 
 def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
+    if key.startswith("profile.delegate") or (key == "profile" and '"delegate"' in raw):
+        raise ValueError(f"cannot set {key}: only studio.py delegate writes the grant")
     # A command is text even when it parses as JSON: `true` is a shell command, not a boolean.
     last = key.rsplit(".", 1)[-1]
     text_keys = last.endswith(("_cmd", "_branch")) or last == "method" or key in ("state", "plan", "research", "design", "stacking")
@@ -686,6 +807,8 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
             # bar is applied to what already exists and not only to what comes next.
             doc["audit"] = {"due": True, "reason": f"state changed from {doc['state']} to {value} on {dt.date.today().isoformat()}"}
         doc["state"] = value
+        if value == "production":
+            doc.get("overrides", {}).get("profile", {}).pop("delegate", None)
     elif key == "plan":
         caps["plan_profile"] = value
     elif key == "research":
@@ -1369,7 +1492,7 @@ def landing(profile: dict[str, Any]) -> str:
     return text.replace("default branch", f"release branch `{release}`") if release else text
 
 
-def render_pin(doc: dict[str, Any]) -> str:
+def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
     budget, research = caps["budget"], caps["research"]
     state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
@@ -1395,6 +1518,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
+        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off."] if grant else []),
         PIN_END,
     ])
 
@@ -1409,9 +1533,9 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     if has:
         head, rest = text.split(PIN_START, 1)
         tail = rest.split(PIN_END, 1)[1]
-        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc)) + tail
+        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc, granted(root, doc))) + tail
     elif not remove:
-        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc) + "\n"
+        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc, granted(root, doc)) + "\n"
     if text.strip():
         agents.write_text(text.strip("\n") + "\n")
     elif agents.is_file():
@@ -1625,11 +1749,13 @@ def spend(root: Path, doc: dict[str, Any], usd: float, what: str) -> tuple[bool,
         raise ValueError("spend needs an amount above 0 in US dollars")
     if not what.strip():
         raise ValueError("spend needs a note on what the money buys")
-    cap, before = float(doc["profile"]["budget"]["paid_cap_usd"]), ledger_total(root)
+    grant, before = granted(root, doc), ledger_total(root)
+    cap = float((grant or doc["profile"]["budget"])["paid_cap_usd"])  # a live grant's cap replaces the profile's
+    source = "the delegate grant" if grant else "profile.budget.paid_cap_usd"
     after = before + usd
     if after > cap:
         return False, (f"over the paid cap: {before:.2f} spent and {usd:.2f} more is {after:.2f} against a cap of {cap:.2f} USD "
-                       f"(profile.budget.paid_cap_usd). This is a `money` interrupt: ask the builder with "
+                       f"({source}). This is a `money` interrupt: ask the builder with "
                        f"`studio.py ask \"<question>\" --interrupt money`; a yes that raises the cap is theirs to set.")
     path = root / LEDGER
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -2388,6 +2514,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("field", nargs="?")
     p = sub.add_parser("set", help="set state, plan, research, design, stacking, profile.* or budget.*")
     p.add_argument("pairs", nargs="+", metavar="key=value")
+    p = sub.add_parser("delegate", help="event and prototype: the builder's bounded grant; commits and pushes it to the integration branch")
+    switch = p.add_subparsers(dest="action", required=True)
+    on = switch.add_parser("on")
+    on.add_argument("--until", required=True, help="ISO 8601 with an offset or Z")
+    on.add_argument("--paid-cap", type=float, required=True, help="US dollars")
+    on.add_argument("--packages", required=True, help="comma-separated npm names")
+    on.add_argument("--domains", required=True, help="comma-separated")
+    switch.add_parser("off")
     p = sub.add_parser("phase", help="record the current phase and the next one")
     p.add_argument("current")
     p.add_argument("--next", default="")
@@ -2628,6 +2762,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(discover(root), indent=2))
             return 0
         doc = load(root)
+        if args.command == "delegate":
+            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains) if args.action == "on" else None
+            print(delegate(root, doc, grant))
+            return 0
         if args.command == "show":
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))

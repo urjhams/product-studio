@@ -335,6 +335,26 @@ class MergeGuardTests(GuardCase):
                                              ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0)])
         self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
 
+    def test_every_way_to_run_delegate_asks_the_builder(self):
+        def asks(command: str) -> bool:
+            done = self.run_hook("guard_merge.py", command)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return bool(done.stdout) and json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+        commands = ["python3 scripts/studio/studio.py delegate off", "scripts/studio/studio.py delegate on --until x",
+                    "cd scripts/studio && ./studio.py --dir ../.. delegate off", "python3 -m studio delegate off",
+                    'bash -c "python3 /x/studio.py delegate off"', "python3 scripts/studio/stud*.py delegate off",
+                    'S=scripts/studio/studio.py; python3 $S delegate off', 'python3 scripts/studio/studio.py delegate off "']
+        for command in commands:
+            with self.subTest(command):
+                self.assertTrue(asks(command))
+        for command in ("python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"'):
+            with self.subTest(command):
+                self.assertFalse(asks(command))
+        (self.repo / ".product-studio").mkdir()
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {"merge_guard": False}}}))
+        self.assertTrue(asks(commands[0]), "the switch for the guard does not approve a grant")
+
     def test_the_guard_can_be_switched_off_only_in_the_project_file(self):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {"merge_guard": False}}}))

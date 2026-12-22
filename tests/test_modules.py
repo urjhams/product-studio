@@ -148,7 +148,8 @@ class InstallTests(ModuleCase):
             self.assertEqual("Bash(scripts/studio/land.py auto:*)" in allow, expected, (state, policy))
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
             ask = settings["permissions"].get("ask", [])
-            for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)"):
+            for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)",
+                         "Bash(scripts/studio/studio.py delegate:*)", "Bash(python3 scripts/studio/studio.py delegate:*)"):
                 self.assertIn(rule, ask, state)
                 self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))
@@ -655,9 +656,9 @@ class StudioCopyTests(ModuleCase):
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
                     "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.9.0"], [scaffold.sha(self.BUNDLE)])
-        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.10.0"], [scaffold.sha(self.BUNDLE)])
+        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases) + 1)  # 3.10.0 is pending: no release commit yet
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

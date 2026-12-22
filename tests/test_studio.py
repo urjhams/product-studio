@@ -1305,6 +1305,105 @@ class PinTests(unittest.TestCase):
         self.assertIn("use the built-in search and say so", block)
 
 
+class DelegateTests(unittest.TestCase):
+    UNTIL = "2099-01-01T00:00:00+07:00"
+    ON = ("delegate", "on", "--until", UNTIL, "--paid-cap", "20", "--packages", "zod,@types/node", "--domains", "api.example.com")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.origin, self.root = Path(self.tmp.name) / "origin.git", Path(self.tmp.name) / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        for key, value in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "max", cwd=self.root).returncode, 0)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "setup")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "-c", "dev")
+        self.git("push", "-q", "origin", "dev")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def doc(self) -> dict:
+        return json.loads((self.root / ".product-studio/project.json").read_text())
+
+    def refused(self, *args: str, says: str) -> None:
+        head = self.git("rev-parse", "HEAD")
+        done = run(*args, cwd=self.root)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn(says, done.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_on_and_off_commit_the_two_files_push_and_the_card_pin_and_spend_follow(self):
+        self.assertNotIn("delegate grant", run("card", cwd=self.root).stdout)
+        done = run(*self.ON, cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").splitlines(),
+                         [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/dev"))
+        self.assertEqual(self.doc()["profile"]["delegate"], {"until": self.UNTIL, "paid_cap_usd": 20.0,
+                         "packages": ["zod", "@types/node"], "domains": ["api.example.com"]})
+        self.assertIn("## D-001", (self.root / "docs/agent/DECISIONS.md").read_text())
+        self.assertIn(f"grant is on until {self.UNTIL}", run("card", cwd=self.root).stdout)
+        self.assertIn(self.UNTIL, studio.render_pin(self.doc(), studio.granted(self.root, self.doc())))
+        self.assertEqual(run("spend", "15", "tokens", cwd=self.root).returncode, 0, "the grant's cap, not the profile's 0")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "ledger")
+        self.git("push", "-q", "origin", "dev")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("delegate", self.doc()["profile"])
+        self.assertNotIn("delegate grant", run("card", cwd=self.root).stdout)
+        self.assertEqual(run("spend", "1", "tokens", cwd=self.root).returncode, 3)
+        self.refused("delegate", "off", says="no grant")
+
+    def test_a_bad_grant_a_wrong_checkout_and_a_refused_push_change_nothing(self):
+        for until, says in (("2099-01-01T00:00:00", "time zone"), ("2000-01-01T00:00:00Z", "past"), ("tomorrow", "ISO 8601")):
+            self.refused(*self.ON[:3], until, *self.ON[4:], says=says)
+        for key in ("profile.delegate={}", "profile.delegate.until=x", 'profile={"delegate": {}}'):
+            self.refused("set", key, says="only studio.py delegate")
+        self.git("switch", "-q", "main")
+        self.refused(*self.ON, says="integration branch")
+        self.git("switch", "-q", "dev")
+        self.git("commit", "-q", "--allow-empty", "-m", "unpushed")
+        self.refused(*self.ON, says="HEAD at origin/dev")
+        self.git("push", "-q", "origin", "dev")
+        (self.root / "scripts/studio/studio.py").write_text("# edited\n")
+        self.refused(*self.ON, says="clean tree")
+        self.git("checkout", "-q", "--", "scripts")
+        hook = self.origin / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused(*self.ON, says="git push failed")
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+
+    def test_expired_production_and_checkout_only_grants_are_off(self):
+        now = dt.datetime.now(dt.timezone.utc)
+        grant = {"until": self.UNTIL, "paid_cap_usd": 5, "packages": [], "domains": []}
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+        import merge_policy
+        cases = [("event", grant, True), ("prototype", grant, True), ("production", grant, False),
+                 ("event", {**grant, "until": "2000-01-01T00:00:00Z"}, False), ("event", {**grant, "until": "2099-01-01T00:00:00"}, False),
+                 ("event", {**grant, "paid_cap_usd": True}, False), ("event", {**grant, "packages": "zod"}, False), ("event", None, False)]
+        for state, found, live in cases:
+            for function in (studio.live_grant, merge_policy.live_grant):
+                with self.subTest((state, found, function.__module__)):
+                    self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        doc = self.doc()
+        doc["overrides"] = {"profile": {"delegate": grant}}
+        studio.recompile(doc)
+        studio.save(self.root, doc)
+        self.assertIsNone(studio.granted(self.root, doc), "only the checkout holds it")
+        studio.set_value(doc, "state", "production")
+        self.assertNotIn("delegate", doc["overrides"]["profile"])
+        self.assertNotIn("delegate", studio.compile_profile("production", {"delegate": grant}))
+
+
 class FrictionTests(unittest.TestCase):
     def test_a_repeat_is_reported_and_only_a_read_only_command_gets_an_allow_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:

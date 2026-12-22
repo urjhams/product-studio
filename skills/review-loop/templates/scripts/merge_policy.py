@@ -38,6 +38,7 @@ request, so a pull request that exists carries a sensitive path, and it is decid
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import sys
@@ -115,6 +116,22 @@ STUB = re.compile(r"raise NotImplementedError|new NotImplementedException|(?:fat
                   r"|^\s*(?:return\s+)?TODO\(|\b(?:todo|unimplemented)!\(", re.IGNORECASE)
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
 CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
+
+
+def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
+    """The delegate grant while it holds, else None. studio.py has the same function; a test keeps them equal."""
+    grant = profile.get("delegate") if isinstance(profile, dict) else None
+    if state not in ("event", "prototype") or not isinstance(grant, dict):
+        return None
+    try:
+        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    cap = grant.get("paid_cap_usd")
+    if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
+        return None
+    lists = (grant.get("packages"), grant.get("domains"))
+    return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
 def glob_match(path: str, pattern: str) -> bool:

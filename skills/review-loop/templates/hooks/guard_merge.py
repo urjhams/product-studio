@@ -4,7 +4,7 @@
 A pull request lands only through `scripts/studio/land.py`, which runs the merge
 policy first. This hook blocks every other route: `gh pr merge`, approving a pull
 request, every write through `gh api` (an agent reads through it), and changing the two
-labels that carry a person's decision (`needs-human` and `human-approved`).
+labels that carry a person's decision (`needs-human` and `human-approved`). `studio.py delegate` is asked, never blocked.
 
 The policy reads review verdicts, so those are guarded too: only a lens agent
 (`agent_type` starting with `lens-`) may run `verdict.py record`, and nothing
@@ -16,6 +16,7 @@ It also refuses `land.py auto`, `approved` and `status` while the checkout's `sc
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -65,6 +66,22 @@ def records_a_verdict(words: list[str]) -> bool:
         "verd" in word.lower() or ("studio/" in word and re.search(r"[*?\[]", word)) for word in words)
 
 
+GRANT = ("Product Studio: `studio.py delegate` turns the builder's delegate grant on or off and pushes it to the integration "
+         "branch. Approving this command is the builder's approval.")
+
+
+def delegates(words: list[str]) -> bool:
+    """`delegate` beside a word that may run studio.py: by name, as a module, through a glob or a variable. Asking too
+    often is the safe side."""
+    return "delegate" in words and any(named(word, "studio.py") or word == "studio" or word.startswith("$")
+                                       or re.search(r"studio/.*[*?\[]", word) for word in words)
+
+
+def ask(reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                             "permissionDecisionReason": reason}}))
+
+
 def check(words: list[str]) -> str:
     args = gh_args(words)
     if args is None:
@@ -109,7 +126,13 @@ def main() -> None:
     if not (inside or hidden) and not any(key in (command + target).lower() for key in ("gh", "verd", "studio", "merge", "rounds", "stacked")):
         return
     root = project_root(data)
+    parsed = segments(command)
+    # A person decides this one, whatever else the guard is set to.
+    granting = (any(delegates(words) for words in parsed) if parsed is not None
+                else re.search(r"studio\.py\b.*\bdelegate\b", command) is not None)
     if profile(root).get("gates", {}).get("merge_guard") is False:
+        if granting:
+            ask(GRANT)
         return
     if inside:
         block("Blocked by the merge guard: the verdict store is in the git directory. Leave the git directory "
@@ -121,13 +144,14 @@ def main() -> None:
               "Read it with `python3 scripts/studio/verdict.py show`.", root=root, tool=tool, key="verdict store")
     # A plugin agent reports `plugin:name`; the name is what counts.
     is_lens = str(data.get("agent_type") or "").rsplit(":", 1)[-1].startswith("lens-")
-    parsed = segments(command)
     if parsed is None:
         if re.search(r"\bgh\s+pr\s+(merge|review)\b|/pulls/\d+/merge", command):
             block(f"Blocked: this command has unbalanced quotes and looks like a merge. {ADVICE}",
                   root=root, tool="Bash", key=command_key(command))
         if re.search(r"verdict\.py\s+record\b", command) and not is_lens:
             block(LENS_ONLY, root=root, tool="Bash", key="verdict.py record")
+        if granting:
+            ask(GRANT)
         return
     for words in parsed:
         if records_a_verdict(words) and not is_lens:
@@ -138,6 +162,8 @@ def main() -> None:
         refusal = drifted(root, words)
         if refusal:
             block(refusal, root=root, tool="Bash", key=command_key(" ".join(words)))
+    if granting:
+        ask(GRANT)
 
 
 if __name__ == "__main__":

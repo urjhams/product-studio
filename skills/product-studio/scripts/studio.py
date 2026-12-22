@@ -1898,6 +1898,9 @@ WEB_FILES = re.compile(r"\.(html|css|scss|jsx|tsx|vue|svelte)$")
 ENV_TEMPLATES = ("env.example", ".env.example")
 ENV_NAME = re.compile(r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=", re.MULTILINE)
 COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
+# As merge_policy.py reads them (basis_gap, SCREENSHOT): studio.py is copied alone, and tests keep them equal.
+TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
+SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
 GOAL_LIMIT = 4000
 
 
@@ -1913,6 +1916,43 @@ def _answers(host: str) -> str:
     except (OSError, ValueError) as error:
         return one_line(error)
     return ""
+
+
+def board_statements(text: str) -> list[str]:
+    """The checkbox lines a person filled. The unfilled ideation-lab template has none."""
+    return re.findall(r"(?m)^\s*[-*] \[[ xX]\][ \t]+([^<\s].*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL))
+
+
+def _interface(path: str, ui_paths: list[str]) -> bool:
+    """A web file, or a path merge.ui_paths names (merge_policy.glob_match)."""
+    globs = (re.escape(item).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for item in ui_paths)
+    return bool(WEB_FILES.search(path.lower())) or any(re.fullmatch(glob, path, re.IGNORECASE) for glob in globs)
+
+
+def taste_check(root: Path, integration: str) -> tuple[bool, str]:
+    """Whether origin/<integration>, just fetched, holds a taste board with statements, and what it holds: a board an
+    agent committed before the grant cannot be told apart from the builder's, so the builder is shown it. Regular,
+    non-empty files only, as land.py taste_basis reads them."""
+    ref = f"refs/remotes/origin/{integration}"
+    listed = _git(root, "ls-tree", "-r", "-l", "--full-tree", "-z", ref, "--", TASTE_BOARD, REFERENCE_DIR)[1]
+    entries = [line.partition("\t") for line in listed.split("\0")]
+    held = [path for meta, _, path in entries if meta.startswith("100") and meta.split()[-1] != "0"]
+    text = lambda path: _git(root, "show", f"{ref}:{path}")[1] if path in held else ""  # noqa: E731
+    statements = board_statements(text(TASTE_BOARD))
+    if not statements:
+        return False, f"origin/{integration} has a taste board with statements"
+    widths: dict[str, set[str]] = {}
+    for path in held:
+        found = SCREENSHOT.fullmatch(path.rpartition("/")[2]) if path.startswith(f"{REFERENCE_DIR}/") else None
+        if found:
+            widths.setdefault(found.group(1), set()).add(found.group(2).lower())
+    readme = text(f"{REFERENCE_DIR}/README.md")
+    screens = sorted(name for name, seen in widths.items()
+                     if len(seen) == 2 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", readme, re.IGNORECASE))
+    reference = f"reference screens: {', '.join(screens)}" if screens else "no reference design, so a new screen waits for you"
+    last = one_line(_git(root, "log", "-1", "--format=%h %ad %an: %s", "--date=short", ref, "--", TASTE_BOARD, REFERENCE_DIR)[1])
+    return True, (f"the taste board on origin/{integration} has {len(statements)} statement(s); {reference}; last change {last}. "
+                  "Read them: what was committed before the grant counts as yours")
 
 
 def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], dict[str, Any] | None]:
@@ -1935,7 +1975,7 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
               "push it" if listed else f"git ls-remote failed: {one_line(text)}")
 
     try:
-        _tip(root, integration)  # so granted() below reads what origin holds now
+        _tip(root, integration)  # so granted() and taste_check() below read what origin holds now
     except ValueError:
         pass
     grant = granted(root, doc)
@@ -1957,6 +1997,9 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
     if any(WEB_FILES.search(path) for path in tracked):
         check(_call(root, "npx", "--no-install", "playwright", "--version")[0], "the test browser (playwright) runs",
               "add @playwright/test and run `npx playwright install`")
+    if grant and any(_interface(path, merge["ui_paths"]) for path in tracked):
+        passed, line = taste_check(root, integration)
+        check(passed, line, f"fill {TASTE_BOARD} with yes/no `- [ ]` statements, commit and push it")
 
     allowed = profile["isolation"]["allowed_domains"]
 
@@ -1996,10 +2039,14 @@ def run_prompt(grant: dict[str, Any]) -> str:
         f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
         f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
         "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
-        "CONSTRAINTS.md, CLAUDE.md, AGENTS.md, team.json, auth, payment and secret paths. A failing check never merges. "
+        "CONSTRAINTS.md, CLAUDE.md, AGENTS.md, team.json, auth, payment and secret paths. The builder's taste board "
+        f"({TASTE_BOARD}) and reference design ({REFERENCE_DIR}/) are among them: read them, never edit them. "
+        "A failing check never merges. "
         "Never remove a needs-human label.",
         "- A local gate fails: at most 3 tries. Stop a fixer early when a round repeats its findings. Then one fresh agent "
         "starts from the task statement. If that fails, cut the slice or use the demo fallback, and report it.",
+        f"- With {REFERENCE_DIR}/ and {TASTE_BOARD} both there, the look is decided: explore no design directions and "
+        "build the screens its README.md names.",
         "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
         "desktop and at 380 px. Turn what it finds into fix slices.",
         "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "

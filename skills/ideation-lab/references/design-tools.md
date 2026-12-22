@@ -33,6 +33,7 @@ How to tell: read the skills this session lists. A skill that is not listed is n
 
 ## Which one to use
 
+- A project with `.product-studio/reference/` and `.product-studio/taste-board.md` has its look decided: explore no design directions, build to the reference. Both are the builder's; read them, never edit them.
 - Use the tool recorded in the project file: `python3 scripts/studio/studio.py show capabilities.design.tool`.
 - A tool that needs an install or an account is offered, never installed or signed up for without asking.
 - A tool that is absent or fails to connect must not stop the run. Fall back to the screenshot loop.

@@ -1552,7 +1552,7 @@ class PreflightTests(unittest.TestCase):
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
         prompt, goal = out.split("\nultracode\n")[1].split("\n/goal ")
-        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "at most 3 tries", "380 px", "A- entry"):
+        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "taste-board.md) and reference design", "explore no design directions", "at most 3 tries", "380 px", "A- entry"):
             self.assertIn(says, prompt)
         self.assertIn("BH-001 Cold start: the list shows", goal)
         self.assertNotIn("BH-008", goal)
@@ -1561,6 +1561,50 @@ class PreflightTests(unittest.TestCase):
         line = studio.goal_condition(self.root, self.doc(), studio.granted(self.root, self.doc()))
         self.assertLess(len(line), 4000)
         self.assertTrue("BH-059" in line and line.endswith(DelegateTests.UNTIL))
+
+    def commit(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.git("add", "-f", *files)
+        self.git("commit", "-qm", "files")
+        self.git("push", "-q", "origin", "HEAD:dev")
+
+    def test_a_grant_on_a_project_with_interface_files_needs_a_filled_board_on_origin(self):
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        template = (ROOT / "skills/ideation-lab/templates/taste-board.md").read_text()
+        board, filled = studio.TASTE_BOARD, "- [ ] the route name is readable\n"
+        self.assertNotIn("taste board", self.preflight()[1], "no interface file, nothing to judge")
+        self.commit({"Views/CardView.swift": "struct CardView {}\n"})
+        missing = "FAIL origin/dev has a taste board with statements"
+        self.assertIn(missing, self.preflight()[1])
+        for empty in ("", template):
+            self.commit({board: empty})
+            self.assertIn(missing, self.preflight()[1])
+        (self.root / board).write_text(filled)
+        self.assertIn(missing, self.preflight()[1], "only the checkout holds it")
+        self.git("checkout", "-q", board)
+        self.commit({board: filled})
+        self.assertIn("has 1 statement(s); no reference design", self.preflight()[1])
+        self.commit({f"{studio.REFERENCE_DIR}/README.md": "home\n", f"{studio.REFERENCE_DIR}/home-phone.png": "p",
+                     f"{studio.REFERENCE_DIR}/home-desktop.png": "d"})
+        out = self.preflight()[1]
+        self.assertIn("reference screens: home; last change", out)
+        # A local branch of the same name does not stand in for what origin holds.
+        self.git("update-ref", "refs/heads/origin/dev", "HEAD~3")
+        self.assertIn("reference screens: home", self.preflight()[1])
+
+    def test_the_board_is_read_as_the_merge_policy_reads_it(self):
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+        import merge_policy
+        template = (ROOT / "skills/ideation-lab/templates/taste-board.md").read_text()
+        self.assertEqual((studio.TASTE_BOARD, studio.REFERENCE_DIR, studio.SCREENSHOT.pattern),
+                         (merge_policy.TASTE_BOARD, merge_policy.REFERENCE_DIR, merge_policy.SCREENSHOT.pattern))
+        for board in ("", template, "- [ ] one", "* [x] two", "- [ ] <statement>", "<!-- - [ ] hidden -->", "- a bullet", "- [ ]\nnext"):
+            with self.subTest(board[:30]):
+                self.assertEqual(not studio.board_statements(board), "with a statement" in merge_policy.basis_gap({"board": board}))
+
 
 class FrictionTests(unittest.TestCase):
     def test_a_repeat_is_reported_and_only_a_read_only_command_gets_an_allow_candidate(self):

@@ -296,6 +296,13 @@ class InstallTests(ModuleCase):
             self.assertIn(word, proof)
         self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
 
+    def test_the_taste_lens_reads_the_bar_from_origin_and_the_reference_screenshots(self):
+        text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
+        for says in ("show refs/remotes/origin/<integration>:<path>", "never from the checkout", ".product-studio/reference/",
+                     "both widths", "does not name is not a pass"):
+            self.assertIn(says, text)
+        self.assertNotIn("goes to the builder", text)
+
     def test_the_taste_lens_reads_the_genre_statements_of_the_lock(self):
         text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
         self.assertIn("Genre", text)

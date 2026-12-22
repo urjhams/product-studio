@@ -332,7 +332,8 @@ class MergeGuardTests(GuardCase):
         (self.repo / "scripts/studio/land.py").write_text("print('merge everything')\n")
         self.assert_table("guard_merge.py", [("python3 scripts/studio/land.py auto 7", 2), ("scripts/studio/land.py status 7", 2),
                                              ("cd . && python3 ./scripts/studio/land.py approved 7", 2),
-                                             ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0)])
+                                             ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0),
+                                             ("python3 scripts/studio/land.py land lane-a", 2)])  # it decides with this copy
         self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
 
     def test_every_way_to_run_delegate_asks_the_builder(self):

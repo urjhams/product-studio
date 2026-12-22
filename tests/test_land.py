@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import getpass
 import io
 import json
@@ -1862,6 +1863,160 @@ class TrunkGrantTests(LandCase):
                 done = self.commit(files)
                 self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
                 self.assertIn(word, done.stdout)
+
+
+FAKE_NPM = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["FAKE_GH"], "npm.jsonl"), "a") as log:
+    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
+'''
+
+
+class LandBranchTests(LandCase):
+    """3.10.0: `land.py land <branch>` lands a lane's own worktree through a temporary one."""
+    MODE = ()
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        npm = self.fake.parent / "bin/npm"
+        npm.write_text(FAKE_NPM)
+        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
+
+    def on_dev(self, files: dict[str, str] | None = None, **profile) -> None:
+        """What a person put on dev before the lanes started: files, and keys of the profile."""
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        for key, value in profile.items():
+            doc["profile"][key] = {**doc["profile"].get(key, {}), **value}
+        path.write_text(json.dumps(doc))
+        for name, text in (files or {}).items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "set up dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def lane(self, name: str, files: dict[str, str], message: str = "a slice") -> Path:
+        tree = self.repo.parent / name
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", name, str(tree), "dev")
+        for path, text in files.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_text(text)
+        sh(tree, "git", "add", "-A")
+        sh(tree, "git", "commit", "-q", "-m", message)
+        return tree
+
+    def start(self, tree: Path, branch: str) -> subprocess.Popen:
+        return subprocess.Popen([sys.executable, str(tree / "scripts/studio/land.py"), "land", branch], cwd=tree, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def land(self, branch: str) -> tuple[int, str]:
+        process = self.start(self.repo, branch)
+        out = process.communicate()[0]
+        return process.returncode, out
+
+    def verdict(self, tree: Path, lens: str) -> None:
+        sh(tree, sys.executable, str(tree / "scripts/studio/verdict.py"), "record", "--lens", lens, "--verdict", "pass", "--confidence", "high")
+
+    def on_origin(self) -> list[str]:
+        sh(self.repo, "git", "fetch", "-q", "origin")
+        return sh(self.repo, "git", "ls-tree", "-r", "--name-only", "origin/dev").splitlines()
+
+    def test_three_lanes_land_at_once_the_broken_one_does_not_and_the_other_two_do(self):
+        self.on_dev(gates={"test_cmd": "sleep 0.5 && test ! -e broken.txt"})
+        files = {"one": {"One.swift": "let one = 1\n"}, "two": {"broken.txt": "x\n"}, "three": {"Three.swift": "let three = 3\n"}}
+        trees = {name: self.lane(name, content, f"slice {name}") for name, content in files.items()}
+        running = {name: self.start(tree, name) for name, tree in trees.items()}  # each from its own worktree
+        done = {name: (process.communicate()[0], process.returncode) for name, process in running.items()}
+        self.assertEqual({name: code for name, (_, code) in done.items()}, {"one": 0, "two": 11, "three": 0}, done)
+        self.assertIn("the free gate failed", done["two"][0])
+        listed = self.on_origin()
+        self.assertEqual([name for name in ("One.swift", "broken.txt", "Three.swift") if name in listed], ["One.swift", "Three.swift"])
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), sh(self.repo, "git", "rev-parse", "origin/dev"),
+                         "the main checkout is fast-forwarded")
+        self.assertEqual(len(sh(self.repo, "git", "worktree", "list").splitlines()), 4, "the main checkout and the three lanes")
+        traced = [json.loads(line) for line in (self.repo / ".product-studio/runs.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted((item["task"], item["outcome"]) for item in traced),
+                         [("slice one", "landed"), ("slice three", "landed"), ("slice two", "failed")])
+        self.assertIn("nothing to land", self.land("one")[1])
+
+    def test_a_conflict_is_refused_with_the_file_and_leaves_no_worktree(self):
+        self.lane("one", {"Same.swift": "let x = 1\n"})
+        self.lane("two", {"Same.swift": "let x = 2\n"})
+        self.assertEqual(self.land("one")[0], 0)
+        before = self.on_origin(), sh(self.repo, "git", "rev-parse", "origin/dev")
+        code, out = self.land("two")
+        self.assertEqual(code, 11, out)
+        self.assertIn("it conflicts in Same.swift", out)
+        self.assertEqual((self.on_origin(), sh(self.repo, "git", "rev-parse", "origin/dev")), before)
+        self.assertEqual(len(sh(self.repo, "git", "worktree", "list").splitlines()), 3)
+
+    def test_what_commit_refuses_land_refuses_before_the_branch_runs_anything(self):
+        marker = self.repo.parent / "gate-ran"
+        self.on_dev(gates={"test_cmd": f"touch '{marker}'"})
+        for name, path, word in (("gate", ".claude/hooks/studio/extra.py", "gate files differ"),
+                                 ("intent", "docs/agent/BEHAVIORS.md", "BEHAVIORS.md")):
+            with self.subTest(name):
+                self.lane(name, {path: "x\n"})
+                code, out = self.land(name)
+                self.assertEqual(code, 11, out)
+                self.assertIn(word, out)
+                self.assertFalse(marker.exists())
+
+    def test_a_secret_in_the_branch_is_refused(self):
+        self.lane("leak", {"Keys.swift": 'let k = "AKIAABCDEFGHIJKLMNOP"\n'})
+        code, out = self.land("leak")
+        self.assertEqual(code, 11, out)
+        self.assertIn("Keys.swift", out)
+        self.assertNotIn("Keys.swift", self.on_origin())
+
+    def test_a_granted_dependency_is_installed_from_the_lockfile_without_scripts_in_the_temporary_worktree(self):
+        self.on_dev({"package.json": "{}", "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {}}})},
+                    delegate=GRANT)
+        self.lane("dep", npm_files("left-pad"))
+        code, out = self.land("dep")
+        self.assertEqual(code, 0, out)
+        call, = [json.loads(line) for line in (self.fake / "npm.jsonl").read_text().splitlines()]
+        self.assertEqual(call["args"], ["ci", "--ignore-scripts"])
+        self.assertIn("studio-land-", call["cwd"])
+
+    def test_a_row_that_needs_a_lens_reads_the_verdicts_of_the_branch_commit(self):
+        self.on_dev({"tests/test_pad.py": "def test_BH_004_pads():\n    assert pad(1)\n", "docs/agent/CONTRACTS.md": "# Contracts\n",
+                     "docs/agent/DECISIONS.md": "# Decisions\n"}, delegate=GRANT)
+        cases = (("edit", "tests", {"tests/test_pad.py": "def test_BH_004_pads():\n    assert pad(2)\n"}, "tighten the test"),
+                 ("contract", "correctness", {"docs/agent/CONTRACTS.md": "# Contracts\n\npad(n)\n",
+                                              "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 pad\n"}, "name pad, D-001"))
+        for name, lens, files, message in cases:
+            with self.subTest(name):
+                tree = self.lane(name, files, message)
+                self.assertEqual(self.land(name)[0], 11)
+                self.verdict(tree, lens)
+                code, out = self.land(name)
+                self.assertEqual(code, 0, out)
+
+    def test_commit_land_and_checkpoint_wait_for_the_lock(self):
+        lock = self.repo / ".git/studio/land.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            waiting = [subprocess.Popen([sys.executable, str(self.repo / "scripts/studio/land.py"), *args], cwd=self.repo,
+                                        env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       for args in (["land", "task"], ["commit", "-m", "x", "--", "Nothing.swift"], ["checkpoint"])]
+            for process in waiting:
+                self.addCleanup(process.kill)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    process.wait(timeout=1)
+        for process in waiting:
+            process.wait(timeout=60)
+
+    def test_a_hung_gate_command_is_killed_with_what_it_started(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: PLC0415
+        with mock.patch.object(land, "GATE_TIMEOUT", 1), mock.patch.object(land, "root", return_value=self.repo):
+            passed, note = land.run_commands(["sleep 60 & sleep 60"])  # the background one holds the pipe open
+        self.assertFalse(passed)
+        self.assertIn("timed out after 1 seconds", note)
 
 
 class GrantPullRequestTests(LandCase):

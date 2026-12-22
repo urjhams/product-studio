@@ -159,7 +159,8 @@ class InstallTests(ModuleCase):
             dest = self.project(state)
             self.install(dest, REVIEW)
             allow = json.loads((dest / ".claude/settings.json").read_text())["permissions"]["allow"]
-            for rule in ("Bash(scripts/studio/land.py commit:*)", "Bash(python3 scripts/studio/land.py checkpoint)"):
+            for rule in ("Bash(scripts/studio/land.py commit:*)", "Bash(python3 scripts/studio/land.py checkpoint)",
+                         "Bash(scripts/studio/land.py land:*)", "Bash(python3 scripts/studio/land.py land:*)"):
                 self.assertEqual(rule in allow, expected, (state, rule))
 
     def test_promote_prompts_in_trunk_mode_where_it_moves_the_default_branch_and_is_allowed_in_pr_mode(self):

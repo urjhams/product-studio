@@ -23,6 +23,9 @@
                                trunk mode: run the free gate and commit exactly these paths on the
                                integration branch, then push; a sensitive or spine path, or a gate file
                                that differs from the integration branch, is refused
+  land.py land <branch>        trunk mode, from any worktree: merge the branch into origin/<integration> in a temporary
+                               worktree, refuse what commit refuses, npm ci --ignore-scripts when there is a lockfile,
+                               run the free gate there, push. One landing at a time: commit and checkpoint wait too
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
                                It never moves the release branch: the report asks the person to promote
@@ -33,7 +36,7 @@
                                not Read and write: only the token's page shows it (D-035). `auto` checks once and
                                only reports
 
-In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
+In trunk mode commit, land, checkpoint and promote read the project file from origin/<integration>, never from the
 checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
 base branch's copy of scripts/studio from a temporary folder (D-005), so a pull request never judges itself.
 
@@ -47,12 +50,14 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import functools
 import io
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -79,6 +84,7 @@ RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 BASE_COPY = "STUDIO_BASE_COPY"  # D-005: the folder of the base branch's copy that decides; set by the run that made it
+GATE_TIMEOUT = 30 * 60  # seconds for one gate command, so a hung test cannot hold the landing lock for ever
 
 
 def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -321,11 +327,30 @@ def citation_command(gates: dict[str, Any]) -> str:
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
 
 
+def timed(command: str | list[str]) -> subprocess.CompletedProcess[str]:
+    """One gate command in the project root, in its own process group: after GATE_TIMEOUT it dies with everything it
+    started (exit 124). A string runs in the shell."""
+    with subprocess.Popen(command, shell=isinstance(command, str), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, cwd=root(), start_new_session=True) as process:
+        try:
+            out, err = process.communicate(timeout=GATE_TIMEOUT)
+            return subprocess.CompletedProcess(command, process.returncode, out, err)
+        except BaseException as stopped:  # an interrupt too: its own group does not get the terminal's signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            if not isinstance(stopped, subprocess.TimeoutExpired):
+                raise
+            out, err = process.communicate()
+            return subprocess.CompletedProcess(command, 124, out, f"{err}\ntimed out after {GATE_TIMEOUT} seconds")
+
+
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
     """Each set command in the project root; the first failure ends it, with the tail of its output."""
     for command in commands:
         if command:
-            done = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=root())
+            done = timed(command)
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -1097,7 +1122,7 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
         for name in files:
             if (root() / name).is_file():
                 argv = [part.replace("{file}", str(root() / name)) for part in shlex.split(str(gates["format_cmd"]))]
-                done = subprocess.run(argv, capture_output=True, text=True, cwd=root())
+                done = timed(argv)
                 if done.returncode != 0:
                     return False, f"the formatter failed on {name}: {(done.stderr or done.stdout).strip()[-400:]}"
     if gates.get("secrets_guard", True):
@@ -1206,6 +1231,19 @@ def refusal(profile: dict[str, Any], integration: str, paths: list[str], grant: 
     return files, change, "; ".join(reasons + [f"delegate grant: {item}" for item in held] if reasons else [])
 
 
+def proof_refusal(profile: dict[str, Any], files: list[str], paths: list[str], message: str) -> str:
+    """Why `commit` and `land` refuse a taste change for its UI proof; empty when they do not."""
+    behaviors = root() / "docs/agent/BEHAVIORS.md"
+    text = behaviors.read_text() if behaviors.is_file() else ""
+    mode = profile.get("review", {}).get("ui_proof", "off")
+    if mode != "off" and merge_policy.hero_rule(text):
+        return f"{merge_policy.hero_rule(text)}. Set it in a pull request (an intent file)"
+    gaps = merge_policy.proof_gaps(merge_policy.ui_flows(files, pathspec_diff(paths), message, text, mode,
+                                                         profile.get("merge", {}).get("ui_paths", [])))
+    return (f"{'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
+            "and name the test that produced it in the message") if gaps else ""
+
+
 def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     if not message or not paths:
         raise SystemExit('error: usage: land.py commit -m "<message>" -- <paths>')
@@ -1242,17 +1280,9 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
               "The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]
     if change == "taste":
-        behaviors = (root() / "docs/agent/BEHAVIORS.md")
-        text = behaviors.read_text() if behaviors.is_file() else ""
-        mode = profile.get("review", {}).get("ui_proof", "off")
-        if mode != "off" and merge_policy.hero_rule(text):
-            print(f"refused: {merge_policy.hero_rule(text)}. Set it in a pull request (an intent file). Nothing was committed.")
-            return EXIT["hold"]
-        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, text, mode, profile.get("merge", {}).get("ui_paths", []))
-        gaps = merge_policy.proof_gaps(flows)
-        if gaps:
-            print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
-                  "and name the test that produced it in the message. Nothing was committed.")
+        unproven = proof_refusal(profile, files, paths, message)
+        if unproven:
+            print(f"refused: {unproven}. Nothing was committed.")
             return EXIT["hold"]
     weaker = merge_policy.weakened(pathspec_diff(paths))
     git("add", "-A", "--", *paths)
@@ -1267,6 +1297,107 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
+
+
+# --- landing a branch (3.10.0) ------------------------------------------------------
+# Answers: in one shared checkout one agent's half-written file fails another's gate, and from its own worktree an agent
+# had no way in but a pull request with its own lens run (seen 2026-12-22).
+
+def landing_lock() -> Any:
+    """commit, land and checkpoint one at a time across every worktree: an flock in the git common directory, which the
+    kernel drops when the process ends, however it ends."""
+    path = store() / "land.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("w")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def land_here(project: dict[str, Any], integration: str, branch: str, head: str) -> tuple[int, dict[str, Any]]:
+    """In the temporary worktree at origin/<integration>: merge, judge, gate, push. The exit code and what to trace.
+    The merge is left uncommitted while it is judged, so HEAD is the integration branch and the working tree is what
+    would land, as `commit` sees its own checkout."""
+    profile = project["profile"]
+    merged = run("git", "merge", "--no-ff", "--no-commit", head, check=False)
+    if merged.returncode != 0:
+        clashes = git("diff", "--name-only", "--diff-filter=U", check=False).splitlines()
+        why = f"it conflicts in {', '.join(clashes)}" if clashes else (merged.stderr or merged.stdout).strip()
+        print(f"refused: {branch} does not merge into origin/{integration}: {why}. Merge origin/{integration} into {branch}, "
+              "resolve, commit and run land again. Nothing was pushed.")
+        return EXIT["hold"], {}
+    messages = git("log", "--format=%B", f"HEAD..{head}")
+    title = git("log", "-1", "--format=%s", head)
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    judge = functools.partial(refusal, profile, integration, grant=grant, head=head, message=messages)
+    files, change, refused = judge(["."])
+    if not files:
+        print(f"refused: {branch} changes nothing on origin/{integration}. Nothing was pushed.")
+        return EXIT["hold"], {}
+    if not refused:  # nothing of the branch runs before this
+        install = "npm ci --ignore-scripts" if Path("package-lock.json").is_file() else ""
+        passed, note = run_commands([install])
+        if passed:
+            passed, note = free_gate(profile.get("gates", {}), files)
+        if not passed:
+            print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
+            return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
+        _, change, refused = judge(files)  # the gate ran commands: judge what it left
+    if refused:
+        print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: push {branch}, open it into "
+              f"{integration}, then scripts/studio/land.py auto <pr>. Nothing was pushed.")
+        return EXIT["hold"], {}
+    unproven = proof_refusal(profile, files, files, messages) if change == "taste" else ""
+    if unproven:
+        print(f"refused: {unproven}. Nothing was pushed.")
+        return EXIT["hold"], {}
+    weaker = merge_policy.weakened(pathspec_diff(files))
+    present = [path for path in files if os.path.lexists(path)]  # a deletion is staged already
+    if present:  # what the formatter rewrote; whatever else the gate wrote stays out of the commit
+        git("--literal-pathspecs", "add", "-A", "--", *present)
+    git("commit", "--quiet", "-m", f"Merge {branch} into {integration}")
+    pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)
+    if pushed.returncode != 0:
+        raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
+                         "Nothing landed: run land.py land again")
+    sha = git("rev-parse", "--short=12", "HEAD")
+    print(f"landed {branch} on {integration} as {sha}: {len(files)} file(s). The next checkpoint reviews it.")
+    for reason in weaker:
+        print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
+    return 0, {"task": title, "outcome": "landed", "commit": sha, "class": change}
+
+
+def land(project: dict[str, Any], names: list[str]) -> int:
+    if len(names) != 1:
+        raise SystemExit("error: usage: land.py land <branch>")
+    branch = names[0]
+    # Read before leaving the caller's worktree, where a name like HEAD means its own.
+    head = git("rev-parse", "--verify", "-q", f"{branch}^{{commit}}", check=False)
+    if not head:
+        raise SystemExit(f"error: there is no commit named {branch}")
+    main_checkout = Path(git("worktree", "list", "--porcelain").splitlines()[0].split(" ", 1)[1])
+    os.chdir(main_checkout)  # the trace and the fast-forward are its own, whichever worktree asked
+    project, integration = trunk_project(project, "land")
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
+    if run("git", "merge-base", "--is-ancestor", head, f"origin/{integration}", check=False).returncode == 0:
+        print(f"{branch} is on origin/{integration} already: nothing to land.")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="studio-land-") as folder:
+        tree = Path(folder).resolve() / "tree"
+        git("worktree", "add", "--quiet", "--detach", str(tree), f"origin/{integration}")
+        try:
+            os.chdir(tree)
+            code, entry = land_here(project, integration, branch, head)
+        finally:
+            os.chdir(main_checkout)
+            git("worktree", "remove", "--force", str(tree), check=False)
+    if entry:
+        trace(**entry)
+    if code == 0 and git("rev-parse", "--abbrev-ref", "HEAD") == integration:
+        dirty = [line for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line[3:] != FIX_SLICES]
+        if dirty or run("git", "merge", "--ff-only", "--quiet", f"origin/{integration}", check=False).returncode != 0:
+            print(f"note: {main_checkout} was not fast-forwarded (uncommitted or diverging work): git pull --ff-only there.")
+    return code
 
 
 def checkpoint_record(tag: str) -> str:
@@ -1622,13 +1753,13 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint", "protection"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection"))
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
     parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
-    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
+    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --; for land, the branch")
     # Split at the first "--" ourselves: argparse before 3.12 rejects it after a nargs="*" positional.
     argv = sys.argv[1:]
     tail = argv[argv.index("--") + 1:] if "--" in argv else []
@@ -1653,10 +1784,11 @@ def main() -> int:
         return promote(project)
     if args.command == "release":
         return release(project, args.stage, args.crash_free)
-    if args.command == "commit":
-        return commit(project, args.message, args.prs)
-    if args.command == "checkpoint":
-        return checkpoint(project)
+    if args.command in ("commit", "land", "checkpoint"):
+        with landing_lock():
+            if args.command == "commit":
+                return commit(project, args.message, args.prs)
+            return land(project, args.prs) if args.command == "land" else checkpoint(project)
     if args.command == "protection":
         return protection(project)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):

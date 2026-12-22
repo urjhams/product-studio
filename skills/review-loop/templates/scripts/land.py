@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import io
 import json
 import os
@@ -55,8 +56,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 sys.dont_write_bytecode = True  # a __pycache__ beside this script would make the tree look dirty
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -352,6 +355,51 @@ def base_kind(base: str, merge: dict[str, Any], *copies: dict[str, Any]) -> str:
     return "stacked" if below else "other"
 
 
+def file_at(ref: str, path: str) -> str | None:
+    """The file as this ref holds it, or None."""
+    done = run("git", "show", f"{ref}:{path}", check=False) if ref else None
+    return done.stdout if done is not None and done.returncode == 0 else None
+
+
+@functools.lru_cache(maxsize=None)
+def registry_lookup(name: str, version: str) -> dict[str, Any]:
+    """What the public npm registry says of one published version. Any failure raises, and the change stays held."""
+    url = f"{merge_policy.NPM_REGISTRY}/{urllib.parse.quote(name, safe='@')}"
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        doc = json.load(answer)
+    meta = doc["versions"][version]
+    scripts = meta.get("scripts") or {}
+    return {"published": doc["time"][version], "license": meta.get("license") if isinstance(meta.get("license"), str) else "",
+            "install_script": bool(meta.get("hasInstallScript") or {"preinstall", "install", "postinstall"} & set(scripts))}
+
+
+def grant_facts(grant: dict[str, Any], files: list[str], before: Callable[[str], str | None],
+                after: Callable[[str], str | None]) -> dict[str, Any]:
+    """What merge_policy.delegated reads beside the diff and the verdicts: each changed npm folder's two files before and
+    after the change, the registry's answer for each added package the grant does not list, and the time."""
+    npm: dict[str, Any] = {}
+    for path in files:
+        folder, _, name = path.rpartition("/")
+        if name in merge_policy.NPM_FILES and folder not in npm:
+            prefix = f"{folder}/" if folder else ""
+            npm[folder] = {item: [before(prefix + item), after(prefix + item)] for item in merge_policy.NPM_FILES}
+            npm[folder]["shrinkwrap"] = after(prefix + "npm-shrinkwrap.json") is not None
+            # npm fetches a registry.npmjs.org address from whatever registry an .npmrc names.
+            npm[folder]["npmrc"] = any("registry" in (after(item) or "") for item in {".npmrc", prefix + ".npmrc"})
+    wanted = {(name, str(entry.get("version"))) for pair in npm.values()
+              for name, entry in merge_policy.lock_added(*pair["package-lock.json"]) or []
+              if name not in grant["packages"] and merge_policy.NPM_NAME.fullmatch(name)
+              and merge_policy.EXACT_VERSION.fullmatch(str(entry.get("version")))}
+    registry: dict[str, Any] = {}
+    for name, version in sorted(wanted):
+        try:
+            registry[f"{name}@{version}"] = registry_lookup(name, version)
+        except Exception as error:  # noqa: BLE001 - no network, no such version, another shape: all mean held
+            print(f"note: the npm registry lookup of {name}@{version} failed: {error}", file=sys.stderr)
+            break  # held already: do not wait on a registry that does not answer
+    return {"grant": grant, "npm": npm, "registry": registry, "now": dt.datetime.now(dt.timezone.utc).isoformat()}
+
+
 def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     info = gh_json("pr", "view", pr, "--json",
                    "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
@@ -386,6 +434,13 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
     facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
     facts["diff_missing"] = facts["diff"] is None
+    # The delegate grant: only the base branch's own copy, and only into the integration branch.
+    grant = (merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+             if project and facts["base_kind"] == "integration" else None)
+    if grant and not facts["diff_missing"]:
+        fork = git("merge-base", f"origin/{base}", head, check=False)
+        facts.update(grant_facts(grant, files, functools.partial(file_at, fork), functools.partial(file_at, head)))
+        facts["messages"] = f"{info.get('body') or ''}\n{git('log', '--format=%B', f'origin/{base}..{head}', check=False)}"
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(base, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
@@ -1112,24 +1167,43 @@ def gate_drift(integration: str) -> list[str]:
     return sorted({path for path in changed + new if path and "__pycache__" not in path})
 
 
-def refusal(profile: dict[str, Any], integration: str, paths: list[str]) -> tuple[list[str], str, str]:
-    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not)."""
+def refusal(profile: dict[str, Any], integration: str, paths: list[str], grant: dict[str, Any] | None = None,
+            head: str = "", message: str = "") -> tuple[list[str], str, str]:
+    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not). `grant` is the
+    live grant of origin/<integration>; `head` is the commit being landed, whose verdicts count, empty before there is one."""
     files = changed_paths(paths)
     merge = profile.get("merge", {})
     team = root() / TEAM_FILE
     spine = team_spine(run("git", "show", f"origin/{integration}:{TEAM_FILE}", check=False).stdout)
     spine += team_spine(team.read_text() if team.is_file() else None)  # the checkout's plan can add, never remove
-    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine})
+    rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine}
+    diff = pathspec_diff(paths)
+    facts: dict[str, Any] = {}
+    if grant:
+        def after(path: str) -> str | None:
+            """The file as this landing would leave it."""
+            if path not in files:
+                return file_at("HEAD", path)
+            try:
+                return (root() / path).read_text()
+            except (OSError, ValueError):
+                return None
+        facts = {**grant_facts(grant, files, functools.partial(file_at, "HEAD"), after), "head": head,
+                 "verdicts": head_verdicts(head), "messages": message}
+    cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
+    change, spine_why = merge_policy.classify(files, diff, rules, cleared)
     reasons = []
     drift = gate_drift(integration)
     if drift:
         reasons.append(merge_policy.named(f"gate files differ from origin/{integration}", drift))
-    sensitive = merge_policy.matching(files, merge.get("sensitive_paths", []))
+    sensitive = [path for path in merge_policy.matching(files, merge.get("sensitive_paths", [])) if path not in cleared["paths"]]
     if sensitive:
         reasons.append(merge_policy.named("sensitive paths", sensitive))
     if change == "spine":
         reasons += spine_why
-    return files, change, "; ".join(reasons)
+    if grant and TEAM_FILE in files:
+        reasons.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    return files, change, "; ".join(reasons + [f"delegate grant: {item}" for item in held] if reasons else [])
 
 
 def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
@@ -1151,7 +1225,8 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         if done.returncode != 0:
             raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
                              f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
-    files, change, refused = refusal(profile, integration, paths)
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    files, change, refused = refusal(profile, integration, paths, grant, message=message)
     if not files:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
     if not refused:
@@ -1160,7 +1235,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             print(f"refused: the free gate failed: {note}\nNothing was committed.")
             trace(task=message, outcome="failed", **{"class": change})
             return EXIT["hold"]
-        files, change, refused = refusal(profile, integration, paths)  # the gate ran commands: judge what it left
+        files, change, refused = refusal(profile, integration, paths, grant, message=message)  # the gate ran commands: judge what it left
     if refused:
         print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
               f"push, open the pull request into {integration}, then scripts/studio/land.py auto <pr>. "

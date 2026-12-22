@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import getpass
+import io
 import json
 import os
 import re
@@ -12,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+from contextlib import redirect_stderr
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1776,6 +1779,154 @@ class TrunkTests(LandCase):
         self.assertNotIn("Promote checkpoint", done.stdout)
         self.assertEqual(sh(self.repo, "git", "tag", "--list", "checkpoint-*"), "")
         self.assertEqual(self.remote("main"), main)
+
+
+GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": []}
+
+
+def npm_files(name: str) -> dict[str, str]:
+    """package.json and package-lock.json of a project that depends on one npm package."""
+    package = {"dependencies": {name: "1.3.0"}}
+    entry = {"version": "1.3.0", "resolved": f"https://registry.npmjs.org/{name}/-/{name}-1.3.0.tgz", "integrity": "sha512-x"}
+    lock = {"lockfileVersion": 3, "packages": {"": package, f"node_modules/{name}": entry}}
+    return {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)}
+
+
+class TrunkGrantTests(LandCase):
+    """3.10.0: `land.py commit` with a delegate grant on origin/<integration>."""
+    MODE = ()
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        self.write({"package.json": "{}", "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {}}})})
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "an empty npm project")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def write(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+
+    def grant(self, grant: dict | None = None, push: bool = True) -> None:
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["delegate"] = grant or GRANT
+        path.write_text(json.dumps(doc))
+        if push:
+            sh(self.repo, "git", "commit", "-q", "-am", "the grant")
+            sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def commit(self, files: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        self.write(files)
+        return self.script("land.py", "commit", "-m", "a slice", "--", *files)
+
+    def test_a_listed_dependency_and_a_new_bh_test_land_with_the_grant(self):
+        self.grant()
+        done = self.commit({**npm_files("left-pad"), "tests/test_pad.py": "def test_BH_004_pads():\n    assert True\n"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), sh(self.repo, "git", "rev-parse", "origin/dev"))
+
+    def test_a_grant_that_expired_or_is_only_in_the_checkout_clears_nothing(self):
+        for name, grant, push in (("expired", {**GRANT, "until": "2000-01-01T00:00:00+00:00"}, True), ("checkout only", GRANT, False)):
+            with self.subTest(name):
+                if push:
+                    self.grant(grant)
+                else:
+                    self.change_back()
+                    self.grant(grant, push=False)
+                done = self.commit(npm_files("left-pad"))
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("sensitive paths: package-lock.json, package.json", done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+
+    def change_back(self) -> None:
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        del doc["profile"]["delegate"]
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "commit", "-q", "-am", "the grant off")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def test_a_workflow_an_edited_bh_test_and_team_json_stay_refused_under_the_grant(self):
+        self.write({"tests/test_pad.py": "def test_BH_004_pads():\n    assert pad()\n"})
+        sh(self.repo, "git", "add", "tests")
+        sh(self.repo, "git", "commit", "-q", "-m", "a tagged test")
+        self.grant()
+        for word, files in ((".github/workflows/x.yml", {".github/workflows/x.yml": "on: push\n"}),
+                            (".product-studio/team.json changes", {".product-studio/team.json": "{}"}),
+                            ("edits a test tagged BH-004", {"tests/test_pad.py": "def test_BH_004_pads():\n    assert True\n",
+                                                            "pad.py": "def pad():\n    return 0\n"})):
+            with self.subTest(word):
+                done = self.commit(files)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn(word, done.stdout)
+
+
+class GrantPullRequestTests(LandCase):
+    """3.10.0: a pull request into the integration branch reads the grant of that branch's copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.change_base_project(lambda doc: doc["profile"].update(delegate=GRANT))
+
+    def change(self, files: dict[str, str], message: str = "a change") -> list[dict]:
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", message)
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        listed = [{"path": path} for path in ("Score.swift", *files)]
+        self.pr(files=listed, changedFiles=len(listed))
+        self.record("correctness", "tests", "security", "scope")
+        return listed
+
+    def test_a_listed_dependency_and_a_cited_contract_change_merge(self):
+        self.change({**npm_files("left-pad"), "docs/agent/CONTRACTS.md": "# Contracts\n", "docs/agent/DECISIONS.md": "## D-001 · 2027-01-10 · a contract\n"},
+                    message="Add the contract (D-001)")
+        done = self.script("land.py", "status", "7")
+        result = json.JSONDecoder().raw_decode(done.stdout)[0]
+        self.assertEqual(result["decision"], "merge", done.stdout + done.stderr)
+        self.assertIn("the delegate grant clears", " ".join(result["notes"]))
+
+    def test_the_same_change_into_the_default_branch_reads_no_grant(self):
+        self.change(npm_files("left-pad"))
+        self.pr(files=[{"path": "package.json"}, {"path": "package-lock.json"}], baseRefName="main")
+        result = json.JSONDecoder().raw_decode(self.script("land.py", "status", "7").stdout)[0]
+        self.assertNotEqual(result["decision"], "merge")
+        self.assertNotIn("delegate grant", json.dumps(result))
+
+
+class RegistryTests(unittest.TestCase):
+    """The registry lookups, with no network."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: PLC0415
+        self.land = land
+        land.registry_lookup.cache_clear()
+        self.addCleanup(land.registry_lookup.cache_clear)
+
+    def facts(self, name: str):
+        files = npm_files(name)
+        return self.land.grant_facts(GRANT, list(files), lambda path: None, files.get)
+
+    def test_the_lookup_reads_the_age_the_licence_and_the_install_scripts(self):
+        doc = {"versions": {"1.3.0": {"license": "MIT", "scripts": {"postinstall": "x"}}}, "time": {"1.3.0": "2020-01-01T00:00:00.000Z"}}
+        with mock.patch.object(self.land.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(doc).encode())) as opened:
+            got = self.facts("pad")
+        self.assertEqual(opened.call_args[0][0], "https://registry.npmjs.org/pad")
+        self.assertEqual(got["registry"], {"pad@1.3.0": {"published": "2020-01-01T00:00:00.000Z", "license": "MIT", "install_script": True}})
+
+    def test_a_listed_package_is_not_looked_up_and_a_failed_lookup_leaves_it_held(self):
+        with mock.patch.object(self.land, "registry_lookup", side_effect=OSError("no network")) as looked:
+            self.assertEqual(self.facts("left-pad")["registry"], {})
+            looked.assert_not_called()
+            with redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(self.facts("pad")["registry"], {})
+        self.assertIn("the npm registry lookup of pad@1.3.0 failed", said.getvalue())
 
 
 class TraceTests(LandCase):

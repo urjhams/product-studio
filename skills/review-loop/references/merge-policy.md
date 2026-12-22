@@ -88,6 +88,20 @@ Answers: a leaf finding that reaches the person moves the review queue to them (
 
 The label is bound to a commit. When `land.py` stacks a pull request it records the head commit in `<git dir>/studio/stacked/<pr>.json`, next to the verdicts. The label counts only when that record equals the current head. A label on any other commit, or on a pull request that was never stacked here, is a hold: the pull request changed after it was stacked, so a person must look again, then run `scripts/studio/land.py approved <pr>`. A stale label never leads to a new stack, so the record is not refreshed behind the person's back. `land.py approved` is bound to the head by `--match-head-commit`.
 
+## The delegate grant
+
+`studio.py delegate on` (event and prototype only) lets some doubts clear without a person until the grant ends. It is read only from the project file on the base branch, and only when the base is the integration branch; in trunk mode, from `origin/<integration>`. It clears per path and per reason, so anything else on the same file or another still holds. Findings, confidence, weakened checks, an unpinned change, taste, a new screen and size stay as they are; only the lock lines of a cleared dependency change do not count toward the size.
+
+| Held today | Cleared by a live grant when |
+|---|---|
+| `package.json`, `package-lock.json` | only the dependency sections of `package.json` change; the lock (`lockfileVersion` 3) matches it; every added or changed package, transitive ones too, comes from `registry.npmjs.org` and is on the grant's list, or is an exact version, at least 14 days old, under MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0 or Unlicense, with no install script; a direct dependency not on the list is pinned exact; no `npm-shrinkwrap.json` and no registry in `.npmrc`. A failed registry lookup holds. npm only: every other ecosystem stays held |
+| `CONTRACTS.md`, `BEHAVIORS.md` | the correctness lens passed with high confidence on the commit, and the change adds a `D-` entry that the pull request body or a commit message cites |
+| A new `BH-` test | every change to a tagged test in the diff is an addition |
+| An edited, skipped or deleted `BH-` test | `lens-tests` passed on the commit and the change holds no code outside the tests. A skip or a deletion is still a weakened check |
+| `*.schema.json` and schema paths, not migrations | `profile.isolation.real_user_data` is false |
+
+Never cleared: the gate (`scripts/studio/**`, `.claude/**`, `.product-studio/**`, `.github/**`), `lock.md`, `CONSTRAINTS.md`, `team.json` (which is also held while a grant is live), agent instruction files, secrets, auth and payments, and any path the project or the team plan added to the sensitive or spine lists. A failing check still never merges. `land.py commit` has no commit to hold a verdict yet, so a row that needs a lens goes through a pull request.
+
 ## Trunk mode
 
 `event` and `prototype` set `profile.integration.mode` to `trunk` and `profile.review.timing` to `checkpoint`. A project file without these fields (written by version 2) is read as `pr` by `land.py` until `studio.py` compiles it again.

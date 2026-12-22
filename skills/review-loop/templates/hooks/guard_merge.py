@@ -4,7 +4,8 @@
 A pull request lands only through `scripts/studio/land.py`, which runs the merge
 policy first. This hook blocks every other route: `gh pr merge`, approving a pull
 request, every write through `gh api` (an agent reads through it), and changing the two
-labels that carry a person's decision (`needs-human` and `human-approved`). `studio.py delegate` is asked, never blocked.
+labels that carry a person's decision (`needs-human` and `human-approved`). `studio.py delegate` is asked, never blocked;
+matching command text cannot see every way to run it, so `delegate on` also reads a word from the terminal.
 
 The policy reads review verdicts, so those are guarded too: only a lens agent
 (`agent_type` starting with `lens-`) may run `verdict.py record`, and nothing
@@ -25,6 +26,7 @@ from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, 
                      reads_stdin_shell, segments)
 
 HUMAN_LABELS = ("needs-human", "human-approved")
+READERS = ("git", "grep", "rg", "cat", "ls", "head", "tail", "wc", "diff", "cd")  # they run no script named in their words
 STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked)\b")
 GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
 STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked)(?![\w.-])")
@@ -78,6 +80,19 @@ def delegates(words: list[str]) -> bool:
                                        or re.search(r"studio/.*[*?\[]", word) for word in words)
 
 
+def names_a_grant(command: str, parsed: list[list[str]] | None) -> bool:
+    """The command as text, for what the words do not show: `delegate` beside on or off and python or studio (a variable, a
+    substitution, a copy of the script, `python3 -c`), or a subcommand of studio.py the shell has yet to expand. A line
+    of readers only, such as a commit message, is not asked. Text matching is never complete: `delegate on` also reads a
+    word from the terminal."""
+    if re.search(r"studio\.py['\"]?\s+(?:--dir[= ]\s*\S+\s+)?['\"]?[$`]", command):
+        return True
+    text = command.lower()
+    if not ("delegate" in text and re.search(r"(?<![\w-])(on|off)(?![\w-])", text) and re.search(r"python|studio", text)):
+        return False
+    return parsed is None or any(words[0].rsplit("/", 1)[-1] not in READERS for words in parsed)
+
+
 def ask(reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                              "permissionDecisionReason": reason}}))
@@ -124,13 +139,14 @@ def main() -> None:
     # The store lives in the git directory: a session working from inside it needs no path to reach it.
     inside = tool in WRITING_TOOLS and git(hook_cwd(data), "rev-parse", "--is-inside-git-dir") == "true"
     hidden = "sh" in command and reads_stdin_shell(command)
-    if not (inside or hidden) and not any(key in (command + target).lower() for key in ("gh", "verd", "studio", "merge", "rounds", "stacked")):
+    if not (inside or hidden) and not any(key in (command + target).lower()
+                                          for key in ("gh", "verd", "studio", "merge", "rounds", "stacked", "delegate")):
         return
     root = project_root(data)
     parsed = segments(command)
     # A person decides this one, whatever else the guard is set to.
-    granting = (any(delegates(words) for words in parsed) if parsed is not None
-                else re.search(r"studio\.py\b.*\bdelegate\b", command) is not None)
+    granting = names_a_grant(command, parsed) or (any(delegates(words) for words in parsed) if parsed is not None
+                                                  else re.search(r"studio\.py\b.*\bdelegate\b", command) is not None)
     if profile(root).get("gates", {}).get("merge_guard") is False:
         if granting:
             ask(GRANT)

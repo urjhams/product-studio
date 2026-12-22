@@ -677,6 +677,8 @@ class MergePolicyTests(unittest.TestCase):
             "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", "**/.claude/**": "tools/.claude/skills/x/SKILL.md",
             ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
             ".product-studio/project.json": ".product-studio/project.json", "**/AGENTS.md": "web/AGENTS.md", "**/CLAUDE.md": "ios/CLAUDE.md",
+            "**/.npmrc": "web/.npmrc", "**/.yarnrc*": ".yarnrc.yml", "**/npm-shrinkwrap.json": "npm-shrinkwrap.json",
+            "**/.gitattributes": "tests/.gitattributes",
         }
         self.assertEqual(sorted(samples), sorted(studio.SENSITIVE_PATHS))
         for pattern, path in samples.items():
@@ -988,7 +990,8 @@ class DelegateGrantTests(unittest.TestCase):
         return {"": {"package.json": [json.dumps(package), json.dumps(after)],
                      "package-lock.json": [locked(package, {}), locked(after, {f"node_modules/{added}": made})]}}
 
-    REGISTRY = {"tiny@1.2.3": {"published": "2026-01-01T00:00:00.000Z", "license": "MIT", "install_script": False}}
+    REGISTRY = {"tiny@1.2.3": {"published": "2026-01-01T00:00:00.000Z", "license": "MIT", "integrity": "sha512-x",
+                               "install_script": False}}
     MANIFESTS = ["package.json", "package-lock.json"]
 
     def dependency(self, npm, registry=None, **changes):
@@ -1035,6 +1038,82 @@ class DelegateGrantTests(unittest.TestCase):
         rules["merge"]["sensitive_paths"].append("package.json")
         rules["merge"]["sensitive_paths"].append("**/package*")
         self.assert_held(self.dependency(self.npm(), rules=rules), "sensitive paths touched")
+
+    # --- the review of the first 3.10.0 (D-091) ----------------------------------
+
+    @staticmethod
+    def locked(spec, version="1.3.0", name="left-pad", entry=True, before="1.0.0", **changes):
+        """A dependency on `name` that moves from `before` to `spec`, with the lock holding `version` of it."""
+        def made(wanted, have, present=True):
+            root = {"dependencies": {name: wanted}}
+            item = {"version": have, "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{have}.tgz", "integrity": "sha512-x", **changes}
+            return [json.dumps(root), json.dumps({"lockfileVersion": 3, "packages": {"": root, **({f"node_modules/{name}": item} if present else {})}})]
+        old, new = made(before, before), made(spec, version, entry)
+        return {"": {"package.json": [old[0], new[0]], "package-lock.json": [old[1], new[1]]}}
+
+    def held_for(self, npm, word, registry=None):
+        result = self.dependency(npm, registry=registry)
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(word, " | ".join(result["notes"]))
+
+    def test_every_dependency_of_the_manifest_has_its_own_lock_entry_at_that_version(self):
+        for name in ("left-pad", "evil-pkg"):  # on the list or not
+            with self.subTest(name):
+                self.held_for(self.locked("6.6.6", "6.6.6", name, entry=False), f"{name} has no entry in package-lock.json")
+                self.held_for(self.locked("6.6.6", "1.0.0", name), f"another version or package for {name}")
+        self.held_for(self.locked("^2.0.0", "1.3.0"), "another version or package for left-pad")
+        self.assert_merges(self.dependency(self.locked("^1.2.0", "1.3.0")))
+        self.held_for(self.locked("1.3.0", dependencies={"deep": "^1.0.0"}), "deep, which node_modules/left-pad needs")
+
+    def test_a_listed_name_takes_only_a_plain_version_or_range(self):
+        for spec in ("git+https://github.com/evil/left-pad.git", "evil/left-pad", "file:../left-pad",
+                     "https://evil.example/left-pad-1.3.0.tgz", "npm:other@1.3.0", "latest"):
+            with self.subTest(spec):
+                self.held_for(self.locked(spec), "is not a plain version or range")
+
+    def test_an_added_package_carries_a_sha512_integrity_and_it_is_the_registrys(self):
+        for name in ("left-pad", "tiny"):
+            with self.subTest(name):
+                self.held_for(self.npm(name, integrity=None), "has no sha512 integrity")
+        self.held_for(self.npm(integrity="sha512-y"), "is not the registry's")
+        for path in ("web/.npmrc", ".yarnrc.yml", "npm-shrinkwrap.json", "tests/.gitattributes"):
+            with self.subTest(path):
+                self.assertEqual(merge_policy.matching([path], list(merge_policy.NEVER_DELEGATED)), [path])
+
+    def test_a_version_satisfies_a_range_as_npm_reads_it(self):
+        for spec, yes, no in (("1.2.3", "1.2.3", "1.2.4"), ("^1.2.3", "1.9.0", "2.0.0"), ("^0.2.3", "0.2.9", "0.3.0"),
+                              ("^0.0.3", "0.0.3", "0.0.4"), ("~1.2", "1.2.9", "1.3.0"), ("~1", "1.9.0", "2.0.0"),
+                              ("1.x", "1.0.0", "2.0.0"), ("*", "3.0.0", "3.0.0-rc.1"), (">= 1.2 < 2", "1.2.0", "2.0.0"),
+                              ("1.2 - 1.4", "1.4.9", "1.5.0"), ("^1.0.0 || ^3.0.0", "3.1.0", "2.0.0"), (">1.2", "1.3.0", "1.2.9"),
+                              ("<=1.2", "1.2.9", "1.3.0"), ("^1.2.3-beta.2", "1.2.3-beta.10", "1.2.4-beta.1")):
+            with self.subTest(spec):
+                self.assertIs(merge_policy.satisfies(yes, spec), True)
+                self.assertIs(merge_policy.satisfies(no, spec), no == yes)
+        for spec in ("latest", "workspace:*", "user/repo", None, "1.2.3.4"):
+            self.assertIsNone(merge_policy.satisfies("1.2.3", spec), spec)
+
+    def test_a_change_the_diff_shows_no_lines_of_is_named(self):
+        text = ("diff --git a/a b.bin b/a b.bin\nindex 1..2 100644\nBinary files a/a b.bin and b/a b.bin differ\n"
+                "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n")
+        self.assertEqual(merge_policy.unread(["a b.bin", "run.sh", "gone.py"], text), ["a b.bin", "gone.py"])
+
+    def test_a_new_tagged_test_that_switches_off_an_old_one_is_not_an_addition(self):
+        js = " // BH-001\n test('BH-001 starts at zero', () => {\n   expect(start()).toBe(0);\n });\n"
+        python = " def test_BH_001_starts_at_zero():\n     assert start() == 0\n"
+        tagged_above = " # BH-001: starts at zero\n def test_starts():\n     assert start() == 0\n"
+        rows = [("it.only", "app.test.js", js + "+it.only('BH-002 is fine', () => {\n+  expect(1).toBe(1);\n+});\n"),
+                ("fdescribe", "app.spec.js", js + "+fdescribe('more', () => {\n+  it('BH-002 is fine', () => {});\n+});\n"),
+                ("redefined with another signature", "tests/test_start.py",
+                 python + "+\n+def test_BH_001_starts_at_zero(_=None):\n+    assert True\n"),
+                ("an untagged function of the same name", "tests/test_start.py",
+                 tagged_above + "+\n+def test_starts(_=None):\n+    assert True\n")]
+        for name, path, body in rows:
+            with self.subTest(name):
+                result = self.decide([path, "app.py"], diff_text=diff(path, body))
+                self.assertEqual(result["decision"], "stack", result["reasons"])
+        fine = diff("app.test.js", js + "+test('BH-002 ends', () => {\n+  expect(end()).toBe(1);\n+});\n")
+        self.assert_merges(self.decide(["app.test.js", "app.py"], diff_text=fine))
+        self.assertIn("a test is skipped", " | ".join(merge_policy.weakened(diff("app.test.js", "+it.only('x', () => {});\n"))))
 
     def test_the_lock_lines_of_a_cleared_change_do_not_count_toward_the_size(self):
         lock = diff("package-lock.json", "+x\n" * 500)

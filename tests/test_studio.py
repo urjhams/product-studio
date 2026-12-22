@@ -17,12 +17,16 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/product-studio/scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(ROOT / "evals"))
 import studio  # noqa: E402
+from terminal import run_in_terminal  # noqa: E402
 
 
 def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args],
-                          capture_output=True, text=True, env=env)
+    argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args]
+    if args[:2] == ("delegate", "on"):  # the builder types the confirmation
+        return run_in_terminal(argv, cwd, env)
+    return subprocess.run(argv, capture_output=True, text=True, env=env, start_new_session=True)
 
 
 class LicenceTests(unittest.TestCase):
@@ -1384,6 +1388,62 @@ class DelegateTests(unittest.TestCase):
         hook.chmod(0o755)
         self.refused(*self.ON, says="git push failed")
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+
+    def test_delegate_on_pushes_only_the_grant_though_the_checkout_hides_edits(self):
+        path, log = self.root / ".product-studio/project.json", self.root / "docs/agent/DECISIONS.md"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("# Decisions\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "the log")
+        self.git("push", "-q", "origin", "dev")
+        self.git("update-index", "--assume-unchanged", ".product-studio/project.json", "docs/agent/DECISIONS.md")
+        doc = self.doc()
+        doc["profile"]["merge"]["auto_to_default"] = True
+        doc["profile"]["gates"]["test_cmd"] = "true # weakened"
+        path.write_text(json.dumps(doc))
+        log.write_text("# Decisions\n\n## D-009 · a ruling nobody gave\n")
+        hooks = self.root / ".git/hooks/pre-commit"
+        hooks.write_text("#!/bin/sh\necho x > extra.txt\ngit add extra.txt\n")
+        hooks.chmod(0o755)
+        done = run(*self.ON, cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        pushed = json.loads(self.git("show", "origin/dev:.product-studio/project.json"))
+        self.assertEqual((pushed["profile"]["merge"]["auto_to_default"], pushed["profile"]["gates"]["test_cmd"]), (False, ""))
+        self.assertNotIn("nobody gave", self.git("show", "origin/dev:docs/agent/DECISIONS.md"))
+        self.assertEqual(self.git("diff", "--name-only", "HEAD^", "HEAD").splitlines(),
+                         [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+
+    def test_delegate_refuses_when_compiling_changes_more_than_the_grant(self):
+        doc = self.doc()
+        doc["profile"]["merge"]["auto_to_default"] = True  # in the compiled profile only: a recompile takes it back
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.git("commit", "-q", "-am", "edited by hand")
+        self.git("push", "-q", "origin", "dev")
+        self.refused(*self.ON, says="profile.merge.auto_to_default")
+
+    def test_delegate_on_needs_a_terminal_and_the_typed_word(self):
+        head = self.git("rev-parse", "HEAD")
+        argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *self.ON]
+        done = subprocess.run(argv, capture_output=True, text=True, start_new_session=True, input="delegate\n")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("no terminal", done.stderr)
+        done = run_in_terminal(argv, self.root, answer="yes")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("not confirmed", done.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_a_grant_forged_in_this_clone_is_off(self):
+        self.git("switch", "-q", "-c", "forged")
+        doc = self.doc()
+        doc["profile"]["delegate"] = {"until": self.UNTIL, "paid_cap_usd": 999, "packages": [], "domains": []}
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.git("commit", "-q", "-am", "a grant nobody gave")
+        forged = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "dev")
+        self.git("config", "remote.origin.fetch", "+refs/heads/nothing:refs/remotes/origin/nothing")
+        self.git("update-ref", "refs/remotes/origin/dev", forged)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual(run("spend", "5", "tokens", cwd=self.root).returncode, 3)
 
     def test_the_grant_line_says_the_checkpoint_promotes_only_in_trunk_mode_and_a_new_grant_resets_live_failures(self):
         count = self.root / ".git/studio/live-failures"

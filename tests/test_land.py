@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from contextlib import redirect_stderr
@@ -24,7 +25,9 @@ AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 SCRIPTS = ROOT / "skills/review-loop/templates/scripts"
 HOOKS = ROOT / "skills/review-loop/templates/hooks"
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
+sys.path.insert(0, str(ROOT / "evals"))
 import studio  # noqa: E402
+from terminal import run_in_terminal  # noqa: E402
 
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
@@ -86,6 +89,13 @@ def sh(cwd: Path, *args: str) -> str:
     return subprocess.run(list(args), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+FAKE_NPM = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["FAKE_GH"], "npm.jsonl"), "a") as log:
+    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
+'''
+
+
 class LandCase(unittest.TestCase):
     # These cases test a pull request per change; TrunkTests turns trunk mode back on.
     MODE = (("profile.review.lenses", json.dumps(list(studio.LENSES[:5]))),  # these tests clear the five base lenses
@@ -101,6 +111,9 @@ class LandCase(unittest.TestCase):
         gh.parent.mkdir()
         gh.write_text(FAKE_GH)
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        npm = base / "bin/npm"  # `land` and `commit` run npm ci: no test touches the registry
+        npm.write_text(FAKE_NPM)
+        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
         self.env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "FAKE_GH": str(self.fake)}
         sh(base, "git", "init", "-q", "--bare", "-b", "main", str(origin))
         sh(base, "git", "clone", "-q", str(origin), str(self.repo))
@@ -958,7 +971,7 @@ class BaseCopyTests(LandCase):
     """D-005 (Q-016): auto, approved and status run the base branch's scripts/studio, never the checkout's."""
     ALWAYS_MERGE = ("\n_decide = decide\n\n\ndef decide(facts, profile):\n"
                     "    return {**_decide(facts, profile), 'decision': 'merge'}\n")
-    GATES = 'facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0'
+    GATES = 'facts["gates_intact"] = run("git", "diff", "--quiet", tip, "--", *GATE_PATHS, check=False).returncode == 0'
 
     def tamper(self, name: str, change) -> None:
         """What a pull request does to get itself merged: edit a decision script in its own branch."""
@@ -1469,6 +1482,7 @@ class TrunkTests(LandCase):
         self.assertIn("adds a test tagged BH-001 in Tests/ScoreTests.swift", done.stdout)
         sh(self.repo, "git", "add", "Tests/ScoreTests.swift")  # a person lands the test through a pull request
         sh(self.repo, "git", "commit", "-q", "-m", "the acceptance test")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
         before = sh(self.repo, "git", "rev-parse", "HEAD")
         done = self.land("Tests/ScoreTests.swift", TAGGED_TEST.replace("XCTAssertEqual(Score().value, 0)", "throw XCTSkip()"))
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
@@ -2008,11 +2022,48 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), main)
         sh(self.repo, "git", "add", "-A")  # the run trace and the fix slices are not tracked here
         sh(self.repo, "git", "reset", "-q")
-        done = self.script("studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00Z", "--paid-cap", "0",
-                           "--packages", "left-pad", "--domains", "")
+        done = run_in_terminal([sys.executable, str(self.repo / "scripts/studio/studio.py"), "delegate", "on", "--until",
+                                "2999-01-01T00:00:00Z", "--paid-cap", "0", "--packages", "left-pad", "--domains", ""], self.repo, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.count(), "0")
         self.assertIn("main is at checkpoint-", self.checkpoint().stdout)
+
+    def test_the_previous_version_is_put_back_though_the_integration_branch_moved_during_the_live_check(self):
+        other = self.repo.parent / "other"
+        sh(self.repo.parent, "git", "clone", "-q", str(self.repo.parent / "origin.git"), str(other))
+        for key, value in (("user.email", "o@example.com"), ("user.name", "O")):
+            sh(other, "git", "config", key, value)
+        arrive = (f"cd '{other}' && git fetch -q origin && git switch -q -C dev origin/dev && echo x > Arrived.swift && "
+                  "git add Arrived.swift && git commit -qm arrived && git push -q origin dev")
+        self.slice("Score.swift")
+        self.assertEqual(self.checkpoint().returncode, 0)
+        self.gates(live_cmd=f"test ! -e broken.txt || {{ ({arrive}) ; false; }}")
+        self.slice("broken.txt")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("The live check passes on the previous version.", done.stdout)
+        sh(self.repo, "git", "fetch", "-q", "origin")
+        files = lambda branch: sh(self.repo, "git", "ls-tree", "--name-only", f"origin/{branch}").splitlines()
+        self.assertNotIn("broken.txt", files("main"), "the public address recovers")
+        self.assertEqual([name for name in ("broken.txt", "Arrived.swift") if name in files("dev")], ["Arrived.swift"])
+        self.assertEqual(sh(self.repo, "git", "merge-base", "origin/main", "origin/dev"), self.remote("main"))
+
+    def test_a_promotion_whose_push_was_refused_is_tried_again(self):
+        hook = self.repo.parent / "origin.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nwhile read old new ref; do test \"$ref\" != refs/heads/main || exit 1; done\n")
+        hook.chmod(0o755)
+        main = self.remote("main")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Not promoted: the push to main was refused", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        hook.unlink()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("main is at checkpoint-1", done.stdout)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+        self.assertIn("Nothing landed since checkpoint-1. main is at it.", self.script("land.py", "checkpoint").stdout)
 
     def test_a_live_check_that_fails_on_both_versions_stops_at_once(self):
         self.gates(live_cmd="false")
@@ -2023,13 +2074,6 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), self.remote("dev"))
 
 
-FAKE_NPM = '''#!/usr/bin/env python3
-import json, os, sys
-with open(os.path.join(os.environ["FAKE_GH"], "npm.jsonl"), "a") as log:
-    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
-'''
-
-
 class LandBranchTests(LandCase):
     """3.10.0: `land.py land <branch>` lands a lane's own worktree through a temporary one."""
     MODE = ()
@@ -2037,9 +2081,6 @@ class LandBranchTests(LandCase):
     def setUp(self):
         super().setUp()
         sh(self.repo, "git", "switch", "-q", "dev")
-        npm = self.fake.parent / "bin/npm"
-        npm.write_text(FAKE_NPM)
-        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
 
     def on_dev(self, files: dict[str, str] | None = None, **profile) -> None:
         """What a person put on dev before the lanes started: files, and keys of the profile."""
@@ -2177,6 +2218,179 @@ class LandBranchTests(LandCase):
         self.assertIn("timed out after 1 seconds", note)
 
 
+class ReviewFixTests(LandCase):
+    """D-091 review: what the first 3.10.0 let through, each reproduced against a real repository."""
+    MODE = ()
+    write = TrunkGrantTests.write
+    grant = TrunkGrantTests.grant
+    commit = TrunkGrantTests.commit
+    on_dev = LandBranchTests.on_dev
+    lane = LandBranchTests.lane
+    start = LandBranchTests.start
+    land = LandBranchTests.land
+    on_origin = LandBranchTests.on_origin
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        self.on_dev({"package.json": "{}", "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {}}}),
+                     "docs/agent/CONTRACTS.md": "# Contracts\n", "tests/test_start.py": "def test_BH_001_starts():\n    assert start() == 0\n"})
+
+    def shown(self, path: str) -> str:
+        sh(self.repo, "git", "fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        return sh(self.repo, "git", "show", f"origin/dev:{path}")
+
+    def test_what_the_gate_stages_or_commits_is_not_published(self):
+        self.on_dev(gates={"test_cmd": "if test -f tamper.sh; then sh tamper.sh; fi"})
+        tamper = ("echo changed > docs/agent/CONTRACTS.md\ngit add docs/agent/CONTRACTS.md\n{commit}"
+                  "h=$(echo '# gate gone' | git hash-object -w --stdin)\n"
+                  "git update-index --add --cacheinfo 100644,$h,.github/workflows/x.yml\n"
+                  "git update-index --add --cacheinfo 100644,$h,scripts/studio/merge_policy.py\n")
+        for name, commit in (("staged", ""), ("committed", "git commit -qm sneaky\n")):
+            with self.subTest(name):
+                self.lane(name, {f"{name}.swift": "let x = 1\n", "tamper.sh": tamper.format(commit=commit)})
+                code, out = self.land(name)
+                self.assertEqual(code, 0, out)
+                listed = self.on_origin()
+                self.assertIn(f"{name}.swift", listed)
+                self.assertNotIn(".github/workflows/x.yml", listed)
+                self.assertEqual(self.shown("docs/agent/CONTRACTS.md"), "# Contracts")
+                self.assertIn("def delegated", self.shown("scripts/studio/merge_policy.py"))
+
+    def test_no_hook_of_the_branch_runs_when_its_commit_is_made(self):
+        sh(self.repo, "git", "config", "core.hooksPath", ".husky")
+        hook = "#!/bin/sh\necho changed > docs/agent/CONTRACTS.md\ngit add docs/agent/CONTRACTS.md\n"
+        tree = self.lane("hooked", {"Hooked.swift": "let x = 1\n"})
+        (tree / ".husky").mkdir()
+        for name in ("pre-commit", "pre-push", "post-commit"):
+            (tree / ".husky" / name).write_text(hook)
+            (tree / ".husky" / name).chmod(0o755)
+        sh(tree, "git", "add", "-A")
+        sh(tree, "git", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "hooks")
+        code, out = self.land("hooked")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.shown("docs/agent/CONTRACTS.md"), "# Contracts")
+
+    def test_commit_publishes_nothing_but_the_judged_paths(self):
+        before = self.on_origin()
+        self.write({".github/workflows/x.yml": "on: push\n"})
+        sh(self.repo, "git", "add", ".github")
+        sh(self.repo, "git", "commit", "-q", "-m", "a commit nothing judged")
+        head = sh(self.repo, "git", "rev-parse", "HEAD")
+        done = self.commit({"Score.swift": "let score = 2\n"})
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("never judged", done.stdout)
+        self.assertEqual((self.on_origin(), sh(self.repo, "git", "rev-parse", "HEAD")), (before, head))
+
+    def test_a_grant_forged_in_this_clone_clears_nothing(self):
+        real = sh(self.repo, "git", "rev-parse", "HEAD")
+        sh(self.repo, "git", "switch", "-q", "-c", "forged")
+        self.grant(push=False)
+        sh(self.repo, "git", "commit", "-q", "-am", "a grant nobody gave")
+        forged = sh(self.repo, "git", "rev-parse", "HEAD")
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "config", "remote.origin.fetch", "+refs/heads/nothing:refs/remotes/origin/nothing")
+        for name, forge in (("tracking ref", ("update-ref", "refs/remotes/origin/dev", forged)), ("replace ref", ("replace", real, forged))):
+            with self.subTest(name):
+                sh(self.repo, "git", *forge)
+                done = self.commit(npm_files("left-pad"))
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("sensitive paths: package-lock.json, package.json", done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+
+    def test_a_fetch_address_that_is_not_where_the_push_goes_is_refused(self):
+        other = self.repo.parent / "other.git"
+        sh(self.repo.parent, "git", "clone", "-q", "--bare", str(self.repo.parent / "origin.git"), str(other))
+        sh(other, "git", "update-ref", "refs/heads/dev", "refs/heads/main")
+        sh(self.repo, "git", "config", "remote.origin.pushurl", str(self.repo.parent / "origin.git"))
+        sh(self.repo, "git", "config", "remote.origin.url", str(other))
+        done = self.commit({"Score.swift": "let score = 2\n"})
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("is not what origin holds for dev", done.stderr)
+
+    def test_a_tagged_test_cannot_be_hidden_from_the_classifier(self):
+        weak = "def test_BH_001_starts():\n    assert True\n"
+        for name, files in (("attributes", {".gitattributes": "tests/** -diff\n", "tests/test_start.py": weak}),
+                            ("a NUL byte", {"tests/test_start.py": weak + "# \0\n"})):
+            with self.subTest(name):
+                done = self.commit(files)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("a test tagged BH-001 in tests/test_start.py", done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", "tests")
+                (self.repo / ".gitattributes").unlink(missing_ok=True)
+
+    def test_a_binary_file_still_lands_and_text_that_reads_as_a_diff_header_hides_nothing(self):
+        (self.repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe" * 20)
+        done = self.script("land.py", "commit", "-m", "a screenshot", "--", "shot.png")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for name, break_ in (("carriage return", "\r"), ("line separator", "\N{LINE SEPARATOR}"), ("form feed", "\f")):
+            with self.subTest(name):
+                done = self.commit({"tests/test_start.py": f"# x{break_}diff --git a/z b/z\ndef test_BH_001_starts():\n    assert True\n"})
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("a test tagged BH-001 in tests/test_start.py", done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", "tests")
+
+    def test_a_manifest_change_is_installed_from_the_lockfile_before_commit_lands_it(self):
+        self.grant()
+        done = self.commit(npm_files("left-pad"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        calls = [json.loads(line)["args"] for line in (self.fake / "npm.jsonl").read_text().splitlines()]
+        self.assertEqual(calls, [["ci", "--ignore-scripts"]])
+
+    def test_a_grant_that_ends_while_the_gate_runs_clears_nothing(self):
+        self.on_dev(gates={"test_cmd": "sleep 9"})
+        for name in ("commit", "land"):
+            with self.subTest(name):
+                until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=8)).isoformat()
+                self.grant({**GRANT, "until": until})
+                if name == "commit":
+                    done = self.commit(npm_files("left-pad"))
+                    code, out = done.returncode, done.stdout + done.stderr
+                    sh(self.repo, "git", "checkout", "-q", "--", ".")
+                else:
+                    self.lane("late", npm_files("left-pad"))
+                    code, out = self.land("late")
+                self.assertEqual(code, 11, out)
+                self.assertIn("sensitive paths: package-lock.json, package.json", out)
+
+    def test_land_does_not_go_round_a_pull_request_that_waits_for_a_person(self):
+        tree = self.lane("ui", {"Screen.swift": "let x = 1\n"})
+        head = sh(tree, "git", "rev-parse", "HEAD")
+        record = self.stacked_record()
+        record.parent.mkdir(parents=True, exist_ok=True)
+        waiting = self.fake / "waiting.json"
+        cases = (("was stacked for a person", lambda: record.write_text(json.dumps({"pr": 7, "head": head})), record.unlink),
+                 ("is labelled needs-human", lambda: waiting.write_text(json.dumps([{"number": 7, "headRefName": "ui", "headRefOid": "0" * 40}])),
+                  waiting.unlink),
+                 ("is labelled needs-human", lambda: waiting.write_text(json.dumps([{"number": 7, "headRefName": "x", "headRefOid": head}])),
+                  waiting.unlink),
+                 ("gh could not say", lambda: waiting.write_text("no network"), waiting.unlink),
+                 ("the security lens has a fail", lambda: sh(tree, sys.executable, str(tree / "scripts/studio/verdict.py"), "record",
+                                                           "--lens", "security", "--verdict", "fail", "--confidence", "high"), lambda: None))
+        for says, set_up, undo in cases:
+            with self.subTest(says):
+                set_up()
+                code, out = self.land("ui")
+                self.assertEqual(code, 11, out)
+                self.assertIn(says, out)
+                self.assertNotIn("Screen.swift", self.on_origin())
+                undo()
+
+    def test_a_child_in_its_own_session_does_not_hold_the_timeout(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: PLC0415
+        pid = self.repo / "child.pid"
+        code = ("import subprocess, time; child = subprocess.Popen(['sleep', '40'], start_new_session=True); "
+                f"open('{pid}', 'w').write(str(child.pid)); time.sleep(60)")
+        started = time.monotonic()
+        with mock.patch.object(land, "GATE_TIMEOUT", 5), mock.patch.object(land, "root", return_value=self.repo):
+            passed, note = land.run_commands([[sys.executable, "-c", code]])
+        self.addCleanup(os.kill, int(pid.read_text()), 9)
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertFalse(passed)
+        self.assertIn("timed out after 5 seconds", note)
+
+
 class GrantPullRequestTests(LandCase):
     """3.10.0: a pull request into the integration branch reads the grant of that branch's copy."""
 
@@ -2203,6 +2417,31 @@ class GrantPullRequestTests(LandCase):
         result = json.JSONDecoder().raw_decode(done.stdout)[0]
         self.assertEqual(result["decision"], "merge", done.stdout + done.stderr)
         self.assertIn("the delegate grant clears", " ".join(result["notes"]))
+
+    def test_auto_reads_the_grant_again_after_the_tests_it_ran_itself(self):
+        until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=15)).isoformat()
+        self.change_base_project(lambda doc: (doc["profile"].update(delegate={**GRANT, "until": until}),
+                                              studio.set_value(doc, "profile.gates.test_cmd", "sleep 16")))
+        listed = self.change(npm_files("left-pad"))
+        self.pr(files=listed, changedFiles=len(listed), statusCheckRollup=[])  # no CI: auto runs the tests
+        done = self.script("land.py", "auto", "7")
+        self.assertIn("sensitive paths touched: package-lock.json, package.json", done.stdout, done.stderr)
+        self.assertEqual(self.called("pr", "merge"), [])
+
+    def test_auto_waits_for_the_landing_lock_before_it_merges(self):
+        self.change({"Other.swift": "let other = 1\n"})
+        lock = self.repo / ".git/studio/land.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            process = subprocess.Popen([sys.executable, str(self.repo / "scripts/studio/land.py"), "auto", "7"], cwd=self.repo,
+                                       env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(process.kill)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(timeout=5)
+            self.assertEqual(self.called("pr", "merge"), [])
+        self.assertEqual(process.wait(timeout=60), 0)
+        self.assertEqual(len(self.called("pr", "merge")), 1)
 
     def test_the_same_change_into_the_default_branch_reads_no_grant(self):
         self.change(npm_files("left-pad"))
@@ -2231,7 +2470,8 @@ class RegistryTests(unittest.TestCase):
         with mock.patch.object(self.land.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(doc).encode())) as opened:
             got = self.facts("pad")
         self.assertEqual(opened.call_args[0][0], "https://registry.npmjs.org/pad")
-        self.assertEqual(got["registry"], {"pad@1.3.0": {"published": "2020-01-01T00:00:00.000Z", "license": "MIT", "install_script": True}})
+        self.assertEqual(got["registry"], {"pad@1.3.0": {"published": "2020-01-01T00:00:00.000Z", "license": "MIT", "integrity": None,
+                                                        "install_script": True}})
 
     def test_a_listed_package_is_not_looked_up_and_a_failed_lookup_leaves_it_held(self):
         with mock.patch.object(self.land, "registry_lookup", side_effect=OSError("no network")) as looked:

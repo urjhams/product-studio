@@ -156,8 +156,32 @@ def check_push(args: list[str], root, shared: set[str]) -> str:
     return ""
 
 
+def forges_origin(sub: str, args: list[str]) -> str:
+    """What moves the record of origin in this clone, or where origin is: land.py asks origin itself, and these would
+    still misdirect every other reader of the tracking refs, or the push."""
+    plain = [arg for arg in args if not arg.startswith("-")]
+    if sub == "update-ref" and ("--stdin" in args or any(arg.startswith(("refs/remotes/", "refs/replace/")) for arg in plain)):
+        return "writing a remote-tracking or replace ref by hand forges what origin holds: git fetch writes them"
+    if sub == "replace" and set(args) - {"-l", "--list"}:
+        return "git replace shows other content under a commit's own id"
+    if sub == "remote" and plain[:1] == ["set-url"]:
+        return "the address of a remote is the builder's to change"
+    if sub == "config":
+        writes = (plain[:1] in (["set"], ["unset"], ["rename-section"], ["remove-section"], ["edit"]) or len(plain) > 1
+                  and plain[0] not in ("get", "list")
+                  or any(arg in ("--unset", "--unset-all", "--add", "--replace-all", "--remove-section", "--rename-section",
+                                 "--edit", "-e") for arg in args))
+        reads = any(arg.startswith("--get") or arg in ("--list", "-l") for arg in args)
+        if writes and not reads and any(re.match(r"(?i)(remote|url)(\.|$)", arg) for arg in plain):
+            return "the remotes and URL rewrites in git config are the builder's to change"
+    return ""
+
+
 def check(words: list[str], cwd: Path, shared: set[str], gates: dict, trunk: bool = False) -> str:
     sub, args, root = split_git(words, cwd)
+    forged = forges_origin(sub, args)
+    if forged:
+        return forged
     current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if sub == "push":
         return check_push(args, root, shared)

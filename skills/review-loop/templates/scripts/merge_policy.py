@@ -99,7 +99,8 @@ TEAM_FILE, DECISIONS_FILE = ".product-studio/team.json", "docs/agent/DECISIONS.m
 NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", ".github/**", ".mcp.json", "**/lock.md",
                    "**/CONSTRAINTS.md", "**/CLAUDE.md", "**/AGENTS.md", "**/team.json", "**/auth/**", "**/*auth*.*",
                    "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
-                   "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*")
+                   "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
+                   "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes")  # what npm or git reads first
 DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
 SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
 # Dependencies: npm only. Every other ecosystem stays held.
@@ -125,7 +126,11 @@ SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|tes
 TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
                        r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
 CODE_PATH = re.compile(r"\.(?:swift|m|mm|h|c|cc|cpp|py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|go|rs|kt|kts|java|rb|php|cs|dart|sh)$")
-SKIPPED = re.compile(r"XCTSkip|XCTExpectFailure|withKnownIssue|@(?:Test|Suite)\b.*\.disabled\b|^\s*\.disabled\(\s*(?:\"|if:|\))|\.enabled\(\s*if:\s*false"
+# A focused test switches every other one off: in its file (Jest, Vitest) or in the whole run (Playwright, Jasmine).
+FOCUSED = re.compile(r"\b(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only\b|(?<![\w.])(?:fit|fdescribe|fcontext)\s*\(")
+# The name a test is known by: a function's name or a quoted title.
+TITLE = re.compile(r"\b(?:def|func|fn)\s+(\w+)|\b(?:it|test|specify|xit|xtest|fit)(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\2).)*)\2", re.S)
+SKIPPED = re.compile(FOCUSED.pattern + r"|XCTSkip|XCTExpectFailure|withKnownIssue|@(?:Test|Suite)\b.*\.disabled\b|^\s*\.disabled\(\s*(?:\"|if:|\))|\.enabled\(\s*if:\s*false"
                      r"|\b(?:it|test|describe)\.(?:todo|fixme)\b|\bthis\.skip\(|@Disabled\b|@Ignore\b|\b(?:it|test|describe|context|suite)\.skip\b|\bx(?:it|test|describe)\s*\("
                      r"|\bmark\.(?:skip|xfail)|\bunittest\.(?:skip|expectedFailure)|\bpytest\.skip|\.skipTest\s*\(|#\[ignore|\bt\.Skip")
 SUPPRESSED = re.compile(r"swiftlint:disable|eslint-disable|@ts-(?:ignore|nocheck|expect-error)|biome-ignore|#\s*(?:(?:flake8|ruff):\s*)?noqa|#\s*pyright:\s*ignore|shellcheck disable=|#\s*type:\s*ignore"
@@ -195,22 +200,37 @@ def named(label: str, items: list[str]) -> str:
     return f"{label}: {', '.join(items[:5])}" + (" and more" if len(items) > 5 else "")
 
 
+def header_path(header: str) -> str:
+    """The path of a `diff --git a/P b/P` line, the same on both sides with --no-renames: what names a file that has no
+    `---` and `+++` lines (empty, mode only, binary)."""
+    rest = header[len("diff --git "):]
+    quoted = rest.startswith('"')
+    size = (len(rest) - (9 if quoted else 5)) // 2
+    return rest[3 if quoted else 2:][:size]
+
+
 def diff_files(diff_text: str) -> list[dict[str, Any]]:
     """Each file of a unified git diff: its path, whether it was added or deleted, and its lines as (mark, text).
     A hunk starts with the mark `@`, so a test never runs across two hunks."""
     found: list[dict[str, Any]] = []
     in_hunk = False
-    for line in diff_text.splitlines():
+    # Lines end at a line feed only: a file may hold a carriage return, a form feed or another line separator in front of
+    # words that read as a diff's own header, which would hide every line after them.
+    for line in diff_text.split("\n"):
+        line = line.removesuffix("\r")
         if line.startswith("diff --git "):
-            found.append({"path": "", "added": False, "deleted": False, "lines": []})
+            found.append({"path": header_path(line), "added": False, "deleted": False, "binary": False, "lines": []})
             in_hunk = False
         elif not found:
             continue
+        elif not in_hunk and line.startswith(("Binary files ", "GIT binary patch")):
+            found[-1]["binary"] = True
         elif line.startswith("@@"):
             found[-1]["lines"].append(("@", ""))
             in_hunk = True
         elif in_hunk and line[:1] in (" ", "+", "-"):
-            found[-1]["lines"].append((line[0], line[1:]))
+            # A lone carriage return ends a line for Python and JavaScript: what follows it is a line of the file too.
+            found[-1]["lines"] += [(line[0], part) for part in line[1:].split("\r")]
         elif not in_hunk and line.startswith(("--- ", "+++ ")):
             path = line[4:].strip().strip('"')
             if path == "/dev/null":
@@ -218,6 +238,12 @@ def diff_files(diff_text: str) -> list[dict[str, Any]]:
             elif not found[-1]["path"] or line.startswith("+++"):
                 found[-1]["path"] = path[2:] if path[:2] in ("a/", "b/") else path
     return [item for item in found if item["path"]]
+
+
+def unread(files: list[str], diff_text: str) -> list[str]:
+    """The changed files whose lines this diff does not show: a change the classifier would judge blind."""
+    shown = {item["path"] for item in diff_files(diff_text) if not item["binary"]}
+    return sorted(set(files) - shown)
 
 
 def new_files(diff_text: str) -> list[str]:
@@ -280,15 +306,24 @@ def test_blocks(lines: list[tuple[str, str]]) -> list[tuple[int, int]]:
     return blocks
 
 
+def test_name(lines: list[tuple[str, str]], first: int, end: int) -> tuple[str, str]:
+    """(the mark of the block's first test line, the name the test is known by)."""
+    start = next((index for index in range(first, end) if TEST_START.match(lines[index][1])), first)
+    found = TITLE.search("\n".join(text for _, text in lines[start:end]))
+    return lines[start][0], (found.group(1) or found.group(3)) if found else lines[start][1].strip()
+
+
 def adds_only(lines: list[tuple[str, str]], first: int, end: int) -> bool:
     """A test block that changes nothing that was there: blank lines aside, each line is added (git may keep a closing
-    bracket in place), under a first line that no test in the file already has, which would replace it in Python."""
+    bracket in place), under a name that no test in the file already has, which would replace it in Python."""
     block = [(mark, text) for mark, text in lines[first:end] if text.strip()]
     if all(mark == " " for mark, _ in block):
         return True
-    there = {text.strip() for mark, text in lines if mark != "+" and TEST_START.match(text)}
-    return all(mark == "+" or (mark == " " and text.strip().startswith(CLOSERS)) for mark, text in block) and not any(
-        TEST_START.match(text) and text.strip() in there for _, text in block)
+    if not all(mark == "+" or (mark == " " and text.strip().startswith(CLOSERS)) for mark, text in block):
+        return False
+    there = {name for mark, name in (test_name(lines, *found) for found in test_blocks(lines)) if mark != "+"}
+    mark, name = test_name(lines, first, end)
+    return mark != "+" or name not in there
 
 
 def tagged_changes(item: dict[str, Any]) -> list[tuple[bool, str]]:
@@ -309,6 +344,12 @@ def tagged_changes(item: dict[str, Any]) -> list[tuple[bool, str]]:
     if not any(owner.values()):
         return []
     found: list[tuple[bool, str]] = []
+    if any(mark == "+" and FOCUSED.search(text) for mark, text in lines):
+        found.append((False, f"focuses a test in {item['path']}, which switches the tagged ones off"))
+    named_tests = [(test_name(lines, first, end), bool(tags(lines[first:end]))) for first, end in blocks]
+    tagged_names = {name for (mark, name), tagged in named_tests if tagged and mark != "+"}
+    if any(mark == "+" and not tagged and name in tagged_names for (mark, name), tagged in named_tests):
+        found.append((False, f"redefines a tagged test in {item['path']} under the same name"))
     for first, end in blocks:
         block = lines[first:end]
         ids = tags(block)
@@ -493,6 +534,104 @@ def new_decisions(parsed: list[dict[str, Any]]) -> list[str]:
     return sorted(ids["+"] - ids["-"] - ids[" "])
 
 
+def semver(text: str) -> tuple[Any, ...]:
+    """A full version as a sort key: a prerelease comes before its release, numbers in it before words."""
+    main, _, pre = text.split("+")[0].partition("-")
+    major, minor, patch = (int(part) for part in main.split("."))
+    return major, minor, patch, not pre, tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre.split(".") if pre)
+
+
+PARTIAL = re.compile(r"(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*])(?:\.(\d+|[xX*])(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?")
+
+
+def comparators(token: str) -> list[tuple[str, tuple[Any, ...], bool]] | None:
+    """One word of a range as (operator, version, names a prerelease), or None when it is not one."""
+    found = PARTIAL.fullmatch(token)
+    if not found:
+        return None
+    op, pre = found.group(1) or "=", found.group(5) or ""
+    given: list[int] = []
+    for part in found.groups()[1:4]:
+        if part is None or not part.isdigit():
+            break
+        given.append(int(part))
+    if not given:
+        return [("<", semver("0.0.0-0"), False)] if op in (">", "<") else []
+    low = semver(".".join(str(number) for number in (given + [0, 0])[:3]) + (pre if len(given) == 3 else ""))
+
+    def above(index: int) -> tuple[Any, ...]:
+        """The first version past every one that shares the parts up to `index`."""
+        return semver(".".join(str(number) for number in (given[:index] + [given[index] + 1] + [0, 0])[:3]) + "-0")
+
+    last = len(given) - 1
+    exact = len(given) == 3
+    if op == "^":
+        return [(">=", low, bool(pre)), ("<", above(next((i for i, number in enumerate(given) if number), last)), False)]
+    if op == "~":
+        return [(">=", low, bool(pre)), ("<", above(min(1, last)), False)]
+    if op == "=":
+        return [("=", low, bool(pre))] if exact else [(">=", low, False), ("<", above(last), False)]
+    if op == ">":
+        return [(">", low, bool(pre))] if exact else [(">=", above(last), False)]
+    if op == "<=":
+        return [("<=", low, bool(pre))] if exact else [("<", above(last), False)]
+    return [(op, low, bool(pre))]
+
+
+def satisfies(version: Any, spec: Any) -> bool | None:
+    """Whether a lock's version is one the package.json spec asks for. None when the spec is not a plain semver version or
+    range (a URL, a path, an alias, a dist-tag): npm would resolve that from somewhere the lock does not show."""
+    if not isinstance(spec, str) or ":" in spec or "/" in spec:
+        return None
+    sets: list[list[tuple[str, tuple[Any, ...], bool]]] = []
+    for alternative in spec.split("||"):
+        words = re.sub(r"(>=|<=|>|<|=|\^|~)\s+", r"\1", alternative.strip())
+        hyphen = re.fullmatch(r"(\S+)\s+-\s+(\S+)", words)
+        tokens = [f">={hyphen.group(1)}", f"<={hyphen.group(2)}"] if hyphen else words.split()
+        found = [comparators(token) for token in tokens]
+        if any(item is None for item in found):
+            return None
+        sets.append([comparator for item in found for comparator in item])
+    if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
+        return False
+    have = semver(version)
+    holds = {"=": have.__eq__, ">": have.__gt__, ">=": have.__ge__, "<": have.__lt__, "<=": have.__le__}
+    # As npm: a prerelease counts only where the range names a prerelease of that same version.
+    return any(all(holds[op](other) for op, other, _ in comparator_set)
+               and (have[3] or any(named and other[:3] == have[:3] for _, other, named in comparator_set))
+               for comparator_set in sets)
+
+
+def dependency_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, Any]]:
+    """Every package a manifest or a lock entry depends on, as name -> (section, spec): an optional dependency overrides the
+    plain one of the same name, and an optional peer is not asked for."""
+    meta = manifest.get("peerDependenciesMeta") or {}
+    found: dict[str, tuple[str, Any]] = {}
+    for key in ("peerDependencies", "devDependencies", "dependencies", "optionalDependencies"):
+        for name, spec in (manifest.get(key) or {}).items():
+            if key != "peerDependencies" or not (meta.get(name) or {}).get("optional"):
+                found[name] = (key, spec)
+    return found
+
+
+def unresolved(packages: dict[str, Any]) -> list[str]:
+    """The dependencies of a lock's entries that no entry of the lock answers, as npm would look for them: inside the
+    package's own node_modules, then in each folder above it."""
+    missing = set()
+    for key, entry in packages.items():
+        if not key or entry.get("link"):
+            continue
+        for name, (section, _) in dependency_specs(entry).items():
+            if section == "devDependencies" and "node_modules/" in key:
+                continue  # npm does not install a dependency's own development tools
+            folder = key
+            while folder and f"{folder}/node_modules/{name}" not in packages:
+                folder = folder.rpartition("/node_modules/")[0]
+            if not folder and f"node_modules/{name}" not in packages:
+                missing.add(f"{name}, which {key} needs, has no entry in package-lock.json")
+    return sorted(missing)
+
+
 def lock_added(base: str | None, head: str | None) -> list[tuple[str, dict[str, Any]]] | None:
     """The packages of a package-lock.json the base's does not hold, as (name, entry): a new one, another version, or
     another place it comes from. None when the head is not a lockfileVersion 3 file."""
@@ -523,6 +662,9 @@ def package_gap(name: str, entry: dict[str, Any], listed: list[str], registry: d
         return f"{name} is not a registry package at an exact version"
     if entry.get("resolved") != f"{NPM_REGISTRY}/{name}/-/{name.split('/')[-1]}-{version}.tgz":
         return f"{name}@{version} is not resolved from registry.npmjs.org"
+    # Without it nothing ties the download to the package that was reviewed.
+    if not str(entry.get("integrity") or "").startswith("sha512-"):
+        return f"{name}@{version} has no sha512 integrity in package-lock.json"
     if name in listed:
         return ""
     info = registry.get(f"{name}@{version}")
@@ -530,6 +672,8 @@ def package_gap(name: str, entry: dict[str, Any], listed: list[str], registry: d
         age = dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(info["published"].replace("Z", "+00:00"))
     except (ValueError, KeyError, TypeError, AttributeError):
         return f"{name}@{version}: the registry lookup failed"
+    if info.get("integrity") != entry["integrity"]:
+        return f"{name}@{version}: the integrity in package-lock.json is not the registry's"
     if age < dt.timedelta(days=MIN_AGE_DAYS):
         return f"{name}@{version} was published less than {MIN_AGE_DAYS} days ago"
     if info.get("license") not in LICENSES:
@@ -553,18 +697,31 @@ def npm_gaps(pair: dict[str, Any], listed: list[str], registry: dict[str, Any], 
         return [".npmrc names a registry, so npm may fetch the packages from somewhere else"]
     try:
         old, new = json.loads(before or "{}"), json.loads(after or "")
-        root = json.loads(lock_after or "")["packages"].get("", {})
+        packages = json.loads(lock_after or "")["packages"]
+        root = packages.get("", {})
         other = sorted(key for key in set(old) | set(new) if key not in DEPENDENCY_KEYS and old.get(key) != new.get(key))
         sections = [(key, old.get(key, {}), new.get(key, {})) for key in DEPENDENCY_KEYS]
         stale = any(root.get(key, {}) != head for key, _, head in sections)
         loose = sorted(name for _, base, head in sections for name, spec in head.items()
                        if base.get(name) != spec and name not in listed and not EXACT_VERSION.fullmatch(str(spec)))
+        # The lock's root entry only repeats package.json: npm installs what the entry under node_modules/ says.
+        unmet = []
+        for name, (section, spec) in sorted(dependency_specs(new).items()):
+            entry = packages.get(f"node_modules/{name}")
+            plain = satisfies((entry or {}).get("version"), spec)
+            if entry is None:
+                unmet.append(f"{name} has no entry in package-lock.json")
+            elif plain is None and (old.get(section) or {}).get(name) != spec:
+                unmet.append(f"{name}: {spec!r} is not a plain version or range")
+            elif plain is not None and (not plain or entry.get("name", name) != name):
+                unmet.append(f"package-lock.json holds another version or package for {name} than {spec!r} asks")
+        unmet += unresolved(packages)
     except (ValueError, KeyError, TypeError, AttributeError):
         return ["package.json or package-lock.json could not be read"]
     gaps = [f"package.json changes more than its dependencies: {', '.join(other)}"] if other else []
     if stale:
         gaps.append("package-lock.json does not match package.json")
-    gaps += [f"{name} is not on the grant's list and not pinned to an exact version" for name in loose]
+    gaps += unmet + [f"{name} is not on the grant's list and not pinned to an exact version" for name in loose]
     return gaps + [gap for gap in (package_gap(name, entry, listed, registry, now) for name, entry in added) if gap]
 
 
@@ -613,7 +770,10 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
     if changes:
         code = [path for path in every if not (TEST_PATH.search(path) or path.endswith(".md")
                                                or (path.startswith("docs/") and not CODE_PATH.search(path)))]
-        if all(adds for found in changes.values() for adds, _ in found) or (verdicts.get("tests", {}).get("verdict") == "pass" and not code):
+        focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
+                      for item in parsed for mark, text in item["lines"])
+        only_added = not focused and all(adds for found in changes.values() for adds, _ in found)
+        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code):
             cleared["tagged"] = set(changes) - never
         else:
             held.append("a BH- test that is not only added stays held: it needs a pass of the tests lens (lens-tests) on this "

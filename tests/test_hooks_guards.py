@@ -338,6 +338,15 @@ class MergeGuardTests(GuardCase):
                                              ("python3 scripts/studio/land.py checkpoint", 2)])  # and so does a promotion
         self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
 
+    def test_the_record_of_origin_and_where_it_is_are_not_written_by_hand(self):
+        self.assert_table("guard_git.py", [
+            ("git update-ref refs/remotes/origin/dev HEAD", 2), ("git update-ref --stdin", 2), ("git replace HEAD HEAD", 2),
+            ("git config remote.origin.fetch +refs/heads/x:refs/remotes/origin/x", 2), ("git config --unset remote.origin.fetch", 2),
+            ("git config set remote.origin.pushurl /tmp/x", 2), ("git config url./tmp/.insteadOf https://github.com/", 2),
+            ("git -C . config --add remote.origin.fetch x", 2), ("git remote set-url origin /tmp/x", 2),
+            ("git config remote.origin.url", 0), ("git config --get remote.origin.url", 0), ("git config get remote.origin.url", 0),
+            ("git config user.name Someone", 0), ("git remote -v", 0), ("git replace -l", 0)])
+
     def test_every_way_to_run_delegate_asks_the_builder(self):
         def asks(command: str) -> bool:
             done = self.run_hook("guard_merge.py", command)
@@ -351,7 +360,14 @@ class MergeGuardTests(GuardCase):
         for command in commands:
             with self.subTest(command):
                 self.assertTrue(asks(command))
-        for command in ("python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"'):
+        for command in ("D=delegate; python3 scripts/studio/studio.py $D on --until x",
+                        "python3 scripts/studio/studio.py $(echo delegate) on", "scripts/studio/studio.py --dir . \"$SUB\" on",
+                        "cp scripts/studio/studio.py /tmp/s.py; python3 /tmp/s.py delegate on",
+                        "python3 -c \"import studio; studio.main(['delegate','on'])\""):
+            with self.subTest(command):
+                self.assertTrue(asks(command))
+        for command in ("python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"',
+                        'scripts/studio/studio.py --dir "$ROOT" show', 'grep -rn "delegate on" scripts/studio'):
             with self.subTest(command):
                 self.assertFalse(asks(command))
         (self.repo / ".product-studio").mkdir()

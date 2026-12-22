@@ -24,7 +24,7 @@ import statistics
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 VERSION = "product-studio/v2"
@@ -117,6 +117,8 @@ SENSITIVE_PATHS = (
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
     "**/.claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "**/AGENTS.md", "**/CLAUDE.md",
+    # What npm and git read before anything is judged: another registry, or a diff that shows no lines.
+    "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes",
 )
 # Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
 # persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission
@@ -641,7 +643,8 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
 def _call(root: Path, *command: str) -> tuple[bool, str]:
     """One command in the project: whether it passed, and its output, or its error when it did not."""
     try:
-        done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
     except (OSError, subprocess.SubprocessError) as error:
         return False, str(error)
     return done.returncode == 0, (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip()
@@ -651,15 +654,41 @@ def _git(root: Path, *args: str) -> tuple[bool, str]:
     return _call(root, "git", *args)
 
 
+def _tip(root: Path, branch: str) -> str:
+    """The commit origin's branch holds now, as land.py fetched() reads it: a forced refspec, then ls-remote of where a
+    push goes. The tracking ref as it stands is whatever the last command wrote there."""
+    ref = f"refs/remotes/origin/{branch}"
+    pushes = _git(root, "remote", "get-url", "--push", "--all", "origin")[1].splitlines()
+    places = ["origin"] if pushes == _git(root, "remote", "get-url", "--all", "origin")[1].splitlines()[:1] else pushes
+    fetched, note = _git(root, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{branch}:{ref}")
+    if not fetched:
+        raise ValueError(f"cannot fetch {branch} from origin: {one_line(note)}")
+    sha = _git(root, "rev-parse", "--verify", "-q", ref)[1]
+    if not all(f"{sha}\trefs/heads/{branch}" in _git(root, "ls-remote", place, f"refs/heads/{branch}")[1].splitlines() for place in places):
+        raise ValueError(f"{ref} is not what origin holds for {branch}: check remote.origin in this clone's git config")
+    return sha
+
+
 def granted(root: Path, doc: dict[str, Any]) -> dict[str, Any] | None:
-    """The live grant as origin/<integration> records it: one that only this checkout holds is off."""
+    """The live grant as origin/<integration> records it: one that only this checkout holds is off. Origin is asked only
+    when the tracking ref claims a grant, so a project with none needs no network."""
     if doc.get("state") == "production":
         return None
-    ok, text = _git(root, "show", f"origin/{doc['profile']['merge']['integration_branch']}:{STATE.as_posix()}")
+    integration = doc["profile"]["merge"]["integration_branch"]
+
+    def read(ref: str) -> dict[str, Any] | None:
+        ok, text = _git(root, "show", f"{ref}:{STATE.as_posix()}")
+        try:
+            base = json.loads(text) if ok else {}
+            return live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
+        except (ValueError, AttributeError, TypeError):
+            return None
+
+    if not read(f"refs/remotes/origin/{integration}"):
+        return None
     try:
-        base = json.loads(text) if ok else {}
-        return live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
-    except (ValueError, AttributeError, TypeError):
+        return read(_tip(root, integration))
+    except ValueError:
         return None
 
 
@@ -684,47 +713,100 @@ def grant_from(until: str, paid_cap: float, packages: str, domains: str) -> dict
     return grant
 
 
-def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None) -> str:
+def differences(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[str]:
+    """The dotted keys whose values differ between two project files."""
+    if (isinstance(old, dict) or isinstance(new, dict)) and all(value is None or isinstance(value, dict) for value in (old, new)):
+        return [found for key in sorted(set(old or {}) | set(new or {}))
+                for found in differences((old or {}).get(key), (new or {}).get(key), path + (key,))]
+    return [] if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True) else [".".join(path)]
+
+
+def typed_confirmation(text: str) -> None:
+    """The builder's own hand: `delegate on` reads a word from the terminal, which an agent's shell does not have."""
+    try:
+        with open("/dev/tty", "w") as out, open("/dev/tty") as answers:
+            out.write(f"{text}\nType delegate to turn this grant on: ")
+            out.flush()
+            typed = answers.readline().strip()
+    except OSError:
+        raise ValueError("delegate on reads a typed confirmation and there is no terminal here: the builder runs it in "
+                         "their own terminal") from None
+    if typed != "delegate":
+        raise ValueError("not confirmed: the grant is unchanged")
+
+
+def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
+             confirm: Callable[[str], None] | None = None) -> str:
     """Turn the grant on (or off, with None), as one commit of the project file and the decision log, pushed to the
-    integration branch. Running this is the builder's approval: the settings and guard_merge.py ask for it."""
-    merge = doc["profile"]["merge"]
-    integration = merge["integration_branch"]
-    release = (merge["release_branch"]
-               or _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")[1].removeprefix("origin/"))
-    if grant and doc["state"] == "production":
-        raise ValueError("delegate mode is for event and prototype only: production never gets it")
-    if not grant and "delegate" not in doc.get("overrides", {}).get("profile", {}):
-        raise ValueError("there is no grant to turn off")
-    if integration == release or _git(root, "symbolic-ref", "--short", "HEAD")[1] != integration:
+    integration branch. Running this is the builder's approval: the settings and guard_merge.py ask for it, and the
+    command line passes `confirm`. Both files are built from origin's copy, never from the checkout: `git status` does
+    not show a file marked assume-unchanged, so an edit the builder never saw would go out with the grant."""
+    integration = doc["profile"]["merge"]["integration_branch"]
+    if _git(root, "symbolic-ref", "--short", "HEAD")[1] != integration:
         raise ValueError(f"delegate runs only on the integration branch {integration}, never on the default branch")
     if _git(root, "status", "--porcelain", "--untracked-files=no") != (True, ""):
         raise ValueError("delegate needs a clean tree: commit or set aside the tracked changes first")
-    fetched, note = _git(root, "fetch", "--quiet", "origin", integration)
-    head, remote = _git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", f"origin/{integration}")
-    if not fetched or head != remote:
-        raise ValueError(f"delegate needs HEAD at origin/{integration}: {note or 'pull or push first'}")
-    paths = [STATE.as_posix(), DECISIONS.as_posix()]
-    before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
-    over = doc.setdefault("overrides", {}).setdefault("profile", {})
+    tip = _tip(root, integration)
+    if _git(root, "rev-parse", "HEAD")[1] != tip:
+        raise ValueError(f"delegate needs HEAD at origin/{integration}: pull or push first")
+    ok, text = _git(root, "show", f"{tip}:{STATE.as_posix()}")
+    if not ok:
+        raise ValueError(f"origin/{integration} has no {STATE.as_posix()}: land it there first")
+    base = json.loads(text)
+    merge = base["profile"]["merge"]
+    release = (merge.get("release_branch")
+               or _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")[1].removeprefix("origin/"))
+    if integration != merge.get("integration_branch") or integration == release:
+        raise ValueError("delegate runs only on the integration branch of origin's project file, never on the default branch")
+    if grant and base["state"] == "production":
+        raise ValueError("delegate mode is for event and prototype only: production never gets it")
+    new = copy.deepcopy(base)
+    over = new.setdefault("overrides", {}).setdefault("profile", {})
     if grant:
         over["delegate"] = grant
         text = (f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD, "
                 f"packages {', '.join(grant['packages']) or 'none'}, domains {', '.join(grant['domains']) or 'none'}")
-    else:
-        del over["delegate"]
+    elif over.pop("delegate", None) is not None:
         text = "Delegate grant off"
+    else:
+        raise ValueError("there is no grant to turn off")
+    recompile(new)
+    own = ("overrides.profile.delegate", "profile.delegate", "project.updated_at")
+    other = [key for key in differences(base, new) if not any(key == name or key.startswith(name + ".") for name in own)]
+    if other:
+        raise ValueError(f"delegate changes only the grant, and compiling origin's project file changes more: "
+                         f"{', '.join(other[:8])}. Compile it with any studio.py set (such as the value you mean to keep), "
+                         "land that, then run this again")
+    if grant and confirm:
+        confirm(text)
+    paths = [STATE.as_posix(), DECISIONS.as_posix()]
+    before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
+    log = subprocess.run(["git", "show", f"{tip}:{DECISIONS.as_posix()}"], cwd=root, capture_output=True,
+                         env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    no_hooks = ("-c", "core.hooksPath=/dev/null")  # a hook could add to the commit what nobody approved
     try:
-        recompile(doc)
-        save(root, doc)
+        for path in paths:
+            _git(root, "update-index", "--no-assume-unchanged", "--no-skip-worktree", "--", path)
+        if log.returncode == 0:
+            (root / DECISIONS).parent.mkdir(parents=True, exist_ok=True)
+            (root / DECISIONS).write_bytes(log.stdout)
+        else:
+            (root / DECISIONS).unlink(missing_ok=True)
+        save(root, new)
         new_id = decide(root, text, "the builder ran studio.py delegate")
-        for args in (("add", "--", *paths), ("commit", "--quiet", "-m", f"{new_id}: {text}", "--", *paths),
-                     ("push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")):
+        for args in (("add", "--", *paths), (*no_hooks, "commit", "--no-verify", "--quiet", "-m", f"{new_id}: {text}", "--", *paths)):
             ok, note = _git(root, *args)
             if not ok:
-                raise ValueError(f"git {args[0]} failed, the grant is unchanged: {note}")
+                raise ValueError(f"git {'add' if args[0] == 'add' else 'commit'} failed, the grant is unchanged: {note}")
+        landed = _git(root, "diff", "--name-only", "--no-renames", tip, "HEAD")[1].splitlines()
+        if sorted(landed) != sorted(paths) or json.loads(_git(root, "show", f"HEAD:{STATE.as_posix()}")[1]) != new:
+            raise ValueError("the commit does not hold exactly the grant: nothing was pushed")
+        ok, note = _git(root, *no_hooks, "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")
+        if not ok:
+            raise ValueError(f"git push failed, the grant is unchanged: {note}")
     except ValueError:
-        if _git(root, "rev-parse", "HEAD") != head:
-            _git(root, "reset", "--quiet", "--soft", head[1])
+        if _git(root, "rev-parse", "HEAD")[1] != tip:
+            _git(root, "reset", "--quiet", "--soft", tip)
         _git(root, "reset", "--quiet", "--", *paths)
         for path, data in before.items():
             if data is None:
@@ -1852,11 +1934,14 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
         check(listed and f"\trefs/heads/{branch}\n" in text + "\n", f"origin has the branch {branch}",
               "push it" if listed else f"git ls-remote failed: {one_line(text)}")
 
-    _git(root, "fetch", "--quiet", "origin", integration)
+    try:
+        _tip(root, integration)  # so granted() below reads what origin holds now
+    except ValueError:
+        pass
     grant = granted(root, doc)
     check(bool(grant), f"a delegate grant is live on origin/{integration}",
           "production never gets one" if doc["state"] == "production" else
-          "run `studio.py delegate on`; the grant's domains, packages and paid cap were not checked")
+          "run `studio.py delegate on` in your terminal; the grant's domains, packages and paid cap were not checked")
 
     templates = [name for name in ENV_TEMPLATES if (root / name).exists()]
     names: list[str] = []
@@ -2909,7 +2994,7 @@ def main(argv: list[str] | None = None) -> int:
         doc = load(root)
         if args.command == "delegate":
             grant = grant_from(args.until, args.paid_cap, args.packages, args.domains) if args.action == "on" else None
-            print(delegate(root, doc, grant))
+            print(delegate(root, doc, grant, typed_confirmation))
             return 0
         if args.command == "preflight":
             checks, grant = preflight(root, doc)

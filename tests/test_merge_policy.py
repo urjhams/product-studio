@@ -1213,6 +1213,95 @@ class DelegateGrantTests(unittest.TestCase):
         self.assert_held(self.decide(["src/tool.schema.json", "App/Views/RouteCardView.swift"], diff_text=screen), "a new screen")
 
 
+
+class GrantScreenTests(unittest.TestCase):
+    """3.10.0: under a live grant the taste lens judges a new screen, and a taste finding waits for no person."""
+
+    BOARD = "# Taste board\n\n- [ ] the route name is readable at arm's length\n"
+    BASIS = {"board": BOARD, "readme": "- home: the list of routes\n",
+             "files": [f".product-studio/reference/{name}" for name in ("README.md", "home-phone.png", "home-desktop.png")]}
+    GRANT = DelegateGrantTests.GRANT
+    SCREEN = "App/Views/RouteCardView.swift"
+    PASS = verdict("taste")
+    FAIL = verdict("taste", "fail", "high", [finding("medium")])
+
+    def decide(self, taste=PASS, files=(SCREEN,), diff_text=NEW_SCREEN, grant=GRANT, basis=BASIS, others=(), state="event", **changes):
+        rules = profile(state)
+        verdicts = [verdict(lens) for lens in rules["review"]["lenses"] if lens not in {"taste", *(item["lens"] for item in others)}]
+        return merge_policy.decide(facts(files=list(files), diff=diff_text, verdicts=verdicts + [taste, *others], grant=grant,
+                                         taste_basis=basis, now=DelegateGrantTests.NOW, **changes), rules)
+
+    def assert_stacks(self, result, word):
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(word, " | ".join(result["reasons"] + result["notes"]))
+
+    def test_a_new_screen_lands_with_a_high_pass_a_board_and_a_reference(self):
+        for state in ("event", "prototype"):
+            result = self.decide(state=state)
+            self.assertEqual((result["decision"], result["class"], result["report"]), ("merge", "taste", "before/after"), result["reasons"])
+            self.assertIn(f"the delegate grant clears a new screen the taste lens passed: {self.SCREEN}", result["notes"])
+
+    def test_each_missing_part_leaves_the_new_screen_to_the_builder(self):
+        files = self.BASIS["files"]
+        rows = [
+            ("no high-confidence pass", {"taste": verdict("taste", confidence="medium")}),
+            ("with a statement", {"basis": {**self.BASIS, "board": ""}}),
+            ("with a statement", {"basis": {**self.BASIS, "board": "- [ ] <checkable statement>\n- a bullet of the template\n"}}),
+            ("with a statement", {"basis": {**self.BASIS, "board": "<!--\n- [ ] commented out\n-->\n"}}),
+            ("no reference design", {"basis": {**self.BASIS, "readme": ""}}),
+            ("no reference design", {"basis": {**self.BASIS, "readme": "- homepage\n"}}),
+            ("no reference design", {"basis": {**self.BASIS, "files": files[:2]}}),
+            ("no reference design", {"basis": {**self.BASIS, "files": [path.replace("reference/", "other/") for path in files]}}),
+            ("with a statement", {"basis": None}),
+        ]
+        for word, changes in rows:
+            with self.subTest(word, changes=changes):
+                self.assert_stacks(self.decide(**changes), word)
+
+    def test_without_a_grant_or_off_the_integration_branch_a_new_screen_still_goes_to_the_builder(self):
+        for changes in ({"grant": None}, {"base_kind": "default"}, {"base_kind": "stacked"}):
+            with self.subTest(changes):
+                self.assert_stacks(self.decide(**changes), "a new screen, which the builder judges")
+                self.assert_stacks(self.decide(taste=self.FAIL, **changes), "lens did not pass: taste")
+
+    def test_a_taste_finding_goes_to_the_fixer_with_the_round_limit_and_then_to_a_fix_slice(self):
+        flow = {"files": UI, "diff_text": CHANGED_FLOW}
+        for name, changes in (("a new screen", {}), ("a changed flow", flow), ("a changed flow, no reference", {**flow, "basis": None})):
+            with self.subTest(name):
+                first = self.decide(taste=self.FAIL, **changes)
+                self.assertEqual(first["decision"], "fix", first["reasons"])
+                self.assertIn("fixer round 1 of 2", first["reasons"][-1])
+                self.assertNotIn("slices", first)
+                done = self.decide(taste=self.FAIL, fix_rounds=2, **changes)
+                self.assertEqual(done["decision"], "hold", done["reasons"])
+                self.assertIn("it becomes a fix slice and the run goes on", done["reasons"][-1])
+                self.assertEqual(done["slices"], self.FAIL["findings"])
+        bare = self.decide(taste=verdict("taste", "fail"), fix_rounds=2, **flow)
+        self.assertEqual([item["severity"] for item in bare["slices"]], ["medium"])
+
+    def test_the_fixer_never_takes_what_only_a_person_answers(self):
+        self.assert_stacks(self.decide(taste=self.FAIL, basis=None), "a new screen, which the builder judges")
+        self.assert_stacks(self.decide(taste=self.FAIL, additions=900), "over the limit")
+        self.assert_stacks(self.decide(taste=self.FAIL, files=(self.SCREEN, "Package.swift")), "Package.swift")
+        self.assert_stacks(self.decide(taste=self.FAIL, others=[verdict("security", "fail")]), "lens did not pass: security, taste")
+        self.assert_stacks(self.decide(taste=self.FAIL, others=[verdict("security", findings=[finding("medium")])]), "open finding")
+        held = self.decide(taste=self.FAIL, labels=["needs-human"])
+        self.assertEqual(held["decision"], "hold")
+        self.assertNotIn("slices", held)
+
+    def test_a_spine_change_the_grant_cleared_is_still_fixed_for_taste(self):
+        files = (self.SCREEN, "tests/test_route.py")
+        text = NEW_SCREEN + DelegateGrantTests.NEW_TEST
+        self.assertEqual(self.decide(files=files, diff_text=text)["decision"], "merge")
+        self.assertEqual(self.decide(taste=self.FAIL, files=files, diff_text=text)["decision"], "fix")
+        self.assert_stacks(self.decide(taste=self.FAIL, files=(self.SCREEN, "CONSTRAINTS.md")), "CONSTRAINTS.md")
+
+    def test_a_change_to_the_board_or_the_reference_is_never_cleared(self):
+        for path in (".product-studio/taste-board.md", ".product-studio/reference/home-phone.png",
+                     ".product-studio/reference/README.md", ".Product-Studio/Reference/deep/new.png", ".product-studio/reference"):
+            with self.subTest(path):
+                self.assert_stacks(self.decide(files=(self.SCREEN, path)), "the delegate grant never covers it")
+
 class SelfPatchTests(unittest.TestCase):
     """P1-23, spec test 11: a patch to .claude/ is never merged by itself, under any policy."""
 

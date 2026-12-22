@@ -472,6 +472,19 @@ def grant_facts(grant: dict[str, Any], files: list[str], before: Callable[[str],
     return {"grant": grant, "npm": npm, "registry": registry, "now": dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
+def taste_basis(ref: str) -> dict[str, Any]:
+    """The taste board and the reference design as this commit holds them (merge_policy.basis_gap): tracked, regular and
+    non-empty files only, so an ignored file, a link or a local copy counts for nothing."""
+    board, folder = merge_policy.TASTE_BOARD, merge_policy.REFERENCE_DIR
+    held = []
+    for line in as_text("ls-tree", "-r", "-l", "-z", "--full-tree", ref, "--", board, folder)[1].split("\0"):
+        meta, _, path = line.partition("\t")
+        if meta.startswith("100") and meta.split()[-1] != "0":
+            held.append(path)
+    text = lambda path: as_text("show", f"{ref}:{path}")[1] if path in held else ""  # noqa: E731
+    return {"board": text(board), "readme": text(f"{folder}/README.md"), "files": held}
+
+
 def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     info = gh_json("pr", "view", pr, "--json",
                    "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
@@ -513,6 +526,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         fork = git("merge-base", tip, head, check=False)
         facts.update(grant_facts(grant, files, functools.partial(file_at, fork), functools.partial(file_at, head)))
         facts["messages"] = f"{info.get('body') or ''}\n{git('log', '--format=%B', f'{tip}..{head}', check=False)}"
+        facts["taste_basis"] = taste_basis(tip)
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
@@ -659,6 +673,9 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
                                       "--body", f"Found by the {item['lens']} lens on #{info['number']} at {item['commit'][:12]}, "
                                                 f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
+    if result.get("slices"):  # a taste finding the fixer's rounds did not settle (3.10.0)
+        added = record_fix_slices(f"pr-{info['number']}", info["headRefOid"], {"taste": {"findings": result["slices"]}})
+        print(f"next: {len(added)} new fix slice(s) in {FIX_SLICES}; take the next task")
     if result["decision"] == "merge":
         with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
@@ -1292,6 +1309,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         reasons += spine_why
     if grant and TEAM_FILE in files:
         reasons.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    based = merge_policy.matching(files, list(merge_policy.TASTE_BASIS)) if grant else []
+    if based:
+        reasons.append(merge_policy.named("the builder's taste board or reference design changes, and the delegate grant never covers it", based))
     return files, change, "; ".join(reasons + [f"delegate grant: {item}" for item in held] if reasons else [])
 
 
@@ -1637,11 +1657,12 @@ def severe_findings(verdicts: dict[str, dict[str, Any]]) -> list[str]:
             for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
 
 
-def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str, unseen: str = "") -> str:
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
     severe = severe_findings(verdicts)
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
     advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
+              f"Recommended: no, not before you have seen it: {unseen}" if unseen else
               f"Recommended: yes, no finding is high or critical and {checked}")
     return f"Promote {tag} to {release}? {advice}. To promote: scripts/studio/land.py promote"
 
@@ -1684,6 +1705,19 @@ def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
     if tag_on_origin(tag) != head:
         return f"origin does not hold {tag} at this commit"
     return "the release gate is not met" if release_gate(project) is not None else ""
+
+
+def screen_hold(project: dict[str, Any], release: str, head: str, verdicts: dict[str, dict[str, Any]]) -> tuple[str, bool]:
+    """Why a live grant does not promote a new screen since the release branch, or empty, and whether a fix slice can
+    answer it (merge_policy.screen_gap; the board and the reference are read from the commit origin holds)."""
+    added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", fetched(release), head, "--").split("\0")
+    screens = merge_policy.matching([path for path in added if path], project["profile"].get("merge", {}).get("ui_paths", []))
+    basis = taste_basis(head) if screens else {}
+    gap = merge_policy.screen_gap(verdicts, basis) if screens else ""
+    if not gap:
+        return "", False
+    fixable = not merge_policy.basis_gap(basis) and bool(verdicts.get("taste", {}).get("findings"))
+    return merge_policy.named(f"a new screen since {release} is not cleared ({gap})", screens), fixable
 
 
 def restore(previous: str, head: str, release: str, integration: str, tag: str) -> tuple[str, str]:
@@ -1800,7 +1834,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     if (reviewed and merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
             and run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode != 0):
         base = f"origin/{release}"
-    files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
+    # -z: a quoted name would match no UI path, so its lens would never be asked for.
+    files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
     lenses = merge_policy.required_lenses(profile, files)
     folder = store() / "verdicts" / head
@@ -1838,14 +1873,18 @@ def checkpoint(project: dict[str, Any]) -> int:
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
         granted = origin_grant(integration)
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
-        if granted and not why:
+        screen, fixable = screen_hold(project, release, head, verdicts) if granted and not why else ("", False)
+        if granted and not why and not screen:
             promoted, code = promote_granted(gates, release, integration, tag, head)
             lines += [f"Tagged {tag}.", *promoted]
         else:
             lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
-            if why:
-                lines.append(f"Not promoted under the delegate grant: {why}.")
-            asks.append(promotion_question(tag, release, verdicts, smoke))
+            if why or screen:
+                lines.append(f"Not promoted under the delegate grant: {why or screen}.")
+            if fixable:  # a taste finding waits for no person under a grant: its fix slice is the next work
+                lines.append("The run goes on: the taste findings are fix slices, and the next checkpoint looks again.")
+            else:
+                asks.append(promotion_question(tag, release, verdicts, smoke, screen))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]

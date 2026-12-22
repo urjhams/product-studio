@@ -1797,6 +1797,10 @@ class TrunkTests(LandCase):
 
 
 GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": []}
+BASIS = {".product-studio/taste-board.md": "- [ ] the route name is readable at arm's length\n",
+         ".product-studio/reference/README.md": "- home: the list of routes\n",
+         ".product-studio/reference/home-phone.png": "phone\n", ".product-studio/reference/home-desktop.png": "desktop\n"}
+TASTE_FINDING = [{"severity": "medium", "summary": "the name is clipped", "path": "Views/CardView.swift", "line": 1}]
 
 
 def npm_files(name: str) -> dict[str, str]:
@@ -1914,7 +1918,7 @@ class GrantPromoteTests(LandCase):
 
     def slice(self, path: str, text: str = "let x = 1\n") -> None:
         (self.repo / path).write_text(text)
-        done = self.script("land.py", "commit", "-m", "a slice", "--", path)
+        done = self.script("land.py", "commit", "-m", "a slice for BH-002", "--", path)  # a screen names its behaviour
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def checkpoint(self, findings: list | None = None) -> subprocess.CompletedProcess[str]:
@@ -2072,6 +2076,78 @@ class GrantPromoteTests(LandCase):
         self.assertEqual((done.returncode, self.count()), (11, "2"), done.stdout + done.stderr)
         self.assertIn("The live check fails on the previous version too", done.stdout)
         self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def screen(self, taste: str = "pass", confidence: str = "high", findings: list | None = None,
+               basis: dict[str, str] | None = BASIS) -> subprocess.CompletedProcess[str]:
+        """The builder's design on dev, one new screen landed, and the batch review of the checkpoint."""
+        if basis:
+            self.person(lambda doc: None, basis)
+        (self.repo / "Views").mkdir(exist_ok=True)
+        self.slice("Views/CardView.swift", "struct CardView {}\n")
+        return self.review(taste, confidence, findings)
+
+    def review(self, taste: str = "pass", confidence: str = "high", findings: list | None = None) -> subprocess.CompletedProcess[str]:
+        self.assertEqual(self.script("land.py", "checkpoint").returncode, 12)
+        self.record("correctness", "security")
+        args = ["record", "--lens", "taste", "--verdict", taste, "--confidence", confidence]
+        if findings:
+            (self.fake / "findings.json").write_text(json.dumps(findings))
+            args += ["--findings", str(self.fake / "findings.json")]
+        self.assertEqual(self.script("verdict.py", *args).returncode, 0)
+        return self.script("land.py", "checkpoint")
+
+    def test_a_new_screen_is_promoted_with_a_high_taste_pass(self):
+        done = self.screen()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("main is at checkpoint-1", done.stdout)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_a_new_screen_with_no_reference_or_no_high_pass_is_not_promoted_and_the_builder_is_asked(self):
+        main = self.remote("main")
+        unreferenced = self.screen(basis=None)
+        self.person(lambda doc: None, BASIS)
+        doubtful = self.review(confidence="medium")
+        for done, word in ((unreferenced, "with a statement"), (doubtful, "no high-confidence pass")):
+            with self.subTest(word):
+                self.assertIn("Not promoted under the delegate grant: a new screen since main is not cleared", done.stdout, done.stderr)
+                self.assertIn(word, done.stdout)
+                self.assertIn("Recommended: no, not before you have seen it", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+
+    def test_a_failed_taste_on_a_new_screen_waits_for_no_person_and_the_fix_is_promoted(self):
+        main = self.remote("main")
+        done = self.screen("fail", findings=TASTE_FINDING)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("The run goes on: the taste findings are fix slices", done.stdout)
+        self.assertIn("Questions: none", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.slice("Views/CardView.swift", "struct CardView { let wraps = true }\n")
+        done = self.review()  # the screen is new since main, not since the last checkpoint: it is judged again
+        self.assertIn("main is at checkpoint-2", done.stdout, done.stderr)
+
+    def test_an_expired_grant_promotes_no_new_screen(self):
+        self.grant(until="2000-01-01T00:00:00+00:00")
+        main = self.remote("main")
+        done = self.screen()
+        self.assertIn("main has not moved: it moves only with the builder", done.stdout, done.stderr)
+        self.assertNotIn("delegate grant", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+
+    def test_commit_refuses_a_change_to_the_reference_while_the_grant_is_live(self):
+        for path in (".product-studio/reference/home-phone.png", ".product-studio/taste-board.md"):
+            with self.subTest(path):
+                (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / path).write_text("an agent's own bar\n")
+                done = self.script("land.py", "commit", "-m", "a slice", "--", path)
+                self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+                self.assertIn("the delegate grant never covers it", done.stdout)
+                (self.repo / path).unlink()
+
+    def test_a_screen_with_a_non_ascii_name_still_asks_for_the_taste_lens(self):
+        (self.repo / "Views").mkdir()
+        self.slice("Views/Écran.swift", "struct Ecran {}\n")
+        done = self.script("land.py", "checkpoint")
+        self.assertIn("taste", done.stdout, done.stderr)
 
 
 class LandBranchTests(LandCase):
@@ -2449,6 +2525,80 @@ class GrantPullRequestTests(LandCase):
         result = json.JSONDecoder().raw_decode(self.script("land.py", "status", "7").stdout)[0]
         self.assertNotEqual(result["decision"], "merge")
         self.assertNotIn("delegate grant", json.dumps(result))
+
+
+class GrantScreenPullRequestTests(LandCase):
+    """3.10.0: a new screen in a pull request, judged against what the base branch holds."""
+    change = GrantPullRequestTests.change
+
+    def set_up(self, files: dict[str, str] = BASIS, **grant) -> None:
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for name, text in files.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "the builder's design")
+        sh(self.repo, "git", "switch", "-q", "task")
+        self.change_base_project(lambda doc: doc["profile"].update(
+            delegate={**GRANT, **grant}, review={**doc["profile"]["review"], "lenses": ["correctness", "taste"], "ui_proof": "off"}))
+
+    def screen(self, taste: str = "pass", findings: list | None = None) -> dict:
+        self.change({"Views/CardView.swift": "struct CardView {}\n"})
+        self.record("taste", verdict=taste, findings=findings)
+        done = self.script("land.py", "status", "7")
+        return json.JSONDecoder().raw_decode(done.stdout)[0]
+
+    def test_the_board_and_the_reference_of_the_base_branch_clear_a_new_screen(self):
+        self.set_up()
+        result = self.screen()
+        self.assertEqual(result["decision"], "merge", result["reasons"])
+
+    def test_an_expired_grant_leaves_it_to_the_builder(self):
+        self.set_up(until="2000-01-01T00:00:00+00:00")
+        result = self.screen()
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn("a new screen, which the builder judges: Views/CardView.swift", result["reasons"])
+
+    def test_a_reference_that_is_only_in_the_checkout_or_a_link_or_empty_counts_for_nothing(self):
+        phone = ".product-studio/reference/home-phone.png"
+        kept = {name: text for name, text in BASIS.items() if name != phone}
+        self.set_up({**kept, ".gitignore": f"__pycache__/\n{phone}\n"})
+        (self.repo / phone).write_text("local\n")  # ignored, so never on the base branch
+        result = self.screen()
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn("no reference design", " ".join(result["notes"]))
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: PLC0415
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for name, make in (("link", lambda path: path.symlink_to("home-desktop.png")), ("empty", lambda path: path.write_text(""))):
+            with self.subTest(name):
+                (self.repo / phone).unlink(missing_ok=True)
+                make(self.repo / phone)
+                sh(self.repo, "git", "add", "-f", phone)
+                sh(self.repo, "git", "commit", "-q", "-m", name)
+                before = os.getcwd()
+                os.chdir(self.repo / ".product-studio")  # the paths are the repository's, wherever the command runs
+                try:
+                    basis = land.taste_basis("HEAD")
+                finally:
+                    os.chdir(before)
+                self.assertNotIn(phone, basis["files"])
+                self.assertIn(".product-studio/reference/home-desktop.png", basis["files"])
+
+    def test_a_taste_finding_with_no_round_left_becomes_a_fix_slice_and_nothing_waits(self):
+        self.set_up()
+        result = self.screen("fail", TASTE_FINDING)
+        self.assertEqual(result["decision"], "fix", result["reasons"])
+        rounds = self.repo / ".git/studio/rounds/7.json"
+        rounds.parent.mkdir(parents=True, exist_ok=True)
+        rounds.write_text('{"used": 2}')
+        for _ in range(2):  # the second run adds nothing
+            done = self.script("land.py", "auto", "7")
+            self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        sliced = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([(item["checkpoint"], item["lens"], item["summary"], item["status"]) for item in sliced],
+                         [("pr-7", "taste", "the name is clipped", "open")])
+        self.assertEqual(self.called("pr", "merge") + self.called("pr", "edit"), [])
 
 
 class RegistryTests(unittest.TestCase):

@@ -21,6 +21,7 @@ source, the gate files, the file list, the base, a sensitive path, the size, the
 stacks: those guard the decision itself. Answers: a leaf finding that reaches the human moves the review queue to them
 (glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). A taste change (no spine rule fires, a UI file
 changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
+Under a live delegate grant `screen_gap` says when a new screen is cleared, and a taste finding goes to the fixer, then to a fix slice.
 Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. An `unpinned` spine change is a doubt that
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
@@ -103,6 +104,11 @@ NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", "
                    "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes")  # what npm or git reads first
 DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
 SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
+# What a new screen is judged against under a grant: the builder's taste board and reference design, read from the base
+# branch. A change to either is held on every path, as they are what the clearance rests on.
+TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
+TASTE_BASIS = (TASTE_BOARD, REFERENCE_DIR, f"{REFERENCE_DIR}/**")
+SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
 # Dependencies: npm only. Every other ecosystem stays held.
 NPM_FILES = ("package.json", "package-lock.json")
 NPM_REGISTRY = "https://registry.npmjs.org"
@@ -781,6 +787,34 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
     return cleared, held
 
 
+def basis_gap(basis: Any) -> str:
+    """Why the base branch holds nothing a new screen can be judged against, or empty. `basis` is the board's text, the
+    reference README's and the paths of its regular, non-empty files. A statement is a checkbox line a person filled."""
+    basis = basis or {}
+    board = re.sub(r"<!--.*?-->", "", basis.get("board") or "", flags=re.DOTALL)
+    if not re.search(r"(?m)^\s*[-*] \[[ xX]\][ \t]+[^<\s]", board):
+        return f"the base branch has no {TASTE_BOARD} with a statement"
+    widths: dict[str, set[str]] = {}
+    for path in basis.get("files", []):
+        found = SCREENSHOT.fullmatch(path.rpartition("/")[2]) if path.startswith(f"{REFERENCE_DIR}/") else None
+        if found:
+            widths.setdefault(found.group(1), set()).add(found.group(2).lower())
+    readme = basis.get("readme") or ""
+    if not any(len(seen) == 2 and re.search(rf"(?<!\w){re.escape(screen)}(?!\w)", readme, re.IGNORECASE) for screen, seen in widths.items()):
+        return (f"the base branch has no reference design: {REFERENCE_DIR}/README.md names no screen that has both "
+                "<screen>-phone.png and <screen>-desktop.png")
+    return ""
+
+
+def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any) -> str:
+    """Why a live grant leaves a new screen to the builder, or empty: it takes a taste pass with high confidence on this
+    commit, against a board and a reference design the base branch holds."""
+    taste = verdicts.get("taste", {})
+    passed = (taste.get("verdict") == "pass" and taste.get("confidence") == "high"
+              and not any(item.get("severity") in BLOCKING_SEVERITIES for item in taste.get("findings", [])))
+    return basis_gap(basis) or ("" if passed else "the taste lens has no high-confidence pass on this commit")
+
+
 def changed_keys(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
     """The key paths whose value differs between two parsed JSON values. A section added or removed is compared with {}
     so each key in it is judged on its own; any other key added or removed, an empty section and a list or a value are
@@ -954,14 +988,28 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
+    # 3.10.0: under a live grant the taste lens judges a new screen, and its findings go to the fixer.
+    granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
+        and not facts.get("diff_missing") and not facts.get("files_missing")
+    uncovered = screen_gap(verdicts, facts.get("taste_basis")) if granted and screens else ""
+    fixable = list(lens_doubt)  # what a fixer can answer of a taste change under a grant
     # A taste change that needs a UI proof and has none never lands on its own.
     if taste and review.get("ui_proof", "off") != "off":
         doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
     # BH-001 is hero by rule where a UI proof is asked (prototype and production): a `- Hero: no` on it is said, never overridden.
     if review.get("ui_proof", "off") != "off" and facts.get("hero_rule"):
         doubt.append(str(facts["hero_rule"]))
-    if screens:
+    if screens and granted and not uncovered:
+        notes.append(named("the delegate grant clears a new screen the taste lens passed", screens))
+    elif screens:
         doubt.append(named("a new screen, which the builder judges", screens))
+        if uncovered:
+            notes.append(f"delegate grant: {uncovered}")
+            if taste_doubt and not basis_gap(facts.get("taste_basis")):
+                fixable.append(doubt[-1])
+    based = matching(files, list(TASTE_BASIS)) if facts.get("grant") else []
+    if based:
+        doubt.append(named("the builder's taste board or reference design changes, and the delegate grant never covers it", based))
     # The release branch and the default branch move only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
     if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
         doubt.append("its base is the release or default branch, which moves only when a person approves")
@@ -1031,6 +1079,16 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
+    # A taste finding is never cleared, and under a grant it waits for no person: the fixer, then a fix slice. A spine
+    # change the grant did not clear, another kind of doubt, or a finding only a person rules on still stacks.
+    only_taste = set(failed) <= {"taste"} and all(lens == "taste" for lens, _ in findings)
+    if granted and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
+        used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
+        if used < limit:
+            return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])
+        left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
+        return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
+                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

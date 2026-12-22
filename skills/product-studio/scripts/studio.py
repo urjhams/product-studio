@@ -171,10 +171,11 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
         "testing": {"fast_cmd": "", "e2e_trigger": []},
-        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
+        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
+        # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "live_cmd": "", "citations": citations},
         # Work lands on the integration branch. The release branch, the one testers get, moves only when a person says so.
         # Empty release_branch: the GitHub default branch (D-072).
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
@@ -560,6 +561,7 @@ def load(root: Path) -> dict[str, Any]:
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
+          or "live_cmd" not in doc["profile"].get("gates", {})  # a 3.9.0 file gets it empty
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
@@ -727,7 +729,18 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None) -> s
             else:
                 (root / path).write_bytes(data)
         raise
+    if grant:  # a new grant starts land.py's count of failed live checks again
+        Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")[1], "studio/live-failures").unlink(missing_ok=True)
     return f"{new_id}: {text}. Committed and pushed to {integration}"
+
+
+def grant_note(profile: dict[str, Any]) -> str:
+    """What a live grant says of the release branch in trunk mode: the pinned rule stays true, the grant is the approval."""
+    if profile.get("integration", {}).get("mode") != "trunk":
+        return ""
+    release = one_line(profile["merge"]["release_branch"])
+    return (f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
+            " `land.py checkpoint` promotes.")
 
 
 def card(root: Path) -> str:
@@ -746,7 +759,7 @@ def card(root: Path) -> str:
         lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
     grant = granted(root, doc)
     if grant:
-        lines.append(f"A delegate grant is on until {one_line(grant['until'])}.")
+        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"]))
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
@@ -1518,7 +1531,7 @@ def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
-        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off."] if grant else []),
+        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + grant_note(profile)] if grant else []),
         PIN_END,
     ])
 

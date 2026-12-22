@@ -1865,6 +1865,164 @@ class TrunkGrantTests(LandCase):
                 self.assertIn(word, done.stdout)
 
 
+class GrantPromoteTests(LandCase):
+    """3.10.0: `land.py checkpoint` promotes by itself while a delegate grant is live, and checks the public address."""
+    MODE = ()
+    LIVE = "test ! -e broken.txt"  # the "public address": the checkout holds what was promoted
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        self.gates(smoke_cmd="true", live_cmd=self.LIVE)
+        self.grant()
+
+    def person(self, mutate, files: dict[str, str] | None = None) -> None:
+        """What a person put on dev: the project file and other files."""
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+        for name, text in (files or {}).items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+            sh(self.repo, "git", "add", "--", name)
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-am", "a person on dev")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def gates(self, **values: str) -> None:
+        self.person(lambda doc: [studio.set_value(doc, f"profile.gates.{key}", value) for key, value in values.items()])
+
+    def grant(self, **changes) -> None:
+        def mutate(doc: dict) -> None:  # as studio.py delegate stores it, so a recompile keeps it
+            doc.setdefault("overrides", {}).setdefault("profile", {})["delegate"] = {**GRANT, **changes}
+            studio.recompile(doc)
+        self.person(mutate)
+
+    def slice(self, path: str, text: str = "let x = 1\n") -> None:
+        (self.repo / path).write_text(text)
+        done = self.script("land.py", "commit", "-m", "a slice", "--", path)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def checkpoint(self, findings: list | None = None) -> subprocess.CompletedProcess[str]:
+        first = self.script("land.py", "checkpoint")
+        self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
+        self.range = first.stdout
+        self.record("correctness")
+        self.record("security", verdict="fail" if findings else "pass", findings=findings)
+        return self.script("land.py", "checkpoint")
+
+    def remote(self, branch: str) -> str:
+        sh(self.repo, "git", "fetch", "-q", "origin")
+        return sh(self.repo, "git", "rev-parse", f"origin/{branch}")
+
+    def count(self) -> str:
+        path = self.repo / ".git/studio/live-failures"
+        return path.read_text().strip() if path.exists() else "0"
+
+    def test_a_clean_checkpoint_is_promoted_and_the_live_check_runs(self):
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("main is at checkpoint-1: the builder's delegate grant is the approval.", done.stdout)
+        self.assertIn(f"Live check: `{self.LIVE}` passed.", done.stdout)
+        self.assertIn("Questions: none", done.stdout)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+        self.assertEqual(self.called("pr", "create"), [])
+
+    def test_without_a_smoke_test_a_live_grant_or_an_intact_gate_the_report_asks_and_nothing_moves(self):
+        extra = self.repo / "scripts/studio/extra.py"  # a gate file of this checkout only, written after the slice
+        cases = (("no smoke test is set", lambda: self.gates(smoke_cmd=""), None),
+                 ("gate files differ from origin/dev", lambda: self.gates(smoke_cmd="true"), lambda: extra.write_text("x\n")),
+                 ("expired", lambda: self.grant(until="2000-01-01T00:00:00Z"), None),
+                 ("off", lambda: self.person(lambda doc: doc["profile"].pop("delegate")), None))
+        main = self.remote("main")
+        for number, (name, change, after) in enumerate(cases):
+            with self.subTest(name):
+                extra.unlink(missing_ok=True)
+                change()
+                self.slice("Score.swift", f"let x = {number}\n")
+                if after:
+                    after()
+                done = self.checkpoint()
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn(f"Promote checkpoint-{number + 1} to main?", done.stdout)
+                self.assertIn("main has not moved", done.stdout)
+                if name in ("expired", "off"):
+                    self.assertNotIn("grant", done.stdout)
+                else:
+                    self.assertIn(f"Not promoted under the delegate grant: {name}", done.stdout)
+                self.assertEqual(self.remote("main"), main)
+
+    def test_a_high_finding_holds_the_promotion_and_the_next_checkpoint_reviews_it_again(self):
+        main = self.remote("main")
+        self.slice("Score.swift")
+        finding = {"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}
+        done = self.checkpoint([finding])
+        self.assertIn("Not promoted under the delegate grant: a finding is high or critical: security: the score leaks", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        self.slice("Other.swift")
+        done = self.checkpoint()
+        self.assertIn("One batch review of the range origin/main...", self.range, "not from checkpoint-1: it never reached main")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+        self.slice("Third.swift")
+        self.checkpoint()
+        self.assertIn("One batch review of the range checkpoint-2...", self.range)
+
+    def test_a_failed_live_check_restores_the_previous_version_and_keeps_the_gate_and_the_decision_log(self):
+        self.slice("Score.swift")
+        self.assertEqual(self.checkpoint().returncode, 0)
+        good = self.remote("main")
+        kept = {".github/workflows/ci.yml": "on: push\n", "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 x\n",
+                "CLAUDE.md": "rules\n"}
+        self.person(lambda doc: doc["profile"]["gates"].update(build_cmd="true"), kept)
+        self.slice("broken.txt")
+        self.slice("Score.swift", "let x = 2\n")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Live check failed", done.stdout)
+        self.assertIn("The live check passes on the previous version.", done.stdout)
+        restored = self.remote("dev")
+        self.assertIn(f"git revert {restored[:12]}", done.stdout)
+        self.assertEqual(self.remote("main"), restored)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), restored, "the checkout follows")
+        changed = sh(self.repo, "git", "diff", "--name-only", good, restored).splitlines()
+        self.assertEqual(sorted(changed), sorted([".product-studio/project.json", *kept]),
+                         "only what is never delegated, and the log, differ from the previous version")
+        self.assertEqual((self.count(), sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no")), ("1", ""))
+        self.slice("Score.swift", "let x = 3\n")
+        self.assertIn("passed", self.checkpoint().stdout)
+        self.assertEqual(self.count(), "0", "a promotion that passes starts the count again")
+
+    def test_two_failed_live_checks_in_a_row_stop_promotion_until_the_builder_grants_again(self):
+        for number in (1, 2):
+            self.slice("broken.txt", f"{number}\n")
+            done = self.checkpoint()
+            self.assertEqual((done.returncode, self.count()), (11, str(number)), done.stdout + done.stderr)
+        self.assertIn("failed 2 times in a row: nothing more is promoted", done.stdout)
+        main = self.remote("main")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Not promoted under the delegate grant: the live check failed 2 times in a row", done.stdout)
+        self.assertEqual(self.remote("main"), main)
+        sh(self.repo, "git", "add", "-A")  # the run trace and the fix slices are not tracked here
+        sh(self.repo, "git", "reset", "-q")
+        done = self.script("studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00Z", "--paid-cap", "0",
+                           "--packages", "left-pad", "--domains", "")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.count(), "0")
+        self.assertIn("main is at checkpoint-", self.checkpoint().stdout)
+
+    def test_a_live_check_that_fails_on_both_versions_stops_at_once(self):
+        self.gates(live_cmd="false")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual((done.returncode, self.count()), (11, "2"), done.stdout + done.stderr)
+        self.assertIn("The live check fails on the previous version too", done.stdout)
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+
+
 FAKE_NPM = '''#!/usr/bin/env python3
 import json, os, sys
 with open(os.path.join(os.environ["FAKE_GH"], "npm.jsonl"), "a") as log:

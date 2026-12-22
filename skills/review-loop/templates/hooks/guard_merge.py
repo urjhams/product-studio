@@ -11,9 +11,9 @@ The policy reads review verdicts, so those are guarded too: only a lens agent
 touches the verdict store directly, not even by asking git where its directory is or by working from inside it. A session that could record its own pass
 would be reviewing its own work.
 
-It also refuses `land.py auto`, `approved`, `status` and `land` while the checkout's `scripts/studio` differs from
-`origin/<integration>` (D-005): `land.py` hands a pull request's decision to the base branch's copy, which an edited one may not, and `land` decides
-with the checkout's own.
+It also refuses `land.py auto`, `approved`, `status`, `land` and `checkpoint` while the checkout's `scripts/studio` differs
+from `origin/<integration>` (D-005): `land.py` hands a pull request's decision to the base branch's copy, which an edited one may not, and `land`
+and `checkpoint` (which promotes under a delegate grant) decide with the checkout's own.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET 
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
              "Spawn the lens agent (lens-<name>) and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
-DECIDES = {"auto", "approved", "status", "land"}
+DECIDES = {"auto", "approved", "status", "land", "checkpoint"}
 
 
 def drifted(root: Path, words: list[str]) -> str:

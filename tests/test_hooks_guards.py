@@ -321,7 +321,8 @@ class MergeGuardTests(GuardCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "scripts")
         git(self.repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
-        same = [("python3 scripts/studio/land.py auto 7", 0), ("scripts/studio/land.py approved 7 8", 0)]
+        same = [("python3 scripts/studio/land.py auto 7", 0), ("scripts/studio/land.py approved 7 8", 0),
+                ("python3 scripts/studio/land.py checkpoint", 0)]
         self.assert_table("guard_merge.py", same)
         (self.repo / "scripts/studio/__pycache__").mkdir()
         (self.repo / "scripts/studio/__pycache__/x.pyc").write_text("")
@@ -333,7 +334,8 @@ class MergeGuardTests(GuardCase):
         self.assert_table("guard_merge.py", [("python3 scripts/studio/land.py auto 7", 2), ("scripts/studio/land.py status 7", 2),
                                              ("cd . && python3 ./scripts/studio/land.py approved 7", 2),
                                              ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0),
-                                             ("python3 scripts/studio/land.py land lane-a", 2)])  # it decides with this copy
+                                             ("python3 scripts/studio/land.py land lane-a", 2),  # it decides with this copy
+                                             ("python3 scripts/studio/land.py checkpoint", 2)])  # and so does a promotion
         self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
 
     def test_every_way_to_run_delegate_asks_the_builder(self):

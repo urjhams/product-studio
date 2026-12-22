@@ -28,7 +28,10 @@
                                run the free gate there, push. One landing at a time: commit and checkpoint wait too
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
-                               It never moves the release branch: the report asks the person to promote
+                               The report asks the person to promote. With a live delegate grant (studio.py delegate) it
+                               promotes by itself, unless a finding is high or critical, no smoke test is set, a gate file
+                               differs or the live check failed twice in a row; then it runs gates.live_cmd and, on a
+                               failure, puts the previous version back on the integration and release branches
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -81,14 +84,17 @@ CHECKPOINT_TAG = re.compile(r"checkpoint-([1-9][0-9]*)")  # exactly: checkpoint-
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
 RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets.jsonl"  # D-004: low findings, findings outside the diff
+LIVE_FAILURES = "live-failures"  # in store(): failed live checks in a row; studio.py delegate on removes it
+LIVE_LIMIT = 2  # after this many, a delegate grant promotes nothing more
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 BASE_COPY = "STUDIO_BASE_COPY"  # D-005: the folder of the base branch's copy that decides; set by the run that made it
 GATE_TIMEOUT = 30 * 60  # seconds for one gate command, so a hung test cannot hold the landing lock for ever
 
 
-def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    done = subprocess.run(list(args), capture_output=True, text=True, cwd=cwd)
+def run(*args: str, check: bool = True, cwd: Path | None = None,
+        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    done = subprocess.run(list(args), capture_output=True, text=True, cwd=cwd, env=env)
     if check and done.returncode != 0:
         raise SystemExit(f"error: {' '.join(args[:4])} failed: {done.stderr.strip() or done.stdout.strip()}")
     return done
@@ -1483,14 +1489,120 @@ def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) 
     return added
 
 
+def severe_findings(verdicts: dict[str, dict[str, Any]]) -> list[str]:
+    return [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
+            for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+
+
 def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
-    severe = [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
-              for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+    severe = severe_findings(verdicts)
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
     advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
               f"Recommended: yes, no finding is high or critical and {checked}")
     return f"Promote {tag} to {release}? {advice}. To promote: scripts/studio/land.py promote"
+
+
+# --- promotion under a delegate grant (3.10.0) ---------------------------------------
+# Answers: the promotion's permission prompt left the public site on the old version until a person clicked
+# (seen 2026-12-22). No allow rule and no settings change: the checkpoint promotes by itself while the grant is live.
+
+def origin_grant(integration: str) -> dict[str, Any] | None:
+    """The live grant as origin/<integration> holds it now: read again, as the smoke test may have taken long."""
+    git("fetch", "--quiet", "origin", integration, check=False)
+    base = base_project(integration) or {}
+    return merge_policy.live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
+
+
+def live_failures(count: int | None = None) -> int:
+    """The failed live checks in a row; with `count`, that number is stored first."""
+    path = store() / LIVE_FAILURES
+    if count is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{count}\n")
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
+              verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+    """Why a live grant does not promote this checkpoint, whose smoke test did not fail; empty when it does."""
+    if live_failures() >= LIVE_LIMIT:
+        return f"the live check failed {LIVE_LIMIT} times in a row. Only the builder starts it again: studio.py delegate on"
+    if not smoke:
+        return "no smoke test is set"
+    severe = severe_findings(verdicts)
+    if severe:
+        return f"a finding is high or critical: {'; '.join(severe[:3])}"
+    drift = gate_drift(integration)
+    if drift:
+        return merge_policy.named(f"gate files differ from origin/{integration}", drift)
+    if tag_on_origin(tag) != head:
+        return f"origin does not hold {tag} at this commit"
+    return "the release gate is not met" if release_gate(project) is not None else ""
+
+
+def restore(previous: str, head: str, release: str, integration: str, tag: str) -> tuple[str, str]:
+    """After a failed live check: a commit on the integration branch with the tree the release branch had before, except
+    what is never delegated and the decision log, which stay as at `head`; pushed to both branches, never by force.
+    The commit, and why the previous version is not back (empty when it is)."""
+    if not previous:
+        return "", f"{release} had no version before"
+    changed = git("diff", "--name-only", "--no-renames", "-z", previous, head).split("\0")
+    keep = merge_policy.matching([path for path in changed if path],
+                                 [*merge_policy.NEVER_DELEGATED, merge_policy.DECISIONS_FILE])
+    with tempfile.TemporaryDirectory(prefix="studio-restore-") as folder:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}  # the checkout's own index is not touched
+        run("git", "read-tree", previous, env=env)
+        if keep:
+            run("git", "--literal-pathspecs", "reset", "--quiet", head, "--", *keep, env=env, cwd=root())
+        tree = run("git", "write-tree", env=env).stdout.strip()
+    if tree == git("rev-parse", f"{head}^{{tree}}"):
+        return "", "the previous version differs only in what a restore keeps"
+    sha = git("commit-tree", tree, "-p", head, "-m", f"Restore the version before {tag}: its live check failed")
+    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{integration}", check=False)
+    if pushed.returncode != 0:
+        return "", f"the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}"
+    if run("git", "merge", "--ff-only", "--quiet", sha, check=False).returncode != 0:
+        print(f"note: this checkout was not fast-forwarded to {sha[:12]}: git pull --ff-only.")
+    return sha, fast_forward(release, sha)
+
+
+def promote_granted(gates: dict[str, Any], release: str, integration: str, tag: str, head: str) -> tuple[list[str], int]:
+    """Move the release branch to the checkpoint, check the public address, and on a failure put the previous version
+    back. The report's lines and the exit code."""
+    git("fetch", "--quiet", "origin", release, check=False)
+    previous = git("rev-parse", "--verify", "-q", f"origin/{release}", check=False)
+    problem = fast_forward(release, head)
+    if problem:
+        return [f"Not promoted: {problem}."], EXIT["hold"]
+    lines = [f"{release} is at {tag}: the builder's delegate grant is the approval."]
+    live = str(gates.get("live_cmd") or "").strip()
+    if not live:
+        return lines + ["No live check is set: studio.py set profile.gates.live_cmd=<command>."], 0
+    passed, note = run_commands([live])
+    if passed:
+        live_failures(0)
+        return lines + [f"Live check: `{live}` passed."], 0
+    failed = live_failures(live_failures() + 1)
+    lines.append(f"Live check failed: {note}")
+    sha, problem = restore(previous, head, release, integration, tag)
+    if problem:
+        lines.append(f"The previous version was not put back: {problem}.")
+    else:
+        lines.append(f"{release} and {integration} hold the previous version again ({sha[:12]}). Bring the work back "
+                     f"with `git revert {sha[:12]}` on a lane branch, fix it there and land it.")
+        passed, note = run_commands([live])
+        if passed:
+            lines.append("The live check passes on the previous version.")
+        else:
+            failed = live_failures(failed + 1)
+            lines.append(f"The live check fails on the previous version too: {note}")
+    if failed >= LIVE_LIMIT:
+        lines.append(f"The live check failed {failed} times in a row: nothing more is promoted until the builder runs studio.py delegate on.")
+    return lines, EXIT["hold"]
 
 
 def checkpoint(project: dict[str, Any]) -> int:
@@ -1520,6 +1632,11 @@ def checkpoint(project: dict[str, Any]) -> int:
               f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
         return 0
     base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{release}"
+    # A grant promotes with nobody reading the report, so everything a promotion would move is reviewed again: an
+    # earlier checkpoint held for a finding is not passed over.
+    if (reviewed and merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+            and run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode != 0):
+        base = f"origin/{release}"
     files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
     lenses = merge_policy.required_lenses(profile, files)
@@ -1555,8 +1672,16 @@ def checkpoint(project: dict[str, Any]) -> int:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
-        lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
-        asks.append(promotion_question(tag, release, verdicts, smoke))
+        granted = origin_grant(integration)
+        why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
+        if granted and not why:
+            promoted, code = promote_granted(gates, release, integration, tag, head)
+            lines += [f"Tagged {tag}.", *promoted]
+        else:
+            lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
+            if why:
+                lines.append(f"Not promoted under the delegate grant: {why}.")
+            asks.append(promotion_question(tag, release, verdicts, smoke))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]

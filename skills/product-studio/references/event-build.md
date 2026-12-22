@@ -13,7 +13,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 - Lenses: demo-impact, correctness, security; taste when the range touches UI.
 - Smoke test: the demo path, `profile.gates.smoke_cmd`. It is the one gate that matters. While it is empty, the report says so.
 - Light hooks: secrets guard, git guard, merge guard. The git guard blocks a plain `git commit` on the integration branch and names `land.py commit`.
-- Work never happens on the default branch. It moves only when the builder runs `land.py promote`, and only forward to the last checkpoint tag. The checkpoint never moves it, so an overnight run cannot.
+- Work never happens on the default branch. It moves only when the builder runs `land.py promote`, and only forward to the last checkpoint tag. Without a delegate grant the checkpoint never moves it, so an overnight run cannot. Under one (`studio.py delegate`) the grant is that approval, and the checkpoint promotes.
 
 ## What is off
 

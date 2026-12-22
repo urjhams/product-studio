@@ -571,7 +571,7 @@ class ProfileTests(unittest.TestCase):
                 # Production adds the dependency manifests: a new package is spine there (spec P0-6).
                 extra = list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md"] if state == "production" else []
                 self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
-                self.assertEqual(profile["gates"]["smoke_cmd"], "")
+                self.assertEqual((profile["gates"]["smoke_cmd"], profile["gates"]["live_cmd"]), ("", ""))
 
     def test_the_lenses_by_state(self):
         self.assertEqual(studio.compile_profile("event")["review"]["lenses"], ["demo-impact", "correctness", "security", "taste"])
@@ -1381,6 +1381,32 @@ class DelegateTests(unittest.TestCase):
         hook.chmod(0o755)
         self.refused(*self.ON, says="git push failed")
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+
+    def test_the_grant_line_says_the_checkpoint_promotes_only_in_trunk_mode_and_a_new_grant_resets_live_failures(self):
+        count = self.root / ".git/studio/live-failures"
+        count.parent.mkdir(exist_ok=True)
+        count.write_text("2\n")
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.assertFalse(count.exists())
+        grant = studio.granted(self.root, self.doc())
+        says = "The grant is the builder's approval for the default branch: `land.py checkpoint` promotes."
+        for text in (run("card", cwd=self.root).stdout, studio.render_pin(self.doc(), grant)):
+            self.assertIn(says, text)
+        doc = self.doc()
+        studio.set_value(doc, "profile.merge.release_branch", "main")
+        self.assertIn("approval for the release branch `main`", studio.render_pin(doc, grant))
+        self.assertIn("The release branch `main` moves only when a person approves", studio.render_pin(doc, grant))
+        studio.set_value(doc, "profile.integration.mode", "pr")
+        self.assertNotIn("checkpoint` promotes", studio.render_pin(doc, grant))
+        self.assertNotIn("checkpoint` promotes", studio.render_pin(doc))
+
+    def test_live_cmd_is_text_and_a_project_file_without_it_loads_it_empty(self):
+        doc = self.doc()
+        studio.set_value(doc, "profile.gates.live_cmd", "true")
+        self.assertEqual(doc["profile"]["gates"]["live_cmd"], "true")
+        del doc["overrides"]["profile"]["gates"], doc["profile"]["gates"]["live_cmd"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["gates"]["live_cmd"], "")
 
     def test_expired_production_and_checkout_only_grants_are_off(self):
         now = dt.datetime.now(dt.timezone.utc)

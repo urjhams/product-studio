@@ -23,8 +23,9 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 VERSION = "product-studio/v2"
@@ -72,6 +73,7 @@ STATE_ALIASES = {"mvp": "prototype"}
 # Read in an older project file and written nowhere (3.6.0): the review setting and the lens that were removed.
 OLD_REVIEW_KEYS, OLD_LENSES, LEAF_DOUBT_ALIASES = ("verifier",), ("validation-impact",), {"verifier_fixer": "fixer"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+LEAD_MODELS = ("fable", "opus")  # profile.lead: the session a delegate run starts as; preflight prints it
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard")
 GUARDRAIL_ALIASES = {"strict": "standard"}
@@ -117,6 +119,8 @@ SENSITIVE_PATHS = (
     "**/Dockerfile*", "**/docker-compose*", "**/*.tf", "**/infra/**", "**/*.entitlements", "**/Info.plist",
     "**/PrivacyInfo.xcprivacy",
     "**/.claude/**", ".mcp.json", "scripts/studio/**", ".product-studio/project.json", "**/AGENTS.md", "**/CLAUDE.md",
+    # What npm and git read before anything is judged: another registry, or a diff that shows no lines.
+    "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes",
 )
 # Spine paths: the irreversible classes, the how that git revert cannot undo (spec §2.1): schema and data migrations,
 # persistence and cache formats, auth and permissions, payments, a public API or an app-store-visible permission
@@ -171,10 +175,15 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
         "testing": {"fast_cmd": "", "e2e_trigger": []},
-        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype).
+        # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
+        "lead": {"model": "fable", "effort": "high", "ultracode": True},
+        # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
+        # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
+        # setup_cmd: what a fresh worktree needs before the tests run (land.py land and the drill); empty: npm ci.
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "citations": citations},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "live_cmd": "", "setup_cmd": "",
+                  "citations": citations},
         # Work lands on the integration branch. The release branch, the one testers get, moves only when a person says so.
         # Empty release_branch: the GitHub default branch (D-072).
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
@@ -333,6 +342,8 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     if name not in PRESETS:
         raise ValueError(f"unknown state: {name} (expected one of {', '.join(PRESETS)})")
     profile = _merge(copy.deepcopy(PRESETS[name]), copy.deepcopy(overrides or {}))
+    if name == "production":
+        profile.pop("delegate", None)  # production never gets delegate mode
     merge = profile["merge"]
     isolation = profile["isolation"]
     if isolation.get("sandbox") in OLD_SANDBOX_MODES:
@@ -377,6 +388,7 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.ui_proof: {profile['review']['ui_proof']} (expected one of {', '.join(UI_PROOFS)})")
     if profile["gates"]["citations"] not in CITATIONS:
         raise ValueError(f"invalid gates.citations: {profile['gates']['citations']} (expected one of {', '.join(CITATIONS)})")
+    check_lead(profile["lead"])
     testing = profile["testing"]
     if not isinstance(testing.get("fast_cmd"), str):
         raise ValueError(f"invalid testing.fast_cmd: {testing.get('fast_cmd')!r} (expected text)")
@@ -417,6 +429,13 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
     return {**profile, "version": VERSION, "state": name}
+
+
+def check_lead(lead: Any) -> None:
+    if not (isinstance(lead, dict) and lead.get("model") in LEAD_MODELS and lead.get("effort") in EFFORTS
+            and isinstance(lead.get("ultracode"), bool)):
+        raise ValueError(f"invalid lead: {lead!r} (model is {' or '.join(LEAD_MODELS)}, effort one of {', '.join(EFFORTS)}, "
+                         "ultracode true or false)")
 
 
 def check_fixer_rounds(value: Any) -> None:
@@ -558,6 +577,8 @@ def load(root: Path) -> dict[str, Any]:
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
+          or {"live_cmd", "setup_cmd"} - set(doc["profile"].get("gates", {}))  # a 3.9.0 file gets them empty
+          or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
@@ -614,6 +635,223 @@ def judges_missing(root: Path) -> bool:
     return value.lower() in SAYS_NOTHING or value.startswith("<")
 
 
+# --- delegate mode --------------------------------------------------------------
+NPM_NAME = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*")
+
+
+def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
+    """The delegate grant while it holds, else None. merge_policy.py has the same function; a test keeps them equal."""
+    grant = profile.get("delegate") if isinstance(profile, dict) else None
+    if state not in ("event", "prototype") or not isinstance(grant, dict):
+        return None
+    try:
+        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    cap = grant.get("paid_cap_usd")
+    if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
+        return None
+    lists = (grant.get("packages"), grant.get("domains"))
+    return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
+
+
+def _call(root: Path, *command: str) -> tuple[bool, str]:
+    """One command in the project: whether it passed, and its output, or its error when it did not."""
+    try:
+        done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+    return done.returncode == 0, (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip()
+
+
+def _git(root: Path, *args: str) -> tuple[bool, str]:
+    return _call(root, "git", *args)
+
+
+def _tip(root: Path, branch: str) -> str:
+    """The commit origin's branch holds now, as land.py fetched() reads it: a forced refspec, then ls-remote of where a
+    push goes. The tracking ref as it stands is whatever the last command wrote there."""
+    ref = f"refs/remotes/origin/{branch}"
+    pushes = _git(root, "remote", "get-url", "--push", "--all", "origin")[1].splitlines()
+    places = ["origin"] if pushes == _git(root, "remote", "get-url", "--all", "origin")[1].splitlines()[:1] else pushes
+    fetched, note = _git(root, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{branch}:{ref}")
+    if not fetched:
+        raise ValueError(f"cannot fetch {branch} from origin: {one_line(note)}")
+    sha = _git(root, "rev-parse", "--verify", "-q", ref)[1]
+    if not all(f"{sha}\trefs/heads/{branch}" in _git(root, "ls-remote", place, f"refs/heads/{branch}")[1].splitlines() for place in places):
+        raise ValueError(f"{ref} is not what origin holds for {branch}: check remote.origin in this clone's git config")
+    return sha
+
+
+def granted(root: Path, doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The live grant as origin/<integration> records it: one that only this checkout holds is off. Origin is asked only
+    when the tracking ref claims a grant, so a project with none needs no network."""
+    if doc.get("state") == "production":
+        return None
+    integration = doc["profile"]["merge"]["integration_branch"]
+
+    def read(ref: str) -> dict[str, Any] | None:
+        ok, text = _git(root, "show", f"{ref}:{STATE.as_posix()}")
+        try:
+            base = json.loads(text) if ok else {}
+            return live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
+        except (ValueError, AttributeError, TypeError):
+            return None
+
+    if not read(f"refs/remotes/origin/{integration}"):
+        return None
+    try:
+        return read(_tip(root, integration))
+    except ValueError:
+        return None
+
+
+def grant_from(until: str, paid_cap: float, packages: str, domains: str) -> dict[str, Any]:
+    try:
+        end = dt.datetime.fromisoformat(until.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"--until {until!r} is not ISO 8601, such as 2027-01-31T18:00+07:00") from None
+    if end.tzinfo is None:
+        raise ValueError("--until needs a time zone: an offset such as +07:00, or Z")
+    if end <= dt.datetime.now(dt.timezone.utc):
+        raise ValueError(f"--until {until} is in the past")
+    if not 0 <= paid_cap < float("inf"):
+        raise ValueError("--paid-cap is a number of US dollars, 0 or more")
+    lists = {"packages": (packages, NPM_NAME), "domains": (domains, DOMAIN)}
+    grant: dict[str, Any] = {"until": end.isoformat(), "paid_cap_usd": paid_cap}
+    for key, (raw, shape) in lists.items():
+        grant[key] = [item.strip() for item in raw.split(",") if item.strip()]
+        bad = [item for item in grant[key] if not shape.fullmatch(item)]
+        if bad:
+            raise ValueError(f"--{key}: not a name: {', '.join(bad)}")
+    return grant
+
+
+def differences(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[str]:
+    """The dotted keys whose values differ between two project files."""
+    if (isinstance(old, dict) or isinstance(new, dict)) and all(value is None or isinstance(value, dict) for value in (old, new)):
+        return [found for key in sorted(set(old or {}) | set(new or {}))
+                for found in differences((old or {}).get(key), (new or {}).get(key), path + (key,))]
+    return [] if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True) else [".".join(path)]
+
+
+# What a grant's proofs run (land.py): revert-and-rerun on every change, planted bugs at each checkpoint.
+PROOF_SCRIPTS = ("scripts/studio/mutation_check.py", "scripts/studio/planted_bugs.py")
+
+
+def typed_confirmation(text: str) -> None:
+    """The builder's own hand: `delegate on` reads a word from the terminal, which an agent's shell does not have."""
+    try:
+        with open("/dev/tty", "w") as out, open("/dev/tty") as answers:
+            out.write(f"{text}\nType delegate to turn this grant on: ")
+            out.flush()
+            typed = answers.readline().strip()
+    except OSError:
+        raise ValueError("delegate on reads a typed confirmation and there is no terminal here: the builder runs it in "
+                         "their own terminal") from None
+    if typed != "delegate":
+        raise ValueError("not confirmed: the grant is unchanged")
+
+
+def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
+             confirm: Callable[[str], None] | None = None) -> str:
+    """Turn the grant on (or off, with None), as one commit of the project file and the decision log, pushed to the
+    integration branch. Running this is the builder's approval: the settings and guard_merge.py ask for it, and the
+    command line passes `confirm`. Both files are built from origin's copy, never from the checkout: `git status` does
+    not show a file marked assume-unchanged, so an edit the builder never saw would go out with the grant."""
+    integration = doc["profile"]["merge"]["integration_branch"]
+    if _git(root, "symbolic-ref", "--short", "HEAD")[1] != integration:
+        raise ValueError(f"delegate runs only on the integration branch {integration}, never on the default branch")
+    if _git(root, "status", "--porcelain", "--untracked-files=no") != (True, ""):
+        raise ValueError("delegate needs a clean tree: commit or set aside the tracked changes first")
+    tip = _tip(root, integration)
+    if _git(root, "rev-parse", "HEAD")[1] != tip:
+        raise ValueError(f"delegate needs HEAD at origin/{integration}: pull or push first")
+    ok, text = _git(root, "show", f"{tip}:{STATE.as_posix()}")
+    if not ok:
+        raise ValueError(f"origin/{integration} has no {STATE.as_posix()}: land it there first")
+    base = json.loads(text)
+    merge = base["profile"]["merge"]
+    release = (merge.get("release_branch")
+               or _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")[1].removeprefix("origin/"))
+    if integration != merge.get("integration_branch") or integration == release:
+        raise ValueError("delegate runs only on the integration branch of origin's project file, never on the default branch")
+    if grant and base["state"] == "production":
+        raise ValueError("delegate mode is for event and prototype only: production never gets it")
+    missing = [name for name in PROOF_SCRIPTS if grant and not _git(root, "cat-file", "-e", f"{tip}:{name}")[0]]
+    if missing:  # land.py reads them from origin, and this file alone cannot reach the bundle's copies
+        raise ValueError(f"delegate on needs {' and '.join(missing)} on origin/{integration}: run the review-loop install "
+                         "again (python3 <the product-studio skill>/scripts/scaffold.py --dest . --module "
+                         "<the review-loop skill>/templates), land that, then run this again")
+    new = copy.deepcopy(base)
+    over = new.setdefault("overrides", {}).setdefault("profile", {})
+    if grant:
+        over["delegate"] = grant
+        text = (f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD, "
+                f"packages {', '.join(grant['packages']) or 'none'}, domains {', '.join(grant['domains']) or 'none'}")
+    elif over.pop("delegate", None) is not None:
+        text = "Delegate grant off"
+    else:
+        raise ValueError("there is no grant to turn off")
+    recompile(new)
+    own = ("overrides.profile.delegate", "profile.delegate", "project.updated_at")
+    other = [key for key in differences(base, new) if not any(key == name or key.startswith(name + ".") for name in own)]
+    if other:
+        raise ValueError(f"delegate changes only the grant, and compiling origin's project file changes more: "
+                         f"{', '.join(other[:8])}. Compile it with any studio.py set (such as the value you mean to keep), "
+                         "land that, then run this again")
+    if grant and confirm:
+        confirm(text)
+    paths = [STATE.as_posix(), DECISIONS.as_posix()]
+    before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
+    log = subprocess.run(["git", "show", f"{tip}:{DECISIONS.as_posix()}"], cwd=root, capture_output=True,
+                         env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    no_hooks = ("-c", "core.hooksPath=/dev/null")  # a hook could add to the commit what nobody approved
+    try:
+        for path in paths:
+            _git(root, "update-index", "--no-assume-unchanged", "--no-skip-worktree", "--", path)
+        if log.returncode == 0:
+            (root / DECISIONS).parent.mkdir(parents=True, exist_ok=True)
+            (root / DECISIONS).write_bytes(log.stdout)
+        else:
+            (root / DECISIONS).unlink(missing_ok=True)
+        save(root, new)
+        new_id = decide(root, text, "the builder ran studio.py delegate")
+        for args in (("add", "--", *paths), (*no_hooks, "commit", "--no-verify", "--quiet", "-m", f"{new_id}: {text}", "--", *paths)):
+            ok, note = _git(root, *args)
+            if not ok:
+                raise ValueError(f"git {'add' if args[0] == 'add' else 'commit'} failed, the grant is unchanged: {note}")
+        landed = _git(root, "diff", "--name-only", "--no-renames", tip, "HEAD")[1].splitlines()
+        if sorted(landed) != sorted(paths) or json.loads(_git(root, "show", f"HEAD:{STATE.as_posix()}")[1]) != new:
+            raise ValueError("the commit does not hold exactly the grant: nothing was pushed")
+        ok, note = _git(root, *no_hooks, "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")
+        if not ok:
+            raise ValueError(f"git push failed, the grant is unchanged: {note}")
+    except ValueError:
+        if _git(root, "rev-parse", "HEAD")[1] != tip:
+            _git(root, "reset", "--quiet", "--soft", tip)
+        _git(root, "reset", "--quiet", "--", *paths)
+        for path, data in before.items():
+            if data is None:
+                (root / path).unlink(missing_ok=True)
+            else:
+                (root / path).write_bytes(data)
+        raise
+    if grant:  # a new grant starts land.py's count of failed live checks again
+        Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")[1], "studio/live-failures").unlink(missing_ok=True)
+    return f"{new_id}: {text}. Committed and pushed to {integration}"
+
+
+def grant_note(profile: dict[str, Any]) -> str:
+    """What a live grant says of the release branch in trunk mode: the pinned rule stays true, the grant is the approval."""
+    if profile.get("integration", {}).get("mode") != "trunk":
+        return ""
+    release = one_line(profile["merge"]["release_branch"])
+    return (f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
+            " `land.py checkpoint` promotes.")
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -628,6 +866,9 @@ def card(root: Path) -> str:
         lines.append(f"An audit round is due ({one_line(doc['audit']['reason'])}). Before other work, load `product-studio` and follow `graduate/references/audit-round.md`.")
     if phase.get("next") == "graduate":
         lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
+    grant = granted(root, doc)
+    if grant:
+        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"]))
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
@@ -668,6 +909,8 @@ def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:
 
 
 def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
+    if key.startswith("profile.delegate") or (key == "profile" and '"delegate"' in raw):
+        raise ValueError(f"cannot set {key}: only studio.py delegate writes the grant")
     # A command is text even when it parses as JSON: `true` is a shell command, not a boolean.
     last = key.rsplit(".", 1)[-1]
     text_keys = last.endswith(("_cmd", "_branch")) or last == "method" or key in ("state", "plan", "research", "design", "stacking")
@@ -686,6 +929,8 @@ def set_value(doc: dict[str, Any], key: str, raw: str) -> dict[str, Any]:
             # bar is applied to what already exists and not only to what comes next.
             doc["audit"] = {"due": True, "reason": f"state changed from {doc['state']} to {value} on {dt.date.today().isoformat()}"}
         doc["state"] = value
+        if value == "production":
+            doc.get("overrides", {}).get("profile", {}).pop("delegate", None)
     elif key == "plan":
         caps["plan_profile"] = value
     elif key == "research":
@@ -1369,7 +1614,7 @@ def landing(profile: dict[str, Any]) -> str:
     return text.replace("default branch", f"release branch `{release}`") if release else text
 
 
-def render_pin(doc: dict[str, Any]) -> str:
+def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
     profile, caps = doc["profile"], doc["capabilities"]
     budget, research = caps["budget"], caps["research"]
     state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
@@ -1395,6 +1640,7 @@ def render_pin(doc: dict[str, Any]) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
+        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + grant_note(profile)] if grant else []),
         PIN_END,
     ])
 
@@ -1409,9 +1655,9 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     if has:
         head, rest = text.split(PIN_START, 1)
         tail = rest.split(PIN_END, 1)[1]
-        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc)) + tail
+        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc, granted(root, doc))) + tail
     elif not remove:
-        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc) + "\n"
+        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc, granted(root, doc)) + "\n"
     if text.strip():
         agents.write_text(text.strip("\n") + "\n")
     elif agents.is_file():
@@ -1625,11 +1871,13 @@ def spend(root: Path, doc: dict[str, Any], usd: float, what: str) -> tuple[bool,
         raise ValueError("spend needs an amount above 0 in US dollars")
     if not what.strip():
         raise ValueError("spend needs a note on what the money buys")
-    cap, before = float(doc["profile"]["budget"]["paid_cap_usd"]), ledger_total(root)
+    grant, before = granted(root, doc), ledger_total(root)
+    cap = float((grant or doc["profile"]["budget"])["paid_cap_usd"])  # a live grant's cap replaces the profile's
+    source = "the delegate grant" if grant else "profile.budget.paid_cap_usd"
     after = before + usd
     if after > cap:
         return False, (f"over the paid cap: {before:.2f} spent and {usd:.2f} more is {after:.2f} against a cap of {cap:.2f} USD "
-                       f"(profile.budget.paid_cap_usd). This is a `money` interrupt: ask the builder with "
+                       f"({source}). This is a `money` interrupt: ask the builder with "
                        f"`studio.py ask \"<question>\" --interrupt money`; a yes that raises the cap is theirs to set.")
     path = root / LEDGER
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1665,6 +1913,427 @@ def private_in_tests(root: Path, profile: dict[str, Any]) -> list[str]:
                 continue
             found += [f"{rel}: names {m.group(0)}" for pat in patterns for m in [pat.search(text)] if m]
     return sorted(found)
+
+
+# --- preflight ------------------------------------------------------------------
+# What only the builder can fix, each checked by a real call before they leave (3.10.0). No value is printed, .env is never read.
+WEB_FILES = re.compile(r"\.(html|css|scss|jsx|tsx|vue|svelte)$")
+ENV_TEMPLATES = ("env.example", ".env.example")
+ENV_NAME = re.compile(r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=", re.MULTILINE)
+COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
+# As merge_policy.py reads them (basis_gap, SCREENSHOT): studio.py is copied alone, and tests keep them equal.
+TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
+SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
+LOCK_FILE, LOCK_READ = ".product-studio/ideation/lock.md", "lock-read.md"  # as land.py names them
+MUTANTS = "docs/agent/mutants.json"  # as land.py names it
+GOAL_LIMIT = 4000
+
+
+def _answers(host: str) -> str:
+    """Empty when the host answers over HTTPS with any status, else why it did not."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://{host}/", headers={"User-Agent": "product-studio"}), timeout=20).close()
+    except urllib.error.HTTPError:
+        return ""
+    except (OSError, ValueError) as error:
+        return one_line(error)
+    return ""
+
+
+def board_statements(text: str) -> list[str]:
+    """The checkbox lines a person filled. The unfilled ideation-lab template has none."""
+    return re.findall(r"(?m)^\s*[-*] \[[ xX]\][ \t]+([^<\s].*)$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL))
+
+
+def _interface(path: str, ui_paths: list[str]) -> bool:
+    """A web file, or a path merge.ui_paths names (merge_policy.glob_match)."""
+    globs = (re.escape(item).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for item in ui_paths)
+    return bool(WEB_FILES.search(path.lower())) or any(re.fullmatch(glob, path, re.IGNORECASE) for glob in globs)
+
+
+def taste_check(root: Path, integration: str) -> tuple[bool, str]:
+    """Whether origin/<integration>, just fetched, holds a taste board with statements, and what it holds: a board an
+    agent committed before the grant cannot be told apart from the builder's, so the builder is shown it. Regular,
+    non-empty files only, as land.py taste_basis reads them."""
+    ref = f"refs/remotes/origin/{integration}"
+    listed = _git(root, "ls-tree", "-r", "-l", "--full-tree", "-z", ref, "--", TASTE_BOARD, REFERENCE_DIR)[1]
+    entries = [line.partition("\t") for line in listed.split("\0")]
+    held = [path for meta, _, path in entries if meta.startswith("100") and meta.split()[-1] != "0"]
+    text = lambda path: _git(root, "show", f"{ref}:{path}")[1] if path in held else ""  # noqa: E731
+    statements = board_statements(text(TASTE_BOARD))
+    if not statements:
+        return False, f"origin/{integration} has a taste board with statements"
+    widths: dict[str, set[str]] = {}
+    for path in held:
+        found = SCREENSHOT.fullmatch(path.rpartition("/")[2]) if path.startswith(f"{REFERENCE_DIR}/") else None
+        if found:
+            widths.setdefault(found.group(1), set()).add(found.group(2).lower())
+    readme = text(f"{REFERENCE_DIR}/README.md")
+    screens = sorted(name for name, seen in widths.items()
+                     if len(seen) == 2 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", readme, re.IGNORECASE))
+    reference = f"reference screens: {', '.join(screens)}" if screens else "no reference design, so a new screen waits for you"
+    last = one_line(_git(root, "log", "-1", "--format=%h %ad %an: %s", "--date=short", ref, "--", TASTE_BOARD, REFERENCE_DIR)[1])
+    return True, (f"the taste board on origin/{integration} has {len(statements)} statement(s); {reference}; last change {last}. "
+                  "Read them: what was committed before the grant counts as yours")
+
+
+def _keep_lock(root: Path, integration: str) -> None:
+    """Store the lock.md a run starts with, as land.py checkpoint reads it back to report a change. Only when none is
+    stored: a later preflight does not take a changed lock as read."""
+    found, text = _git(root, "show", f"refs/remotes/origin/{integration}:{LOCK_FILE}")
+    known, common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found and known and not Path(common, "studio", LOCK_READ).exists():
+        Path(common, "studio").mkdir(exist_ok=True)
+        Path(common, "studio", LOCK_READ).write_text(text + "\n")
+
+
+LOOP_TIMEOUT = 30 * 60  # as land.py stops a gate command
+
+
+def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
+    """Why the fast loop does not pass in a fresh worktree of origin/<integration>, set up as land.py and the drill set
+    one up; empty when it does. A loop that only passes in this checkout lands nothing."""
+    import signal
+
+    ref = f"refs/remotes/origin/{integration}"
+    gates = profile["gates"]
+    setup = str(gates.get("setup_cmd", "")).strip()
+    if not setup and _git(root, "cat-file", "-e", f"{ref}:package-lock.json")[0]:
+        setup = "npm ci --ignore-scripts"
+    loop = str(profile["testing"].get("fast_cmd", "")).strip() or str(gates.get("test_cmd", "")).strip()
+    with tempfile.TemporaryDirectory(prefix="studio-preflight-") as folder:
+        tree = Path(folder) / "tree"
+        made, said = _git(root, "worktree", "add", "--detach", "--quiet", str(tree), ref)
+        if not made:
+            return f"no worktree could be made: {one_line(said)}"
+        try:
+            for command in filter(None, (setup, loop)):
+                with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
+                    process = subprocess.Popen(command, shell=True, cwd=tree, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+                                               env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
+                    try:
+                        code = process.wait(timeout=LOOP_TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        code = process.wait()
+                    out.seek(0)
+                    if code:
+                        return f"`{command}` failed: {one_line(out.read().decode(errors='replace')[-300:], 200)}"
+        finally:
+            _git(root, "worktree", "remove", "--force", str(tree))
+    return ""
+
+
+# The session of a run that nobody watches: Claude Code's version, its automatic continue and its permission rules.
+MIN_CLAUDE = (2, 1, 284)  # from here Ultracode is set apart from the effort level
+MANAGED_DIR = Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")
+# What Claude Code runs with no rule in any mode (code.claude.com/docs/en/permissions, "Read-only commands").
+READ_ONLY = ("cat", "cd", "diff", "du", "echo", "find", "grep", "head", "ls", "pwd", "stat", "tail", "wc", "which")
+BEFORE_COMMAND = re.compile(r"^(?:(?:[A-Za-z_]\w*=\S*|time|nohup|command|builtin|noglob|(?:timeout|nice|stdbuf)(?: -\S+)*(?: \d\S*)?) +)+")
+UNSEEN = ("hooks; auto mode's classifier (it can refuse a step, and prompts after repeated refusals); whether your account has "
+          "auto mode at all (without it the session starts in Manual); server or MDM policy; --settings; rules on a single "
+          "path; sandbox prompts; any command not in this list or worded differently")
+
+
+def claude_version(root: Path) -> tuple[bool, str]:
+    found, text = _call(root, "claude", "--version")
+    number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.split()[0]) if found and text.split() else None
+    wanted = ".".join(map(str, MIN_CLAUDE))
+    passed = bool(number) and tuple(map(int, number.groups())) >= MIN_CLAUDE
+    return passed, f"Claude Code is {wanted} or newer" + ("" if passed else
+                    f": `claude --version` said {one_line(text, 60) or 'nothing'!r}; run `claude update`")
+
+
+def claude_settings(root: Path) -> tuple[list[tuple[str, Path, dict[str, Any]]], list[Path]]:
+    """Every settings file a session started here reads, highest precedence first, and those that do not parse."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    places = [("managed", path) for path in (*sorted(MANAGED_DIR.glob("managed-settings.d/*.json"), reverse=True),
+                                             MANAGED_DIR / "managed-settings.json")]
+    places += [("local", root / ".claude/settings.local.json"), ("project", root / ".claude/settings.json"),
+               ("user", home / "settings.json")]
+    read: list[tuple[str, Path, dict[str, Any]]] = []
+    broken: list[Path] = []
+    for scope, path in places:
+        try:
+            data = json.loads(path.read_text())
+            permissions = data.get("permissions", {}) if isinstance(data, dict) else None
+            if not isinstance(permissions, dict) or not all(isinstance(permissions.get(kind, []), list)
+                                                            for kind in ("allow", "ask", "deny")):
+                raise ValueError(path)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            broken.append(path)
+            continue
+        read.append((scope, path, data))
+    return read, broken
+
+
+def auto_continue_off(layers: list[tuple[str, Path, dict[str, Any]]]) -> list[Path]:
+    """The files that turn the wait for a usage limit off. It is read from user and managed settings; when neither sets
+    it, a project or local file that sets it at all turns it off."""
+    key = "autoContinueAtUsageLimit"
+    owned = [(path, data[key]) for scope, path, data in layers if scope in ("managed", "user") and key in data]
+    if owned:
+        return [path for path, value in owned if value is not True]
+    return [path for _, path, data in layers if key in data]
+
+
+def permission_mode(layers: list[tuple[str, Path, dict[str, Any]]]) -> str:
+    """The mode `claude` starts in here with no --permission-mode flag."""
+    def disabled(key: str) -> bool:
+        return any("disable" in (data.get(key), data.get("permissions", {}).get(key)) for _, _, data in layers)
+
+    off, ignored = disabled("disableAutoMode"), ""
+    for scope, _, data in layers:
+        mode = data.get("permissions", {}).get("defaultMode")
+        # A project cannot give itself auto or bypassPermissions.
+        if scope in ("project", "local") and mode in ("auto", "bypassPermissions"):
+            ignored = ignored or ("default" if mode == "bypassPermissions" else "")
+        elif mode:
+            refused = (mode == "auto" and off) or (mode == "bypassPermissions" and disabled("disableBypassPermissionsMode"))
+            return "default" if mode == "manual" or refused else str(mode)
+    return ignored or ("default" if off else "auto")
+
+
+def _rule_matches(rule: str, tool: str, command: str) -> bool:
+    name, _, body = rule.partition("(")
+    if name != tool or not body:
+        return name == tool
+    body = body[:-1]
+    if tool != "Bash":
+        return body in ("*", "**")  # a rule on a path is not judged
+    body = body[:-2] + " *" if body.endswith(":*") else body
+    last = body.endswith(" *")
+    pattern = re.escape(body[:-2] if last else body).replace(r"\*", ".*") + ("(?: .*)?" if last else "")
+    return bool(re.fullmatch(pattern, command, re.DOTALL))
+
+
+def slice_commands(profile: dict[str, Any]) -> list[str]:
+    """The Bash commands a slice runs: the project's own, then the bundle's, as the skills word them."""
+    gates = profile["gates"]
+    own = [str(gates.get("format_cmd", "")).replace("{file}", "file"), gates.get("build_cmd", ""), gates.get("test_cmd", ""),
+           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", "")]
+    land = (["scripts/studio/land.py land branch", "scripts/studio/land.py commit -m message -- file",
+             "scripts/studio/land.py checkpoint"] if profile["integration"]["mode"] == "trunk" else
+            ["git switch -c branch", "git push -u origin branch", "gh pr create --fill", "scripts/studio/land.py auto 1"])
+    return [str(command).strip() for command in own if str(command).strip()] + [
+        "git add file", "git commit -m message", *land,
+        "python3 scripts/studio/studio.py decide text", "python3 scripts/studio/verdict.py record"]
+
+
+def permission_problems(layers: list[tuple[str, Path, dict[str, Any]]], commands: list[str]) -> list[str]:
+    """Each step of a slice that the mode and the rules would stop at: a prompt, or a refusal. Read from the settings
+    files as Claude Code documents its matching; nothing is run, so this is no proof that the run never asks."""
+    mode = permission_mode(layers)
+    if mode == "plan":
+        return ["permission mode plan changes nothing: every step of a slice stops"]
+    managed_only = any(scope == "managed" and data.get("allowManagedPermissionRulesOnly") is True for scope, _, data in layers)
+    rules: dict[str, list[tuple[str, Path]]] = {kind: [] for kind in ("deny", "ask", "allow")}
+    for scope, path, data in layers:
+        for kind, found in rules.items():
+            if not (kind == "allow" and managed_only and scope != "managed"):
+                found += [(str(rule), path) for rule in data.get("permissions", {}).get(kind, [])]
+
+    def judge(shown: str, tools: tuple[str, ...], part: str, allowed: bool) -> str:
+        # A deny or ask rule matches past leading variables and wrappers; an allow rule is held to the command as written.
+        bare = BEFORE_COMMAND.sub("", part)
+        for kind, says in (("deny", "is refused by the deny rule"), ("ask", "asks: the ask rule")):
+            for rule, path in rules[kind]:
+                if any(_rule_matches(rule, tool, text) for tool in tools for text in (part, bare)):
+                    return f"{shown} {says} {rule} in {path}"
+        if allowed or mode in ("auto", "bypassPermissions") or any(
+                _rule_matches(rule, tool, part) for rule, _ in rules["allow"] for tool in tools):
+            return ""
+        return f"{shown} has no allow rule in permission mode {mode}: allow it, or run in auto mode"
+
+    # Auto mode asks for no workflow launch while Ultracode is on; with it off, the first one only (said by session_checks).
+    problems = [judge("editing a file", ("Edit", "Write"), "", mode == "acceptEdits"),
+                judge("starting an agent", ("Agent",), "", True),
+                judge("starting a workflow", ("Workflow",), "", mode == "auto")]
+    for command in commands:
+        parts = re.split(r"&&|\|\||[;\n]|\|&|\||(?<![<>])&(?!>)", command)
+        for part in filter(None, (piece.strip(" \t(){}") for piece in parts)):
+            problems.append(judge(f"`{one_line(part)}`", ("Bash",), part, part.split()[0] in READ_ONLY))
+    return [problem for problem in dict.fromkeys(problems) if problem]
+
+
+def session_checks(root: Path, profile: dict[str, Any]) -> list[tuple[bool, str]]:
+    checks = [claude_version(root)]
+    layers, broken = claude_settings(root)
+    checks += [(False, f"{path} can be read as a settings file") for path in broken]
+    off = auto_continue_off(layers)
+    checks.append((not off, "Claude Code continues by itself after a usage limit" + (
+        f": autoContinueAtUsageLimit turns it off in {', '.join(map(str, off))}; remove it (a project or local file that sets "
+        "it at all turns it off)" if off else "")))
+    commands = slice_commands(profile)
+    problems = permission_problems(layers, commands)
+    checks += [(False, f"a slice would stop: {problem}") for problem in problems]
+    lead = profile.get("lead")
+    if not problems:
+        mode = permission_mode(layers)
+        once = ("Ultracode is off, so the first workflow launch asks once unless you have said yes before; "
+                if mode == "auto" and isinstance(lead, dict) and not lead.get("ultracode") else "")
+        checks.append((True, f"no rule and no mode asks at a step of a slice (permission mode {mode}: file edits, agents, workflows "
+                             f"and {len(commands)} commands). {once}Not seen: {UNSEEN}"))
+    try:
+        check_lead(lead)
+    except ValueError as error:
+        checks.append((False, one_line(error, 300)))
+    return checks
+
+
+def start_lines(lead: dict[str, Any]) -> str:
+    """How the builder starts the run. Never `--effort ultracode`, which also forces xhigh."""
+    return f"claude --model {lead['model']} --effort {lead['effort']}" + ("\n/effort ultracode" if lead["ultracode"] else "")
+
+
+def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], dict[str, Any] | None]:
+    """Every check as (passed, line), all of them run, and the grant as origin records it."""
+    checks: list[tuple[bool, str]] = []
+
+    def check(passed: bool, line: str, fix: str = "") -> None:
+        checks.append((passed, line if passed or not fix else f"{line}: {fix}"))
+
+    profile = doc["profile"]
+    merge = profile["merge"]
+    integration = merge["integration_branch"]
+    check(_call(root, "gh", "auth", "status")[0], "gh is signed in", "run `gh auth login`")
+
+    listed, text = _call(root, "git", "ls-remote", "--symref", "origin")
+    head = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", text, re.MULTILINE)
+    release = merge["release_branch"] or (head.group(1) if head else "main")
+    for branch in (integration, release):
+        check(listed and f"\trefs/heads/{branch}\n" in text + "\n", f"origin has the branch {branch}",
+              "push it" if listed else f"git ls-remote failed: {one_line(text)}")
+
+    try:
+        _tip(root, integration)  # so granted() and taste_check() below read what origin holds now
+        _keep_lock(root, integration)
+    except ValueError:  # also a lock.md that is not text
+        pass
+    grant = granted(root, doc)
+    check(bool(grant), f"a delegate grant is live on origin/{integration}",
+          "production never gets one" if doc["state"] == "production" else
+          "run `studio.py delegate on` in your terminal; the grant's domains, packages and paid cap were not checked")
+
+    templates = [name for name in ENV_TEMPLATES if (root / name).exists()]
+    names: list[str] = []
+    for name in templates:
+        try:
+            names += ENV_NAME.findall((root / name).read_text(errors="ignore"))
+        except OSError as error:
+            check(False, f"{name} can be read", one_line(error))
+    for name in dict.fromkeys(names):
+        check(bool(os.environ.get(name)), f"{name} is set in the environment", "export it in the shell that starts the session")
+
+    tracked = _call(root, "git", "ls-files")[1].splitlines()
+    if any(WEB_FILES.search(path) for path in tracked):
+        check(_call(root, "npx", "--no-install", "playwright", "--version")[0], "the test browser (playwright) runs",
+              "add @playwright/test and run `npx playwright install`")
+    if grant and any(_interface(path, merge["ui_paths"]) for path in tracked):
+        passed, line = taste_check(root, integration)
+        check(passed, line, f"fill {TASTE_BOARD} with yes/no `- [ ]` statements, commit and push it")
+
+    allowed = profile["isolation"]["allowed_domains"]
+
+    def allows(host: str) -> bool:
+        return host in allowed or any(item.startswith("*.") and host.endswith(item[1:]) for item in allowed)
+
+    add = "add it to profile.isolation.allowed_domains (`studio.py set`), run the scaffold again and push"
+    packages, domains = (grant["packages"], grant["domains"]) if grant else ([], [])
+    if packages or any(path.rpartition("/")[2] == "package.json" for path in tracked):
+        # land.py asks the registry about every package the grant does not list.
+        check(allows("registry.npmjs.org"), "registry.npmjs.org is an allowed domain", add)
+    for domain in domains:
+        check(allows(domain), f"{domain} is an allowed domain", add)
+        why = _answers(domain.removeprefix("*."))
+        check(not why, f"{domain} answers over HTTPS", why)
+    for package in packages:
+        found, text = _call(root, "npm", "view", package, "version")
+        check(found and bool(text), f"npm knows the package {package}", "check the name")
+    if grant:
+        cap, spent = float(grant["paid_cap_usd"]), ledger_total(root)
+        check(cap > spent or cap == spent == 0, f"the paid cap {cap:g} USD is above the {spent:.2f} USD already spent",
+              "turn the grant on again with a higher --paid-cap")
+
+    gates = profile["gates"]
+    if grant:  # what would leave a run with nobody there unable to land or to promote
+        mode = profile["integration"]["mode"]
+        check(mode == "trunk", "integration.mode is trunk",
+              f"it is {mode}: the checkpoint, its planted bugs and the promotion run only in trunk mode")
+        tests = bool(str(gates.get("test_cmd", "")).strip())
+        check(tests, "gates.test_cmd is set", "without it the free gate refuses every commit: "
+                                              "`studio.py set profile.gates.test_cmd=...`, then push")
+        if tests:
+            why = fresh_loop(root, integration, profile)
+            check(not why, f"the fast loop passes in a fresh worktree of origin/{integration}" + (f": {why}" if why else ""),
+                  "name what a fresh worktree needs in profile.gates.setup_cmd, or add one passing test")
+        planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
+        check(True, f"{MUTANTS} is on origin/{integration}" if planted else
+              f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
+              "planted bug for each core flow")
+    live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
+    check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
+          "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
+    return checks + session_checks(root, profile), grant
+
+
+def run_prompt(grant: dict[str, Any]) -> str:
+    return "\n".join([
+        f"Build this project until every state in {COMPLETION_BAR} is verified and the live demo "
+        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and promote "
+        "with `land.py checkpoint`.",
+        f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
+        f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
+        "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
+        "CONSTRAINTS.md, CLAUDE.md, AGENTS.md, team.json, auth, payment and secret paths. The builder's taste board "
+        f"({TASTE_BOARD}) and reference design ({REFERENCE_DIR}/) are among them: read them, never edit them. "
+        "A failing check never merges. "
+        "In the completion bar only a row's Status and Evidence cells are yours to change. Never remove a needs-human label.",
+        "- Ask for one workflow per lane or per check, never one for the whole run: a workflow takes no input while it runs. "
+        "Every agent and every workflow step names its own model (`studio.py show capabilities.budget.roles`): one without a "
+        "name can run on the lead's.",
+        "- A usage limit: Claude Code waits for the reset and goes on by itself, so build no wait and no sleeping loop. A "
+        "workflow waits at most twice and then its agent fails: resume that workflow, or run it again.",
+        "- Separate hands: one agent writes the failing test from the behaviour, another makes it pass and may not edit it; a "
+        "dispute goes to the lead. Put this in each agent's brief. Exempt is only interface work about looks: comments, class "
+        "and style values and SwiftUI styling modifiers. Any other change in a code file, new markup and text included, needs "
+        "a test that renders it.",
+        "- The tests lens counts too. land.py commit and land revert the product code and run the tests again: what no test "
+        "pins does not land and is a fix slice for the test agent. At each checkpoint the suite runs twice and every planted "
+        "bug in docs/agent/mutants.json must be caught; keep one bug there per core flow.",
+        "- A local gate fails: at most 3 tries. Stop a fixer early when a round repeats its findings. Then one fresh agent "
+        "starts from the task statement. If that fails, cut the slice or use the demo fallback, and report it.",
+        f"- With {REFERENCE_DIR}/ and {TASTE_BOARD} both there, the look is decided: explore no design directions and "
+        "build the screens its README.md names.",
+        "- At each checkpoint compare lock.md with the version last read: land.py checkpoint prints a change with its old and "
+        "new lines. If it changed, write a D- entry with the old line and the new line, drop or rewrite the slices that no "
+        "longer fit, keep the rest and go on without asking. Remove merged work only when the new lock contradicts it. Only "
+        "the builder edits lock.md.",
+        "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
+        "desktop and at 380 px. Turn what it finds into fix slices.",
+        "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "
+        "list it in the report. Interrupt only for money above the cap, a secret, a login, or something published under the "
+        "builder's name.",
+    ])
+
+
+def goal_condition(root: Path, doc: dict[str, Any], grant: dict[str, Any]) -> str:
+    """The /goal line from the done bar and the completion bar, under GOAL_LIMIT characters, the grant's end last."""
+    path = root / COMPLETION_BAR
+    rows = [row for row in table_cells(path.read_text() if path.is_file() else "")
+            if len(row) >= 5 and re.fullmatch(r"BH-\d{3}", row[0]) and "not applicable" not in " ".join(row).lower()]
+    start = "/goal All of this holds: " + "; ".join(doc["profile"]["done_bar"]) + "."
+    start += f" Every applicable state in {COMPLETION_BAR} is verified, with a screenshot path or a test name as evidence"
+    end = f". Past the grant end this goal is over: stop and report, done or not. Grant end: {grant['until']}"
+    states = "".join(f"; {row[0]} {row[1]}: {row[4]}" for row in rows)
+    if len(start + states + end) >= GOAL_LIMIT:
+        states = ": " + ", ".join(row[0] for row in rows)
+    return (start + states)[:GOAL_LIMIT - 1 - len(end)] + end
 
 
 # --- constraints ------------------------------------------------------------------
@@ -2388,6 +3057,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("field", nargs="?")
     p = sub.add_parser("set", help="set state, plan, research, design, stacking, profile.* or budget.*")
     p.add_argument("pairs", nargs="+", metavar="key=value")
+    p = sub.add_parser("delegate", help="event and prototype: the builder's bounded grant; commits and pushes it to the integration branch")
+    switch = p.add_subparsers(dest="action", required=True)
+    on = switch.add_parser("on")
+    on.add_argument("--until", required=True, help="ISO 8601 with an offset or Z")
+    on.add_argument("--paid-cap", type=float, required=True, help="US dollars")
+    on.add_argument("--packages", required=True, help="comma-separated npm names")
+    on.add_argument("--domains", required=True, help="comma-separated")
+    switch.add_parser("off")
+    sub.add_parser("preflight", help="before a delegate run: check what only the builder can fix, then print the run prompt and the /goal line")
     p = sub.add_parser("phase", help="record the current phase and the next one")
     p.add_argument("current")
     p.add_argument("--next", default="")
@@ -2628,6 +3306,23 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(discover(root), indent=2))
             return 0
         doc = load(root)
+        if args.command == "delegate":
+            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains) if args.action == "on" else None
+            print(delegate(root, doc, grant, typed_confirmation))
+            return 0
+        if args.command == "preflight":
+            checks, grant = preflight(root, doc)
+            print("\n".join(f"{'ok  ' if passed else 'FAIL'} {line}" for passed, line in checks))
+            failed = sum(not passed for passed, _ in checks)
+            if failed or not grant:
+                print(f"preflight: {failed} check(s) failed", file=sys.stderr)
+                return 1
+            print(f"\nStart an interactive session in this folder, signed in with a claude.ai subscription:\n\n"
+                  f"{start_lines(doc['profile']['lead'])}\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
+                  f"Then paste this:\n\n{goal_condition(root, doc, grant)}\n\n"
+                  "Claude Code waits for a usage limit to reset and goes on by itself, at most three times in a row and never for "
+                  "a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped")
+            return 0
         if args.command == "show":
             value = lookup(doc, args.field) if args.field else doc
             print(value if isinstance(value, str) else json.dumps(value, indent=2))

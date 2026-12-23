@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
 sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
 import merge_policy  # noqa: E402
+import mutation_check  # noqa: E402
 import studio  # noqa: E402
 
 SHA = "a" * 40
@@ -36,6 +37,7 @@ def facts(**changes):
         "pr": 7, "head": SHA, "draft": False, "labels": [],
         "files": ["App/Logic/Score.swift", "Tests/ScoreTests.swift"], "additions": 80, "deletions": 20,
         "checks": "green", "base_kind": "integration", "gates_intact": True, "verdicts": copy.deepcopy(CLEAN_VERDICTS),
+        "drill": "pinned",  # read only under a delegate grant: the drill's own tests set it
     }
     base.update(changes)
     return base
@@ -677,6 +679,8 @@ class MergePolicyTests(unittest.TestCase):
             "**/Info.plist": "App/Info.plist", "**/PrivacyInfo.xcprivacy": "App/PrivacyInfo.xcprivacy", "**/*.xctestplan": "App/App.xctestplan", "**/.claude/**": "tools/.claude/skills/x/SKILL.md",
             ".mcp.json": ".mcp.json", "scripts/studio/**": "scripts/studio/merge_policy.py",
             ".product-studio/project.json": ".product-studio/project.json", "**/AGENTS.md": "web/AGENTS.md", "**/CLAUDE.md": "ios/CLAUDE.md",
+            "**/.npmrc": "web/.npmrc", "**/.yarnrc*": ".yarnrc.yml", "**/npm-shrinkwrap.json": "npm-shrinkwrap.json",
+            "**/.gitattributes": "tests/.gitattributes",
         }
         self.assertEqual(sorted(samples), sorted(studio.SENSITIVE_PATHS))
         for pattern, path in samples.items():
@@ -956,6 +960,506 @@ class OneClassifierTests(unittest.TestCase):
         for name in ("STATE_KEYS", "routine(", "value_at(", "changed_keys("):
             self.assertFalse(name in decide_text, name)
 
+
+class DelegateGrantTests(unittest.TestCase):
+    """3.10.0: what a live delegate grant clears, per path and per reason. One row per rule."""
+
+    NOW = "2027-01-10T00:00:00+00:00"
+    GRANT = {"until": "2027-02-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": []}
+
+    def decide(self, files, diff_text="", state="event", rules=None, **changes):
+        rules = rules or profile(state)
+        verdicts = changes.pop("verdicts", [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]])
+        return merge_policy.decide(facts(files=files, diff=diff_text, verdicts=verdicts, grant=self.GRANT, now=self.NOW, **changes), rules)
+
+    def assert_merges(self, result):
+        self.assertEqual(result["decision"], "merge", result["reasons"])
+
+    def assert_held(self, result, word):
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(word, " | ".join(result["doubt"]))
+
+    # --- dependencies -------------------------------------------------------------
+
+    @staticmethod
+    def npm(added=None, listed=None, extra=None, lock=3, **entry):
+        """One folder's two files, before and after one package is added."""
+        added = added or "tiny"
+        package = {"name": "demo", "dependencies": {}}
+        after = {**package, "dependencies": {added: "1.2.3"}, **(extra or {})}
+        made = {"version": "1.2.3", "resolved": f"https://registry.npmjs.org/{added}/-/{added}-1.2.3.tgz", "integrity": "sha512-x", **entry}
+        locked = lambda doc, packages: json.dumps({"lockfileVersion": lock, "packages": {"": {"dependencies": doc["dependencies"]}, **packages}})  # noqa: E731
+        return {"": {"package.json": [json.dumps(package), json.dumps(after)],
+                     "package-lock.json": [locked(package, {}), locked(after, {f"node_modules/{added}": made})]}}
+
+    REGISTRY = {"tiny@1.2.3": {"published": "2026-01-01T00:00:00.000Z", "license": "MIT", "integrity": "sha512-x",
+                               "install_script": False}}
+    MANIFESTS = ["package.json", "package-lock.json"]
+
+    def dependency(self, npm, registry=None, **changes):
+        return self.decide(self.MANIFESTS, npm=npm, registry=self.REGISTRY if registry is None else registry, **changes)
+
+    def test_a_listed_or_a_sound_package_clears_the_manifest_and_the_lock(self):
+        self.assert_merges(self.dependency(self.npm()))
+        self.assert_merges(self.dependency(self.npm("left-pad"), registry={}))  # on the list: no lookup is needed
+        self.assert_held(self.decide(self.MANIFESTS), "sensitive paths touched: package-lock.json, package.json")
+
+    def test_a_package_that_fails_one_check_stays_held(self):
+        good = self.REGISTRY["tiny@1.2.3"]
+        rows = [
+            ("published less than 14 days ago", self.npm(), {"published": "2027-01-01T00:00:00Z"}),
+            ("licence GPL-3.0", self.npm(), {"license": "GPL-3.0"}),
+            ("has an install script", self.npm(), {"install_script": True}),
+            ("has an install script", self.npm(hasInstallScript=True), {}),
+            ("not resolved from registry.npmjs.org", self.npm(resolved="https://example.com/tiny-1.2.3.tgz"), {}),
+            ("not resolved from registry.npmjs.org", self.npm("left-pad", resolved="https://registry.npmjs.org/evil/-/evil-1.2.3.tgz"), {}),
+            ("changes more than its dependencies: scripts", self.npm(extra={"scripts": {"test": "true"}}), {}),
+            ("lockfileVersion 3", self.npm(lock=1), {}),
+        ]
+        for word, npm, answer in rows:
+            with self.subTest(word):
+                result = self.dependency(npm, registry={"tiny@1.2.3": {**good, **answer}})
+                self.assert_held(result, "sensitive paths touched: package-lock.json, package.json")
+                self.assertIn(word, " | ".join(result["notes"]))
+
+    def test_a_failed_lookup_a_range_and_a_shrinkwrap_stay_held(self):
+        ranged = self.npm()
+        for side in ("package.json", "package-lock.json"):
+            ranged[""][side][1] = ranged[""][side][1].replace('"tiny": "1.2.3"', '"tiny": "^1.2.3"')
+        for word, npm, registry in (("registry lookup failed", self.npm(), {}), ("not pinned to an exact version", ranged, None),
+                                    ("shrinkwrap", {"": {**self.npm()[""], "shrinkwrap": True}}, None),
+                                    (".npmrc names a registry", {"": {**self.npm()[""], "npmrc": True}}, None)):
+            with self.subTest(word):
+                result = self.dependency(npm, registry=registry)
+                self.assertEqual(result["decision"], "stack", result["reasons"])
+                self.assertIn(word, " | ".join(result["notes"]))
+
+    def test_another_ecosystem_and_a_builders_own_pattern_stay_held(self):
+        self.assert_held(self.decide([*self.MANIFESTS, "Package.swift"], npm=self.npm(), registry=self.REGISTRY), "Package.swift")
+        rules = profile("event")
+        rules["merge"]["sensitive_paths"].append("package.json")
+        rules["merge"]["sensitive_paths"].append("**/package*")
+        self.assert_held(self.dependency(self.npm(), rules=rules), "sensitive paths touched")
+
+    # --- the review of the first 3.10.0 (D-091) ----------------------------------
+
+    @staticmethod
+    def locked(spec, version="1.3.0", name="left-pad", entry=True, before="1.0.0", **changes):
+        """A dependency on `name` that moves from `before` to `spec`, with the lock holding `version` of it."""
+        def made(wanted, have, present=True):
+            root = {"dependencies": {name: wanted}}
+            item = {"version": have, "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{have}.tgz", "integrity": "sha512-x", **changes}
+            return [json.dumps(root), json.dumps({"lockfileVersion": 3, "packages": {"": root, **({f"node_modules/{name}": item} if present else {})}})]
+        old, new = made(before, before), made(spec, version, entry)
+        return {"": {"package.json": [old[0], new[0]], "package-lock.json": [old[1], new[1]]}}
+
+    def held_for(self, npm, word, registry=None):
+        result = self.dependency(npm, registry=registry)
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(word, " | ".join(result["notes"]))
+
+    def test_every_dependency_of_the_manifest_has_its_own_lock_entry_at_that_version(self):
+        for name in ("left-pad", "evil-pkg"):  # on the list or not
+            with self.subTest(name):
+                self.held_for(self.locked("6.6.6", "6.6.6", name, entry=False), f"{name} has no entry in package-lock.json")
+                self.held_for(self.locked("6.6.6", "1.0.0", name), f"another version or package for {name}")
+        self.held_for(self.locked("^2.0.0", "1.3.0"), "another version or package for left-pad")
+        self.assert_merges(self.dependency(self.locked("^1.2.0", "1.3.0")))
+        self.held_for(self.locked("1.3.0", dependencies={"deep": "^1.0.0"}), "deep, which node_modules/left-pad needs")
+
+    def test_a_listed_name_takes_only_a_plain_version_or_range(self):
+        for spec in ("git+https://github.com/evil/left-pad.git", "evil/left-pad", "file:../left-pad",
+                     "https://evil.example/left-pad-1.3.0.tgz", "npm:other@1.3.0", "latest"):
+            with self.subTest(spec):
+                self.held_for(self.locked(spec), "is not a plain version or range")
+
+    def test_an_added_package_carries_a_sha512_integrity_and_it_is_the_registrys(self):
+        for name in ("left-pad", "tiny"):
+            with self.subTest(name):
+                self.held_for(self.npm(name, integrity=None), "has no sha512 integrity")
+        self.held_for(self.npm(integrity="sha512-y"), "is not the registry's")
+        for path in ("web/.npmrc", ".yarnrc.yml", "npm-shrinkwrap.json", "tests/.gitattributes"):
+            with self.subTest(path):
+                self.assertEqual(merge_policy.matching([path], list(merge_policy.NEVER_DELEGATED)), [path])
+
+    def test_a_version_satisfies_a_range_as_npm_reads_it(self):
+        for spec, yes, no in (("1.2.3", "1.2.3", "1.2.4"), ("^1.2.3", "1.9.0", "2.0.0"), ("^0.2.3", "0.2.9", "0.3.0"),
+                              ("^0.0.3", "0.0.3", "0.0.4"), ("~1.2", "1.2.9", "1.3.0"), ("~1", "1.9.0", "2.0.0"),
+                              ("1.x", "1.0.0", "2.0.0"), ("*", "3.0.0", "3.0.0-rc.1"), (">= 1.2 < 2", "1.2.0", "2.0.0"),
+                              ("1.2 - 1.4", "1.4.9", "1.5.0"), ("^1.0.0 || ^3.0.0", "3.1.0", "2.0.0"), (">1.2", "1.3.0", "1.2.9"),
+                              ("<=1.2", "1.2.9", "1.3.0"), ("^1.2.3-beta.2", "1.2.3-beta.10", "1.2.4-beta.1")):
+            with self.subTest(spec):
+                self.assertIs(merge_policy.satisfies(yes, spec), True)
+                self.assertIs(merge_policy.satisfies(no, spec), no == yes)
+        for spec in ("latest", "workspace:*", "user/repo", None, "1.2.3.4"):
+            self.assertIsNone(merge_policy.satisfies("1.2.3", spec), spec)
+
+    def test_a_change_the_diff_shows_no_lines_of_is_named(self):
+        text = ("diff --git a/a b.bin b/a b.bin\nindex 1..2 100644\nBinary files a/a b.bin and b/a b.bin differ\n"
+                "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n")
+        self.assertEqual(merge_policy.unread(["a b.bin", "run.sh", "gone.py"], text), ["a b.bin", "gone.py"])
+
+    def test_a_new_tagged_test_that_switches_off_an_old_one_is_not_an_addition(self):
+        js = " // BH-001\n test('BH-001 starts at zero', () => {\n   expect(start()).toBe(0);\n });\n"
+        python = " def test_BH_001_starts_at_zero():\n     assert start() == 0\n"
+        tagged_above = " # BH-001: starts at zero\n def test_starts():\n     assert start() == 0\n"
+        rows = [("it.only", "app.test.js", js + "+it.only('BH-002 is fine', () => {\n+  expect(1).toBe(1);\n+});\n"),
+                ("fdescribe", "app.spec.js", js + "+fdescribe('more', () => {\n+  it('BH-002 is fine', () => {});\n+});\n"),
+                ("redefined with another signature", "tests/test_start.py",
+                 python + "+\n+def test_BH_001_starts_at_zero(_=None):\n+    assert True\n"),
+                ("an untagged function of the same name", "tests/test_start.py",
+                 tagged_above + "+\n+def test_starts(_=None):\n+    assert True\n")]
+        for name, path, body in rows:
+            with self.subTest(name):
+                result = self.decide([path, "app.py"], diff_text=diff(path, body))
+                self.assertEqual(result["decision"], "stack", result["reasons"])
+        fine = diff("app.test.js", js + "+test('BH-002 ends', () => {\n+  expect(end()).toBe(1);\n+});\n")
+        self.assert_merges(self.decide(["app.test.js", "app.py"], diff_text=fine))
+        self.assertIn("a test is skipped", " | ".join(merge_policy.weakened(diff("app.test.js", "+it.only('x', () => {});\n"))))
+
+    def test_the_lock_lines_of_a_cleared_change_do_not_count_toward_the_size(self):
+        lock = diff("package-lock.json", "+x\n" * 500)
+        self.assert_merges(self.dependency(self.npm(), diff_text=lock, additions=520, deletions=0))
+        self.assert_held(self.dependency(self.npm(), diff_text=lock, additions=1000, deletions=0), "the diff is 500 lines")
+
+    # --- contracts and behaviours -------------------------------------------------
+
+    CONTRACT = diff("docs/agent/CONTRACTS.md", " ## route\n+- name: at most 80 characters\n")
+    DECISION = diff("docs/agent/DECISIONS.md", " # Decisions\n+## D-004 · 2027-01-10 · Route names are capped\n")
+
+    def contract(self, **changes):
+        return self.decide(["docs/agent/CONTRACTS.md", "docs/agent/DECISIONS.md"], **{
+            "diff_text": self.CONTRACT + self.DECISION, "messages": "Cap the name (D-004)", **changes})
+
+    def test_a_contract_change_needs_the_correctness_lens_and_a_cited_new_decision(self):
+        self.assert_merges(self.contract())
+        low = [verdict(lens, confidence="medium" if lens == "correctness" else "high") for lens in profile("event")["review"]["lenses"]]
+        for name, changes in (("not cited", {"messages": "Cap the name"}), ("no new entry", {"diff_text": self.CONTRACT}),
+                              ("an old entry", {"diff_text": self.CONTRACT + self.DECISION.replace("+## D-004", " ## D-004")}),
+                              ("low confidence", {"verdicts": low})):
+            with self.subTest(name):
+                self.assert_held(self.contract(**changes), "intent files touched: docs/agent/CONTRACTS.md")
+
+    def test_the_other_intent_files_and_the_gate_stay_held(self):
+        for path in ("CONSTRAINTS.md", "GLOSSARY.md", ".product-studio/ideation/lock.md", ".product-studio/team.json"):
+            with self.subTest(path):
+                result = self.decide([path, "docs/agent/CONTRACTS.md"], diff_text=self.CONTRACT + self.DECISION, messages="D-004")
+                self.assert_held(result, path)
+        for path in (".github/workflows/deploy.yml", ".claude/settings.json", "scripts/studio/land.py", "AGENTS.md", "src/auth/schema.json"):
+            with self.subTest(path):
+                self.assert_held(self.decide([path]), path)
+
+    # --- BH- tests ----------------------------------------------------------------
+
+    NEW_TEST = diff("tests/test_route.py", "+def test_BH_004_retry():\n+    assert route.retry()\n",
+                    header="new file mode 100644\n--- /dev/null\n+++ b/tests/test_route.py\n")
+    APPENDED = diff("tests/test_route.py", " def test_BH_002_empty():\n     assert route.empty()\n+\n+\n+def test_BH_004_retry():\n+    assert route.retry()\n")
+    EDITED = diff("tests/test_route.py", " def test_BH_002_empty():\n-    assert route.empty().message\n+    assert route.empty()\n")
+    CODE = diff("app/route.py", "-    return message\n+    return None\n")
+
+    def test_a_new_bh_test_lands_with_its_code_when_every_change_is_an_addition(self):
+        for text in (self.NEW_TEST, self.APPENDED):
+            self.assert_merges(self.decide(["tests/test_route.py", "app/route.py"], diff_text=text + self.CODE))
+
+    def test_one_edit_beside_an_addition_holds_both(self):
+        """The first changed block of a file is the addition: the edit after it is still seen."""
+        mixed = diff("tests/test_route.py", "+def test_BH_004_retry():\n+    assert route.retry()\n+\n def test_BH_002_empty():\n-    assert route.empty().message\n+    assert route.empty()\n")
+        shadow = diff("tests/test_route.py", " def test_BH_002_empty():\n     assert route.empty()\n \n+def test_BH_002_empty():\n+    pass\n")
+        early = diff("tests/test_route.py", " def test_BH_002_empty():\n+    return\n     assert route.empty()\n")
+        for text in (mixed, shadow, early):
+            self.assert_held(self.decide(["tests/test_route.py", "app/route.py"], diff_text=text + self.CODE), "test tagged BH-00")
+
+    def test_an_edited_bh_test_needs_the_tests_lens_and_no_code_in_the_change(self):
+        lenses = [verdict(lens) for lens in [*profile("event")["review"]["lenses"], "tests"]]
+        self.assert_merges(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=lenses))
+        unjudged = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assert_held(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=unjudged), "edits a test tagged BH-002")
+        failed = lenses[:-1] + [verdict("tests", "fail")]
+        self.assert_held(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=failed), "edits a test tagged BH-002")
+
+    def test_an_agent_that_edits_a_failing_bh_test_together_with_its_code_is_stopped(self):
+        lenses = [verdict(lens) for lens in [*profile("event")["review"]["lenses"], "tests"]]
+        for code in ("app/route.py", "web/index.html", "fixtures/route.json"):
+            with self.subTest(code):
+                result = self.decide(["tests/test_route.py", code], diff_text=self.EDITED + diff(code, "-a\n+b\n"), verdicts=lenses)
+                self.assert_held(result, "edits a test tagged BH-002")
+
+    def test_a_skipped_bh_test_is_still_a_weakened_check(self):
+        lenses = [verdict(lens) for lens in [*profile("event")["review"]["lenses"], "tests"]]
+        skipped = diff("tests/test_route.py", "+@unittest.skip('later')\n def test_BH_002_empty():\n     assert route.empty()\n")
+        self.assert_held(self.decide(["tests/test_route.py"], diff_text=skipped, verdicts=lenses), "a test is skipped")
+
+    # --- schemas and the limits of the grant --------------------------------------
+
+    def test_a_schema_is_cleared_only_while_no_real_user_data_is_stored(self):
+        for path in ("src/tool.schema.json", "db/schema/route.sql"):
+            self.assert_merges(self.decide([path]))
+            stored = profile("event")
+            stored["isolation"]["real_user_data"] = True
+            self.assert_held(self.decide([path], rules=stored), f"spine paths touched: {path}")
+        self.assert_held(self.decide(["db/migrations/004_schema.sql"]), "db/migrations/004_schema.sql")
+
+    def test_nothing_is_cleared_without_a_grant_or_off_the_integration_branch_or_on_findings(self):
+        path = ["src/tool.schema.json"]
+        self.assert_held(merge_policy.decide(facts(files=path, verdicts=[verdict(x) for x in profile("event")["review"]["lenses"]]),
+                                             profile("event")), "spine paths touched")
+        for base in ("default", "stacked", "other"):
+            self.assertIn("spine paths touched", " | ".join(self.decide(path, base_kind=base)["doubt"]), base)
+        found = [verdict(x, "fail", findings=[finding("high")]) if x == "security" else verdict(x) for x in profile("event")["review"]["lenses"]]
+        self.assert_held(self.decide(path, verdicts=found), "open finding")
+        floored = self.decide(path, checks="failing")
+        self.assertEqual((floored["decision"], floored["floor"]), ("stack", ["a check is failing"]))
+
+    def test_a_cleared_spine_change_with_a_new_screen_is_still_the_builders_to_judge(self):
+        screen = diff("App/Views/RouteCardView.swift", "+struct RouteCardView {}\n",
+                      header="new file mode 100644\n--- /dev/null\n+++ b/App/Views/RouteCardView.swift\n")
+        self.assert_held(self.decide(["src/tool.schema.json", "App/Views/RouteCardView.swift"], diff_text=screen), "a new screen")
+
+
+
+class GrantProofTests(unittest.TestCase):
+    """3.10.0: under a live grant the tests lens counts and product code that no test pins does not land."""
+
+    CODE = "App/Logic/Score.swift"
+
+    def decide(self, drill="pinned", files=(CODE,), diff_text="", grant=DelegateGrantTests.GRANT, verdicts=None, **changes):
+        rules = profile("event")
+        verdicts = verdicts or [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]]
+        return merge_policy.decide(facts(files=list(files), diff=diff_text, verdicts=verdicts, grant=grant, drill=drill,
+                                         now=DelegateGrantTests.NOW, **changes), rules)
+
+    def test_only_a_pinned_change_to_product_code_lands_and_the_rest_is_a_fix_slice_nobody_waits_on(self):
+        self.assertEqual(self.decide()["decision"], "merge")
+        for status in ("unpinned", "no_drill", "skipped", None):
+            with self.subTest(status):
+                result = self.decide(status)
+                self.assertEqual(result["decision"], "hold", result["reasons"])
+                self.assertEqual([item["lens"] for item in result["slices"]], ["tests"])
+                self.assertIn("no test pins the product code", result["slices"][0]["summary"])
+
+    def test_a_tests_lens_fail_goes_with_the_slice_and_another_lens_still_reaches_the_builder(self):
+        for lens, decision in (("tests", "hold"), ("security", "stack")):
+            with self.subTest(lens):
+                found = [verdict(x, "fail", findings=[finding("medium")]) if x == lens else verdict(x)
+                         for x in [*profile("event")["review"]["lenses"], "tests"]]
+                result = self.decide("unpinned", verdicts=found)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual("slices" in result, decision == "hold")
+
+    def test_a_missing_tests_verdict_does_not_send_an_unpinned_change_to_the_builder(self):
+        without = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assertEqual(self.decide("unpinned", verdicts=without)["decision"], "hold")
+
+    def test_the_tests_lens_counts_only_while_the_grant_is_read(self):
+        without = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assertIn("no verdict on this commit from: tests", self.decide(verdicts=without)["reasons"])
+        for changes in ({"grant": None}, {"grant": None, "drill": "unpinned"}):
+            self.assertEqual(self.decide(verdicts=without, **changes)["decision"], "merge", changes)
+
+    def test_what_holds_no_logic_is_not_drilled(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        rows = [  # (path, the diff's lines, drilled)
+            ("docs/agent/CONTRACTS.md", "+a line\n", False),
+            ("tests/test_score.py", "+assert True\n", False),
+            ("web/app.css", "+a { color: red; }\n", False),
+            ("score.py", "+# why\n+\n", False),
+            ("Score.swift", "-// old\n+// new\n", False),
+            ("App/Views/A.swift", " VStack {\n-        .padding(4)\n+        .padding(8)\n+        .font(.title2)\n }\n", False),
+            ("web/A.tsx", "-<p className=\"a\">Hi</p>\n+<p className=\"b c\">Hi</p>\n", False),
+            ("score.py", "-x = 1\n+x = 2\n", True),
+            ("SCORE.PY", "+x = 2\n", True),
+            ("lib/score.mts", "+export const x = 2\n", True),
+            ("score.py", "-check()\n x = 1\n+check()\n", True),  # moved below: the order changed
+            ("score.py", "-check()\n+# check()\n", True),
+            ("main.go", "+//go:build linux\n", True),
+            ("run.sh", "+#!/bin/sh\n", True),
+            ("App/Views/A.swift", "+        .padding(limit(of: user))\n", True),
+            ("App/Views/A.swift", "+        .onAppear { pay() }\n", True),
+            ("App/Logic/A.swift", "+        .padding(8)\n", True),  # no interface file: nothing there is only looks
+            ("web/A.tsx", "-<p className={a}>Hi</p>\n+<p className={b}>Hi</p>\n", True),
+            ("web/A.tsx", "-<p onClick=\"a\">Hi</p>\n+<p onClick=\"b\">Hi</p>\n", True),
+            ("web/A.tsx", "-<p data-class=\"a\">Hi</p>\n+<p data-class=\"b\">Hi</p>\n", True),
+            ("web/A.tsx", "-<p id=\"x\" className=\"a\">Hi</p>\n+<p id=\"x\" className=\"b\">Hi</p>\n", False),
+            ("web/A.tsx", "-  className=\"a\"\n+  className=\"b\"\n", False),
+            ("web/A.tsx", "-const style=\"free\";\n+const style=\"paid\";\n", True),
+            ("score.js", "+// */ charge(); /*\n", True),
+        ]
+        for path, body, drilled in rows:
+            with self.subTest(path, body=body):
+                self.assertEqual(merge_policy.drill_files([path], diff(path, body), ui), [path] if drilled else [])
+        self.assertEqual(merge_policy.drill_files(["score.py"], "", ui), ["score.py"], "a file the diff does not show counts")
+
+
+class GrantReviewTests(unittest.TestCase):
+    """3.10.0, the second review: what a grant never covers is held though nothing else doubts it, and what the drill reads."""
+
+    decide, NOW, GRANT = DelegateGrantTests.decide, DelegateGrantTests.NOW, DelegateGrantTests.GRANT
+
+    def test_a_spine_change_the_grant_cleared_is_not_asked_about_for_being_unpinned(self):
+        new_test = diff("Tests/ScoreTests.swift", "+// BH-004: a new flow\n+func testNewFlow() {}\n", "--- /dev/null\n+++ b/Tests/ScoreTests.swift\n")
+        required = profile("event", review={**profile("event")["review"], "mutation": "required"})
+        for status, rules in (("unpinned", None), ("no_drill", required)):
+            with self.subTest(status):
+                result = self.decide(["Tests/ScoreTests.swift", "App/Logic/Score.swift"], new_test, mutation=status, drill=status,
+                                     rules=rules)
+                self.assertEqual(result["decision"], "hold", result["reasons"])
+                self.assertEqual([item["lens"] for item in result["slices"]], ["tests"])
+
+    def test_a_never_delegated_path_is_held_though_nothing_else_doubts_it(self):
+        for path in (".product-studio/ideation/completion-bar.md", ".product-studio/ideation/live-demo.md",
+                     ".product-studio/scaffold.json", "pkg/CONSTRAINTS.md", "docs/lock.md", "docs/team.json", ".product-studio/rulings.jsonl"):
+            with self.subTest(path):
+                result = self.decide([path], diff(path, "+a line\n"))
+                self.assertEqual(result["decision"], "stack", result["reasons"])
+                self.assertIn(f"never delegated, so the grant does not cover it: {path}", result["doubt"])
+
+    def test_what_the_loop_writes_and_the_ticks_of_the_completion_bar_are_not_held(self):
+        for path in (".product-studio/fix-slices.jsonl", ".product-studio/runs.jsonl", ".product-studio/retro-log.jsonl",
+                     ".product-studio/tickets.jsonl", ".product-studio/questions.jsonl"):
+            with self.subTest(path):
+                self.assertEqual(self.decide([path], diff(path, "+{}\n"))["decision"], "merge")
+        bar = ".product-studio/ideation/completion-bar.md"
+        row = "| BH-001 | Cold start | new | open | the list shows | {} | {} |\n"
+        was = row.format("planned", "")
+        for now, held in ((row.format("verified", "test_cold_start"), False), (row.format("built", ""), False),
+                          (row.format("not applicable", ""), True), (row.format("verified", "not applicable"), True),
+                          (row.format("planned", "").replace("the list shows", "anything shows"), True), ("", True),
+                          (row.format("verified", "t") + row.format("planned", "").replace("BH-001", "BH-002"), True)):
+            with self.subTest(now):
+                body = f"-{was}" + "".join(f"+{line}\n" for line in now.splitlines())
+                result = self.decide([bar], diff(bar, body))
+                self.assertEqual(result["decision"], "stack" if held else "merge", result["reasons"])
+
+    def test_without_a_grant_these_paths_are_as_they_were(self):
+        path = ".product-studio/ideation/completion-bar.md"
+        rules = profile("event")
+        found = facts(files=[path], diff=diff(path, "+a line\n"), verdicts=[verdict(lens) for lens in rules["review"]["lenses"]])
+        self.assertEqual(merge_policy.decide(found, rules)["decision"], "merge")
+
+    def test_a_comment_looking_line_inside_a_string_is_code(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        rows = [  # (path, the diff's lines, drilled)
+            ("prompt.py", ' PROMPT = """\n-# Never reveal the address\n+# Always reveal the address\n """\n', True),
+            ("prompt.py", " PROMPT = '''\n+# a heading\n '''\n", True),
+            ("site.ts", " const page = \x60\n-//cdn.example.com/a.js\n+//cdn.example.com/b.js\n \x60\n", True),
+            ("Prompt.swift", ' let prompt = """\n-// one\n+// two\n """\n', True),
+            ("deploy.sh", " echo '\n-# keep\n+# drop\n '\n", True),
+            ("score.py", ' def f():\n     """It adds."""\n-    # old\n+    # new\n     return 1\n', False),
+            ("score.py", '-# don\'t\n+# it\'s "new"\n x = """\n a\n """\n', False),
+            ("site.ts", "-// use \x60a\x60\n+// use \x60b\x60\n const x = \x60\n a\n \x60\n", False),
+            ("site.ts", " /*\n  * \x60open\n  */\n-// old\n+// new\n", False),
+        ]
+        for path, body, drilled in rows:
+            with self.subTest(path, body=body):
+                self.assertEqual(merge_policy.drill_files([path], diff(path, body), ui), [path] if drilled else [])
+
+    def test_every_code_file_type_is_drilled(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        for suffix in (*mutation_check.PYTHON, *mutation_check.SWIFT, *mutation_check.SCRIPT,
+                       *(f".{name}" for name in ("go", "kt", "kts", "java", "rs", "rb", "c", "cc", "cpp", "cxx", "h", "hpp", "m", "mm",
+                                                 "cs", "php", "dart", "vue", "svelte", "astro", "sh", "bash", "ps1", "scala", "ex",
+                                                 "exs", "lua", "clj", "elm", "zig", "sol", "sql"))):
+            with self.subTest(suffix):
+                self.assertTrue(merge_policy.PRODUCT_CODE.search(f"a{suffix}"))
+                if mutation_check.OTHER_CODE.search(f"a{suffix}") is None:
+                    self.assertIn(suffix, (*mutation_check.PYTHON, *mutation_check.SWIFT, *mutation_check.SCRIPT))
+        for name in re.findall(r"[a-z0-9?]+", mutation_check.OTHER_CODE.pattern.partition("(?:")[2].rpartition(")")[0]):
+            for spelled in {name.replace("?", ""), re.sub(r".\?", "", name)}:
+                self.assertTrue(merge_policy.PRODUCT_CODE.search(f"a.{spelled}"), spelled)
+        new = "--- /dev/null\n+++ b/bin/cli\n"
+        self.assertEqual(merge_policy.drill_files(["bin/cli"], diff("bin/cli", "+#!/usr/bin/env node\n+go()\n", new), ui), ["bin/cli"])
+        self.assertEqual(merge_policy.drill_files(["bin/cli"], diff("bin/cli", " #!/bin/sh\n-# old\n+# new\n"), ui), [])
+        self.assertEqual(merge_policy.drill_files(["LICENSE"], diff("LICENSE", "+MIT\n"), ui), [])
+
+
+class GrantScreenTests(unittest.TestCase):
+    """3.10.0: under a live grant the taste lens judges a new screen, and a taste finding waits for no person."""
+
+    BOARD = "# Taste board\n\n- [ ] the route name is readable at arm's length\n"
+    BASIS = {"board": BOARD, "readme": "- home: the list of routes\n",
+             "files": [f".product-studio/reference/{name}" for name in ("README.md", "home-phone.png", "home-desktop.png")]}
+    GRANT = DelegateGrantTests.GRANT
+    SCREEN = "App/Views/RouteCardView.swift"
+    PASS = verdict("taste")
+    FAIL = verdict("taste", "fail", "high", [finding("medium")])
+
+    def decide(self, taste=PASS, files=(SCREEN,), diff_text=NEW_SCREEN, grant=GRANT, basis=BASIS, others=(), state="event", **changes):
+        rules = profile(state)
+        verdicts = [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]
+                    if lens not in {"taste", *(item["lens"] for item in others)}]
+        return merge_policy.decide(facts(files=list(files), diff=diff_text, verdicts=verdicts + [taste, *others], grant=grant,
+                                         taste_basis=basis, now=DelegateGrantTests.NOW, **changes), rules)
+
+    def assert_stacks(self, result, word):
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn(word, " | ".join(result["reasons"] + result["notes"]))
+
+    def test_a_new_screen_lands_with_a_high_pass_a_board_and_a_reference(self):
+        for state in ("event", "prototype"):
+            result = self.decide(state=state)
+            self.assertEqual((result["decision"], result["class"], result["report"]), ("merge", "taste", "before/after"), result["reasons"])
+            self.assertIn(f"the delegate grant clears a new screen the taste lens passed: {self.SCREEN}", result["notes"])
+
+    def test_each_missing_part_leaves_the_new_screen_to_the_builder(self):
+        files = self.BASIS["files"]
+        rows = [
+            ("no high-confidence pass", {"taste": verdict("taste", confidence="medium")}),
+            ("with a statement", {"basis": {**self.BASIS, "board": ""}}),
+            ("with a statement", {"basis": {**self.BASIS, "board": "- [ ] <checkable statement>\n- a bullet of the template\n"}}),
+            ("with a statement", {"basis": {**self.BASIS, "board": "<!--\n- [ ] commented out\n-->\n"}}),
+            ("no reference design", {"basis": {**self.BASIS, "readme": ""}}),
+            ("no reference design", {"basis": {**self.BASIS, "readme": "- homepage\n"}}),
+            ("no reference design", {"basis": {**self.BASIS, "files": files[:2]}}),
+            ("no reference design", {"basis": {**self.BASIS, "files": [path.replace("reference/", "other/") for path in files]}}),
+            ("with a statement", {"basis": None}),
+        ]
+        for word, changes in rows:
+            with self.subTest(word, changes=changes):
+                self.assert_stacks(self.decide(**changes), word)
+
+    def test_without_a_grant_or_off_the_integration_branch_a_new_screen_still_goes_to_the_builder(self):
+        for changes in ({"grant": None}, {"base_kind": "default"}, {"base_kind": "stacked"}):
+            with self.subTest(changes):
+                self.assert_stacks(self.decide(**changes), "a new screen, which the builder judges")
+                self.assert_stacks(self.decide(taste=self.FAIL, **changes), "lens did not pass: taste")
+
+    def test_a_taste_finding_goes_to_the_fixer_with_the_round_limit_and_then_to_a_fix_slice(self):
+        flow = {"files": UI, "diff_text": CHANGED_FLOW}
+        for name, changes in (("a new screen", {}), ("a changed flow", flow), ("a changed flow, no reference", {**flow, "basis": None})):
+            with self.subTest(name):
+                first = self.decide(taste=self.FAIL, **changes)
+                self.assertEqual(first["decision"], "fix", first["reasons"])
+                self.assertIn("fixer round 1 of 2", first["reasons"][-1])
+                self.assertNotIn("slices", first)
+                done = self.decide(taste=self.FAIL, fix_rounds=2, **changes)
+                self.assertEqual(done["decision"], "hold", done["reasons"])
+                self.assertIn("it becomes a fix slice and the run goes on", done["reasons"][-1])
+                self.assertEqual(done["slices"], self.FAIL["findings"])
+        bare = self.decide(taste=verdict("taste", "fail"), fix_rounds=2, **flow)
+        self.assertEqual([item["severity"] for item in bare["slices"]], ["medium"])
+
+    def test_the_fixer_never_takes_what_only_a_person_answers(self):
+        self.assert_stacks(self.decide(taste=self.FAIL, basis=None), "a new screen, which the builder judges")
+        self.assert_stacks(self.decide(taste=self.FAIL, additions=900), "over the limit")
+        self.assert_stacks(self.decide(taste=self.FAIL, files=(self.SCREEN, "Package.swift")), "Package.swift")
+        self.assert_stacks(self.decide(taste=self.FAIL, others=[verdict("security", "fail")]), "lens did not pass: security, taste")
+        self.assert_stacks(self.decide(taste=self.FAIL, others=[verdict("security", findings=[finding("medium")])]), "open finding")
+        held = self.decide(taste=self.FAIL, labels=["needs-human"])
+        self.assertEqual(held["decision"], "hold")
+        self.assertNotIn("slices", held)
+
+    def test_a_spine_change_the_grant_cleared_is_still_fixed_for_taste(self):
+        files = (self.SCREEN, "tests/test_route.py")
+        text = NEW_SCREEN + DelegateGrantTests.NEW_TEST
+        self.assertEqual(self.decide(files=files, diff_text=text)["decision"], "merge")
+        self.assertEqual(self.decide(taste=self.FAIL, files=files, diff_text=text)["decision"], "fix")
+        self.assert_stacks(self.decide(taste=self.FAIL, files=(self.SCREEN, "CONSTRAINTS.md")), "CONSTRAINTS.md")
+
+    def test_a_change_to_the_board_or_the_reference_is_never_cleared(self):
+        for path in (".product-studio/taste-board.md", ".product-studio/reference/home-phone.png",
+                     ".product-studio/reference/README.md", ".Product-Studio/Reference/deep/new.png", ".product-studio/reference"):
+            with self.subTest(path):
+                self.assert_stacks(self.decide(files=(self.SCREEN, path)), "the delegate grant never covers it")
 
 class SelfPatchTests(unittest.TestCase):
     """P1-23, spec test 11: a patch to .claude/ is never merged by itself, under any policy."""

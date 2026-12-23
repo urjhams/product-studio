@@ -22,7 +22,8 @@ Paths that start with `references/` or `templates/` are inside this skill's dire
 1. Read the project: `python3 scripts/studio/studio.py show`. No project file: ask the state and the plan profile first (`../product-studio/references/setup.md`). A repository that never used the studio runs setup, then goes on.
 2. **Discover tools**: which search and fetch tools this session has, against `studio.py show capabilities.research`. Every outside claim needs a source and its access date, or is written as not verified.
 3. **Read the budget**: `studio.py show capabilities.budget`. Research and review run in small batches of mid-tier subagents at low or medium effort; the verdict is the one read worth the strong tier.
-4. If `ideation-lab` created a field expert, it can answer one question here: what the field needs before a real launch.
+4. A delegate grant still in `studio.py show profile`: `studio.py delegate off`, on the integration branch (`production` drops it).
+5. If `ideation-lab` created a field expert, it can answer one question here: what the field needs before a real launch.
 
 ## 2. Gather the evidence
 

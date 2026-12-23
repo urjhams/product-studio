@@ -111,9 +111,20 @@
       "exec": true,
       "fill": false,
       "when": {
-        "field": "profile.review.mutation",
-        "in": [
-          "required"
+        "any": [
+          {
+            "field": "profile.review.mutation",
+            "in": [
+              "required"
+            ]
+          },
+          {
+            "field": "state",
+            "in": [
+              "event",
+              "prototype"
+            ]
+          }
         ]
       }
     },
@@ -123,9 +134,20 @@
       "exec": true,
       "fill": false,
       "when": {
-        "field": "profile.review.mutation",
-        "in": [
-          "required"
+        "any": [
+          {
+            "field": "profile.review.mutation",
+            "in": [
+              "required"
+            ]
+          },
+          {
+            "field": "state",
+            "in": [
+              "event",
+              "prototype"
+            ]
+          }
         ]
       }
     },
@@ -247,7 +269,9 @@
           ],
           "ask": [
             "Bash(scripts/studio/land.py approved:*)",
-            "Bash(python3 scripts/studio/land.py approved:*)"
+            "Bash(python3 scripts/studio/land.py approved:*)",
+            "Bash(scripts/studio/studio.py delegate:*)",
+            "Bash(python3 scripts/studio/studio.py delegate:*)"
           ],
           "allow": [
             "Bash(python3 scripts/studio/studio.py show:*)",
@@ -493,6 +517,8 @@
           "allow": [
             "Bash(scripts/studio/land.py commit:*)",
             "Bash(python3 scripts/studio/land.py commit:*)",
+            "Bash(scripts/studio/land.py land:*)",
+            "Bash(python3 scripts/studio/land.py land:*)",
             "Bash(scripts/studio/land.py checkpoint)",
             "Bash(python3 scripts/studio/land.py checkpoint)"
           ],
@@ -500,6 +526,41 @@
             "Bash(scripts/studio/land.py promote)",
             "Bash(python3 scripts/studio/land.py promote)"
           ]
+        }
+      }
+    },
+    {
+      "name": "agent worktrees start at HEAD",
+      "answers": "seen elsewhere: Claude Code makes an agent's worktree from the default branch unless worktree.baseRef is head, and in trunk mode that branch is behind the integration branch; 2026-12-22; code.claude.com/docs/en/worktrees",
+      "kind": "convenience",
+      "when": {
+        "field": "profile.integration.mode",
+        "in": [
+          "trunk"
+        ]
+      },
+      "add": {
+        "set": {
+          "worktree": {
+            "baseRef": "head"
+          }
+        }
+      }
+    },
+    {
+      "name": "subagents default to sonnet",
+      "answers": "seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; code.claude.com/docs/en/sub-agents",
+      "kind": "convenience",
+      "when": {
+        "field": "state",
+        "in": [
+          "event",
+          "prototype"
+        ]
+      },
+      "add": {
+        "env": {
+          "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
         }
       }
     },

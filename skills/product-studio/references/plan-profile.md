@@ -28,6 +28,7 @@ Effort: `low` for lookups, `medium` by default, `high` for judges.
 
 - The per-role table is `show capabilities.budget.roles`. Generated agent files get their `model` and `effort` from it.
 - Every spawn names a model and an effort, including one-off subagents. If the role is not in the table, pick the lowest tier that fits and say why in one line.
+- In `event` and `prototype` the install sets `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`: an agent with no named model runs on it, not on the session's model. A value the project's settings already have stays. The strong tier stays `opus`, also when the session runs on a stronger model.
 - To map the strong tier to another model: `studio.py set budget.models.strong=<alias>`. One place, every role follows.
 - Subagent frontmatter has no `temperature` field and ignores unknown fields without an error. Variety comes from structure: different lenses, fresh contexts, a separate critic.
 
@@ -43,7 +44,13 @@ When a workflow is not available, is switched off, or would pass the guard, use 
 
 ## The guard
 
-The guard is `advisory`: watch the usage window and stop fanning out at the percentage.
+The guard is `advisory`: watch the usage window and stop fanning out at the percentage. At the limit itself Claude Code waits for the reset and goes on by itself: build no wait.
+
+## Under Ultracode
+
+The workflow's own concurrency limit applies, not `concurrency`. Count writers separately: at most as many as there are lanes with their own files.
+
+The lead session of a delegate run is `profile.lead`: `model` (`fable` or `opus`), `effort` and `ultracode`, set with `studio.py set` and printed by `studio.py preflight`.
 
 ## Plan profile and agents
 

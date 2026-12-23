@@ -22,10 +22,22 @@
   land.py commit -m <msg> -- <paths>
                                trunk mode: run the free gate and commit exactly these paths on the
                                integration branch, then push; a sensitive or spine path, or a gate file
-                               that differs from the integration branch, is refused
+                               that differs from the integration branch, is refused. With a live delegate grant, product
+                               code that no test pins (revert-and-rerun) is not pushed: it is a fix slice (land too)
+  land.py land <branch>        trunk mode, from any worktree: merge the branch into origin/<integration> in a temporary
+                               worktree, refuse what commit refuses, gates.setup_cmd, else npm ci when there is a lockfile,
+                               run the free gate there, push. Refused too: work of a stacked or needs-human pull
+                               request, or a failing verdict on the branch head. One landing at a time: commit,
+                               checkpoint and auto's merge wait too
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
-                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
-                               It never moves the release branch: the report asks the person to promote
+                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report. A lock.md
+                               changed since it was last read is printed first, with old and new lines.
+                               The report asks the person to promote. With a live delegate grant (studio.py delegate) it
+                               promotes by itself, unless a finding is high or critical, no smoke test is set, a gate file
+                               differs or the live check failed twice in a row; then it runs gates.live_cmd and, on a
+                               failure, puts the previous version back on the integration and release branches. Under a
+                               grant the tests lens reviews too, and it promotes only when the suite passes twice and
+                               every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -33,7 +45,7 @@
                                not Read and write: only the token's page shows it (D-035). `auto` checks once and
                                only reports
 
-In trunk mode commit, checkpoint and promote read the project file from origin/<integration>, never from the
+In trunk mode commit, land, checkpoint and promote read the project file from origin/<integration>, never from the
 checkout, and promote moves only to a tag the checkpoint recorded and pushed. auto, approved and status run the
 base branch's copy of scripts/studio from a temporary folder (D-005), so a pull request never judges itself.
 
@@ -46,17 +58,23 @@ Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 wai
 from __future__ import annotations
 
 import argparse
+import difflib
 import datetime as dt
+import fcntl
+import functools
 import io
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 sys.dont_write_bytecode = True  # a __pycache__ beside this script would make the tree look dirty
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -73,13 +91,22 @@ CHECKPOINT_TAG = re.compile(r"checkpoint-([1-9][0-9]*)")  # exactly: checkpoint-
 FIX_SLICES = ".product-studio/fix-slices.jsonl"
 RUNS_FILE = ".product-studio/runs.jsonl"  # the run trace (spec 4.12): one line per run, outside any context window
 RETRO_LOG, TICKETS = ".product-studio/retro-log.jsonl", ".product-studio/tickets.jsonl"  # D-004: low findings, findings outside the diff
+LIVE_FAILURES = "live-failures"  # in store(): failed live checks in a row; studio.py delegate on removes it
+LIVE_LIMIT = 2  # after this many, a delegate grant promotes nothing more
 MAX_QUESTIONS = 3  # a report a person reads at a glance; the rest waits in `land.py summary`
 WHOLE_FILE = "--unified=1000000"  # every changed file whole, so the classifier sees the test around each hunk
 BASE_COPY = "STUDIO_BASE_COPY"  # D-005: the folder of the base branch's copy that decides; set by the run that made it
+GATE_TIMEOUT = 30 * 60  # seconds for one gate command, so a hung test cannot hold the landing lock for ever
+# Every file as text, whatever .gitattributes, a NUL byte or this clone's diff settings say: a hidden line is not judged.
+CLASSIFIER_DIFF = ("-c", "core.quotepath=false", "diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                   "--text", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", WHOLE_FILE)
+# A commit or a push of a judged object runs no hook: core.hooksPath may name a folder the change itself writes.
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
-def run(*args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    done = subprocess.run(list(args), capture_output=True, text=True, cwd=cwd)
+def run(*args: str, check: bool = True, cwd: Path | None = None,
+        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    done = subprocess.run(list(args), capture_output=True, text=True, cwd=cwd, env=env)
     if check and done.returncode != 0:
         raise SystemExit(f"error: {' '.join(args[:4])} failed: {done.stderr.strip() or done.stdout.strip()}")
     return done
@@ -104,15 +131,36 @@ def load_project() -> dict[str, Any]:
         raise SystemExit("error: no readable .product-studio/project.json: the merge policy has nothing to read")
 
 
-def base_project(base: str) -> dict[str, Any] | None:
-    """The policy a decision uses: the base branch's copy, which this branch's agent cannot edit."""
-    shown = run("git", "show", f"origin/{base}:{PROJECT_FILE}", check=False)
+def fetched(branch: str, missing_ok: bool = False) -> str:
+    """The commit origin's branch holds now. Never the tracking ref as it stands: a plain fetch moves it only where
+    remote.origin.fetch says so, and any command can write it, so a grant committed locally would read as origin's. A
+    forced refspec, then ls-remote of where a push goes, must agree. With missing_ok, "" for a branch origin lacks."""
+    ref = f"refs/remotes/origin/{branch}"
+    if missing_ok and run("git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}", check=False).returncode == 2:
+        return ""
+    pushes = git("remote", "get-url", "--push", "--all", "origin").splitlines()
+    places = ["origin"] if pushes == git("remote", "get-url", "--all", "origin").splitlines()[:1] else pushes
+    for attempt in range(3):  # a branch that moves between the two reads is read again
+        run("git", "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{branch}:{ref}")
+        sha = git("rev-parse", "--verify", "-q", ref, check=False)
+        listed = [dict((name, found) for found, name in (line.split("\t", 1) for line in
+                                                        git("ls-remote", place, f"refs/heads/{branch}").splitlines()))
+                  for place in places]
+        if sha and all(refs.get(f"refs/heads/{branch}") == sha for refs in listed):
+            return sha
+    raise SystemExit(f"error: {ref} is not what origin holds for {branch}: check remote.origin in this clone's git config")
+
+
+def base_project(base: str, name: str = "") -> dict[str, Any] | None:
+    """The policy a decision uses: the base branch's copy, which this branch's agent cannot edit. `base` is the commit
+    fetched() returned, `name` the branch it is, for the message."""
+    shown = run("git", "show", f"{base}:{PROJECT_FILE}", check=False)
     if shown.returncode != 0:
         return None
     try:
         return json.loads(shown.stdout)
     except json.JSONDecodeError:
-        raise SystemExit(f"error: {PROJECT_FILE} on {base} is not valid JSON: fix it on {base}, the merge policy is read from there")
+        raise SystemExit(f"error: {PROJECT_FILE} on {name or base} is not valid JSON: fix it on {name or base}, the merge policy is read from there")
 
 
 def store() -> Path:
@@ -207,18 +255,18 @@ def changed_files(info: dict[str, Any], base: str) -> tuple[list[str], int]:
     head = info["headRefOid"]
     git("fetch", "--quiet", "origin", info["headRefName"], check=False)
     if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0:
-        diff = run("git", "diff", "--name-only", "-z", "--no-renames", f"origin/{base}...{head}", "--", check=False)
+        diff = run("git", "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}", "--", check=False)
         if diff.returncode == 0:
             paths |= {path for path in diff.stdout.split("\0") if path}
     return sorted(paths), max(0, int(info.get("changedFiles") or 0) - len(paths))
 
 
 def project_versions(base: str, head: str) -> dict[str, str | bool | None]:
-    """D-029: the project file at the merge base of origin/<base> and the head, and at the head, as git shows them; None
+    """D-029: the project file at the merge base of the base commit and the head, and at the head, as git shows them; None
     where git cannot (a new or deleted file, a commit not fetched). merge_policy.project_change judges the two.
     D-033: "filters_registries" is True only when the project's scripts/studio/studio.py defines KNOWN_REGISTRIES at
     both: a 3.2.0 copy, edited or not yet refreshed by the install (D-034), adds any registry host to the allowlist."""
-    fork = run("git", "merge-base", f"origin/{base}", head, check=False).stdout.strip()
+    fork = run("git", "merge-base", base, head, check=False).stdout.strip()
 
     def show(ref: str, path: str = PROJECT_FILE) -> str | None:
         done = run("git", "show", f"{ref}:{path}", check=False) if ref else None
@@ -229,8 +277,15 @@ def project_versions(base: str, head: str) -> dict[str, str | bool | None]:
 
 def diff_text(*args: str) -> str | None:
     """The diff the classifier reads, computed here with git and never taken from an agent. None when git cannot."""
-    done = run("git", "diff", "--no-renames", "--no-color", "--no-ext-diff", WHOLE_FILE, *args, check=False)
-    return done.stdout if done.returncode == 0 else None
+    done, text = as_text(*CLASSIFIER_DIFF, *args)
+    return text if done == 0 else None
+
+
+def as_text(*args: str) -> tuple[int, str]:
+    """A git command's exit code and output, with no newline translated and no byte refused: a diff read as text holds
+    whatever the files hold, a screenshot included."""
+    done = subprocess.run(["git", *args], capture_output=True)
+    return done.returncode, done.stdout.decode(errors="replace")
 
 
 def mutation_status(head: str) -> str:
@@ -275,6 +330,145 @@ def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[s
     return mutation_status(head)
 
 
+# --- tests that prove themselves (3.10.0, under a live grant) -----------------------
+# Answers: in a delegated run nobody reads the code between the builds, and a test that only checks the function exists
+# passes every gate (seen: mutation_check.py told the two apart on the same change, 2026-12-23).
+
+def gate_script(commit: str, name: str, args: list[str], data: str = "") -> subprocess.CompletedProcess[str] | None:
+    """One studio script as this commit of origin holds it, run from a temporary folder, so neither the branch nor an
+    edited checkout supplies it. "{data}" among the arguments is a file holding `data`. None: the commit has no such script."""
+    source = file_at(commit, f"scripts/studio/{name}")
+    if source is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="studio-gate-") as folder:
+        script, extra = Path(folder) / name, Path(folder) / "data.json"
+        script.write_text(source)
+        extra.write_text(data)
+        return timed([sys.executable, str(script), *(str(extra) if item == "{data}" else item for item in args)])
+
+
+def fresh_setups(profile: dict[str, Any], commit: str, files: list[str]) -> list[str]:
+    """What a fresh worktree of this commit needs before its tests run, as `--setup` arguments: the project's
+    `gates.setup_cmd`, else `installs`, read from the commit."""
+    own = setup_command(profile.get("gates", {}))
+    if own:
+        return [f"--setup={own}"]
+    folders = {""} | {path.rpartition("/")[0] for path in files if path.rpartition("/")[2] in merge_policy.NPM_FILES}
+    return ["--setup=npm ci --ignore-scripts" + (f" --prefix {shlex.quote(folder)}" if folder else "")
+            for folder in sorted(folders) if file_at(commit, f"{folder}/package-lock.json".lstrip("/")) is not None]
+
+
+def setup_command(gates: dict[str, Any]) -> str:
+    """What the project says a fresh worktree needs before its tests run; empty: `npm ci` where there is a lockfile."""
+    return str(gates.get("setup_cmd") or "").strip()
+
+
+def loops(profile: dict[str, Any]) -> tuple[str, str]:
+    """(the fast test loop, the whole suite), each falling back to the other."""
+    full = str(profile.get("gates", {}).get("test_cmd") or "").strip()
+    return str(profile.get("testing", {}).get("fast_cmd") or "").strip() or full, full
+
+
+def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -> tuple[str, str]:
+    """Revert-and-rerun for the product code this change holds: (status, reason), ("", "") when it holds none. The answer
+    is this run's own output, never the store's record, which any session can write. Only "pinned" lands, and its reason
+    names what had no stub."""
+    diff = diff_text(f"{base}...{head}", "--") or ""
+    code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
+    if not code:
+        return "", ""
+    done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
+                                                  *fresh_setups(profile, head, files), *(f"--only={path}" for path in code)])
+    if done is None:
+        return "no_drill", "origin has no scripts/studio/mutation_check.py: run the review-loop install again and land it"
+    try:
+        record = json.loads(done.stdout.strip().splitlines()[-1])
+        if done.returncode == 0 and record["head"] == head and record["status"] in ("pinned", "unpinned", "no_drill", "skipped"):
+            reason = f"{record.get('reason', '')} ({', '.join(code[:5])})"
+            unchecked = record.get("not_stub_checked") or []
+            if record["status"] == "pinned" and unchecked:
+                reason = (f"pinned by the revert, but no stub checked {'; '.join(unchecked[:8])}"
+                          + (f" and {len(unchecked) - 8} more" if len(unchecked) > 8 else ""))
+            elif record["status"] == "pinned":
+                reason = ""
+            return record["status"], reason
+    except (ValueError, IndexError, KeyError, TypeError):
+        pass
+    return "no_drill", f"the drill did not finish: {one_line((done.stderr or done.stdout)[-300:], 200)}"
+
+
+def unpinned(profile: dict[str, Any], files: list[str], base: str, head: str) -> str:
+    """Why `commit` and `land` do not push this change under a live grant; empty when they may."""
+    status, reason = pin_drill(profile, files, base, head)
+    if status == "pinned" and reason:
+        print(f"note: revert-and-rerun: {reason}")
+    return "" if status in ("", "pinned") else f"{merge_policy.DRILL.format(status=status)}. {reason}"
+
+
+def send_back(head: str, why: str) -> None:
+    """A change no test pins is the test agent's next fix slice, never the builder's question."""
+    record_fix_slices("drill", head, {"tests": {"findings": [{"severity": "medium", "summary": why}]}})
+
+
+MUTANTS = "docs/agent/mutants.json"
+
+
+def planted_gaps(profile: dict[str, Any], head: str, release: str) -> list[str]:
+    """Every planted bug the fast loop does not fail on, or why none could be tried. A mutant the release branch holds
+    still runs while the line it breaks is there, so deleting a survivor hides nothing."""
+    def listed(commit: str) -> tuple[str, list[dict[str, str]]]:
+        data = json.loads(file_at(commit, MUTANTS) or "")
+        data = {"mutants": data} if isinstance(data, list) else data
+        if not all(isinstance(item.get(key), str) for item in data["mutants"] for key in ("id", "file", "find", "replace")):
+            raise ValueError("a mutant needs id, file, find and replace as text")
+        return str(data.get("broken") or ""), data["mutants"]
+    unreadable = (ValueError, KeyError, TypeError, AttributeError)
+    write = f"write {MUTANTS}, one realistic one-line bug in product code for each core flow"
+    try:
+        broken, now = listed(head)
+    except unreadable:
+        return [f"the planted bugs did not run, {MUTANTS} is missing or unreadable: {write}"]
+    try:
+        before = listed(release)[1]
+    except unreadable:
+        before = []
+    same = lambda item: (item["file"], item["find"], item["replace"])  # noqa: E731
+    there = {same(item) for item in now}
+    kept = [item for item in before if same(item) not in there and (file_at(head, item["file"]) or "").count(item["find"]) == 1]
+    # A bug planted in a test file fails the loop by itself. Each id is made unique: a later result would replace an earlier.
+    mutants = [{**item, "id": f"{item['id']} ({number})"} for number, item in enumerate(now + kept, 1)
+               if not merge_policy.TEST_PATH.search(os.path.normpath(item["file"]))]
+    if not mutants:
+        return [f"the planted bugs did not run, none is in product code: {write}"]
+    done = gate_script(head, "planted_bugs.py",
+                       ["--mutants", "{data}", "--cmd", loops(profile)[0],
+                        *fresh_setups(profile, head, [item["file"] for item in mutants])],
+                       json.dumps({"broken": broken, "mutants": mutants}))
+    if done is None:
+        return ["the planted bugs did not run, scripts/studio/planted_bugs.py is missing: run the review-loop install again"]
+    try:
+        results = json.loads(done.stdout)
+        return [f"planted bug {item['id']} in {item['file']} {results.get(item['id'], 'not run')}: `{item['find']}` -> "
+                f"`{item['replace']}`" for item in mutants if results.get(item["id"]) != "killed"]
+    except unreadable:
+        return [f"the planted bugs could not run: {one_line((done.stderr or done.stdout)[-300:], 200)}"]
+
+
+def prove(profile: dict[str, Any], head: str, release: str) -> dict[str, dict[str, Any]]:
+    """The checkpoint's proof under a live grant: the whole suite twice in a row, then the planted bugs. Findings by
+    name, shaped as verdicts for record_fix_slices; any one stops the promotion."""
+    test = loops(profile)[1]
+    passed = [run_commands([test])[0] for _ in range(2)] if test else [False]
+    flaky = store() / "flaky" / head  # a commit whose suite once differed from itself is not promoted by trying again
+    if any(passed) and not all(passed):
+        flaky.parent.mkdir(parents=True, exist_ok=True)
+        flaky.touch()
+    suite = ([f"the suite `{test}` passes only sometimes at {head[:12]}: find and fix the flaky test"] if flaky.exists() else
+             [] if all(passed) else [f"the suite `{test}` fails at {head[:12]}" if test else "no test command is set"])
+    return {name: {"findings": [{"severity": "medium", "summary": item} for item in items]}
+            for name, items in (("suite", suite), ("planted-bugs", planted_gaps(profile, head, release))) if items}
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -303,6 +497,7 @@ def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[
     if git("rev-parse", "HEAD") != head:
         return False, "check out the pull request head to test it: this checkout is on another commit"
     dirty = [line.split(maxsplit=1)[-1] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line.strip()]
+    dirty = [path for path in dirty if path != FIX_SLICES]  # auto writes it itself; checkpoint and land pass it too
     if dirty:
         return False, ("tracked files have uncommitted changes, so the tests would not test the commit: "
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
@@ -318,11 +513,35 @@ def citation_command(gates: dict[str, Any]) -> str:
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
 
 
+def timed(command: str | list[str]) -> subprocess.CompletedProcess[str]:
+    """One gate command in the project root, in its own process group: after GATE_TIMEOUT it dies with everything in that
+    group (exit 124). A string runs in the shell. The output goes to files, not pipes: a child in a session of its own
+    survives the kill, and reading its end of a pipe would hold the landing lock as long as it lives."""
+    with tempfile.TemporaryFile("a+b") as out, tempfile.TemporaryFile("a+b") as err:
+        def read(handle: Any) -> str:
+            handle.seek(0)
+            return handle.read().decode(errors="replace")
+
+        process = subprocess.Popen(command, shell=isinstance(command, str), stdout=out, stderr=err, cwd=root(), start_new_session=True)
+        try:
+            process.wait(timeout=GATE_TIMEOUT)
+            return subprocess.CompletedProcess(command, process.returncode, read(out), read(err))
+        except BaseException as stopped:  # an interrupt too: its own group does not get the terminal's signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            if not isinstance(stopped, subprocess.TimeoutExpired):
+                raise
+            process.wait()
+            return subprocess.CompletedProcess(command, 124, read(out), f"{read(err)}\ntimed out after {GATE_TIMEOUT} seconds")
+
+
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
     """Each set command in the project root; the first failure ends it, with the tail of its output."""
     for command in commands:
         if command:
-            done = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=root())
+            done = timed(command)
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -352,22 +571,80 @@ def base_kind(base: str, merge: dict[str, Any], *copies: dict[str, Any]) -> str:
     return "stacked" if below else "other"
 
 
+def file_at(ref: str, path: str) -> str | None:
+    """The file as this ref holds it, or None."""
+    done = run("git", "show", f"{ref}:{path}", check=False) if ref else None
+    return done.stdout if done is not None and done.returncode == 0 else None
+
+
+@functools.lru_cache(maxsize=None)
+def registry_lookup(name: str, version: str) -> dict[str, Any]:
+    """What the public npm registry says of one published version. Any failure raises, and the change stays held."""
+    url = f"{merge_policy.NPM_REGISTRY}/{urllib.parse.quote(name, safe='@')}"
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        doc = json.load(answer)
+    meta = doc["versions"][version]
+    scripts = meta.get("scripts") or {}
+    return {"published": doc["time"][version], "license": meta.get("license") if isinstance(meta.get("license"), str) else "",
+            "integrity": (meta.get("dist") or {}).get("integrity"),
+            "install_script": bool(meta.get("hasInstallScript") or {"preinstall", "install", "postinstall"} & set(scripts))}
+
+
+def grant_facts(grant: dict[str, Any], files: list[str], before: Callable[[str], str | None],
+                after: Callable[[str], str | None]) -> dict[str, Any]:
+    """What merge_policy.delegated reads beside the diff and the verdicts: each changed npm folder's two files before and
+    after the change, the registry's answer for each added package the grant does not list, and the time."""
+    npm: dict[str, Any] = {}
+    for path in files:
+        folder, _, name = path.rpartition("/")
+        if name in merge_policy.NPM_FILES and folder not in npm:
+            prefix = f"{folder}/" if folder else ""
+            npm[folder] = {item: [before(prefix + item), after(prefix + item)] for item in merge_policy.NPM_FILES}
+            npm[folder]["shrinkwrap"] = after(prefix + "npm-shrinkwrap.json") is not None
+            # npm fetches a registry.npmjs.org address from whatever registry an .npmrc names.
+            npm[folder]["npmrc"] = any("registry" in (after(item) or "") for item in {".npmrc", prefix + ".npmrc"})
+    wanted = {(name, str(entry.get("version"))) for pair in npm.values()
+              for name, entry in merge_policy.lock_added(*pair["package-lock.json"]) or []
+              if name not in grant["packages"] and merge_policy.NPM_NAME.fullmatch(name)
+              and merge_policy.EXACT_VERSION.fullmatch(str(entry.get("version")))}
+    registry: dict[str, Any] = {}
+    for name, version in sorted(wanted):
+        try:
+            registry[f"{name}@{version}"] = registry_lookup(name, version)
+        except Exception as error:  # noqa: BLE001 - no network, no such version, another shape: all mean held
+            print(f"note: the npm registry lookup of {name}@{version} failed: {error}", file=sys.stderr)
+            break  # held already: do not wait on a registry that does not answer
+    return {"grant": grant, "npm": npm, "registry": registry, "now": dt.datetime.now(dt.timezone.utc).isoformat()}
+
+
+def taste_basis(ref: str) -> dict[str, Any]:
+    """The taste board and the reference design as this commit holds them (merge_policy.basis_gap): tracked, regular and
+    non-empty files only, so an ignored file, a link or a local copy counts for nothing."""
+    board, folder = merge_policy.TASTE_BOARD, merge_policy.REFERENCE_DIR
+    held = []
+    for line in as_text("ls-tree", "-r", "-l", "-z", "--full-tree", ref, "--", board, folder)[1].split("\0"):
+        meta, _, path = line.partition("\t")
+        if meta.startswith("100") and meta.split()[-1] != "0":
+            held.append(path)
+    text = lambda path: as_text("show", f"{ref}:{path}")[1] if path in held else ""  # noqa: E731
+    return {"board": text(board), "readme": text(f"{folder}/README.md"), "files": held}
+
+
 def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     info = gh_json("pr", "view", pr, "--json",
                    "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
     if info.get("state") != "OPEN":
         raise SystemExit(f"error: pull request {pr} is {str(info.get('state')).lower()}, not open")
     head, base = info["headRefOid"], info["baseRefName"]
-    git("fetch", "--quiet", "origin", base, check=False)
-    project = base_project(base)
+    tip = fetched(base)  # this commit, not the ref: local_verify below runs the branch's own tests, which may move it
+    project = base_project(tip, base)
     profile = (project or local)["profile"]
     rules = profile.get("merge", {})
     integration = rules.get("integration_branch", "dev")
-    git("fetch", "--quiet", "origin", integration, check=False)
     # Only the names, read from the text: a broken copy there must not stop a pull request whose policy is the base's.
-    there = run("git", "show", f"origin/{integration}:{PROJECT_FILE}", check=False).stdout
+    there = file_at(fetched(integration, missing_ok=True), PROJECT_FILE) or ""
     copies = [{"release_branch": name} for name in re.findall(r'"release_branch"\s*:\s*"([^"]+)"', there)] + [local["profile"].get("merge", {})]
-    files, files_missing = changed_files(info, base)
+    files, files_missing = changed_files(info, tip)
     notes: list[str] = []
     facts: dict[str, Any] = {
         "pr": info["number"], "head": head, "draft": info.get("isDraft", False),
@@ -380,16 +657,32 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "release_branches": [copy["release_branch"] for copy in (rules, *copies) if copy.get("release_branch")],
         "fix_rounds": fix_rounds(info["number"]),
         # Read from the base branch, like the policy: this branch's agent cannot shrink its own spine.
-        "spine_paths": team_spine(run("git", "show", f"origin/{base}:{TEAM_FILE}", check=False).stdout),
+        "spine_paths": team_spine(run("git", "show", f"{tip}:{TEAM_FILE}", check=False).stdout),
         "mutation": mutation_status(head),
     }
     # The class comes from this diff: a change to a BH- tagged test is spine whatever the pull request says.
-    facts["diff"] = diff_text(f"origin/{base}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
-    facts["diff_missing"] = facts["diff"] is None
+    facts["diff"] = diff_text(f"{tip}...{head}", "--") if run("git", "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode == 0 else None
+    facts["diff_missing"] = facts["diff"] is None or bool(merge_policy.unread(
+        [name for name in git("diff", "--name-only", "--no-renames", "-z", f"{tip}...{head}", "--").split("\0") if name], facts["diff"]))
+    # The delegate grant: only the base branch's own copy, and only into the integration branch.
+    grant = (merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+             if project and facts["base_kind"] == "integration" else None)
+    if grant and not facts["diff_missing"]:
+        fork = git("merge-base", tip, head, check=False)
+        facts.update(grant_facts(grant, files, functools.partial(file_at, fork), functools.partial(file_at, head)))
+        facts["messages"] = f"{info.get('body') or ''}\n{git('log', '--format=%B', f'{tip}..{head}', check=False)}"
+        facts["taste_basis"] = taste_basis(tip)
+        status, reason = pin_drill(profile, files, tip, head)
+        if status:
+            facts["drill"] = status
+            if status != "pinned":
+                facts["drill_reason"] = reason
+            if reason:
+                notes.append(f"revert-and-rerun: {reason}")
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
-        facts["project_file"] = project_versions(base, head)
+        facts["project_file"] = project_versions(tip, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
-    behaviors = run("git", "show", f"origin/{base}:docs/agent/BEHAVIORS.md", check=False).stdout
+    behaviors = run("git", "show", f"{tip}:docs/agent/BEHAVIORS.md", check=False).stdout
     # D-013: the base's file, and this head's, so the pull request that writes `- Hero: no` on BH-001 is told too.
     facts["hero_rule"] = merge_policy.hero_rule(behaviors) or merge_policy.hero_rule(
         run("git", "show", f"{head}:docs/agent/BEHAVIORS.md", check=False).stdout)
@@ -402,20 +695,20 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
-    facts["gates_intact"] = run("git", "diff", "--quiet", f"origin/{base}", "--", *GATE_PATHS, check=False).returncode == 0
+    facts["gates_intact"] = run("git", "diff", "--quiet", tip, "--", *GATE_PATHS, check=False).returncode == 0
     if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
-        facts["gates_intact"] = state_drift_only(base)
+        facts["gates_intact"] = state_drift_only(tip)
     return info, facts, notes, project or local
 
 
 def state_drift_only(base: str) -> bool:
     """D-029, the gate files row under auto_on_approve: True when the only gate file this checkout changes is the project
     file and merge_policy.project_change, the classifier `decide` uses too, says the change lands: every key that
-    differs from origin/<base> is routine state, so a task branch that wrote its phase still lands."""
-    drift = run("git", "diff", "--name-only", "--no-renames", f"origin/{base}", "--", *GATE_PATHS, check=False)
+    differs from the base commit is routine state, so a task branch that wrote its phase still lands."""
+    drift = run("git", "diff", "--name-only", "--no-renames", base, "--", *GATE_PATHS, check=False)
     if drift.returncode != 0 or drift.stdout.splitlines() != [PROJECT_FILE]:
         return False
-    shown = run("git", "show", f"origin/{base}:{PROJECT_FILE}", check=False)
+    shown = run("git", "show", f"{base}:{PROJECT_FILE}", check=False)
     try:
         here = (root() / PROJECT_FILE).read_text()
     except OSError:
@@ -517,6 +810,10 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"])
         result = merge_policy.decide(facts, project["profile"])
+    # The tests above take long: a grant that ended or was turned off meanwhile clears nothing.
+    if facts.get("grant") and not origin_grant(info["baseRefName"]):
+        del facts["grant"]
+        result = merge_policy.decide(facts, project["profile"])
     doubts = [one_line(reason, 160) for reason in result["reasons"]]
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
@@ -528,8 +825,15 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
                                       "--body", f"Found by the {item['lens']} lens on #{info['number']} at {item['commit'][:12]}, "
                                                 f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
+    if result.get("slices"):  # a taste finding the fixer's rounds did not settle, or code no test pins (3.10.0)
+        found: dict[str, dict[str, Any]] = {}
+        for item in result["slices"]:
+            found.setdefault(item.get("lens", "taste"), {"findings": []})["findings"].append(item)
+        added = record_fix_slices(f"pr-{info['number']}", info["headRefOid"], found)
+        print(f"next: {len(added)} new fix slice(s) in {FIX_SLICES}; take the next task")
     if result["decision"] == "merge":
-        merge(info, project["profile"].get("merge", {}), facts["release_branches"])
+        with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
+            merge(info, project["profile"].get("merge", {}), facts["release_branches"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
@@ -571,8 +875,8 @@ def promote(project: dict[str, Any]) -> int:
     if refused is not None:
         return refused
     integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
-    git("fetch", "--quiet", "origin", integration, check=False)
-    landed = base_project(integration) or project
+    tip = fetched(integration, missing_ok=True)
+    landed = (base_project(tip, integration) if tip else None) or project
     if trunk(landed):  # the mode on origin decides, as for commit and checkpoint
         return promote_checkpoint(trunk_project(project, "promote")[0])
     release, _ = branches(landed, on_origin=True)  # and so does the release branch there
@@ -1042,7 +1346,7 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
         for name in files:
             if (root() / name).is_file():
                 argv = [part.replace("{file}", str(root() / name)) for part in shlex.split(str(gates["format_cmd"]))]
-                done = subprocess.run(argv, capture_output=True, text=True, cwd=root())
+                done = timed(argv)
                 if done.returncode != 0:
                     return False, f"the formatter failed on {name}: {(done.stderr or done.stdout).strip()[-400:]}"
     if gates.get("secrets_guard", True):
@@ -1067,16 +1371,17 @@ def pathspec_diff(paths: list[str]) -> str:
     """What `commit` would land, as one diff: the tracked changes under the pathspec, and each new file whole."""
     parts = [diff_text("HEAD", "--", *paths) or ""]
     for path in untracked_paths(paths):  # --no-index exits 1 when the files differ, which they always do here
-        parts.append(run("git", "diff", "--no-index", "--no-color", "--no-ext-diff", WHOLE_FILE, "--", "/dev/null", path, check=False).stdout)
+        parts.append(as_text(*CLASSIFIER_DIFF, "--no-index", "--", "/dev/null", path)[1])
     return "".join(parts)
 
 
-def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any], str]:
-    """The project a trunk command obeys: the copy on origin/<integration>, as a pull request's decision reads its base.
-    The checkout's copy only names the branch: a session that edits it changes nothing about its own landing."""
+def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any], str, str]:
+    """The project a trunk command obeys: the copy on origin/<integration>, as a pull request's decision reads its base;
+    the branch's name; and the commit origin holds, which every later read uses. The checkout's copy only names the branch:
+    a session that edits it changes nothing about its own landing."""
     integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
-    git("fetch", "--quiet", "origin", integration, check=False)
-    base = base_project(integration)
+    tip = fetched(integration)
+    base = base_project(tip, integration)
     if base is None:
         raise SystemExit(f"error: origin/{integration} has no {PROJECT_FILE}, and land.py {command} reads its rules from there, "
                          f"never from this checkout. The first setup lands through a pull request into {integration}")
@@ -1089,7 +1394,7 @@ def trunk_project(project: dict[str, Any], command: str) -> tuple[dict[str, Any]
         named = "release" if base["profile"].get("merge", {}).get("release_branch") else "default"
         raise SystemExit(f"error: {integration} is the {named} branch, which moves only with the builder: "
                          "it is never the integration branch of land.py " + command)
-    return base, integration
+    return base, integration, tip
 
 
 def from_root(paths: list[str]) -> list[str]:
@@ -1105,37 +1410,112 @@ def from_root(paths: list[str]) -> list[str]:
     return found
 
 
-def gate_drift(integration: str) -> list[str]:
-    """Gate files in the working tree that differ from origin/<integration>, new ones included."""
-    changed = git("diff", "--name-only", "--no-renames", f"origin/{integration}", "--", *GATE_PATHS).splitlines()
+def gate_drift(tip: str) -> list[str]:
+    """Gate files in the working tree that differ from the integration branch's commit on origin, new ones included."""
+    changed = git("diff", "--name-only", "--no-renames", tip, "--", *GATE_PATHS).splitlines()
     new = git("ls-files", "--others", "--exclude-standard", "--", *GATE_PATHS).splitlines()
     return sorted({path for path in changed + new if path and "__pycache__" not in path})
 
 
-def refusal(profile: dict[str, Any], integration: str, paths: list[str]) -> tuple[list[str], str, str]:
-    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not)."""
-    files = changed_paths(paths)
+def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str], grant: dict[str, Any] | None = None,
+            head: str = "", message: str = "", commit: str = "") -> tuple[list[str], str, str]:
+    """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not). `tip` is the
+    integration branch's commit on origin; `grant` its live grant; `head` the commit being landed, whose verdicts count,
+    empty before there is one. With `commit`, the judged change is that commit against `tip`, the object a push would
+    publish, and not the working tree, the index or the pathspec."""
+    files = changed_between(tip, commit) if commit else changed_paths(paths)
     merge = profile.get("merge", {})
     team = root() / TEAM_FILE
-    spine = team_spine(run("git", "show", f"origin/{integration}:{TEAM_FILE}", check=False).stdout)
+    spine = team_spine(run("git", "show", f"{tip}:{TEAM_FILE}", check=False).stdout)
     spine += team_spine(team.read_text() if team.is_file() else None)  # the checkout's plan can add, never remove
-    change, spine_why = merge_policy.classify(files, pathspec_diff(paths), {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine})
+    rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + spine}
+    diff = landing_diff(tip, paths, commit)
+    facts: dict[str, Any] = {}
+    if grant:
+        def after(path: str) -> str | None:
+            """The file as this landing would leave it."""
+            if commit:
+                return file_at(commit, path)
+            if path not in files:
+                return file_at("HEAD", path)
+            try:
+                return (root() / path).read_text()
+            except (OSError, ValueError):
+                return None
+        facts = {**grant_facts(grant, files, functools.partial(file_at, tip if commit else "HEAD"), after), "head": head,
+                 "verdicts": head_verdicts(head), "messages": message}
+    cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
+    change, spine_why = merge_policy.classify(files, diff, rules, cleared)
     reasons = []
-    drift = gate_drift(integration)
+    drift = gate_drift(tip)
+    if commit:
+        drift = sorted(set(drift) | set(changed_between(tip, commit, *GATE_PATHS)))
     if drift:
         reasons.append(merge_policy.named(f"gate files differ from origin/{integration}", drift))
-    sensitive = merge_policy.matching(files, merge.get("sensitive_paths", []))
+    hidden = merge_policy.unread(files, diff)
+    if not commit:  # a file the disk will not read is the secrets check's to name, and git cannot commit it
+        hidden = [path for path in hidden if not (Path(path).is_file() and not os.access(path, os.R_OK))]
+    if hidden:
+        reasons.append(merge_policy.named("the lines of these changes could not be read", hidden))
+    sensitive = [path for path in merge_policy.matching(files, merge.get("sensitive_paths", [])) if path not in cleared["paths"]]
     if sensitive:
         reasons.append(merge_policy.named("sensitive paths", sensitive))
     if change == "spine":
         reasons += spine_why
-    return files, change, "; ".join(reasons)
+    if grant and TEAM_FILE in files:
+        reasons.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    never = merge_policy.never_covered(files, diff) if grant else []
+    if never:
+        reasons.append(merge_policy.named("never delegated, so the grant does not cover it", never))
+    based = merge_policy.matching(files, list(merge_policy.TASTE_BASIS)) if grant else []
+    if based:
+        reasons.append(merge_policy.named("the builder's taste board or reference design changes, and the delegate grant never covers it", based))
+    return files, change, "; ".join(reasons + [f"delegate grant: {item}" for item in held] if reasons else [])
+
+
+def changed_between(old: str, new: str, *paths: str) -> list[str]:
+    return sorted(path for path in git("diff", "--name-only", "--no-renames", "-z", old, new, "--", *paths).split("\0") if path)
+
+
+def landing_diff(tip: str, paths: list[str], commit: str = "") -> str:
+    """The diff of what would land: of the commit once there is one, else of the pathspec in the working tree."""
+    if not commit:
+        return pathspec_diff(paths)
+    found = diff_text(tip, commit, "--")
+    return found or ""
+
+
+def proof_refusal(profile: dict[str, Any], files: list[str], diff: str, message: str) -> str:
+    """Why `commit` and `land` refuse a taste change for its UI proof; empty when they do not."""
+    behaviors = root() / "docs/agent/BEHAVIORS.md"
+    text = behaviors.read_text() if behaviors.is_file() else ""
+    mode = profile.get("review", {}).get("ui_proof", "off")
+    if mode != "off" and merge_policy.hero_rule(text):
+        return f"{merge_policy.hero_rule(text)}. Set it in a pull request (an intent file)"
+    gaps = merge_policy.proof_gaps(merge_policy.ui_flows(files, diff, message, text, mode,
+                                                         profile.get("merge", {}).get("ui_paths", [])))
+    return (f"{'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
+            "and name the test that produced it in the message") if gaps else ""
+
+
+def installs(files: list[str]) -> list[str]:
+    """`npm ci` for the root's lockfile, and for each other folder whose manifest this change touches: it refuses a lock
+    that does not match its package.json, and runs no install script."""
+    folders = {path.rpartition("/")[0] for path in files if path.rpartition("/")[2] in merge_policy.NPM_FILES}
+    return ["npm ci --ignore-scripts" + (f" --prefix {shlex.quote(folder)}" if folder else "")
+            for folder in sorted(folders) if Path(folder, "package-lock.json").is_file()]
+
+
+def secrets_reason(gates: dict[str, Any], files: list[str]) -> str:
+    """The secrets check again, after the gate's commands ran: what they wrote into a listed file is committed too."""
+    found = secrets_in(files) if gates.get("secrets_guard", True) else []
+    return "; ".join(found)
 
 
 def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     if not message or not paths:
         raise SystemExit('error: usage: land.py commit -m "<message>" -- <paths>')
-    project, integration = trunk_project(project, "commit")
+    project, integration, tip = trunk_project(project, "commit")
     profile = project["profile"]
     if not trunk(project):
         raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
@@ -1145,53 +1525,228 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
                          f"Switch to {integration}, or open a pull request from {current}")
     paths = from_root(paths)
     os.chdir(root())  # from here every git command and every check reads paths from the repository root
-    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
-    if remote and run("git", "merge-base", "--is-ancestor", remote, "HEAD", check=False).returncode != 0:
-        done = run("git", "merge", "--ff-only", "--quiet", remote, check=False)
+    if run("git", "merge-base", "--is-ancestor", tip, "HEAD", check=False).returncode != 0:
+        done = run("git", *NO_HOOKS, "merge", "--ff-only", "--quiet", tip, check=False)
         if done.returncode != 0:
             raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
                              f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
-    files, change, refused = refusal(profile, integration, paths)
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)
+    before = git("rev-parse", "HEAD")
     if not files:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
     if not refused:
-        passed, note = free_gate(profile.get("gates", {}), files)
+        passed, note = run_commands(installs(files))
+        if passed:
+            passed, note = free_gate(profile.get("gates", {}), files)
         if not passed:
             print(f"refused: the free gate failed: {note}\nNothing was committed.")
             trace(task=message, outcome="failed", **{"class": change})
             return EXIT["hold"]
-        files, change, refused = refusal(profile, integration, paths)  # the gate ran commands: judge what it left
+        grant = origin_grant(integration)  # read again: the gate may have outlasted the grant
+        files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)  # the gate ran commands: judge what it left
+        refused = refused or secrets_reason(profile.get("gates", {}), files)
     if refused:
         print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
               f"push, open the pull request into {integration}, then scripts/studio/land.py auto <pr>. "
               "The builder rules on it at the checkpoint. Nothing was committed.")
         return EXIT["hold"]
     if change == "taste":
-        behaviors = (root() / "docs/agent/BEHAVIORS.md")
-        text = behaviors.read_text() if behaviors.is_file() else ""
-        mode = profile.get("review", {}).get("ui_proof", "off")
-        if mode != "off" and merge_policy.hero_rule(text):
-            print(f"refused: {merge_policy.hero_rule(text)}. Set it in a pull request (an intent file). Nothing was committed.")
-            return EXIT["hold"]
-        flows = merge_policy.ui_flows(files, pathspec_diff(paths), message, text, mode, profile.get("merge", {}).get("ui_paths", []))
-        gaps = merge_policy.proof_gaps(flows)
-        if gaps:
-            print(f"refused: {'; '.join(gaps)}. Add the screenshot or recording under {merge_policy.PROOF_DIR}/<BH-id>/ to this commit "
-                  "and name the test that produced it in the message. Nothing was committed.")
+        unproven = proof_refusal(profile, files, pathspec_diff(paths), message)
+        if unproven:
+            print(f"refused: {unproven}. Nothing was committed.")
             return EXIT["hold"]
     weaker = merge_policy.weakened(pathspec_diff(paths))
     git("add", "-A", "--", *paths)
-    git("commit", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
-    pushed = run("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}", check=False)
+    git(*NO_HOOKS, "commit", "--no-verify", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
+    sha = git("rev-parse", "HEAD")
+    # The push publishes everything from origin's commit to this one, so that is what is judged last.
+    landed, _, refused = refusal(profile, integration, tip, paths, grant, message=message, commit=sha)
+    if landed != files:
+        extra = sorted(set(landed) ^ set(files))
+        refused = merge_policy.named(f"the commit does not hold exactly the judged files against origin/{integration} "
+                                     "(a commit this checkout or the gate made, never judged)", extra)
+    why = unpinned(profile, files, tip, sha) if grant and not refused else ""
+    if why:
+        git("reset", "--soft", before)
+        send_back(before, why)
+        print(f"refused: {why}. It is a fix slice for the test agent in {FIX_SLICES}. Nothing was pushed, and the changes are kept.")
+        trace(task=message, outcome="failed", **{"class": change})
+        return EXIT["hold"]
+    if grant and not refused and not origin_grant(integration):  # the drill takes long too: a grant that ended clears nothing
+        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2]
+    if refused:
+        git("reset", "--soft", before)
+        print(f"refused: {refused}. Nothing was pushed, and the changes are kept.")
+        return EXIT["hold"]
+    pushed = run("git", *NO_HOOKS, "push", "--quiet", "origin", f"{sha}:refs/heads/{integration}", check=False)
     if pushed.returncode != 0:
-        git("reset", "--soft", "HEAD^")
+        git("reset", "--soft", before)
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
-    trace(task=message, outcome="landed", commit=git("rev-parse", "--short=12", "HEAD"), **{"class": change})
-    print(f"landed {git('rev-parse', '--short=12', 'HEAD')} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
+    print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
+
+
+# --- landing a branch (3.10.0) ------------------------------------------------------
+# Answers: in one shared checkout one agent's half-written file fails another's gate, and from its own worktree an agent
+# had no way in but a pull request with its own lens run (seen 2026-12-22).
+
+def landing_lock() -> Any:
+    """commit, land and checkpoint one at a time across every worktree: an flock in the git common directory, which the
+    kernel drops when the process ends, however it ends."""
+    path = store() / "land.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("w")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, head: str) -> tuple[int, dict[str, Any]]:
+    """In the temporary worktree at origin's integration commit: merge, judge, gate, commit, judge the commit, push it.
+    The exit code and what to trace. The merge is left uncommitted while it is judged, so HEAD is the integration branch
+    and the working tree is what would land, as `commit` sees its own checkout."""
+    profile = project["profile"]
+    merged = run("git", "merge", "--no-ff", "--no-commit", head, check=False)
+    if merged.returncode != 0:
+        clashes = git("diff", "--name-only", "--diff-filter=U", check=False).splitlines()
+        why = f"it conflicts in {', '.join(clashes)}" if clashes else (merged.stderr or merged.stdout).strip()
+        print(f"refused: {branch} does not merge into origin/{integration}: {why}. Merge origin/{integration} into {branch}, "
+              "resolve, commit and run land again. Nothing was pushed.")
+        return EXIT["hold"], {}
+    merge_tree = git("write-tree")  # before anything of the branch runs: whatever it stages later is dropped
+    messages = git("log", "--format=%B", f"{tip}..{head}")
+    title = git("log", "-1", "--format=%s", head)
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    judge = functools.partial(refusal, profile, integration, tip, head=head, message=messages)
+    files, change, refused = judge(["."], grant)
+    if not files:
+        print(f"refused: {branch} changes nothing on origin/{integration}. Nothing was pushed.")
+        return EXIT["hold"], {}
+    if not refused:  # nothing of the branch runs before this
+        refused = waiting_for_person(integration, tip, branch, head)
+        if refused:
+            print(f"refused: {refused}. Nothing was pushed.")
+            return EXIT["hold"], {}
+        own = setup_command(profile.get("gates", {}))
+        passed, note = run_commands([own] if own else installs(files + ["package.json"]))
+        if passed:
+            passed, note = free_gate(profile.get("gates", {}), files)
+        if not passed:
+            print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
+            return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
+        grant = origin_grant(integration)  # read again: the gate may have outlasted the grant
+        _, change, refused = judge(files, grant)  # the gate ran commands: judge what it left
+        refused = refused or secrets_reason(profile.get("gates", {}), files)
+    sha = ""
+    if not refused:
+        # The commit is built from the merge as it was plus the judged files, so neither the index nor HEAD as the gate
+        # left them reaches it, and no hook runs.
+        git("read-tree", merge_tree)
+        present = [path for path in files if os.path.lexists(path)]  # a deletion is in the merge's tree already
+        if present:  # what the formatter rewrote; whatever else the gate wrote stays out of the commit
+            git("--literal-pathspecs", "add", "-A", "--", *present)
+        sign = ["-S"] if git("config", "--bool", "commit.gpgsign", check=False) == "true" else []
+        sha = git("commit-tree", git("write-tree"), "-p", tip, "-p", head, *sign, "-m", f"Merge {branch} into {integration}")
+        landed, change, refused = judge(files, grant, commit=sha)
+        if landed != files:
+            refused = merge_policy.named("the commit does not hold exactly the judged files", sorted(set(landed) ^ set(files)))
+    if refused:
+        print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: push {branch}, open it into "
+              f"{integration}, then scripts/studio/land.py auto <pr>. Nothing was pushed.")
+        return EXIT["hold"], {}
+    diff = landing_diff(tip, files, sha)
+    unproven = proof_refusal(profile, files, diff, messages) if change == "taste" else ""
+    if unproven:
+        print(f"refused: {unproven}. Nothing was pushed.")
+        return EXIT["hold"], {}
+    why = unpinned(profile, files, tip, sha) if grant else ""
+    if why:
+        print(f"refused: {why}. It is a fix slice for the test agent in {FIX_SLICES}. Nothing was pushed.")
+        return EXIT["hold"], {"task": title, "outcome": "failed", "class": change, "unpinned": f"{branch}: {why}"}
+    refused = judge(files, None, commit=sha)[2] if grant and not origin_grant(integration) else ""  # ended during the drill
+    if refused:
+        print(f"refused: {refused}. Nothing was pushed.")
+        return EXIT["hold"], {}
+    weaker = merge_policy.weakened(diff)
+    pushed = run("git", *NO_HOOKS, "push", "--quiet", "origin", f"{sha}:refs/heads/{integration}", check=False)
+    if pushed.returncode != 0:
+        raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
+                         "Nothing landed: run land.py land again")
+    print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
+    for reason in weaker:
+        print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
+    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change}
+
+
+def waiting_for_person(integration: str, tip: str, branch: str, head: str) -> str:
+    """Why `land` may not take this branch past a person, or empty: its work is in a pull request the policy stacked or
+    one that carries needs-human, or a lens failed the commit. `land` never removes the label, so it never goes round it."""
+    def own(commit: str) -> set[str]:
+        return set(git("rev-list", f"{tip}..{commit}", check=False).split())
+
+    mine = own(head)
+    for path in sorted((store() / "stacked").glob("*.json")):
+        stacked_at = str(stacked(path.stem).get("head") or "")
+        if stacked_at and mine & own(stacked_at):
+            return f"{branch} holds work of pull request #{path.stem}, which was stacked for a person"
+    asked = run("gh", "pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--limit", "500",
+                "--json", "number,headRefName,headRefOid", check=False)
+    try:
+        waiting = json.loads(asked.stdout or "null") if asked.returncode == 0 else None
+        found = [item["number"] for item in waiting
+                 if item.get("headRefName") == branch or mine & own(str(item.get("headRefOid") or ""))]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return f"gh could not say which pull requests wait for a person: {(asked.stderr or asked.stdout).strip()[:200]}"
+    if found:
+        return f"pull request #{found[0]} holds this work and is labelled {merge_policy.NEEDS_HUMAN}: only a person lands it"
+    for verdict in head_verdicts(head):
+        if verdict.get("verdict") == "fail" or severe_findings({str(verdict.get("lens")): verdict}):
+            return (f"the {verdict.get('lens')} lens has a fail or a high or critical finding on {head[:12]}: fix it, commit "
+                    "and run land again")
+    return ""
+
+
+def land(project: dict[str, Any], names: list[str]) -> int:
+    if len(names) != 1:
+        raise SystemExit("error: usage: land.py land <branch>")
+    branch = names[0]
+    # Read before leaving the caller's worktree, where a name like HEAD means its own.
+    head = git("rev-parse", "--verify", "-q", f"{branch}^{{commit}}", check=False)
+    if not head:
+        raise SystemExit(f"error: there is no commit named {branch}")
+    if branch in ("HEAD", "@"):
+        branch = git("rev-parse", "--abbrev-ref", "HEAD")  # its name is what an open pull request is matched by
+    main_checkout = Path(git("worktree", "list", "--porcelain").splitlines()[0].split(" ", 1)[1])
+    os.chdir(main_checkout)  # the trace and the fast-forward are its own, whichever worktree asked
+    project, integration, tip = trunk_project(project, "land")
+    if not trunk(project):
+        raise SystemExit("error: integration.mode is pr: every change goes through a pull request and land.py auto")
+    if run("git", "merge-base", "--is-ancestor", head, tip, check=False).returncode == 0:
+        print(f"{branch} is on origin/{integration} already: nothing to land.")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="studio-land-") as folder:
+        tree = Path(folder).resolve() / "tree"
+        git(*NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(tree), tip)
+        try:
+            os.chdir(tree)
+            code, entry = land_here(project, integration, tip, branch, head)
+        finally:
+            os.chdir(main_checkout)
+            git("worktree", "remove", "--force", str(tree), check=False)
+    why = entry.pop("unpinned", "")
+    if why:
+        send_back(head, why)  # in the main checkout: the temporary worktree is gone
+    if entry:
+        trace(**entry)
+    if code == 0 and git("rev-parse", "--abbrev-ref", "HEAD") == integration:
+        dirty = [line for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line[3:] != FIX_SLICES]
+        if dirty or run("git", *NO_HOOKS, "merge", "--ff-only", "--quiet", fetched(integration), check=False).returncode != 0:
+            print(f"note: {main_checkout} was not fast-forwarded (uncommitted or diverging work): git pull --ff-only there.")
+    return code
 
 
 def checkpoint_record(tag: str) -> str:
@@ -1224,14 +1779,13 @@ def tag_on_origin(tag: str) -> str:
 
 def fast_forward(release: str, sha: str) -> str:
     """Move the release branch forward to a reviewed commit, never back and never by force. Empty when done."""
-    git("fetch", "--quiet", "origin", release, check=False)
-    current = git("rev-parse", "--verify", "-q", f"origin/{release}", check=False)
+    current = fetched(release)
     if current == sha:
         return ""
-    if current and run("git", "merge-base", "--is-ancestor", current, sha, check=False).returncode != 0:
+    if run("git", "merge-base", "--is-ancestor", current, sha, check=False).returncode != 0:
         return (f"{release} holds commits that {sha[:12]} does not, so it cannot move forward to it. "
                 f"A person brings them into the integration branch first")
-    pushed = run("git", "push", "--quiet", "origin", f"{sha}:refs/heads/{release}", check=False)
+    pushed = run("git", *NO_HOOKS, "push", "--quiet", "origin", f"{sha}:refs/heads/{release}", check=False)
     return "" if pushed.returncode == 0 else f"the push to {release} was refused: {(pushed.stderr or pushed.stdout).strip()}"
 
 
@@ -1277,28 +1831,210 @@ def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) 
     return added
 
 
-def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+def severe_findings(verdicts: dict[str, dict[str, Any]]) -> list[str]:
+    return [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
+            for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+
+
+def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str, unseen: str = "") -> str:
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
-    severe = [f"{lens}: {item.get('summary')} ({item.get('severity')})" for lens, verdict in sorted(verdicts.items())
-              for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
+    severe = severe_findings(verdicts)
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
     advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
+              f"Recommended: no, not before you have seen it: {unseen}" if unseen else
               f"Recommended: yes, no finding is high or critical and {checked}")
     return f"Promote {tag} to {release}? {advice}. To promote: scripts/studio/land.py promote"
 
 
+# --- promotion under a delegate grant (3.10.0) ---------------------------------------
+# Answers: the promotion's permission prompt left the public site on the old version until a person clicked
+# (seen 2026-12-22). No allow rule and no settings change: the checkpoint promotes by itself while the grant is live.
+
+def origin_grant(integration: str) -> dict[str, Any] | None:
+    """The live grant as origin/<integration> holds it now: read again, as the smoke test may have taken long."""
+    base = base_project(fetched(integration), integration) or {}
+    return merge_policy.live_grant(base.get("state"), base.get("profile"), dt.datetime.now(dt.timezone.utc))
+
+
+def live_failures(count: int | None = None) -> int:
+    """The failed live checks in a row; with `count`, that number is stored first."""
+    path = store() / LIVE_FAILURES
+    if count is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{count}\n")
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
+              verdicts: dict[str, dict[str, Any]], smoke: str) -> str:
+    """Why a live grant does not promote this checkpoint, whose smoke test did not fail; empty when it does."""
+    if live_failures() >= LIVE_LIMIT:
+        return f"the live check failed {LIVE_LIMIT} times in a row. Only the builder starts it again: studio.py delegate on"
+    if not smoke:
+        return "no smoke test is set"
+    severe = severe_findings(verdicts)
+    if severe:
+        return f"a finding is high or critical: {'; '.join(severe[:3])}"
+    drift = gate_drift(fetched(integration))
+    if drift:
+        return merge_policy.named(f"gate files differ from origin/{integration}", drift)
+    if tag_on_origin(tag) != head:
+        return f"origin does not hold {tag} at this commit"
+    return "the release gate is not met" if release_gate(project) is not None else ""
+
+
+def screen_hold(project: dict[str, Any], release: str, head: str, verdicts: dict[str, dict[str, Any]]) -> tuple[str, bool]:
+    """Why a live grant does not promote a new screen since the release branch, or empty, and whether a fix slice can
+    answer it (merge_policy.screen_gap; the board and the reference are read from the commit origin holds)."""
+    added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", fetched(release), head, "--").split("\0")
+    screens = merge_policy.matching([path for path in added if path], project["profile"].get("merge", {}).get("ui_paths", []))
+    basis = taste_basis(head) if screens else {}
+    gap = merge_policy.screen_gap(verdicts, basis) if screens else ""
+    if not gap:
+        return "", False
+    fixable = not merge_policy.basis_gap(basis) and bool(verdicts.get("taste", {}).get("findings"))
+    return merge_policy.named(f"a new screen since {release} is not cleared ({gap})", screens), fixable
+
+
+def restore(previous: str, head: str, release: str, integration: str, tag: str) -> tuple[str, str]:
+    """After a failed live check: a commit on the promoted one with the tree the release branch had before, except what is
+    never delegated and the decision log, which stay as at `head`. It goes to the release branch first, so the public
+    address recovers whatever the integration branch does meanwhile, then into the integration branch, merged when that
+    moved; never by force. (the restore commit, empty when the release branch does not hold it; why a branch does not
+    have the previous version, empty when both do)."""
+    if not previous:
+        return "", f"{release} had no version before"
+    changed = git("diff", "--name-only", "--no-renames", "-z", previous, head).split("\0")
+    keep = merge_policy.matching([path for path in changed if path],
+                                 [*merge_policy.NEVER_DELEGATED, merge_policy.DECISIONS_FILE])
+    with tempfile.TemporaryDirectory(prefix="studio-restore-") as folder:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}  # the checkout's own index is not touched
+        run("git", "read-tree", previous, env=env)
+        if keep:
+            run("git", "--literal-pathspecs", "reset", "--quiet", head, "--", *keep, env=env, cwd=root())
+        tree = run("git", "write-tree", env=env).stdout.strip()
+    if tree == git("rev-parse", f"{head}^{{tree}}"):
+        return "", "the previous version differs only in what a restore keeps"
+    message = f"Restore the version before {tag}: its live check failed"
+    sha = git("commit-tree", tree, "-p", head, "-m", message)
+    problem = fast_forward(release, sha)
+    if problem:
+        return "", problem
+    problem = ""
+    for attempt in range(3):  # a merge by land.py auto or another clone may arrive while the live check waits
+        tip = fetched(integration)
+        commit = sha
+        if tip != head:
+            merged = run("git", "merge-tree", "--write-tree", tip, sha, check=False)
+            if merged.returncode != 0:
+                return sha, f"{sha[:12]} conflicts with what landed since on {integration}"
+            commit = git("commit-tree", merged.stdout.split()[0], "-p", tip, "-p", sha, "-m", message)
+        pushed = run("git", *NO_HOOKS, "push", "--quiet", "origin", f"{commit}:refs/heads/{integration}", check=False)
+        if pushed.returncode == 0:
+            if run("git", *NO_HOOKS, "merge", "--ff-only", "--quiet", commit, check=False).returncode != 0:
+                print(f"note: this checkout was not fast-forwarded to {commit[:12]}: git pull --ff-only.")
+            return sha, ""
+        problem = f"the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}"
+    return sha, problem
+
+
+def promote_granted(gates: dict[str, Any], release: str, integration: str, tag: str, head: str) -> tuple[list[str], int]:
+    """Move the release branch to the checkpoint, check the public address, and on a failure put the previous version
+    back. The report's lines and the exit code."""
+    previous = fetched(release)
+    problem = fast_forward(release, head)
+    if problem:
+        return [f"Not promoted: {problem}. The next checkpoint tries again."], EXIT["hold"]
+    lines = [f"{release} is at {tag}: the builder's delegate grant is the approval."]
+    live = str(gates.get("live_cmd") or "").strip()
+    if not live:
+        return lines + ["No live check is set: studio.py set profile.gates.live_cmd=<command>."], 0
+    passed, note = run_commands([live])
+    if passed:
+        live_failures(0)
+        return lines + [f"Live check: `{live}` passed."], 0
+    failed = live_failures(live_failures() + 1)
+    lines.append(f"Live check failed: {note}")
+    sha, problem = restore(previous, head, release, integration, tag)
+    if not sha:
+        lines.append(f"The previous version was not put back: {problem}.")
+    else:
+        lines.append(f"{release} and {integration} hold the previous version again ({sha[:12]}). Bring the work back "
+                     f"with `git revert {sha[:12]}` on a lane branch, fix it there and land it." if not problem else
+                     f"{release} holds the previous version again ({sha[:12]}), but {integration} does not: {problem}. "
+                     f"Merge {sha[:12]} into {integration} by pull request before the next promotion.")
+        passed, note = run_commands([live])
+        if passed:
+            lines.append("The live check passes on the previous version.")
+        else:
+            failed = live_failures(failed + 1)
+            lines.append(f"The live check fails on the previous version too: {note}")
+    if failed >= LIVE_LIMIT:
+        lines.append(f"The live check failed {failed} times in a row: nothing more is promoted until the builder runs studio.py delegate on.")
+    return lines, EXIT["hold"]
+
+
+# --- the lock, changed during a run (3.10.0) -----------------------------------------
+# Only the builder edits lock.md, and a run of several days reads it once: a new line would go unseen. studio.py
+# preflight stores the version the run starts with.
+LOCK_FILE = ".product-studio/ideation/lock.md"
+LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint report showed
+LOCK_LINES = 20  # of each side
+
+
+def lock_at(commit: str) -> str:
+    """lock.md as this commit holds it, never the checkout; empty when it holds none."""
+    shown = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", f"{commit}:{LOCK_FILE}"], capture_output=True)
+    return shown.stdout.decode(errors="replace") if shown.returncode == 0 else ""
+
+
+def lock_report(head: str, previous: str) -> list[str]:
+    """What changed in lock.md since the version last read, or since the previous checkpoint: the store is a file any
+    session can write, so it alone does not silence a change. Empty when neither differs."""
+    def lines(text: str) -> list[str]:
+        return [line.rstrip() for line in text.splitlines() if line.strip()]  # blank lines are no change
+
+    try:
+        read = (store() / LOCK_READ).read_text(errors="replace")
+    except OSError:
+        read = ""
+    new = lines(lock_at(head))
+    for old in (lines(text) for text in (read, lock_at(previous)) if text.strip()):
+        changed = list(difflib.unified_diff(old, new, n=0, lineterm=""))[2:]
+        if changed:
+            report = [f"{LOCK_FILE} changed since it was last read:"]
+            for mark, label in (("-", "old"), ("+", "new")):
+                side = [line[1:] for line in changed if line.startswith(mark)]
+                report += [f"  {label}: {line}" for line in side[:LOCK_LINES]]
+                if len(side) > LOCK_LINES:
+                    report.append(f"  {label}: {len(side) - LOCK_LINES} more line(s): git log -p -- {LOCK_FILE}")
+            return report + ["Write a D- entry with the old and the new line, drop or rewrite the slices that no longer "
+                             "fit, keep the rest and go on without asking."]
+    return []
+
+
+def lock_was_read(head: str) -> None:
+    path = store() / LOCK_READ
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(lock_at(head))
+
+
 def checkpoint(project: dict[str, Any]) -> int:
-    project, _ = trunk_project(project, "checkpoint")
+    project = trunk_project(project, "checkpoint")[0]
     profile = project["profile"]
     if not trunk(project):
         raise SystemExit("error: integration.mode is pr: each pull request is reviewed on its own, and land.py promote moves the release branch")
     release, integration = branches(project, on_origin=True)
     if git("rev-parse", "--abbrev-ref", "HEAD") != integration:
         raise SystemExit(f"error: a checkpoint reviews {integration}: switch to it first")
-    git("fetch", "--quiet", "--tags", "origin", release, integration, check=False)
+    git("fetch", "--quiet", "--tags", "origin", check=False)
+    fetched(release)  # origin/<release> and origin/<integration> below are what origin holds
     head = git("rev-parse", "HEAD")
-    remote = git("rev-parse", "--verify", "-q", f"origin/{integration}", check=False)
-    if remote and remote != head:
+    remote = fetched(integration)
+    if remote != head:
         raise SystemExit(f"error: this checkout is at {head[:12]} and origin/{integration} at {remote[:12]}. "
                          f"The checkpoint reviews what landed: git pull --ff-only, then run it again")
     dirty = [line[3:] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line[3:] != FIX_SLICES]
@@ -1308,15 +2044,29 @@ def checkpoint(project: dict[str, Any]) -> int:
     number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
     reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
+    # Printed first, so it is read before any brief or question; stored as read only with the full report.
+    changed = lock_report(head, last or f"origin/{release}")
+    if changed:
+        print("\n".join(changed))
     if last == head:
-        at = git("rev-parse", "--verify", "-q", f"origin/{release}", check=False) == last
-        print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{release} is at it." if at else
-              f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
-        return 0
+        at = run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode == 0
+        if at or not origin_grant(integration):
+            print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{release} is at it." if at else
+                  f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
+            return 0
+        # The grant is live and the finished work never reached the release branch (a push that failed): try again.
+        number, tag = reviewed - 1, f"{CHECKPOINT}{reviewed}"
     base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{release}"
-    files = [path for path in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if path]
+    live = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    # A grant promotes with nobody reading the report, so everything a promotion would move is reviewed again: an
+    # earlier checkpoint held for a finding is not passed over, and neither is work brought back after a restore, which
+    # the release branch no longer holds though the last checkpoint is in its history.
+    if reviewed and live and run("git", "diff", "--quiet", last, f"origin/{release}", check=False).returncode != 0:
+        base = f"origin/{release}"
+    # -z: a quoted name would match no UI path, so its lens would never be asked for.
+    files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
-    lenses = merge_policy.required_lenses(profile, files)
+    lenses = merge_policy.required_lenses(profile, files, live)
     folder = store() / "verdicts" / head
     verdicts = {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
                 if item.get("sha") == head} if folder.is_dir() else {}
@@ -1331,6 +2081,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     gates = profile.get("gates", {})
     smoke = str(gates.get("smoke_cmd") or "").strip()
     smoked, smoke_note = run_commands([smoke])
+    proof = prove(profile, head, f"origin/{release}") if smoked and origin_grant(integration) else {}
+    added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
@@ -1344,13 +2096,30 @@ def checkpoint(project: dict[str, Any]) -> int:
         lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
         code = EXIT["hold"]
     else:
-        git("tag", tag, head)
+        if last != head:  # a promotion tried again keeps its tag
+            git("tag", tag, head)
         record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
-        lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
-        asks.append(promotion_question(tag, release, verdicts, smoke))
+        granted = origin_grant(integration)
+        why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
+        screen, fixable = screen_hold(project, release, head, verdicts) if granted and not why else ("", False)
+        unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
+        if granted and not why and not screen and not unproven:
+            promoted, code = promote_granted(gates, release, integration, tag, head)
+            lines += [f"Tagged {tag}.", *promoted]
+        else:
+            lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
+            if why or screen or unproven:
+                lines.append(f"Not promoted under the delegate grant: {why or screen or unproven}.")
+            # What a fix slice answers waits for no person under a grant: it is the next work.
+            if fixable:
+                lines.append("The run goes on: the taste findings are fix slices, and the next checkpoint looks again.")
+            elif granted and unproven and not why and not screen:
+                lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
+            else:
+                asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
@@ -1361,6 +2130,7 @@ def checkpoint(project: dict[str, Any]) -> int:
     spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
     lines += learning(spine[0] if spine else None)
     print("\n".join(lines))
+    lock_was_read(head)
     return code
 
 
@@ -1375,8 +2145,8 @@ def from_base(argv: list[str], pr: str) -> int | None:
         return None
     info = gh_json("pr", "view", pr, "--json", "number,baseRefName")
     base = info["baseRefName"]
-    git("fetch", "--quiet", "origin", base, check=False)
-    names = [name for name in run("git", "ls-tree", "-r", "-z", "--name-only", f"origin/{base}", "--", "scripts/studio",
+    tip = fetched(base)  # the copy that decides must be origin's, not what a tracking ref was set to
+    names = [name for name in run("git", "ls-tree", "-r", "-z", "--name-only", tip, "--", "scripts/studio",
                                   check=False).stdout.split("\0") if name]
     if "scripts/studio/land.py" not in names:
         print(json.dumps({"pr": info.get("number"), "decision": "hold", "reasons": [
@@ -1389,7 +2159,7 @@ def from_base(argv: list[str], pr: str) -> int | None:
         for name in names:
             target = copy / Path(name).relative_to("scripts/studio")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(subprocess.run(["git", "show", f"origin/{base}:{name}"], capture_output=True, check=True).stdout)
+            target.write_bytes(subprocess.run(["git", "show", f"{tip}:{name}"], capture_output=True, check=True).stdout)
         return subprocess.run([sys.executable, str(copy / "land.py"), *argv], env={**os.environ, BASE_COPY: str(copy)}).returncode
 
 
@@ -1547,18 +2317,19 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "checkpoint", "protection"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection"))
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
     parser.add_argument("--issue", action="store_true", help="ready-for-human: the number is an issue, not a pull request")
     parser.add_argument("-m", "--message", default="", help="commit: the commit message")
-    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --")
+    parser.add_argument("prs", nargs="*", help="pull request numbers; for commit, the paths after --; for land, the branch")
     # Split at the first "--" ourselves: argparse before 3.12 rejects it after a nargs="*" positional.
     argv = sys.argv[1:]
     tail = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     args.prs = args.prs + tail
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # a refs/replace entry would show other content under origin's commit id
     if args.command in ("auto", "approved", "status") and args.prs:
         code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
         if code is not None:
@@ -1578,10 +2349,11 @@ def main() -> int:
         return promote(project)
     if args.command == "release":
         return release(project, args.stage, args.crash_free)
-    if args.command == "commit":
-        return commit(project, args.message, args.prs)
-    if args.command == "checkpoint":
-        return checkpoint(project)
+    if args.command in ("commit", "land", "checkpoint"):
+        with landing_lock():
+            if args.command == "commit":
+                return commit(project, args.message, args.prs)
+            return land(project, args.prs) if args.command == "land" else checkpoint(project)
     if args.command == "protection":
         return protection(project)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):

@@ -234,6 +234,29 @@ Built on `dev` at 3.8.1 with D-077: the gaps found against addyosmani/agent-skil
 | 3.9-07 | `v3.9/07-web-proof`, issue #66 | A browser path for the UI proof | D-085 |
 | 3.9-08 | `v3.9/08-release`, issue #67 | Version 3.9.0 in the three manifests, the README section "Migrating from 3.8.1", this plan and the results | D-086 |
 
+## v3.10.0 (2026-12-22)
+
+Built on `dev` at 3.9.0: delegate mode for `event` and `prototype`, from the builder's written request, one branch each, stacked, then the release. No GitHub issue was opened.
+
+| v3.10 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.10-01 | `v3.10/01-grant` | `studio.py delegate on\|off`, the grant read from origin, its ask rule | D-090 |
+| 3.10-02 | `v3.10/02-policy` | The merge policy reads the grant | D-090 |
+| 3.10-03 | `v3.10/03-land-worktree` | `land.py land <branch>`, one landing at a time | D-090 |
+| 3.10-04 | `v3.10/04-worktree-base` | Trunk mode starts agent worktrees from HEAD | D-090 |
+| 3.10-05 | `v3.10/05-promote` | The checkpoint promotes under a grant, `gates.live_cmd`, the restore | D-090 |
+| 3.10-06 | `v3.10/06-models` | Unnamed subagents on `sonnet`; the usage guard under a grant (reworded in 3.10-15) | D-090 |
+| 3.10-07 | `v3.10/07-preflight` | `studio.py preflight`, the run prompt and the `/goal` line | D-090 |
+| 3.10-08 | `v3.10/08-release` | The replay with a grant, version 3.10.0, README, this plan and the results | D-091 |
+| 3.10-09 | `v3.10/09-review-fixes` | The 14 faults of the review of the first 3.10.0 commit | D-091 |
+| 3.10-10 | `v3.10/10-screens-taste` | A grant clears a new screen the taste lens passed; a taste finding goes to the fixer | D-090 |
+| 3.10-11 | `v3.10/11-reference` | The taste lens judges against the board and reference design on origin | D-090 |
+| 3.10-12 | `v3.10/12-lock-change` | The checkpoint reports a changed `lock.md` | D-090 |
+| 3.10-13 | `v3.10/13-tests-proof` | Under a grant the tests lens counts and unpinned product code does not land | D-090 |
+| 3.10-14 | `v3.10/14-replay-release` | The four follow-up cases replayed, the documents brought up to them | D-091 |
+| 3.10-15 | `v3.10/15-lead-model` | The lead model, effort and Ultracode from the profile; `preflight` checks the session; no second wait for a usage limit | D-090 |
+| 3.10-16 | `v3.10/16-stub-drill` | Revert-and-rerun also stubs each new function, so a test that only checks it exists does not pin it | D-090 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

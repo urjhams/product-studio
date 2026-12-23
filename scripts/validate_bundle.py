@@ -55,7 +55,7 @@ ALWAYS_FROZEN_CHARS = 5982
 FROZEN_BRIEFS = {"skills/review-loop/templates/agents/lens-correctness-tests.md": 388,  # D-082
                  "skills/review-loop/templates/agents/lens-correctness.md": 363,  # D-082
                  "skills/review-loop/templates/agents/lens-tests.md": 382,  # D-082
-                 "skills/ideation-lab/agents/idea-critic.md": 377, "skills/review-loop/templates/agents/lens-taste.md": 374,
+                 "skills/ideation-lab/agents/idea-critic.md": 377, "skills/review-loop/templates/agents/lens-taste.md": 372,
                  "skills/review-loop/templates/agents/lens-security-scope.md": 365}
 STATES = ("event", "prototype", "production")
 # A state's reference is two files: <state>-state.md says what the state is and what changes for planning,

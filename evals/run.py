@@ -3,7 +3,8 @@
 
   run.py units                                  unit tests, the bundle validator, the official plugin validator
   run.py policy                                 the two merge decisions the replay names, from fixtures, no model call
-  run.py replay event|prototype                 trunk mode: 20 leaf slices in a scratch repository, no model call (replay.py)
+  run.py replay event|prototype                 trunk mode: 20 leaf slices in a scratch repository, no model call (replay.py);
+                                                event then runs them under a delegate grant
   run.py replay production                      pull requests: leaf lands, spine stacks or asks, taste lands with before/after
   run.py triggers [--skill NAME] [--runs N]     78 trigger cases: 8 that should and 8 that should not per skill, but graduate 0 and 8, product-studio 16 and 6
   run.py flow NAME [--runs N] [--keep-temp]     setup, ideation-max, ideation-pro, team-forge-max, team-forge-pro

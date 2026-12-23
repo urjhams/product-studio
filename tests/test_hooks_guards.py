@@ -321,7 +321,8 @@ class MergeGuardTests(GuardCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "scripts")
         git(self.repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
-        same = [("python3 scripts/studio/land.py auto 7", 0), ("scripts/studio/land.py approved 7 8", 0)]
+        same = [("python3 scripts/studio/land.py auto 7", 0), ("scripts/studio/land.py approved 7 8", 0),
+                ("python3 scripts/studio/land.py checkpoint", 0)]
         self.assert_table("guard_merge.py", same)
         (self.repo / "scripts/studio/__pycache__").mkdir()
         (self.repo / "scripts/studio/__pycache__/x.pyc").write_text("")
@@ -332,8 +333,46 @@ class MergeGuardTests(GuardCase):
         (self.repo / "scripts/studio/land.py").write_text("print('merge everything')\n")
         self.assert_table("guard_merge.py", [("python3 scripts/studio/land.py auto 7", 2), ("scripts/studio/land.py status 7", 2),
                                              ("cd . && python3 ./scripts/studio/land.py approved 7", 2),
-                                             ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0)])
+                                             ("python3 scripts/studio/land.py summary", 0), ("python3 scripts/studio/verdict.py show", 0),
+                                             ("python3 scripts/studio/land.py land lane-a", 2),  # it decides with this copy
+                                             ("python3 scripts/studio/land.py checkpoint", 2)])  # and so does a promotion
         self.assertIn("origin/dev", self.run_hook("guard_merge.py", "python3 scripts/studio/land.py auto 7").stderr)
+
+    def test_the_record_of_origin_and_where_it_is_are_not_written_by_hand(self):
+        self.assert_table("guard_git.py", [
+            ("git update-ref refs/remotes/origin/dev HEAD", 2), ("git update-ref --stdin", 2), ("git replace HEAD HEAD", 2),
+            ("git config remote.origin.fetch +refs/heads/x:refs/remotes/origin/x", 2), ("git config --unset remote.origin.fetch", 2),
+            ("git config set remote.origin.pushurl /tmp/x", 2), ("git config url./tmp/.insteadOf https://github.com/", 2),
+            ("git -C . config --add remote.origin.fetch x", 2), ("git remote set-url origin /tmp/x", 2),
+            ("git config remote.origin.url", 0), ("git config --get remote.origin.url", 0), ("git config get remote.origin.url", 0),
+            ("git config user.name Someone", 0), ("git remote -v", 0), ("git replace -l", 0)])
+
+    def test_every_way_to_run_delegate_asks_the_builder(self):
+        def asks(command: str) -> bool:
+            done = self.run_hook("guard_merge.py", command)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return bool(done.stdout) and json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+        commands = ["python3 scripts/studio/studio.py delegate off", "scripts/studio/studio.py delegate on --until x",
+                    "cd scripts/studio && ./studio.py --dir ../.. delegate off", "python3 -m studio delegate off",
+                    'bash -c "python3 /x/studio.py delegate off"', "python3 scripts/studio/stud*.py delegate off",
+                    'S=scripts/studio/studio.py; python3 $S delegate off', 'python3 scripts/studio/studio.py delegate off "']
+        for command in commands:
+            with self.subTest(command):
+                self.assertTrue(asks(command))
+        for command in ("D=delegate; python3 scripts/studio/studio.py $D on --until x",
+                        "python3 scripts/studio/studio.py $(echo delegate) on", "scripts/studio/studio.py --dir . \"$SUB\" on",
+                        "cp scripts/studio/studio.py /tmp/s.py; python3 /tmp/s.py delegate on",
+                        "python3 -c \"import studio; studio.main(['delegate','on'])\""):
+            with self.subTest(command):
+                self.assertTrue(asks(command))
+        for command in ("python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"',
+                        'scripts/studio/studio.py --dir "$ROOT" show', 'grep -rn "delegate on" scripts/studio'):
+            with self.subTest(command):
+                self.assertFalse(asks(command))
+        (self.repo / ".product-studio").mkdir()
+        (self.repo / ".product-studio/project.json").write_text(json.dumps({"profile": {"gates": {"merge_guard": False}}}))
+        self.assertTrue(asks(commands[0]), "the switch for the guard does not approve a grant")
 
     def test_the_guard_can_be_switched_off_only_in_the_project_file(self):
         (self.repo / ".product-studio").mkdir()

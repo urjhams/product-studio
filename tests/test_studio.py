@@ -1,7 +1,9 @@
 """Tests for the project file compiler: states, plan profiles, decisions, the pin."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -10,16 +12,21 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/product-studio/scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(ROOT / "evals"))
 import studio  # noqa: E402
+from terminal import run_in_terminal  # noqa: E402
 
 
 def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args],
-                          capture_output=True, text=True, env=env)
+    argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args]
+    if args[:2] == ("delegate", "on"):  # the builder types the confirmation
+        return run_in_terminal(argv, cwd, env)
+    return subprocess.run(argv, capture_output=True, text=True, env=env, start_new_session=True)
 
 
 class LicenceTests(unittest.TestCase):
@@ -571,7 +578,7 @@ class ProfileTests(unittest.TestCase):
                 # Production adds the dependency manifests: a new package is spine there (spec P0-6).
                 extra = list(studio.DEPENDENCY_MANIFESTS) + ["docs/ATTRIBUTION.md"] if state == "production" else []
                 self.assertEqual(profile["merge"]["spine_paths"], list(studio.SPINE_PATHS) + extra)
-                self.assertEqual(profile["gates"]["smoke_cmd"], "")
+                self.assertEqual((profile["gates"]["smoke_cmd"], profile["gates"]["live_cmd"]), ("", ""))
 
     def test_the_lenses_by_state(self):
         self.assertEqual(studio.compile_profile("event")["review"]["lenses"], ["demo-impact", "correctness", "security", "taste"])
@@ -1303,6 +1310,521 @@ class PinTests(unittest.TestCase):
         block = studio.render_pin(self.doc)
         self.assertIn("mcp__tavily__*", block)
         self.assertIn("use the built-in search and say so", block)
+
+
+class DelegateTests(unittest.TestCase):
+    UNTIL = "2099-01-01T00:00:00+07:00"
+    ON = ("delegate", "on", "--until", UNTIL, "--paid-cap", "20", "--packages", "zod,@types/node", "--domains", "api.example.com")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.origin, self.root = Path(self.tmp.name) / "origin.git", Path(self.tmp.name) / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        for key, value in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "max", cwd=self.root).returncode, 0)
+        (self.root / "scripts/studio").mkdir(parents=True, exist_ok=True)
+        for name in studio.PROOF_SCRIPTS:  # what the review-loop install puts there
+            (self.root / name).write_text("# installed\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "setup")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "-c", "dev")
+        self.git("push", "-q", "origin", "dev")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def doc(self) -> dict:
+        return json.loads((self.root / ".product-studio/project.json").read_text())
+
+    def refused(self, *args: str, says: str) -> None:
+        head = self.git("rev-parse", "HEAD")
+        done = run(*args, cwd=self.root)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn(says, done.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_on_and_off_commit_the_two_files_push_and_the_card_pin_and_spend_follow(self):
+        self.assertNotIn("delegate grant", run("card", cwd=self.root).stdout)
+        done = run(*self.ON, cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").splitlines(),
+                         [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/dev"))
+        self.assertEqual(self.doc()["profile"]["delegate"], {"until": self.UNTIL, "paid_cap_usd": 20.0,
+                         "packages": ["zod", "@types/node"], "domains": ["api.example.com"]})
+        self.assertIn("## D-001", (self.root / "docs/agent/DECISIONS.md").read_text())
+        self.assertIn(f"grant is on until {self.UNTIL}", run("card", cwd=self.root).stdout)
+        self.assertIn(self.UNTIL, studio.render_pin(self.doc(), studio.granted(self.root, self.doc())))
+        self.assertEqual(run("spend", "15", "tokens", cwd=self.root).returncode, 0, "the grant's cap, not the profile's 0")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "ledger")
+        self.git("push", "-q", "origin", "dev")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("delegate", self.doc()["profile"])
+        self.assertNotIn("delegate grant", run("card", cwd=self.root).stdout)
+        self.assertEqual(run("spend", "1", "tokens", cwd=self.root).returncode, 3)
+        self.refused("delegate", "off", says="no grant")
+
+    def test_a_bad_grant_a_wrong_checkout_and_a_refused_push_change_nothing(self):
+        for until, says in (("2099-01-01T00:00:00", "time zone"), ("2000-01-01T00:00:00Z", "past"), ("tomorrow", "ISO 8601")):
+            self.refused(*self.ON[:3], until, *self.ON[4:], says=says)
+        for key in ("profile.delegate={}", "profile.delegate.until=x", 'profile={"delegate": {}}'):
+            self.refused("set", key, says="only studio.py delegate")
+        self.git("switch", "-q", "main")
+        self.refused(*self.ON, says="integration branch")
+        self.git("switch", "-q", "dev")
+        self.git("commit", "-q", "--allow-empty", "-m", "unpushed")
+        self.refused(*self.ON, says="HEAD at origin/dev")
+        self.git("push", "-q", "origin", "dev")
+        (self.root / "scripts/studio/studio.py").write_text("# edited\n")
+        self.refused(*self.ON, says="clean tree")
+        self.git("checkout", "-q", "--", "scripts")
+        hook = self.origin / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused(*self.ON, says="git push failed")
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+
+    def test_delegate_on_pushes_only_the_grant_though_the_checkout_hides_edits(self):
+        path, log = self.root / ".product-studio/project.json", self.root / "docs/agent/DECISIONS.md"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("# Decisions\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "the log")
+        self.git("push", "-q", "origin", "dev")
+        self.git("update-index", "--assume-unchanged", ".product-studio/project.json", "docs/agent/DECISIONS.md")
+        doc = self.doc()
+        doc["profile"]["merge"]["auto_to_default"] = True
+        doc["profile"]["gates"]["test_cmd"] = "true # weakened"
+        path.write_text(json.dumps(doc))
+        log.write_text("# Decisions\n\n## D-009 · a ruling nobody gave\n")
+        hooks = self.root / ".git/hooks/pre-commit"
+        hooks.write_text("#!/bin/sh\necho x > extra.txt\ngit add extra.txt\n")
+        hooks.chmod(0o755)
+        done = run(*self.ON, cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        pushed = json.loads(self.git("show", "origin/dev:.product-studio/project.json"))
+        self.assertEqual((pushed["profile"]["merge"]["auto_to_default"], pushed["profile"]["gates"]["test_cmd"]), (False, ""))
+        self.assertNotIn("nobody gave", self.git("show", "origin/dev:docs/agent/DECISIONS.md"))
+        self.assertEqual(self.git("diff", "--name-only", "HEAD^", "HEAD").splitlines(),
+                         [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+
+    def test_delegate_refuses_when_compiling_changes_more_than_the_grant(self):
+        doc = self.doc()
+        doc["profile"]["merge"]["auto_to_default"] = True  # in the compiled profile only: a recompile takes it back
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.git("commit", "-q", "-am", "edited by hand")
+        self.git("push", "-q", "origin", "dev")
+        self.refused(*self.ON, says="profile.merge.auto_to_default")
+
+    def test_delegate_on_refuses_with_the_install_command_while_origin_lacks_a_proof_script(self):
+        for name in studio.PROOF_SCRIPTS:
+            with self.subTest(name):
+                self.git("rm", "-q", "--cached", name)  # still in the checkout: origin is what counts
+                self.git("commit", "-q", "-m", "not on origin")
+                self.git("push", "-q", "origin", "dev")
+                self.refused(*self.ON, says=f"delegate on needs {name} on origin/dev: run the review-loop install again")
+                self.git("add", name)
+                self.git("commit", "-q", "-m", "back")
+                self.git("push", "-q", "origin", "dev")
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+
+    def test_delegate_on_needs_a_terminal_and_the_typed_word(self):
+        head = self.git("rev-parse", "HEAD")
+        argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *self.ON]
+        done = subprocess.run(argv, capture_output=True, text=True, start_new_session=True, input="delegate\n")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("no terminal", done.stderr)
+        done = run_in_terminal(argv, self.root, answer="yes")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("not confirmed", done.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_a_grant_forged_in_this_clone_is_off(self):
+        self.git("switch", "-q", "-c", "forged")
+        doc = self.doc()
+        doc["profile"]["delegate"] = {"until": self.UNTIL, "paid_cap_usd": 999, "packages": [], "domains": []}
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.git("commit", "-q", "-am", "a grant nobody gave")
+        forged = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "dev")
+        self.git("config", "remote.origin.fetch", "+refs/heads/nothing:refs/remotes/origin/nothing")
+        self.git("update-ref", "refs/remotes/origin/dev", forged)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual(run("spend", "5", "tokens", cwd=self.root).returncode, 3)
+
+    def test_the_grant_line_says_the_checkpoint_promotes_only_in_trunk_mode_and_a_new_grant_resets_live_failures(self):
+        count = self.root / ".git/studio/live-failures"
+        count.parent.mkdir(exist_ok=True)
+        count.write_text("2\n")
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.assertFalse(count.exists())
+        grant = studio.granted(self.root, self.doc())
+        says = "The grant is the builder's approval for the default branch: `land.py checkpoint` promotes."
+        for text in (run("card", cwd=self.root).stdout, studio.render_pin(self.doc(), grant)):
+            self.assertNotIn("wait for the reset", text)
+            self.assertIn(says, text)
+        doc = self.doc()
+        studio.set_value(doc, "profile.merge.release_branch", "main")
+        self.assertIn("approval for the release branch `main`", studio.render_pin(doc, grant))
+        self.assertIn("The release branch `main` moves only when a person approves", studio.render_pin(doc, grant))
+        studio.set_value(doc, "profile.integration.mode", "pr")
+        self.assertNotIn("checkpoint` promotes", studio.render_pin(doc, grant))
+        self.assertNotIn("checkpoint` promotes", studio.render_pin(doc))
+
+    def test_live_cmd_is_text_and_a_project_file_without_it_loads_it_empty(self):
+        doc = self.doc()
+        studio.set_value(doc, "profile.gates.live_cmd", "true")
+        self.assertEqual(doc["profile"]["gates"]["live_cmd"], "true")
+        del doc["overrides"]["profile"]["gates"], doc["profile"]["gates"]["live_cmd"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["gates"]["live_cmd"], "")
+        del doc["profile"]["gates"]["setup_cmd"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["gates"]["setup_cmd"], "")
+
+    def test_expired_production_and_checkout_only_grants_are_off(self):
+        now = dt.datetime.now(dt.timezone.utc)
+        grant = {"until": self.UNTIL, "paid_cap_usd": 5, "packages": [], "domains": []}
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+        import merge_policy
+        cases = [("event", grant, True), ("prototype", grant, True), ("production", grant, False),
+                 ("event", {**grant, "until": "2000-01-01T00:00:00Z"}, False), ("event", {**grant, "until": "2099-01-01T00:00:00"}, False),
+                 ("event", {**grant, "paid_cap_usd": True}, False), ("event", {**grant, "packages": "zod"}, False), ("event", None, False)]
+        for state, found, live in cases:
+            for function in (studio.live_grant, merge_policy.live_grant):
+                with self.subTest((state, found, function.__module__)):
+                    self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        doc = self.doc()
+        doc["overrides"] = {"profile": {"delegate": grant}}
+        studio.recompile(doc)
+        studio.save(self.root, doc)
+        self.assertIsNone(studio.granted(self.root, doc), "only the checkout holds it")
+        studio.set_value(doc, "state", "production")
+        self.assertNotIn("delegate", doc["overrides"]["profile"])
+        self.assertNotIn("delegate", studio.compile_profile("production", {"delegate": grant}))
+
+
+class PreflightTests(unittest.TestCase):
+    """3.10.0: `studio.py preflight`, with stand-ins for gh, npm and npx on PATH and no network."""
+    setUp, git, doc = DelegateTests.setUp, DelegateTests.git, DelegateTests.doc
+    BAR = ("| ID | State | Given | When | Then | Status | Evidence |\n|---|---|---|---|---|---|---|\n"
+           "| BH-001 | Cold start | new | open | the list shows | planned | |\n"
+           "| BH-008 | Permission denied | not applicable | - | - | planned | |\n")
+
+    def prepare(self, *failing: str) -> None:
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for tool in ("gh", "npm", "npx", "claude"):
+            says = "2.1.356 (Claude Code)" if tool == "claude" else "1.0.0"
+            (bin_dir / tool).write_text(f"#!/bin/sh\necho '{says}'\nexit {int(tool in failing)}\n")
+            (bin_dir / tool).chmod(0o755)
+        # The machine's own user and managed settings are not this test's.
+        self.home, self.managed = Path(self.tmp.name) / "home", Path(self.tmp.name) / "managed"
+        for patch in (mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                                                   "CLAUDE_CONFIG_DIR": str(self.home)}),
+                      mock.patch.object(studio, "MANAGED_DIR", self.managed)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def preflight(self, unreachable: str = "") -> tuple[int, str]:
+        out = io.StringIO()
+        with mock.patch.object(studio, "_answers", lambda host: unreachable), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = studio.main(["--dir", str(self.root), "preflight"])
+        return code, out.getvalue()
+
+    def test_every_failure_is_reported_and_nothing_is_printed_to_paste(self):
+        self.prepare("gh", "npm", "npx")
+        (self.root / "env.example").write_text("# keys\nPF_TEST_KEY=\n")
+        (self.root / ".env").write_text("PF_TEST_KEY=hidden\n")
+        (self.root / "index.html").write_text("<p>")
+        self.git("add", "index.html")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        for says in ("FAIL gh is signed in", "ok   origin has the branch dev", "ok   origin has the branch main",
+                     "FAIL a delegate grant is live", "FAIL PF_TEST_KEY is set", "FAIL the test browser",
+                     "FAIL gates.smoke_cmd is set"):
+            self.assertIn(says, out)
+        for never in ("hidden", "ultracode", "/goal"):
+            self.assertNotIn(never, out)
+
+    def test_a_grant_is_checked_and_a_pass_prints_the_two_blocks(self):
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        code, out = self.preflight(unreachable="no route")
+        self.assertEqual(code, 1, out)
+        for says in ("FAIL api.example.com is an allowed domain", "FAIL api.example.com answers over HTTPS: no route",
+                     "FAIL registry.npmjs.org is an allowed domain", "ok   npm knows the package @types/node",
+                     "ok   the paid cap 20 USD"):
+            self.assertIn(says, out)
+        doc = self.doc()
+        domains = [*doc["profile"]["isolation"]["allowed_domains"], "*.example.com", "registry.npmjs.org"]
+        self.assertEqual(run("set", f"profile.isolation.allowed_domains={json.dumps(domains)}",
+                             "profile.gates.smoke_cmd=true", "profile.gates.test_cmd=true", cwd=self.root).returncode, 0)
+        bar = self.root / studio.COMPLETION_BAR
+        bar.parent.mkdir(parents=True)
+        bar.write_text(self.BAR)
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        self.assertIn("\n\nclaude --model fable --effort high\n/effort ultracode\n\n", out)
+        self.assertNotIn("--effort ultracode", out)
+        self.assertIn("keep the computer awake, and write any line if automatic continue has stopped", out)
+        prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertNotIn("ultracode", prompt.lower(), "the keyword turns a request into one workflow")
+        self.assertNotIn("wait for the reset", prompt)
+        goal = goal.split("\n\n")[0]
+        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "taste-board.md) and reference design", "explore no design directions", "compare lock.md",
+                     "D- entry with the old line and the new line", "Only the builder edits lock.md", "at most 3 tries", "380 px", "A- entry",
+                     "one workflow per lane or per check", "names its own model", "build no wait"):
+            self.assertIn(says, prompt)
+        self.assertIn("BH-001 Cold start: the list shows", goal)
+        self.assertNotIn("BH-008", goal)
+        self.assertTrue(goal.strip().endswith(DelegateTests.UNTIL))
+        bar.write_text(self.BAR + "".join(f"| BH-{n:03} | S | g | w | {'long ' * 40}| planned | |\n" for n in range(20, 60)))
+        line = studio.goal_condition(self.root, self.doc(), studio.granted(self.root, self.doc()))
+        self.assertLess(len(line), 4000)
+        self.assertTrue("BH-059" in line and line.endswith(DelegateTests.UNTIL))
+
+    def commit(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.git("add", "-f", *files)
+        self.git("commit", "-qm", "files")
+        self.git("push", "-q", "origin", "HEAD:dev")
+
+    def test_a_grant_on_a_project_with_interface_files_needs_a_filled_board_on_origin(self):
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        template = (ROOT / "skills/ideation-lab/templates/taste-board.md").read_text()
+        board, filled = studio.TASTE_BOARD, "- [ ] the route name is readable\n"
+        self.assertNotIn("taste board", self.preflight()[1], "no interface file, nothing to judge")
+        self.commit({"Views/CardView.swift": "struct CardView {}\n"})
+        missing = "FAIL origin/dev has a taste board with statements"
+        self.assertIn(missing, self.preflight()[1])
+        for empty in ("", template):
+            self.commit({board: empty})
+            self.assertIn(missing, self.preflight()[1])
+        (self.root / board).write_text(filled)
+        self.assertIn(missing, self.preflight()[1], "only the checkout holds it")
+        self.git("checkout", "-q", board)
+        self.commit({board: filled})
+        self.assertIn("has 1 statement(s); no reference design", self.preflight()[1])
+        self.commit({f"{studio.REFERENCE_DIR}/README.md": "home\n", f"{studio.REFERENCE_DIR}/home-phone.png": "p",
+                     f"{studio.REFERENCE_DIR}/home-desktop.png": "d"})
+        out = self.preflight()[1]
+        self.assertIn("reference screens: home; last change", out)
+        # A local branch of the same name does not stand in for what origin holds.
+        self.git("update-ref", "refs/heads/origin/dev", "HEAD~3")
+        self.assertIn("reference screens: home", self.preflight()[1])
+
+    def ready(self, **gates: str) -> None:
+        """A grant on origin and every other check passing."""
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        domains = [*self.doc()["profile"]["isolation"]["allowed_domains"], "*.example.com", "registry.npmjs.org"]
+        self.set(f"profile.isolation.allowed_domains={json.dumps(domains)}", "profile.gates.smoke_cmd=true",
+                 *(f"profile.gates.{key}={value}" for key, value in {"test_cmd": "true", **gates}.items()))
+
+    def set(self, *values: str) -> None:
+        self.assertEqual(run("set", *values, cwd=self.root).returncode, 0)
+        self.git("commit", "-qam", "set")
+        self.git("push", "-q", "origin", "HEAD:dev")
+
+    def test_a_project_with_no_test_command_does_not_pass(self):
+        self.ready(test_cmd="")
+        self.set("profile.testing.fast_cmd=")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL gates.test_cmd is set", out)
+
+    def test_the_fast_loop_must_pass_in_a_fresh_worktree_after_the_projects_setup(self):
+        (self.root / ".gitignore").write_text("installed\n")
+        self.commit({".gitignore": "installed\n"})
+        (self.root / "installed").write_text("in this checkout only\n")
+        self.ready(test_cmd="test -e installed")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL the fast loop passes in a fresh worktree of origin/dev: `test -e installed` failed", out)
+        self.set("profile.gates.setup_cmd=touch installed")
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ok   the fast loop passes in a fresh worktree of origin/dev", out)
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "the worktree is removed")
+
+    def test_missing_planted_bugs_are_said_and_do_not_fail(self):
+        self.ready()
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so nothing is promoted until it is", out)
+        self.commit({"docs/agent/mutants.json": "{}"})
+        self.assertNotIn("is not on origin/dev yet", self.preflight()[1])
+
+    def test_pr_mode_does_not_pass_under_a_grant(self):
+        self.ready()
+        self.set("profile.integration.mode=pr")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL integration.mode is trunk", out)
+
+    def test_the_run_prompt_says_what_is_exempt_from_test_first(self):
+        prompt = studio.run_prompt({"until": DelegateTests.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": []})
+        self.assertIn("class and style values", prompt)
+        self.assertIn("new markup and text included, needs a test that renders it", prompt)
+        self.assertNotIn("Interface work about looks is exempt.", prompt)
+
+    def test_the_lock_the_run_starts_with_is_stored_once_for_the_checkpoint(self):
+        self.prepare()
+        store = self.root / ".git/studio/lock-read.md"
+        self.commit({studio.LOCK_FILE: "- A timer app\n"})
+        self.preflight()
+        self.assertEqual(store.read_text(), "- A timer app\n")
+        self.commit({studio.LOCK_FILE: "- A habit app\n"})
+        self.preflight()
+        self.assertEqual(store.read_text(), "- A timer app\n", "a later preflight does not take a change as read")
+
+    def settings(self, where: Path, **data) -> None:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        where.write_text(json.dumps(data))
+
+    def session(self) -> str:
+        checks = studio.session_checks(self.root, self.doc()["profile"])
+        return "\n".join(f"{'ok' if passed else 'FAIL'} {line}" for passed, line in checks)
+
+    def test_an_old_or_unreadable_claude_code_fails(self):
+        self.prepare()
+        for says, passes in (("2.1.284 (Claude Code)", True), ("3.0.0", True), ("2.1.283 (Claude Code)", False),
+                             ("2.0.999 (Claude Code)", False), ("claude version 2.1.356", False), ("2.1 (Claude Code)", False), ("", False)):
+            (Path(self.tmp.name) / "bin/claude").write_text(f"#!/bin/sh\necho '{says}'\n")
+            with self.subTest(says):
+                self.assertEqual(studio.claude_version(self.root)[0], passes)
+        (Path(self.tmp.name) / "bin/claude").write_text("#!/bin/sh\necho 2.1.100\n")
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL Claude Code is 2.1.284 or newer: `claude --version` said '2.1.100'", out)
+        self.assertNotIn("claude --model", out, "nothing to paste")
+        self.prepare("claude")
+        self.assertFalse(studio.claude_version(self.root)[0])
+
+    def test_automatic_continue_that_is_off_fails(self):
+        self.prepare()
+        user, managed = self.home / "settings.json", self.managed / "managed-settings.json"
+        project, local = self.root / ".claude/settings.json", self.root / ".claude/settings.local.json"
+        key = "autoContinueAtUsageLimit"
+        cases = (({}, True), ({user: True}, True), ({user: False}, False), ({managed: False}, False),
+                 ({project: True}, False), ({local: False}, False), ({user: True, project: False}, True),
+                 ({managed: True, local: True}, True), ({user: False, project: True}, False))
+        for files, passes in cases:
+            for path in (user, managed, project, local):
+                path.unlink(missing_ok=True)
+            for path, value in files.items():
+                self.settings(path, **{key: value})
+            with self.subTest({str(path.relative_to(self.tmp.name)): value for path, value in files.items()}):
+                line = "ok Claude Code continues by itself after a usage limit"
+                self.assertEqual(line in self.session(), passes, self.session())
+        user.write_text("{")
+        self.assertIn(f"FAIL {user} can be read as a settings file", self.session())
+        for template in ROOT.glob("skills/**/module.json"):
+            self.assertNotIn(key, template.read_text())
+
+    def test_a_step_of_a_slice_that_would_ask_fails_and_the_limits_are_said(self):
+        self.prepare()
+        user, project = self.home / "settings.json", self.root / ".claude/settings.json"
+        out = self.session()
+        self.assertIn("ok no rule and no mode asks at a step of a slice (permission mode auto", out)
+        self.assertIn("Not seen: hooks; auto mode's classifier", out)
+        lead = self.doc()["profile"]
+        lead["lead"]["ultracode"] = False
+        self.assertIn("first workflow launch asks once", studio.session_checks(self.root, lead)[-1][1])
+        # The installed rules ask for promote, approved and delegate: none is a step of a slice.
+        rules = json.loads((ROOT / "skills/review-loop/templates/module.json").read_text())["settings"]
+        installed = {kind: [rule for part in rules for rule in part["add"].get("permissions", {}).get(kind, [])]
+                     for kind in ("deny", "ask", "allow")}
+        self.settings(project, permissions={**installed, "defaultMode": "auto"})
+        self.assertIn("ok no rule and no mode asks", self.session())
+        self.settings(user, permissions={"ask": ["Bash(git commit:*)"], "deny": ["Bash(scripts/studio/land.py land *)"]})
+        out = self.session()
+        self.assertIn(f"FAIL a slice would stop: `git commit -m message` asks: the ask rule Bash(git commit:*) in {user}", out)
+        self.assertIn("`scripts/studio/land.py land branch` is refused by the deny rule", out)
+        self.settings(user, permissions={"ask": ["Agent", "Edit(src/**)"]})
+        self.assertEqual([line.split(" asks")[0] for line in self.session().split("\n") if line.startswith("FAIL")],
+                         ["FAIL a slice would stop: starting an agent"], "a rule on a path is not judged, as the line says")
+        # Manual mode: what no rule allows asks, an edit included; a project's own "auto" does not count.
+        self.settings(user, permissions={"defaultMode": "default"})
+        self.assertEqual(studio.permission_mode(studio.claude_settings(self.root)[0]), "default")
+        out = self.session()
+        for says in ("editing a file has no allow rule", "starting a workflow has no allow rule", "`git add file` has no allow rule",
+                     "`python3 scripts/studio/studio.py decide text` has no allow rule"):
+            self.assertIn(says, out)
+        self.assertNotIn("land.py checkpoint`", out, "the installed allow rule covers it")
+        self.settings(user, permissions={"defaultMode": "acceptEdits",
+                                         "allow": ["Workflow", "Bash(git *)", "Bash(npm test:*)",
+                                                                             "Bash(python3 scripts/studio/studio.py *)"]})
+        doc = self.doc()
+        studio.set_value(doc, "profile.gates.test_cmd", "npm test && ./check.sh 2>&1 | tail -5")
+        studio.save(self.root, doc)
+        self.assertEqual([line for line in self.session().split("\n") if line.startswith("FAIL")],
+                         ["FAIL a slice would stop: `./check.sh 2>&1` has no allow rule in permission mode acceptEdits: "
+                          "allow it, or run in auto mode"])
+        # A rule reaches a command behind a variable, a wrapper or a subshell; a settings file of another shape is reported.
+        self.settings(user, permissions={"ask": ["Bash(npm test)"]})
+        studio.set_value(doc, "profile.gates.test_cmd", "(cd web && CI=1 timeout 30 npm test)")
+        studio.save(self.root, doc)
+        self.assertIn("asks: the ask rule Bash(npm test)", self.session())
+        self.settings(user, permissions={"ask": None})
+        self.assertIn(f"FAIL {user} can be read as a settings file", self.session())
+
+    def test_the_mode_claude_starts_in(self):
+        def mode(*files: tuple[str, dict]) -> str:
+            return studio.permission_mode([(scope, Path(scope), {"permissions": data}) for scope, data in files])
+
+        for files, expected in (((), "auto"), ((("project", {"defaultMode": "auto"}),), "auto"),
+                                ((("project", {"defaultMode": "bypassPermissions"}),), "default"),
+                                ((("local", {"defaultMode": "auto"}), ("user", {"defaultMode": "acceptEdits"})), "acceptEdits"),
+                                ((("project", {"defaultMode": "plan"}), ("user", {"defaultMode": "auto"})), "plan"),
+                                ((("user", {"defaultMode": "auto", "disableAutoMode": "disable"}),), "default"),
+                                ((("user", {"defaultMode": "manual"}),), "default"),
+                                ((("user", {"defaultMode": "bypassPermissions", "disableBypassPermissionsMode": "disable"}),), "default"),
+                                ((("managed", {"defaultMode": "dontAsk"}), ("user", {"defaultMode": "auto"})), "dontAsk")):
+            with self.subTest(files):
+                self.assertEqual(mode(*files), expected)
+
+    def test_the_start_lines_name_the_lead_from_the_profile(self):
+        doc = self.doc()
+        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "high", "ultracode": True})
+        del doc["profile"]["lead"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["lead"]["model"], "fable", "an old file gets the defaults")
+        for key, value in (("model", "opus"), ("effort", "xhigh"), ("ultracode", "false")):
+            doc = studio.set_value(studio.load(self.root), f"profile.lead.{key}", value)
+            studio.save(self.root, doc)
+        self.assertEqual(studio.start_lines(self.doc()["profile"]["lead"]), "claude --model opus --effort xhigh")
+        for key, value in (("model", "sonnet"), ("effort", "ultracode"), ("ultracode", "on")):
+            with self.subTest(key), self.assertRaises(ValueError):
+                studio.set_value(studio.load(self.root), f"profile.lead.{key}", value)
+        hand = self.doc()
+        hand["profile"]["lead"]["model"] = "haiku"
+        self.assertIn("FAIL invalid lead", "\n".join(f"{'ok' if p else 'FAIL'} {line}"
+                      for p, line in studio.session_checks(self.root, hand["profile"])))
+
+    def test_the_board_is_read_as_the_merge_policy_reads_it(self):
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+        import merge_policy
+        template = (ROOT / "skills/ideation-lab/templates/taste-board.md").read_text()
+        self.assertEqual((studio.TASTE_BOARD, studio.REFERENCE_DIR, studio.SCREENSHOT.pattern),
+                         (merge_policy.TASTE_BOARD, merge_policy.REFERENCE_DIR, merge_policy.SCREENSHOT.pattern))
+        for board in ("", template, "- [ ] one", "* [x] two", "- [ ] <statement>", "<!-- - [ ] hidden -->", "- a bullet", "- [ ]\nnext"):
+            with self.subTest(board[:30]):
+                self.assertEqual(not studio.board_statements(board), "with a statement" in merge_policy.basis_gap({"board": board}))
 
 
 class FrictionTests(unittest.TestCase):

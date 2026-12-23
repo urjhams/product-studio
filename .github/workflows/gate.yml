@@ -33,16 +33,18 @@ jobs:
       - run: python evals/run.py policy
 
   floor:
-    runs-on: macos-latest
-    # The job takes about a minute; twice a macOS runner was not assigned within 15 (#40, #45, D-069).
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: /usr/bin/python3 is 3.9, the declared minimum
-        run: /usr/bin/python3 -c "import sys; print(sys.version); sys.exit(sys.version_info[:2] != (3, 9))"
-      - run: /usr/bin/python3 scripts/validate_bundle.py --report --budget
-      - run: /usr/bin/python3 evals/run.py replay event
-      - run: /usr/bin/python3 evals/run.py replay production
-      - run: /usr/bin/python3 evals/run.py policy
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: python is 3.9, the declared minimum
+        run: python -c "import sys; print(sys.version); sys.exit(sys.version_info[:2] != (3, 9))"
+      - run: python scripts/validate_bundle.py --report --budget
+      - run: python evals/run.py replay event
+      - run: python evals/run.py replay production
+      - run: python evals/run.py policy

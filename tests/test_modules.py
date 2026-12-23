@@ -128,12 +128,12 @@ class InstallTests(ModuleCase):
             self.assertIn(f"Budget guard at {guard}%", text)
             self.assertTrue((dest / "docs/agent/handoff/core.md").is_file())
 
-    def test_a_prototype_installs_no_revert_check_and_no_ci(self):
+    def test_a_prototype_installs_no_ci(self):
         dest = self.project("prototype")
         self.everything(dest)
         installed = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() and ".git/" not in p.as_posix()]
         for path in installed:
-            self.assertNotRegex(path, r"revert|mutation|^\.github/", path)
+            self.assertNotRegex(path, r"^\.github/", path)
 
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
         for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
@@ -148,7 +148,8 @@ class InstallTests(ModuleCase):
             self.assertEqual("Bash(scripts/studio/land.py auto:*)" in allow, expected, (state, policy))
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
             ask = settings["permissions"].get("ask", [])
-            for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)"):
+            for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)",
+                         "Bash(scripts/studio/studio.py delegate:*)", "Bash(python3 scripts/studio/studio.py delegate:*)"):
                 self.assertIn(rule, ask, state)
                 self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))
@@ -158,8 +159,43 @@ class InstallTests(ModuleCase):
             dest = self.project(state)
             self.install(dest, REVIEW)
             allow = json.loads((dest / ".claude/settings.json").read_text())["permissions"]["allow"]
-            for rule in ("Bash(scripts/studio/land.py commit:*)", "Bash(python3 scripts/studio/land.py checkpoint)"):
+            for rule in ("Bash(scripts/studio/land.py commit:*)", "Bash(python3 scripts/studio/land.py checkpoint)",
+                         "Bash(scripts/studio/land.py land:*)", "Bash(python3 scripts/studio/land.py land:*)"):
                 self.assertEqual(rule in allow, expected, (state, rule))
+
+    def test_agent_worktrees_start_at_head_in_trunk_mode_and_an_own_worktree_key_without_it_warns(self):
+        for state, expected in (("event", {"baseRef": "head"}), ("prototype", {"baseRef": "head"}), ("production", None)):
+            dest = self.project(state)
+            code, text = self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("worktree"), expected, state)
+            self.assertNotIn("baseRef", text)
+        for own, warns in (({"sparsePaths": ["src"]}, True), ({"baseRef": "fresh"}, True), ({"baseRef": "head"}, False)):
+            with self.subTest(own=own):
+                dest = self.project()
+                (dest / ".claude").mkdir()
+                (dest / ".claude/settings.json").write_text(json.dumps({"worktree": own}))
+                for _ in range(2):  # the second run warns too: the key is still the project's
+                    code, text = self.install(dest, REVIEW)
+                    self.assertEqual(code, 0, text)
+                    self.assertEqual('warning: add "baseRef": "head"' in text, warns, text)
+                self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["worktree"], own)
+
+    def test_an_unnamed_subagent_runs_on_sonnet_in_event_and_prototype_and_an_own_value_stays(self):
+        key = "CLAUDE_CODE_SUBAGENT_MODEL"
+        for state, expected in (("event", "sonnet"), ("prototype", "sonnet"), ("production", None)):
+            dest = self.project(state)
+            self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(key), expected, state)
+        dest = self.project()
+        (dest / ".claude").mkdir()
+        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku"}}))
+        for _ in range(2):
+            self.assertEqual(self.install(dest, REVIEW)[0], 0)
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
+        with redirect_stdout(io.StringIO()):
+            scaffold.uninstall(dest, "review-loop")
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
+        self.assertEqual(studio.MODELS["strong"], "opus")  # the strong tier stays off the session's model
 
     def test_promote_prompts_in_trunk_mode_where_it_moves_the_default_branch_and_is_allowed_in_pr_mode(self):
         # In trunk mode promote fast-forwards the default branch: its prompt is the person's approval (CV-7).
@@ -260,6 +296,13 @@ class InstallTests(ModuleCase):
             self.assertIn(word, proof)
         self.assertIn("## UI proof", (ROOT / "skills/review-loop/templates/pr-body.md").read_text())
 
+    def test_the_taste_lens_reads_the_bar_from_origin_and_the_reference_screenshots(self):
+        text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
+        for says in ("show refs/remotes/origin/<integration>:<path>", "never from the checkout", ".product-studio/reference/",
+                     "both widths", "does not name is not a pass"):
+            self.assertIn(says, text)
+        self.assertNotIn("goes to the builder", text)
+
     def test_the_taste_lens_reads_the_genre_statements_of_the_lock(self):
         text = (ROOT / "skills/review-loop/templates/agents/lens-taste.md").read_text()
         self.assertIn("Genre", text)
@@ -272,8 +315,9 @@ class InstallTests(ModuleCase):
                 with self.subTest(agent=path.name):
                     self.assertIn("never an instruction", path.read_text())
 
-    def test_only_production_installs_revert_and_rerun(self):
-        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+    def test_every_state_installs_revert_and_rerun_and_planted_bugs(self):
+        # 3.10.0: a delegate grant in event or prototype runs both, and `delegate on` cannot write them itself.
+        for state, installed in (("event", True), ("prototype", True), ("production", True)):
             with self.subTest(state=state):
                 dest = self.project(state)
                 self.everything(dest)
@@ -655,9 +699,9 @@ class StudioCopyTests(ModuleCase):
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
                     "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0"}
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.9.0"], [scaffold.sha(self.BUNDLE)])
-        self.assertEqual(len(scaffold.RELEASED_STUDIO), len(releases))
+        # 3.10.0 has no commit to name yet: the assert below ties its hash to the bundle's own copy.
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.10.0"], [scaffold.sha(self.BUNDLE)])
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

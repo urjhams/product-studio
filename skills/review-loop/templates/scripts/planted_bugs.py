@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -53,7 +54,8 @@ def status(code: int, output: str, broken: str) -> str:
 
 
 def run(cmd: str, cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
+    quiet = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}  # a cached .pyc could hide a same-size bug planted within one second
+    done = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, env=quiet)
     return done.returncode, done.stdout + done.stderr
 
 
@@ -62,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("ids", nargs="*", help="only these mutants")
     parser.add_argument("--mutants", default="docs/agent/mutants.json")
     parser.add_argument("--cmd", help="the test command (default: profile.testing.fast_cmd, else profile.gates.test_cmd)")
+    parser.add_argument("--setup", action="append", default=[], help="a command to run in the fresh worktree first (repeat)")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
     root = Path(sh("git", "rev-parse", "--show-toplevel"))
@@ -88,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         tree = Path(tmp) / "tree"
         sh("git", "worktree", "add", "--detach", "--quiet", str(tree), "HEAD", cwd=root)
         try:
+            for command in args.setup:
+                code, output = run(command, tree)
+                if code != 0:
+                    print(f"error: `{command}` fails in a fresh worktree at HEAD:\n{output[-2000:]}", file=sys.stderr)
+                    return 1
             code, output = run(cmd, tree)
             if code != 0:
                 print("error: the tests fail on the unmutated code in a fresh worktree at HEAD, so no mutant proves anything"

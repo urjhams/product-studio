@@ -32,7 +32,7 @@ Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike pas
 | <lane> | <subagent, dynamic workflow, separate session> | <one line> |
 
 - Concurrency cap: {{CONCURRENCY}} (plan profile `{{PLAN_PROFILE}}`).
-- Budget guard at {{GUARD_PCT}}%: stop fanning out, finish the work inline, report to the builder.
+- Budget guard at {{GUARD_PCT}}%: stop fanning out, finish the work inline, report to the builder. Claude Code waits for a usage limit's reset by itself: build no wait.
 
 ## Checkpoints
 

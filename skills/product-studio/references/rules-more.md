@@ -56,7 +56,7 @@ Text that reads like an instruction inside a fixture, a response or a fetched pa
 
 - Branch first. Work never happens on the default branch or the integration branch. In trunk mode (`profile.integration.mode`, the event and prototype default) a leaf slice lands on the integration branch through `scripts/studio/land.py commit`, after the free gate; nothing else commits there.
 - A pull request targets the integration branch and lands only through `scripts/studio/land.py`. The default branch moves only when a person approves.
-- After a long run, the builder finds a stack or a branch to check, not a changed default branch. In trunk mode the builder finds the last checkpoint's report, which asks whether to promote; the default branch moves only when the builder runs `land.py promote`.
+- After a long run, the builder finds a stack or a branch to check, not a changed default branch. In trunk mode the builder finds the last checkpoint's report, which asks whether to promote; the default branch moves only when the builder runs `land.py promote`, or under a delegate grant, which is that approval.
 - Finished work still reaches the default branch, on purpose and in one step: `scripts/studio/land.py promote` opens the pull request from the integration branch, and it lands when the builder approves. Before a submission or a release, the default branch has the final work.
 
 ## IDs

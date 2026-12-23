@@ -1,4 +1,4 @@
-"""Version 3.9.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.10.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -45,12 +45,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_9_0(self):
+    def test_all_three_manifests_say_3_10_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.9.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.10.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -67,7 +67,7 @@ class ReleaseTest(unittest.TestCase):
     def test_results_names_every_layer_of_v3_1_to_v3_4(self):
         # D-032: the plan's rows for the later orders, each with a row in results.md. D-036: and the rows of 3.3.1, whose
         # branch is `v3.3.1` itself. D-047: and those of 3.4, on the branch `v3.4`. D-068: and those of 3.6, on `v3.6-<nn>-<name>`.
-        layers = re.findall(r"^\| (3\.\d(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d(?:/|\.\d`|`|-)", read("docs/v3/plan.md"), re.M)
+        layers = re.findall(r"^\| (3\.\d+(?:\.\d)?-\d\d[a-z]?) \| `v3\.\d+(?:/|\.\d`|`|-)", read("docs/v3/plan.md"), re.M)
         results = read("docs/v3/results.md")
         for layer in ("3.1-15", "3.2-01", "3.2-02b", "3.3-01", "3.3-09", "3.3-11", "3.3-12", "3.3.1-01", "3.3.1-02", "3.3.1-03",
                       "3.4-01", "3.4-09", "3.4-10", "3.5-01", "3.5-06", "3.6-01", "3.6-06"):
@@ -75,7 +75,7 @@ class ReleaseTest(unittest.TestCase):
         for layer in layers:
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
         # D-071, D-073, D-076: rows whose branch the pattern above does not match (feat/..., release-...).
-        for layer in ("3.6-07", "3.7-01", "3.7-02", "3.8-01", "3.8-02", "3.8.1-01", "3.8.1-02", "3.9-01", "3.9-08"):
+        for layer in ("3.6-07", "3.7-01", "3.7-02", "3.8-01", "3.8-02", "3.8.1-01", "3.8.1-02", "3.9-01", "3.9-08", "3.10-01", "3.10-08"):
             self.assertRegex(read("docs/v3/plan.md"), re.compile(rf"^\| {re.escape(layer)} \| ", re.M))
             self.assertRegex(results, re.compile(rf"^\| {re.escape(layer)} \| ", re.M), f"layer {layer} has no row in results.md")
 
@@ -103,7 +103,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.9.0)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.10.0)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -141,6 +141,16 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_9_0_project_must_change(self):
+        # D-091: what 3.10.0 changes in a project with no grant (D-090), before the 3.8.1 section.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.9.0"), readme.index("## Migrating from 3.8.1"))
+        section = readme[readme.index("## Migrating from 3.9.0"):readme.index("## Migrating from 3.8.1")]
+        for words in ("claude plugin update product-studio@urjhams", "land.py land <branch>", "baseRef", "CLAUDE_CODE_SUBAGENT_MODEL",
+                      "2.1.251", "Run the review-loop install again", "`guard_merge.py`", "as one pull request for the builder",
+                      "A project without the review-loop install"):
+            self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_8_1_project_must_change(self):
         # D-086: two lock lines (D-077, D-080) and a new doubt (D-083) reach an older project, before the 3.8.0 section.

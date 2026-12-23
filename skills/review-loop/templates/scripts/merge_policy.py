@@ -21,6 +21,9 @@ source, the gate files, the file list, the base, a sensitive path, the size, the
 stacks: those guard the decision itself. Answers: a leaf finding that reaches the human moves the review queue to them
 (glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). A taste change (no spine rule fires, a UI file
 changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
+Under a live delegate grant `screen_gap` says when a new screen is cleared, and a taste finding goes to the fixer, then to a fix slice.
+Under a live delegate grant the `tests` lens counts, and product code (`drill_files`) that no test pins (`facts["drill"]`)
+does not land: it is a fix slice for the test agent.
 Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. An `unpinned` spine change is a doubt that
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
@@ -38,6 +41,7 @@ request, so a pull request that exists carries a sensitive path, and it is decid
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import sys
@@ -49,9 +53,10 @@ STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request fo
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
 # Revert-and-rerun (spec P1-6). An unpinned spine change asks the builder in its stack message.
-UNPINNED = "unpinned: with the change outside the tests reverted, every test still passes, so nothing pins it"
+UNPINNED = ("unpinned: with the change outside the tests reverted, or with a function it adds stubbed to throw, "
+            "every test still passes, so nothing pins it")
 UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinned?"
-NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
+NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, the change has no part outside the tests, or the drill could not tell",
                "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
 CLASSES = ("spine", "taste", "leaf")
 # Self-patch (spec P1-23). Answers: a recurring failure patched in place edits the files that gate every later change.
@@ -90,6 +95,34 @@ PROOF_DIR = "docs/agent/proof"
 NO_ID = "a UI change that names no behaviour: its proof cannot be checked; name the BH- id it serves"
 INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAINTS.md", "GLOSSARY.md",
                 ".product-studio/ideation/lock.md")
+# The delegate grant (3.10.0): what a live grant clears, per path and per reason (`delegated`). `facts["grant"]` is set by
+# land.py only from the base branch's copy of the project file, only when the base is the integration branch. Every other
+# doubt stands: findings, confidence, weakened checks, unpinned, taste and size.
+TEAM_FILE, DECISIONS_FILE = ".product-studio/team.json", "docs/agent/DECISIONS.md"
+# Never cleared, grant or not: the gate, the builder's intent files, agent instructions, secrets, auth and payments.
+NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", ".github/**", ".mcp.json", "**/lock.md",
+                   "**/CONSTRAINTS.md", "**/CLAUDE.md", "**/AGENTS.md", "**/team.json", "**/auth/**", "**/*auth*.*",
+                   "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
+                   "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
+                   "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes")  # what npm or git reads first
+# What the loop writes in .product-studio/ itself, and the one file of the builder's it fills in: not held under a grant.
+LOOP_FILES = tuple(f".product-studio/{name}.jsonl" for name in ("fix-slices", "runs", "retro-log", "tickets", "questions"))
+COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
+DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
+SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
+# What a new screen is judged against under a grant: the builder's taste board and reference design, read from the base
+# branch. A change to either is held on every path, as they are what the clearance rests on.
+TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
+TASTE_BASIS = (TASTE_BOARD, REFERENCE_DIR, f"{REFERENCE_DIR}/**")
+SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
+# Dependencies: npm only. Every other ecosystem stays held.
+NPM_FILES = ("package.json", "package-lock.json")
+NPM_REGISTRY = "https://registry.npmjs.org"
+NPM_NAME = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*")  # as studio.py checks the grant's list
+EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
+DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+LICENSES = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "CC0-1.0", "Unlicense")
+MIN_AGE_DAYS = 14
 # A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
 BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
 # The first line of a test, per stack: Swift Testing, JUnit and Kotlin; XCTest and Go; Python; Rust; JavaScript.
@@ -105,7 +138,11 @@ SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|tes
 TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
                        r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
 CODE_PATH = re.compile(r"\.(?:swift|m|mm|h|c|cc|cpp|py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|go|rs|kt|kts|java|rb|php|cs|dart|sh)$")
-SKIPPED = re.compile(r"XCTSkip|XCTExpectFailure|withKnownIssue|@(?:Test|Suite)\b.*\.disabled\b|^\s*\.disabled\(\s*(?:\"|if:|\))|\.enabled\(\s*if:\s*false"
+# A focused test switches every other one off: in its file (Jest, Vitest) or in the whole run (Playwright, Jasmine).
+FOCUSED = re.compile(r"\b(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only\b|(?<![\w.])(?:fit|fdescribe|fcontext)\s*\(")
+# The name a test is known by: a function's name or a quoted title.
+TITLE = re.compile(r"\b(?:def|func|fn)\s+(\w+)|\b(?:it|test|specify|xit|xtest|fit)(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\2).)*)\2", re.S)
+SKIPPED = re.compile(FOCUSED.pattern + r"|XCTSkip|XCTExpectFailure|withKnownIssue|@(?:Test|Suite)\b.*\.disabled\b|^\s*\.disabled\(\s*(?:\"|if:|\))|\.enabled\(\s*if:\s*false"
                      r"|\b(?:it|test|describe)\.(?:todo|fixme)\b|\bthis\.skip\(|@Disabled\b|@Ignore\b|\b(?:it|test|describe|context|suite)\.skip\b|\bx(?:it|test|describe)\s*\("
                      r"|\bmark\.(?:skip|xfail)|\bunittest\.(?:skip|expectedFailure)|\bpytest\.skip|\.skipTest\s*\(|#\[ignore|\bt\.Skip")
 SUPPRESSED = re.compile(r"swiftlint:disable|eslint-disable|@ts-(?:ignore|nocheck|expect-error)|biome-ignore|#\s*(?:(?:flake8|ruff):\s*)?noqa|#\s*pyright:\s*ignore|shellcheck disable=|#\s*type:\s*ignore"
@@ -113,8 +150,43 @@ SUPPRESSED = re.compile(r"swiftlint:disable|eslint-disable|@ts-(?:ignore|nocheck
                         r"|@SuppressWarnings|@Suppress\(|#!?\[allow\(|rubocop:disable", re.IGNORECASE)
 STUB = re.compile(r"raise NotImplementedError|new NotImplementedException|(?:fatalError|panic|new Error)\s*\(\s*[\"'`](?:not (?:yet )?implemented|todo)"
                   r"|^\s*(?:return\s+)?TODO\(|\b(?:todo|unimplemented)!\(", re.IGNORECASE)
+# What the revert-and-rerun drill reverts under a delegate grant (3.10.0): code a test can pin. Every language a logic
+# change would be written in, whatever its case; markup, data and style sheets are not drilled.
+PRODUCT_CODE = re.compile(CODE_PATH.pattern + r"|\.(?:mts|cts|cxx|hpp|bash|ps1|astro|sql|scala|exs?|lua|clj|elm|zig|sol)$",
+                          re.IGNORECASE)
+# Looks only, in an interface file: the quoted value of a class or style attribute, or a whole styling modifier line with
+# plain arguments. No call, closure or interpolation fits either.
+STYLE_VALUE = re.compile(r"""(^\s*|<[A-Za-z][\w.:-]*(?:\s+[\w:-]+(?:=(?:"[^"<>]*"|'[^'<>]*'))?)*?\s+)(class|className|style)="""
+                         r"""("[^"{}<>$\\]*"|'[^'{}<>$\\]*')""")  # in a tag or on its own line: a variable of that name is code
+SWIFT_STYLE = re.compile(r"\s*\.(?:padding|font|fontWeight|foregroundStyle|foregroundColor|background|tint|opacity|cornerRadius|shadow"
+                         r"|lineSpacing|multilineTextAlignment|frame)\([\w\s.:,-]*\)\s*")
+# A whole-line comment. `//go:`, `//export`, a shebang and `#[` change what runs, and `*/` can close a block comment
+# and run the rest of the line, so they count as code.
+HASH_COMMENT, SLASH_COMMENT = re.compile(r"\s*#(?![!\[])"), re.compile(r"\s*//(?!go:|export\b)(?!.*\*/)")
+# A comment or a string, whichever opens first, so a quote in a comment opens no string and `//` in a string no comment.
+STRINGS = r'"""(?:\\.|[^\\])*?"""|\'\'\'(?:\\.|[^\\])*?\'\'\'|`(?:\\.|[^\\`])*`'
+HASH_STRING = re.compile(r"#[^\n]*|(" + STRINGS + r"""|"(?:\\.|[^\\"\n])*"|'(?:\\.|[^\\'\n])*')""")
+SHELL_STRING = re.compile(r"(?<![$\w{])#[^\n]*|(" + STRINGS + r"""|"(?:\\.|[^\\"])*"|'[^']*')""")  # quotes may span lines
+SLASH_STRING = re.compile(r"//[^\n]*|/\*.*?(?:\*/|\Z)|(" + STRINGS + r"""|"(?:\\.|[^\\"\n])*"|'(?:\\.|[^\\'\n])*')""", re.DOTALL)
+DRILL = "no test pins the product code (revert-and-rerun under the delegate grant: {status}): the test agent writes one that fails without it"
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
 CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
+
+
+def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
+    """The delegate grant while it holds, else None. studio.py has the same function; a test keeps them equal."""
+    grant = profile.get("delegate") if isinstance(profile, dict) else None
+    if state not in ("event", "prototype") or not isinstance(grant, dict):
+        return None
+    try:
+        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    cap = grant.get("paid_cap_usd")
+    if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
+        return None
+    lists = (grant.get("packages"), grant.get("domains"))
+    return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
 def glob_match(path: str, pattern: str) -> bool:
@@ -149,14 +221,76 @@ def round_limit(review: dict[str, Any]) -> int:
     return min(value, 3) if type(value) is int and value >= 0 else 2
 
 
-def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
-    """The profile's lenses; taste only when a file is UI."""
+def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
+    """The profile's lenses, taste only when a file is UI. Under a live grant the tests lens counts too: nothing is
+    rewritten, so the project's own list is back when the grant ends."""
     ui_files = matching(files, profile.get("merge", {}).get("ui_paths", []))
-    return [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+    listed = list(profile.get("review", {}).get("lenses", []))
+    if grant and "tests" not in listed:
+        listed.append("tests")
+    return [lens for lens in listed if lens != "taste" or ui_files]
+
+
+def shebang(item: dict[str, Any]) -> bool:
+    """A file with no extension that is a script: its first line, at either side, is `#!`."""
+    firsts = [next((text for mark, text in item["lines"] if mark in marks), "") for marks in (" -", " +")]
+    return "." not in item["path"].rpartition("/")[2] and any(text.startswith("#!") for text in firsts)
+
+
+def long_strings(lines: list[tuple[str, str]], marks: str, pattern: re.Pattern[str]) -> list[str]:
+    """The strings that span lines on one side of a diff: a line of one that reads as a comment is still its text."""
+    text = "\n".join(line for mark, line in lines if mark in marks)
+    return [found for found in (match.group(1) for match in pattern.finditer(text)) if found and "\n" in found]
+
+
+def looks_only(item: dict[str, Any], ui_paths: list[str]) -> bool:
+    """True when one file of a diff changes nothing a test could pin: comments and blank lines, or, in an interface file,
+    styling values. The old and the new file are compared whole and in order, so a moved line is a change."""
+    path = item["path"].lower()
+    ui = bool(matching([item["path"]], list(ui_paths)))
+    shell = path.endswith((".sh", ".bash", ".ps1", ".rb")) or shebang(item)
+    comment = HASH_COMMENT if shell or path.endswith(".py") else SLASH_COMMENT
+    strings = SHELL_STRING if shell else HASH_STRING if path.endswith(".py") else SLASH_STRING
+    if long_strings(item["lines"], " -", strings) != long_strings(item["lines"], " +", strings):
+        return False
+
+    def kept(marks: str) -> list[str]:
+        found = []
+        for mark, text in item["lines"]:
+            if mark not in marks or not text.strip() or comment.match(text):
+                continue
+            if ui and path.endswith(".swift") and SWIFT_STYLE.fullmatch(text):
+                continue
+            if ui and path.endswith((".tsx", ".jsx", ".vue", ".svelte")):
+                text = STYLE_VALUE.sub(r'\1\2=""', text)
+            found.append(text.rstrip())
+        return found
+    return not item["binary"] and kept(" -") == kept(" +")
+
+
+def drill_files(files: list[str], diff_text: str, ui_paths: list[str]) -> list[str]:
+    """The product code this change holds, which a test must pin while a delegate grant is live. A file the diff does not
+    show counts."""
+    parsed = diff_files(diff_text)
+
+    def drilled(path: str) -> bool:
+        shown = [item for item in parsed if item["path"] == path]  # a type change shows twice
+        code = PRODUCT_CODE.search(path) or any(shebang(item) for item in shown)
+        return bool(code) and (not shown or not all(looks_only(item, ui_paths) for item in shown))
+    return sorted(path for path in files if not TEST_PATH.search(path) and drilled(path))
 
 
 def named(label: str, items: list[str]) -> str:
     return f"{label}: {', '.join(items[:5])}" + (" and more" if len(items) > 5 else "")
+
+
+def header_path(header: str) -> str:
+    """The path of a `diff --git a/P b/P` line, the same on both sides with --no-renames: what names a file that has no
+    `---` and `+++` lines (empty, mode only, binary)."""
+    rest = header[len("diff --git "):]
+    quoted = rest.startswith('"')
+    size = (len(rest) - (9 if quoted else 5)) // 2
+    return rest[3 if quoted else 2:][:size]
 
 
 def diff_files(diff_text: str) -> list[dict[str, Any]]:
@@ -164,17 +298,23 @@ def diff_files(diff_text: str) -> list[dict[str, Any]]:
     A hunk starts with the mark `@`, so a test never runs across two hunks."""
     found: list[dict[str, Any]] = []
     in_hunk = False
-    for line in diff_text.splitlines():
+    # Lines end at a line feed only: a file may hold a carriage return, a form feed or another line separator in front of
+    # words that read as a diff's own header, which would hide every line after them.
+    for line in diff_text.split("\n"):
+        line = line.removesuffix("\r")
         if line.startswith("diff --git "):
-            found.append({"path": "", "added": False, "deleted": False, "lines": []})
+            found.append({"path": header_path(line), "added": False, "deleted": False, "binary": False, "lines": []})
             in_hunk = False
         elif not found:
             continue
+        elif not in_hunk and line.startswith(("Binary files ", "GIT binary patch")):
+            found[-1]["binary"] = True
         elif line.startswith("@@"):
             found[-1]["lines"].append(("@", ""))
             in_hunk = True
         elif in_hunk and line[:1] in (" ", "+", "-"):
-            found[-1]["lines"].append((line[0], line[1:]))
+            # A lone carriage return ends a line for Python and JavaScript: what follows it is a line of the file too.
+            found[-1]["lines"] += [(line[0], part) for part in line[1:].split("\r")]
         elif not in_hunk and line.startswith(("--- ", "+++ ")):
             path = line[4:].strip().strip('"')
             if path == "/dev/null":
@@ -182,6 +322,12 @@ def diff_files(diff_text: str) -> list[dict[str, Any]]:
             elif not found[-1]["path"] or line.startswith("+++"):
                 found[-1]["path"] = path[2:] if path[:2] in ("a/", "b/") else path
     return [item for item in found if item["path"]]
+
+
+def unread(files: list[str], diff_text: str) -> list[str]:
+    """The changed files whose lines this diff does not show: a change the classifier would judge blind."""
+    shown = {item["path"] for item in diff_files(diff_text) if not item["binary"]}
+    return sorted(set(files) - shown)
 
 
 def new_files(diff_text: str) -> list[str]:
@@ -244,22 +390,50 @@ def test_blocks(lines: list[tuple[str, str]]) -> list[tuple[int, int]]:
     return blocks
 
 
-def tagged_test_change(item: dict[str, Any]) -> str:
-    """Why this file's diff changes a `BH-` tagged test, or empty. A changed line inside a tagged test counts, and so
-    does one outside every test (setup, helpers, a skip for the whole file) in a file that holds a tagged test.
-    A tag that no recognised test owns (on a group such as `describe('BH-012 ...')` or `@Suite("BH-012")`, or above
-    a test this check cannot parse) makes any changed line in the file count: the precision stops where it is unsure."""
+def test_name(lines: list[tuple[str, str]], first: int, end: int) -> tuple[str, str]:
+    """(the mark of the block's first test line, the name the test is known by)."""
+    start = next((index for index in range(first, end) if TEST_START.match(lines[index][1])), first)
+    found = TITLE.search("\n".join(text for _, text in lines[start:end]))
+    return lines[start][0], (found.group(1) or found.group(3)) if found else lines[start][1].strip()
+
+
+def adds_only(lines: list[tuple[str, str]], first: int, end: int) -> bool:
+    """A test block that changes nothing that was there: blank lines aside, each line is added (git may keep a closing
+    bracket in place), under a name that no test in the file already has, which would replace it in Python."""
+    block = [(mark, text) for mark, text in lines[first:end] if text.strip()]
+    if all(mark == " " for mark, _ in block):
+        return True
+    if not all(mark == "+" or (mark == " " and text.strip().startswith(CLOSERS)) for mark, text in block):
+        return False
+    there = {name for mark, name in (test_name(lines, *found) for found in test_blocks(lines)) if mark != "+"}
+    mark, name = test_name(lines, first, end)
+    return mark != "+" or name not in there
+
+
+def tagged_changes(item: dict[str, Any]) -> list[tuple[bool, str]]:
+    """Each way this file's diff changes a `BH-` tagged test, as (it only adds, why). A changed line inside a tagged test
+    counts, and so does one outside every test (setup, helpers, a skip for the whole file) in a file that holds a
+    tagged test. A tag that no recognised test owns (on a group such as `describe('BH-012 ...')` or `@Suite("BH-012")`,
+    or above a test this check cannot parse) makes any changed line in the file count: the precision stops where it is
+    unsure. In a new file everything is an addition."""
     if item["path"].endswith(".md"):
-        return ""
+        return []
     lines = item["lines"]
     blocks = test_blocks(lines)
     owner = {index: tags(lines[first:end]) for first, end in blocks for index in range(first, end)}
     unowned = tags([line for index, line in enumerate(lines) if index not in owner])
     changed = any(mark in "+-" and text.strip() for mark, text in lines)
     if unowned and changed:
-        return f"edits {item['path']}, which holds {', '.join(unowned)} outside any test this check recognises"
+        return [(item["added"], f"edits {item['path']}, which holds {', '.join(unowned)} outside any test this check recognises")]
     if not any(owner.values()):
-        return ""
+        return []
+    found: list[tuple[bool, str]] = []
+    if any(mark == "+" and FOCUSED.search(text) for mark, text in lines):
+        found.append((False, f"focuses a test in {item['path']}, which switches the tagged ones off"))
+    named_tests = [(test_name(lines, first, end), bool(tags(lines[first:end]))) for first, end in blocks]
+    tagged_names = {name for (mark, name), tagged in named_tests if tagged and mark != "+"}
+    if any(mark == "+" and not tagged and name in tagged_names for (mark, name), tagged in named_tests):
+        found.append((False, f"redefines a tagged test in {item['path']} under the same name"))
     for first, end in blocks:
         block = lines[first:end]
         ids = tags(block)
@@ -270,25 +444,32 @@ def tagged_test_change(item: dict[str, Any]) -> str:
         verb = ("deletes" if item["deleted"] or (start == "-" and "+" not in marks) else
                 "adds" if start == "+" and "-" not in marks else
                 "skips" if any(mark == "+" and SKIP.search(text) for mark, text in block) else "edits")
-        return f"{verb} a test tagged {', '.join(ids)} in {item['path']}"
+        found.append((item["added"] or adds_only(lines, first, end), f"{verb} a test tagged {', '.join(ids)} in {item['path']}"))
     shared = [index for index, (mark, text) in enumerate(lines) if mark in "+-" and text.strip() and index not in owner]
     if shared:
         ids = sorted({tag for found in owner.values() for tag in found})
-        return f"edits code outside the tests in {item['path']}, which holds tests tagged {', '.join(ids)}"
-    return ""
+        found.append((item["added"], f"edits code outside the tests in {item['path']}, which holds tests tagged {', '.join(ids)}"))
+    return found
 
 
-def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any]) -> tuple[str, list[str]]:
+def tagged_test_change(item: dict[str, Any]) -> str:
+    """Why this file's diff changes a `BH-` tagged test, or empty."""
+    return next((why for _, why in tagged_changes(item)), "")
+
+
+def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any],
+             cleared: dict[str, set[str]] | None = None) -> tuple[str, list[str]]:
     """`spine`, `taste` or `leaf`, with the reasons. Pure: from the file list, the diff and `profile.merge` (with the
-    team's spine paths added). Nothing an agent labels changes it."""
+    team's spine paths added). Nothing an agent labels changes it. `cleared` is what `delegated` took out."""
+    cleared = cleared or {}
     parsed = diff_files(diff_text)
     files = sorted(set(files) | {item["path"] for item in parsed})
     reasons: list[str] = []
-    intent = [path for path in files if path in INTENT_FILES]
+    intent = [path for path in files if path in INTENT_FILES and path not in cleared.get("intent", ())]
     if intent:
         reasons.append(named("intent files touched", intent))
-    reasons += [found for found in (tagged_test_change(item) for item in parsed) if found][:5]
-    touched = matching(files, list(merge_rules.get("spine_paths", [])))
+    reasons += [found for found in (tagged_test_change(item) for item in parsed if item["path"] not in cleared.get("tagged", ())) if found][:5]
+    touched = [path for path in matching(files, list(merge_rules.get("spine_paths", []))) if path not in cleared.get("paths", ())]
     if touched:
         reasons.append(named("spine paths touched", touched))
     if reasons:
@@ -425,6 +606,318 @@ def spine_messages(facts: dict[str, Any]) -> list[str]:
     return messages
 
 
+def new_decisions(parsed: list[dict[str, Any]]) -> list[str]:
+    """The D- ids whose heading this diff adds to the decision log."""
+    ids: dict[str, set[str]] = {"+": set(), "-": set(), " ": set()}
+    for item in parsed:
+        if item["path"] == DECISIONS_FILE:
+            for mark, text in item["lines"]:
+                found = re.match(r"## (D-\d+)\b", text)
+                if found:
+                    ids[mark].add(found.group(1))
+    return sorted(ids["+"] - ids["-"] - ids[" "])
+
+
+def semver(text: str) -> tuple[Any, ...]:
+    """A full version as a sort key: a prerelease comes before its release, numbers in it before words."""
+    main, _, pre = text.split("+")[0].partition("-")
+    major, minor, patch = (int(part) for part in main.split("."))
+    return major, minor, patch, not pre, tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre.split(".") if pre)
+
+
+PARTIAL = re.compile(r"(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*])(?:\.(\d+|[xX*])(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?")
+
+
+def comparators(token: str) -> list[tuple[str, tuple[Any, ...], bool]] | None:
+    """One word of a range as (operator, version, names a prerelease), or None when it is not one."""
+    found = PARTIAL.fullmatch(token)
+    if not found:
+        return None
+    op, pre = found.group(1) or "=", found.group(5) or ""
+    given: list[int] = []
+    for part in found.groups()[1:4]:
+        if part is None or not part.isdigit():
+            break
+        given.append(int(part))
+    if not given:
+        return [("<", semver("0.0.0-0"), False)] if op in (">", "<") else []
+    low = semver(".".join(str(number) for number in (given + [0, 0])[:3]) + (pre if len(given) == 3 else ""))
+
+    def above(index: int) -> tuple[Any, ...]:
+        """The first version past every one that shares the parts up to `index`."""
+        return semver(".".join(str(number) for number in (given[:index] + [given[index] + 1] + [0, 0])[:3]) + "-0")
+
+    last = len(given) - 1
+    exact = len(given) == 3
+    if op == "^":
+        return [(">=", low, bool(pre)), ("<", above(next((i for i, number in enumerate(given) if number), last)), False)]
+    if op == "~":
+        return [(">=", low, bool(pre)), ("<", above(min(1, last)), False)]
+    if op == "=":
+        return [("=", low, bool(pre))] if exact else [(">=", low, False), ("<", above(last), False)]
+    if op == ">":
+        return [(">", low, bool(pre))] if exact else [(">=", above(last), False)]
+    if op == "<=":
+        return [("<=", low, bool(pre))] if exact else [("<", above(last), False)]
+    return [(op, low, bool(pre))]
+
+
+def satisfies(version: Any, spec: Any) -> bool | None:
+    """Whether a lock's version is one the package.json spec asks for. None when the spec is not a plain semver version or
+    range (a URL, a path, an alias, a dist-tag): npm would resolve that from somewhere the lock does not show."""
+    if not isinstance(spec, str) or ":" in spec or "/" in spec:
+        return None
+    sets: list[list[tuple[str, tuple[Any, ...], bool]]] = []
+    for alternative in spec.split("||"):
+        words = re.sub(r"(>=|<=|>|<|=|\^|~)\s+", r"\1", alternative.strip())
+        hyphen = re.fullmatch(r"(\S+)\s+-\s+(\S+)", words)
+        tokens = [f">={hyphen.group(1)}", f"<={hyphen.group(2)}"] if hyphen else words.split()
+        found = [comparators(token) for token in tokens]
+        if any(item is None for item in found):
+            return None
+        sets.append([comparator for item in found for comparator in item])
+    if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
+        return False
+    have = semver(version)
+    holds = {"=": have.__eq__, ">": have.__gt__, ">=": have.__ge__, "<": have.__lt__, "<=": have.__le__}
+    # As npm: a prerelease counts only where the range names a prerelease of that same version.
+    return any(all(holds[op](other) for op, other, _ in comparator_set)
+               and (have[3] or any(named and other[:3] == have[:3] for _, other, named in comparator_set))
+               for comparator_set in sets)
+
+
+def dependency_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, Any]]:
+    """Every package a manifest or a lock entry depends on, as name -> (section, spec): an optional dependency overrides the
+    plain one of the same name, and an optional peer is not asked for."""
+    meta = manifest.get("peerDependenciesMeta") or {}
+    found: dict[str, tuple[str, Any]] = {}
+    for key in ("peerDependencies", "devDependencies", "dependencies", "optionalDependencies"):
+        for name, spec in (manifest.get(key) or {}).items():
+            if key != "peerDependencies" or not (meta.get(name) or {}).get("optional"):
+                found[name] = (key, spec)
+    return found
+
+
+def unresolved(packages: dict[str, Any]) -> list[str]:
+    """The dependencies of a lock's entries that no entry of the lock answers, as npm would look for them: inside the
+    package's own node_modules, then in each folder above it."""
+    missing = set()
+    for key, entry in packages.items():
+        if not key or entry.get("link"):
+            continue
+        for name, (section, _) in dependency_specs(entry).items():
+            if section == "devDependencies" and "node_modules/" in key:
+                continue  # npm does not install a dependency's own development tools
+            folder = key
+            while folder and f"{folder}/node_modules/{name}" not in packages:
+                folder = folder.rpartition("/node_modules/")[0]
+            if not folder and f"node_modules/{name}" not in packages:
+                missing.add(f"{name}, which {key} needs, has no entry in package-lock.json")
+    return sorted(missing)
+
+
+def lock_added(base: str | None, head: str | None) -> list[tuple[str, dict[str, Any]]] | None:
+    """The packages of a package-lock.json the base's does not hold, as (name, entry): a new one, another version, or
+    another place it comes from. None when the head is not a lockfileVersion 3 file."""
+    def packages(text: str | None) -> dict[str, Any] | None:
+        try:
+            doc = json.loads(text or "")
+            found = doc["packages"] if doc["lockfileVersion"] == 3 else None
+        except (ValueError, KeyError, TypeError):
+            return None
+        return found if isinstance(found, dict) and all(isinstance(entry, dict) for entry in found.values()) else None
+
+    def entries(found: dict[str, Any]) -> list[tuple[tuple[str, ...], str, dict[str, Any]]]:
+        listed = [(str(entry.get("name") or key.rsplit("node_modules/", 1)[-1]), entry) for key, entry in found.items() if key]
+        return [((name, *(str(entry.get(field)) for field in ("version", "resolved", "integrity", "link", "inBundle"))), name, entry)
+                for name, entry in listed]
+
+    new = packages(head)
+    if new is None:
+        return None
+    had = {identity for identity, _, _ in entries(packages(base) or {})}
+    return [(name, entry) for identity, name, entry in entries(new) if identity not in had]
+
+
+def package_gap(name: str, entry: dict[str, Any], listed: list[str], registry: dict[str, Any], now: str) -> str:
+    """Why one added package stays held, or empty. A listed name still has to be that package from the npm registry."""
+    version = entry.get("version")
+    if entry.get("link") or not NPM_NAME.fullmatch(name) or not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
+        return f"{name} is not a registry package at an exact version"
+    if entry.get("resolved") != f"{NPM_REGISTRY}/{name}/-/{name.split('/')[-1]}-{version}.tgz":
+        return f"{name}@{version} is not resolved from registry.npmjs.org"
+    # Without it nothing ties the download to the package that was reviewed.
+    if not str(entry.get("integrity") or "").startswith("sha512-"):
+        return f"{name}@{version} has no sha512 integrity in package-lock.json"
+    if name in listed:
+        return ""
+    info = registry.get(f"{name}@{version}")
+    try:
+        age = dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(info["published"].replace("Z", "+00:00"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return f"{name}@{version}: the registry lookup failed"
+    if info.get("integrity") != entry["integrity"]:
+        return f"{name}@{version}: the integrity in package-lock.json is not the registry's"
+    if age < dt.timedelta(days=MIN_AGE_DAYS):
+        return f"{name}@{version} was published less than {MIN_AGE_DAYS} days ago"
+    if info.get("license") not in LICENSES:
+        return f"{name}@{version} has the licence {info.get('license') or 'none'}, which is not on the allowed list"
+    if info.get("install_script") is not False or entry.get("hasInstallScript"):
+        return f"{name}@{version} has an install script"
+    return ""
+
+
+def npm_gaps(pair: dict[str, Any], listed: list[str], registry: dict[str, Any], now: str) -> list[str]:
+    """Why the grant does not clear one folder's package.json and package-lock.json, or nothing. `pair` holds each file
+    as [before, after], and what would make npm install something else: an npm-shrinkwrap.json, a registry in .npmrc."""
+    before, after = pair.get("package.json") or (None, None)
+    lock_before, lock_after = pair.get("package-lock.json") or (None, None)
+    added = lock_added(lock_before, lock_after)
+    if added is None:
+        return ["package-lock.json is missing or is not lockfileVersion 3"]
+    if pair.get("shrinkwrap"):
+        return ["npm-shrinkwrap.json is there, so npm does not install from package-lock.json"]
+    if pair.get("npmrc"):
+        return [".npmrc names a registry, so npm may fetch the packages from somewhere else"]
+    try:
+        old, new = json.loads(before or "{}"), json.loads(after or "")
+        packages = json.loads(lock_after or "")["packages"]
+        root = packages.get("", {})
+        other = sorted(key for key in set(old) | set(new) if key not in DEPENDENCY_KEYS and old.get(key) != new.get(key))
+        sections = [(key, old.get(key, {}), new.get(key, {})) for key in DEPENDENCY_KEYS]
+        stale = any(root.get(key, {}) != head for key, _, head in sections)
+        loose = sorted(name for _, base, head in sections for name, spec in head.items()
+                       if base.get(name) != spec and name not in listed and not EXACT_VERSION.fullmatch(str(spec)))
+        # The lock's root entry only repeats package.json: npm installs what the entry under node_modules/ says.
+        unmet = []
+        for name, (section, spec) in sorted(dependency_specs(new).items()):
+            entry = packages.get(f"node_modules/{name}")
+            plain = satisfies((entry or {}).get("version"), spec)
+            if entry is None:
+                unmet.append(f"{name} has no entry in package-lock.json")
+            elif plain is None and (old.get(section) or {}).get(name) != spec:
+                unmet.append(f"{name}: {spec!r} is not a plain version or range")
+            elif plain is not None and (not plain or entry.get("name", name) != name):
+                unmet.append(f"package-lock.json holds another version or package for {name} than {spec!r} asks")
+        unmet += unresolved(packages)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ["package.json or package-lock.json could not be read"]
+    gaps = [f"package.json changes more than its dependencies: {', '.join(other)}"] if other else []
+    if stale:
+        gaps.append("package-lock.json does not match package.json")
+    gaps += unmet + [f"{name} is not on the grant's list and not pinned to an exact version" for name in loose]
+    return gaps + [gap for gap in (package_gap(name, entry, listed, registry, now) for name, entry in added) if gap]
+
+
+def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], facts: dict[str, Any],
+              profile: dict[str, Any]) -> tuple[dict[str, set[str]], list[str]]:
+    """What the live grant clears, path by path and reason by reason, and why it left something it covers held. `paths`
+    leave the sensitive and spine lists, `intent` the intent files, `tagged` the files with a BH- test change. A path
+    matched by any other pattern, the builder's own included, stays; a NEVER_DELEGATED path always does."""
+    cleared: dict[str, set[str]] = {"paths": set(), "intent": set(), "tagged": set()}
+    grant = facts.get("grant")
+    if not grant or facts.get("base_kind", "integration") != "integration" or facts.get("diff_missing") or facts.get("files_missing"):
+        return cleared, []
+    held: list[str] = []
+    parsed = diff_files(diff_text)
+    every = set(files) | {item["path"] for item in parsed}
+    never = set(matching(list(every), list(NEVER_DELEGATED)))
+    verdicts = current_verdicts(facts)
+
+    manifests: set[str] = set()
+    for folder, pair in sorted((facts.get("npm") or {}).items()):
+        gaps = npm_gaps(pair, grant["packages"], facts.get("registry") or {}, str(facts.get("now") or ""))
+        if gaps:
+            held.append(named(f"the dependencies in {folder or 'the root'} stay held", gaps))
+        else:
+            manifests |= {f"{folder}/{name}".lstrip("/") for name in NPM_FILES}
+    unstored = profile.get("isolation", {}).get("real_user_data") is False
+    patterns = [*merge_rules.get("sensitive_paths", []), *merge_rules.get("spine_paths", [])]
+    for path in every - never:
+        covered = {f"**/{name}" for name in NPM_FILES} if path in manifests else set()
+        covered |= set(SCHEMA_PATHS) if unstored else set()
+        hits = {pattern for pattern in patterns if glob_match(path, pattern)}
+        if hits and hits <= covered:
+            cleared["paths"].add(path)
+
+    intent = every & set(DELEGATED_INTENT)
+    if intent:
+        judged = verdicts.get("correctness", {})
+        cited = any(re.search(rf"\b{item}\b", str(facts.get("messages") or "")) for item in new_decisions(parsed))
+        if judged.get("verdict") == "pass" and judged.get("confidence") == "high" and cited:
+            cleared["intent"] = intent
+        else:
+            held.append(f"{', '.join(sorted(intent))} stays held: it needs a high-confidence pass of the correctness lens on this "
+                        f"commit and a new D- entry in {DECISIONS_FILE} that the message cites")
+
+    changes = {item["path"]: found for item in parsed for found in [tagged_changes(item)] if found}
+    if changes:
+        code = [path for path in every if not (TEST_PATH.search(path) or path.endswith(".md")
+                                               or (path.startswith("docs/") and not CODE_PATH.search(path)))]
+        focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
+                      for item in parsed for mark, text in item["lines"])
+        only_added = not focused and all(adds for found in changes.values() for adds, _ in found)
+        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code):
+            cleared["tagged"] = set(changes) - never
+        else:
+            held.append("a BH- test that is not only added stays held: it needs a pass of the tests lens (lens-tests) on this "
+                        "commit and no code outside the tests in the same change")
+    return cleared, held
+
+
+def only_ticks(item: dict[str, Any]) -> bool:
+    """A change to the completion bar that leaves every state as the builder wrote it: only the Status and Evidence cells
+    of the same rows differ. "not applicable" would take a state out of the bar, so it is no status and no evidence."""
+    def states(sign: str) -> list[list[str] | None]:
+        found: list[list[str] | None] = []
+        for mark, text in item["lines"]:
+            if mark != sign:
+                continue
+            cells = [cell.strip() for cell in text.strip().strip("|").split("|")]
+            filled = (len(cells) == 7 and re.fullmatch(r"BH-\d{3}", cells[0]) and cells[5] in ("planned", "built", "verified")
+                      and "not applicable" not in cells[6].lower())
+            found.append(cells[:5] if filled else None)
+        return found
+    before, after = states("-"), states("+")
+    return not (item["added"] or item["deleted"] or item["binary"]) and None not in before + after and before == after
+
+
+def never_covered(files: list[str], diff_text: str) -> list[str]:
+    """The changed paths a grant never covers, whether or not anything else doubts them. The team file, the taste basis
+    and the project file have their own rules."""
+    bar = [item for item in diff_files(diff_text) if item["path"] == COMPLETION_BAR]
+    own = {*LOOP_FILES, TEAM_FILE, PROJECT_FILE, *([COMPLETION_BAR] if bar and all(map(only_ticks, bar)) else [])}
+    return [path for path in matching(files, list(NEVER_DELEGATED)) if path not in own and not matching([path], list(TASTE_BASIS))]
+
+
+def basis_gap(basis: Any) -> str:
+    """Why the base branch holds nothing a new screen can be judged against, or empty. `basis` is the board's text, the
+    reference README's and the paths of its regular, non-empty files. A statement is a checkbox line a person filled."""
+    basis = basis or {}
+    board = re.sub(r"<!--.*?-->", "", basis.get("board") or "", flags=re.DOTALL)
+    if not re.search(r"(?m)^\s*[-*] \[[ xX]\][ \t]+[^<\s]", board):
+        return f"the base branch has no {TASTE_BOARD} with a statement"
+    widths: dict[str, set[str]] = {}
+    for path in basis.get("files", []):
+        found = SCREENSHOT.fullmatch(path.rpartition("/")[2]) if path.startswith(f"{REFERENCE_DIR}/") else None
+        if found:
+            widths.setdefault(found.group(1), set()).add(found.group(2).lower())
+    readme = basis.get("readme") or ""
+    if not any(len(seen) == 2 and re.search(rf"(?<!\w){re.escape(screen)}(?!\w)", readme, re.IGNORECASE) for screen, seen in widths.items()):
+        return (f"the base branch has no reference design: {REFERENCE_DIR}/README.md names no screen that has both "
+                "<screen>-phone.png and <screen>-desktop.png")
+    return ""
+
+
+def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any) -> str:
+    """Why a live grant leaves a new screen to the builder, or empty: it takes a taste pass with high confidence on this
+    commit, against a board and a reference design the base branch holds."""
+    taste = verdicts.get("taste", {})
+    passed = (taste.get("verdict") == "pass" and taste.get("confidence") == "high"
+              and not any(item.get("severity") in BLOCKING_SEVERITIES for item in taste.get("findings", [])))
+    return basis_gap(basis) or ("" if passed else "the taste lens has no high-confidence pass on this commit")
+
+
 def changed_keys(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
     """The key paths whose value differs between two parsed JSON values. A section added or removed is compared with {}
     so each key in it is judged on its own; any other key added or removed, an empty section and a list or a value are
@@ -520,11 +1013,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
     rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
     change, why = classify(files, diff_text, rules)
+    cleared, held = delegated(files, diff_text, rules, facts, profile)
+    kind, open_why = classify(files, diff_text, rules, cleared)  # the same, less what a live grant clears
+    taste = "taste" in (change, kind)  # a spine change the grant cleared is still judged by its screens
     mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
     labels = set(facts.get("labels", []))
     verdicts = current_verdicts(facts)
     ui_files = matching(files, merge.get("ui_paths", []))
-    required = required_lenses(profile, files)
+    required = required_lenses(profile, files, facts.get("grant") if facts.get("base_kind", "integration") == "integration" else None)
 
     floor: list[str] = []
     if facts.get("draft"):
@@ -541,6 +1037,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         floor += [f"constraint {item}" for item in constraints.get("block", [])]
         floor += list(constraints.get("no_check", []))
         notes += [f"constraint {item}" for item in constraints.get("warn", [])]
+    waived = sorted(set().union(*cleared.values()))
+    if waived:
+        notes.append(named("the delegate grant clears", waived))
+    notes += [f"delegate grant: {item}" for item in held]
 
     doubt: list[str] = []
     if constraints and constraints.get("status") == "not_run":
@@ -579,42 +1079,75 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if findings:
         lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
     doubt += lens_doubt
+    # 3.10.0: under a live grant the product code must be pinned by a test (facts["drill"], land.py's own run).
+    granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
+        and not facts.get("diff_missing") and not facts.get("files_missing")
+    unpinned = DRILL.format(status=facts.get("drill") or "not run") \
+        if granted and facts.get("drill") != "pinned" and drill_files(files, diff_text, merge.get("ui_paths", [])) else ""
+    if unpinned:
+        doubt.append(unpinned)
+    asked = f"{unpinned}. {facts['drill_reason']}" if facts.get("drill_reason") else unpinned  # a slice names the function
+    if facts.get("grant") and TEAM_FILE in files:
+        doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    never = never_covered(files, diff_text) if facts.get("grant") else []
+    if never:
+        doubt.append(named("never delegated, so the grant does not cover it", never))
     if change == "spine":
-        doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(why)}): a person rules on it")
-        if mutation == "unpinned":
-            doubt.append(UNPINNED)
-        elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
-            doubt.append(NOT_DRILLED[mutation])
+        if kind == "spine":
+            doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it")
+        # A spine change the grant cleared is judged by facts["drill"] above: the store's record, written by that run,
+        # would send it to the builder on the second look at the same commit.
+        if not (granted and kind != "spine"):
+            if mutation == "unpinned":
+                doubt.append(UNPINNED)
+            elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
+                doubt.append(NOT_DRILLED[mutation])
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
-    taste_doubt = change == "taste" and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
-    screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if change == "taste" else []
+    taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
+    screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
+    # 3.10.0: under a live grant the taste lens judges a new screen, and its findings go to the fixer.
+    uncovered = screen_gap(verdicts, facts.get("taste_basis")) if granted and screens else ""
+    fixable = list(lens_doubt) + ([unpinned] if unpinned else [])  # what an agent can answer of a taste change under a grant
     # A taste change that needs a UI proof and has none never lands on its own.
-    if change == "taste" and review.get("ui_proof", "off") != "off":
+    if taste and review.get("ui_proof", "off") != "off":
         doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
     # BH-001 is hero by rule where a UI proof is asked (prototype and production): a `- Hero: no` on it is said, never overridden.
     if review.get("ui_proof", "off") != "off" and facts.get("hero_rule"):
         doubt.append(str(facts["hero_rule"]))
-    if screens:
+    if screens and granted and not uncovered:
+        notes.append(named("the delegate grant clears a new screen the taste lens passed", screens))
+    elif screens:
         doubt.append(named("a new screen, which the builder judges", screens))
+        if uncovered:
+            notes.append(f"delegate grant: {uncovered}")
+            if taste_doubt and not basis_gap(facts.get("taste_basis")):
+                fixable.append(doubt[-1])
+    based = matching(files, list(TASTE_BASIS)) if facts.get("grant") else []
+    if based:
+        doubt.append(named("the builder's taste board or reference design changes, and the delegate grant never covers it", based))
     # The release branch and the default branch move only with the builder (CV-7), under every policy: only the builder sets auto_to_default.
     if facts.get("base_kind", "integration") == "default" and not merge.get("auto_to_default", False):
         doubt.append("its base is the release or default branch, which moves only when a person approves")
     # auto_on_approve skips the sensitive list but stacks the workflow and the project file, which the CI defence of D-023 rests on (D-028).
     patched = matching(files, list(SELF_PATCH + CI_AND_PROJECT) if policy == "auto_on_approve" else list(merge.get("sensitive_paths", [])) + list(SELF_PATCH))
     # D-029, narrowing D-028: there the project file lands only when every changed key is routine state. The exact path only.
-    held = ""
+    refused_keys = ""
     if policy == "auto_on_approve" and PROJECT_FILE in patched:
         versions = facts.get("project_file") if isinstance(facts.get("project_file"), dict) else {}
-        lands, held = project_change(versions.get("base"), versions.get("head"), versions.get("filters_registries") is True)
+        lands, refused_keys = project_change(versions.get("base"), versions.get("head"), versions.get("filters_registries") is True)
         if lands:
             patched.remove(PROJECT_FILE)
+    patched = [path for path in patched if path not in cleared["paths"]]
     if patched:
         doubt.append(f"sensitive paths touched: {', '.join(patched[:5])}" + (" and more" if len(patched) > 5 else ""))
-    if held:
-        doubt.append(held)
+    if refused_keys:
+        doubt.append(refused_keys)
     if policy != "auto_on_approve":
         # auto_on_approve trusts the review alone; the two gated policies add these limits.
         size = int(facts.get("additions", 0)) + int(facts.get("deletions", 0))
+        # The lock lines of a dependency change the grant cleared are npm's, not anyone's to read.
+        size -= sum(1 for item in diff_files(diff_text) if item["path"] in cleared["paths"] and item["path"].endswith("package-lock.json")
+                    for mark, _ in item["lines"] if mark in "+-")
         limit = int(merge.get("max_diff_lines", 400))
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
@@ -635,7 +1168,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return {"decision": decision, "policy": policy, "reasons": list(reasons), "ui": bool(ui_files),
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
-                "report": "before/after" if change == "taste" and decision == "merge" else "",
+                "report": "before/after" if taste and decision == "merge" else "",
                 "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets}
 
     if policy not in POLICIES:
@@ -661,6 +1194,23 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
+    # A taste finding is never cleared, and under a grant it waits for no person: the fixer, then a fix slice. A spine
+    # change the grant did not clear, another kind of doubt, or a finding only a person rules on still stacks.
+    only_taste = set(failed) <= {"taste"} and all(lens == "taste" for lens, _ in findings)
+    if granted and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
+        used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
+        if used < limit:
+            return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])
+        left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
+        left += [{"lens": "tests", "severity": "medium", "summary": asked}] if unpinned else []
+        return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
+                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
+    # An unpinned change goes back to the test agent as a fix slice, never to the builder, with the tests lens's findings.
+    absent = [f"no verdict on this commit from: {', '.join(missing)}"] if missing == ["tests"] else []
+    if unpinned and kind != "spine" and set(failed) <= {"tests"} and all(lens == "tests" for lens, _ in findings) \
+            and set(doubt) <= {unpinned, *lens_doubt, *absent}:
+        slices = [{"lens": "tests", "severity": "medium", "summary": asked}, *[{"lens": lens, **item} for lens, item in findings]]
+        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices}
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

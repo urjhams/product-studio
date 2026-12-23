@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.9.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.10.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -22,7 +22,7 @@ What is different from "ask an agent to brainstorm and build":
 - **A field expert on demand.** Name the field, and the skill writes an agent with that profession's working life to research it and give a sourced verdict.
 - **The demo is the spec.** The lock is a live demo script and a completion bar for one hero flow. Slides are not the pitch.
 - **Your taste is a checkable bar.** A taste board of yes or no statements that a review lens holds every UI change against.
-- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve.
+- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve, and a delegate grant you turn on is that approval ([Delegate mode](#delegate-mode-event-and-prototype)).
 - **Usage is a budget.** A plan profile caps how many agents run at once and which model tier each role gets. Nothing assumes the large plan.
 
 ## Install
@@ -37,7 +37,7 @@ claude plugin install ponytail@urjhams         # recommended for coding: the lea
 
 The skills are then `/product-studio:product-studio`, `/product-studio:ideation-lab`, `/product-studio:team-forge`, `/product-studio:review-loop` and `/product-studio:graduate`. All but `graduate` also load on their own when a request matches. You start `graduate` by typing `/product-studio:graduate`: it carries `disable-model-invocation: true`, so Claude Code neither keeps its description in context nor starts it, and another host ignores the key. When an audit round is due after a state change, `product-studio` runs it from `skills/graduate/references/audit-round.md`. Update with `claude plugin update product-studio@urjhams`.
 
-Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI.
+Verified against Claude Code 2.1.332. Needs Python 3.9 or later, `git` and, for pull requests, the GitHub CLI. `land.py` needs macOS or Linux (it locks with `fcntl`).
 
 ### Codex, OpenCode and other hosts
 
@@ -77,17 +77,17 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Pull request for | a spine change or a sensitive path only | a spine change or a sensitive path only | every slice |
 | Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
 | Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
-| Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped` |
+| Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped`; a new function is also stubbed to throw |
 | Citation check (`gates.citations`): an id such as `(D-012)` or `(BH-004)` in a tracked file must be in the registers | off (decisions are still logged) | off | `all`: an unresolved id fails the gate and names the file and id |
 | Doubt pass (`review.doubt`): a fresh read-only agent tries to disprove a spine slice's plan before it is built | off | off | `spine`: surviving objections go into the slice brief, not to the builder |
 | Framework sources (`review.sources`): framework code is checked against a cited official doc | off | off | `required`: a contradicted pattern fails the correctness lens, an uncited one is a medium finding |
 | UI proof (`review.ui_proof`): a screenshot or recording under `docs/agent/proof/<BH-id>/` for a UI flow, judged by the taste lens | off | `hero`: only behaviors marked hero in BEHAVIORS.md | `on`: a taste change with no proof is a doubt, "no UI proof for BH-012", and never lands alone |
 | Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the fixer; no person |
 | Spine change (an intent file such as `BEHAVIORS.md` or `CONTRACTS.md`, a `BH-` tagged test, or an irreversible class: a schema, a migration, auth, payments) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message, plus the revert-and-rerun status; a dependency manifest (a new package) is spine too |
-| Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint | lands; the taste lens judges it at the checkpoint | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
+| Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint; under a delegate grant a new screen is promoted only with its high-confidence pass | lands; the taste lens judges it at the checkpoint; under a delegate grant as in `event` | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
 | Review lenses | demo impact, correctness, security; taste on UI | correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact is event only) |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
-| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting | when you approve, asked at every checkpoint, so testers install from it | when you approve |
+| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting; by the checkpoint under a delegate grant | when you approve, asked at every checkpoint, so testers install from it; by the checkpoint under a delegate grant | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
 | Isolation | secret deny rules; the Bash sandbox on, with the partner domains of the track brief in its allowlist; it warns and continues when it cannot start | secret deny rules; the Bash sandbox on and a network allowlist, required once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
@@ -126,7 +126,7 @@ task branch -> local gates (format, secrets, build and tests)
                  stack   a doubt: needs-human, the body says why and how to run it, next task
                  hold    the policy does not merge on its own
                  fix     a leaf with only a lens finding goes back to the fixer (production)
-            -> scripts/studio/mutation_check.py     production: revert a spine change and rerun the tests, to show a test pins it
+            -> scripts/studio/mutation_check.py     production, or a delegate grant: revert the change and stub each new function, to show a test pins it
             -> scripts/studio/land.py summary     one message for you
             -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
 ```
@@ -137,6 +137,9 @@ In trunk mode (`event` and `prototype`) a leaf slice skips the pull request:
 integration branch -> scripts/studio/land.py commit -m <message> -- <paths>
                         the free gate: format, secrets, build, tests, smoke test; a sensitive or spine path is refused
                         and goes through the pull request loop above
+                   -&gt; scripts/studio/land.py land <branch>
+                        the same for a branch built in its own worktree: merged and gated in a temporary worktree,
+                        one branch at a time
                    -> scripts/studio/land.py checkpoint
                         one batch review of the range since the last checkpoint-N tag, findings become fix
                         slices, smoke test, tag checkpoint-N+1, one report with at most 3 questions; the first asks
@@ -151,6 +154,29 @@ An automatic merge needs all of these: green checks (or tests that passed on the
 
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 
+## Delegate mode (event and prototype)
+
+You approve one bounded grant, then leave. Production never gets it.
+
+```sh
+scripts/studio/studio.py delegate on --until 2027-01-10T18:00+01:00 --paid-cap 20 --packages zod,date-fns --domains api.example.com
+scripts/studio/studio.py preflight      # fails until everything only you can do is done
+scripts/studio/studio.py delegate off
+```
+
+- **The grant** is one commit of `project.json` and a `D-` entry, pushed to the integration branch: run it there, on a clean tree that matches origin. Running it is your approval: `delegate on` asks you to type `delegate`, so run it in your own terminal. It is read from the integration branch on origin, never from the checkout, and reads as off after `--until`. All four options are required; an empty list is `""`. `--domains` records what `preflight` checks; it does not open the sandbox (`profile.isolation.allowed_domains` does).
+- **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
+- **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**` (your taste board and `reference/` design are in it), `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A change to one of them is held though nothing else doubts it; in the completion bar only a row's Status and Evidence cells are the run's to change. A failing check never merges, and no `needs-human` label is removed.
+- **New screens** are promoted with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
+- **Tests prove themselves** while the grant is live: the `tests` lens counts, product code lands only when a test fails with it reverted and also fails with each new function stubbed to throw (Python, JS, TS and Swift), one run for each, and a checkpoint runs the suite twice and the planted bugs of `docs/agent/mutants.json`.
+- **A changed `lock.md`** is printed at the next checkpoint with its old and new lines. The run goes on; only you edit the lock.
+- **Promotion:** `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
+- **The run:** `preflight` checks `gh`, the branches, the grant, the names in `env.example`, a test browser for a web project, the domains, the packages, the paid cap, `smoke_cmd`, that the integration mode is `trunk`, that `test_cmd` is set and the fast loop passes in a fresh worktree of the integration branch (name what such a worktree needs in `profile.gates.setup_cmd`: empty means `npm ci`, so pnpm, yarn or a Python `.venv` need it), and, for a project with interface files, a filled taste board on the integration branch. It also checks the session: Claude Code 2.1.284 or newer, automatic continue at a usage limit not turned off, and no step of a slice that the starting permission mode or a deny or ask rule would stop. That last one reads your settings files and runs nothing, so it does not see hooks, auto mode's classifier, server policy or a command an agent words differently. On success it prints how to start the session, then two things to paste: a run prompt and a `/goal` condition that ends with the grant. You type them yourself.
+- **The lead:** `profile.lead` holds its model (`fable`, or `opus`), its effort (`high`) and Ultracode (on). The printed start is `claude --model fable --effort high`, then `/effort ultracode`. The prompt asks for one workflow per lane or per check, not one for the run.
+- **Several days:** Claude Code waits for a usage limit to reset and goes on by itself, so the bundle builds no wait. It does this in an interactive session on a claude.ai subscription, at most three times in a row and never for a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped.
+
+Three parts of the run are text in that prompt, held by nothing: the attempts at a failing gate, the stranger agent that walks the demo after a promotion, and the default an agent takes on a question.
+
 ## What a project gets
 
 ```text
@@ -162,7 +188,7 @@ docs/agent/                     TEAM, CONTRACTS, BEHAVIORS, DECISIONS, handoff n
 .claude/agents/                 researcher, lenses, fixer, experts
 .claude/hooks/studio/           the guards and gates
 .claude/settings.json           hooks, and narrow permission rules
-scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py; in production also mutation_check.py and citation_check.py
+scripts/studio/                 studio.py, land.py, merge_policy.py, verdict.py, team_check.py, mutation_check.py, planted_bugs.py; in production also citation_check.py
 .product-studio/runs.jsonl      the run trace, one line per run (git-ignored)
 CONSTRAINTS.md, GLOSSARY.md     the quality bar as numbers; the terms, created at the first term (prototype and production)
 docs/agent/                     also FACTORY.md, CODING_STANDARDS.md, release.md (production), notes, proof, budget_ledger.md
@@ -201,18 +227,22 @@ A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rul
 | rule bash sandbox, warn and continue (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: Q-015, the command-text guard is not complete, so the sandbox is on in event and prototype too, and a machine that cannot start it warns and goes on; 2026-12-01; commit f61a8cb, D-002 |
 | rule auto-land allow rules (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
 | rule trunk-mode land rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
+| rule agent worktrees start at HEAD (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: Claude Code makes an agent's worktree from the default branch unless worktree.baseRef is head, and in trunk mode that branch is behind the integration branch; 2026-12-22; code.claude.com/docs/en/worktrees |
+| rule subagents default to sonnet (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; code.claude.com/docs/en/sub-agents |
 | rule promote allow rule outside trunk (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
 | agent researcher.md (team) | convenience | agent (model review) | seen in the bundle: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known |
 | hook task_admission.py (team) | convenience | hook (deterministic check) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 | rule task admission hook (team) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
 
-Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 7. None observed: 0.
-Safety: 14. Convenience: 14.
+Seen in a project: 4. Seen in the bundle: 17. Seen elsewhere: 9. None observed: 0.
+Safety: 14. Convenience: 16.
 
-Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (2 of 14); safety mechanisms are never listed:
+Convenience mechanisms with no observed use are reviewed for removal at the review date, 2027-02-07 (4 of 16); safety mechanisms are never listed:
 
 - lint swiftlint.standard.yml (guardrails-swift)
 - lint swiftlint.ratchet (guardrails-swift)
+- rule agent worktrees start at HEAD (review-loop)
+- rule subagents default to sonnet (review-loop)
 <!-- ledger:end -->
 
 ## Repository layout
@@ -234,6 +264,30 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.9.0
+
+Version 3.10.0 adds delegate mode (D-090), `profile.gates.live_cmd` and `profile.gates.setup_cmd`, both empty by default, and `profile.lead` (`fable`, `high`, Ultracode on). A 3.9.0 project file loads unchanged. Update the plugin first (`claude plugin update product-studio@urjhams`). Without a grant, a 3.9.0 project meets this:
+
+- **`land.py land <branch>`** lands a branch from its own worktree, with no pull request (trunk mode).
+- **In trunk mode, agent worktrees start at HEAD** (`"worktree": {"baseRef": "head"}`). A `worktree` setting of your own is kept, and the install warns when it lacks `baseRef: head`.
+- **In `event` and `prototype`, a subagent with no named model runs on `sonnet`** (`env.CLAUDE_CODE_SUBAGENT_MODEL`). A value already in the project's settings is kept; the project value takes precedence over one in your own user settings. Before Claude Code 2.1.251 the variable also overrode a model named by an agent or a spawn, which puts the opus roles on sonnet: update Claude Code, or remove the line. It stays after a move to production: remove it there if you do not want it.
+- **`commit`, `land` and `checkpoint` run one at a time**, and each gate command is stopped after 30 minutes. `land` and `checkpoint` are blocked while the checkout's `scripts/studio` differs from the integration branch on origin.
+- **`studio.py delegate` always prompts**, and `delegate on` needs your own terminal. Nothing is delegated until you turn a grant on; `delegate on` refuses until step 2 has put the two new scripts on the integration branch.
+- **The taste lens reads the board and `.product-studio/reference/` from the integration branch on origin**, not from the checkout: commit them.
+- **`land.py checkpoint` prints a changed `lock.md`** with its old and new lines. It holds nothing.
+- **`.npmrc`, `.yarnrc*`, `npm-shrinkwrap.json` and `.gitattributes` are sensitive paths** (at the next recompile of the project file).
+- **`land.py commit` publishes only what it judged**: it refuses while local commits are not on origin, runs no git hook, and runs `npm ci --ignore-scripts` when a manifest or lock changed (it reinstalls `node_modules`).
+- **In `production`, revert-and-rerun also stubs each new function** to throw: a spine change whose new function no test runs now reads `unpinned` and asks you. A change that adds no function reads as before.
+
+Then in each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.9.0 event project nobody edited, `git status` then shows `studio.py`, `land.py`, `merge_policy.py`, `guard_merge.py`, `guard_git.py`, `.claude/agents/lens-taste.md`, `.claude/settings.json`, `.product-studio/scaffold.json` and the new `mutation_check.py` and `planted_bugs.py`. An edited file is kept: merge the bundle's copy into it by hand. Then run `python3 scripts/studio/studio.py set profile.gates.live_cmd=`, which compiles `project.json` with the new defaults (the two gate fields and `lead`); until that is on the integration branch, `delegate on` refuses and names the keys.
+2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` and `.claude/**` are sensitive paths.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`. It can turn a grant on, but nothing lands or promotes without the install.
+
+Checked in a scratch folder: an event project made with the 3.9.0 bundle and its review-loop install, then step 1 and a second install that changes nothing. Step 2 was not run on a real GitHub repository.
 
 ## Migrating from 3.8.1
 
@@ -461,13 +515,13 @@ claude plugin validate . --strict              # the official validator
 claude --plugin-dir .                          # load this checkout in one session
 ```
 
-The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request and on a push to `dev` or `main`. The job `suite` runs pytest, `validate_bundle.py --report --budget` and the three evals on Ubuntu with Python 3.12. The job `floor` runs the bundle check and the three evals on macOS with `/usr/bin/python3`, and fails first unless that is 3.9, the declared minimum. To run the gate locally, run the lines from `venv` to the last `/usr/bin/python3` line above. The virtual environment sits outside the checkout, so the bundle check does not read it, and it avoids a Python that refuses a global pip install. Make it with Python 3.10 or later, since pytest 9.0.3 needs that. The four `/usr/bin/python3` lines are the floor job, and need that interpreter to be 3.9, as on a Mac. No model-backed eval runs in CI: `evals/run.py units`, `triggers`, `flow` and `loop` call `claude`, and run only by hand.
+The same gate runs in CI, in `.github/workflows/gate.yml`, on every pull request and on a push to `dev` or `main`. The job `suite` runs pytest, `validate_bundle.py --report --budget` and the three evals on Ubuntu with Python 3.12. The job `floor` runs the bundle check and the three evals on Ubuntu 24.04 with Python 3.9, the declared minimum, and fails first unless that is the version. It ran on macOS until D-092, where GitHub often assigned no runner; the `/usr/bin/python3` lines above are still the check of a Mac's own Python, run by hand. To run the gate locally, run the lines from `venv` to the last `/usr/bin/python3` line above. The virtual environment sits outside the checkout, so the bundle check does not read it, and it avoids a Python that refuses a global pip install. Make it with Python 3.10 or later, since pytest 9.0.3 needs that. The four `/usr/bin/python3` lines are the floor job's four on a Mac, and need that interpreter to be 3.9. No model-backed eval runs in CI: `evals/run.py units`, `triggers`, `flow` and `loop` call `claude`, and run only by hand.
 
 Develop in a worktree and load it with `--plugin-dir`. A skill installed as a link to a working copy goes live in every session while it is half built.
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -484,7 +538,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0 were made (D-06
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1 and 3.9.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

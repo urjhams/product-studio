@@ -29,7 +29,8 @@
                                request, or a failing verdict on the branch head. One landing at a time: commit,
                                checkpoint and auto's merge wait too
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
-                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report.
+                               tag, findings to fix slices, smoke test, tag checkpoint-N+1, report. A lock.md
+                               changed since it was last read is printed first, with old and new lines.
                                The report asks the person to promote. With a live delegate grant (studio.py delegate) it
                                promotes by itself, unless a finding is high or critical, no smoke test is set, a gate file
                                differs or the live check failed twice in a row; then it runs gates.live_cmd and, on a
@@ -54,6 +55,7 @@ Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 wai
 from __future__ import annotations
 
 import argparse
+import difflib
 import datetime as dt
 import fcntl
 import functools
@@ -1798,6 +1800,51 @@ def promote_granted(gates: dict[str, Any], release: str, integration: str, tag: 
     return lines, EXIT["hold"]
 
 
+# --- the lock, changed during a run (3.10.0) -----------------------------------------
+# Only the builder edits lock.md, and a run of several days reads it once: a new line would go unseen. studio.py
+# preflight stores the version the run starts with.
+LOCK_FILE = ".product-studio/ideation/lock.md"
+LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint report showed
+LOCK_LINES = 20  # of each side
+
+
+def lock_at(commit: str) -> str:
+    """lock.md as this commit holds it, never the checkout; empty when it holds none."""
+    shown = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", f"{commit}:{LOCK_FILE}"], capture_output=True)
+    return shown.stdout.decode(errors="replace") if shown.returncode == 0 else ""
+
+
+def lock_report(head: str, previous: str) -> list[str]:
+    """What changed in lock.md since the version last read, or since the previous checkpoint: the store is a file any
+    session can write, so it alone does not silence a change. Empty when neither differs."""
+    def lines(text: str) -> list[str]:
+        return [line.rstrip() for line in text.splitlines() if line.strip()]  # blank lines are no change
+
+    try:
+        read = (store() / LOCK_READ).read_text(errors="replace")
+    except OSError:
+        read = ""
+    new = lines(lock_at(head))
+    for old in (lines(text) for text in (read, lock_at(previous)) if text.strip()):
+        changed = list(difflib.unified_diff(old, new, n=0, lineterm=""))[2:]
+        if changed:
+            report = [f"{LOCK_FILE} changed since it was last read:"]
+            for mark, label in (("-", "old"), ("+", "new")):
+                side = [line[1:] for line in changed if line.startswith(mark)]
+                report += [f"  {label}: {line}" for line in side[:LOCK_LINES]]
+                if len(side) > LOCK_LINES:
+                    report.append(f"  {label}: {len(side) - LOCK_LINES} more line(s): git log -p -- {LOCK_FILE}")
+            return report + ["Write a D- entry with the old and the new line, drop or rewrite the slices that no longer "
+                             "fit, keep the rest and go on without asking."]
+    return []
+
+
+def lock_was_read(head: str) -> None:
+    path = store() / LOCK_READ
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(lock_at(head))
+
+
 def checkpoint(project: dict[str, Any]) -> int:
     project = trunk_project(project, "checkpoint")[0]
     profile = project["profile"]
@@ -1820,6 +1867,10 @@ def checkpoint(project: dict[str, Any]) -> int:
     number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
     reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
+    # Printed first, so it is read before any brief or question; stored as read only with the full report.
+    changed = lock_report(head, last or f"origin/{release}")
+    if changed:
+        print("\n".join(changed))
     if last == head:
         at = run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode == 0
         if at or not origin_grant(integration):
@@ -1895,6 +1946,7 @@ def checkpoint(project: dict[str, Any]) -> int:
     spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
     lines += learning(spine[0] if spine else None)
     print("\n".join(lines))
+    lock_was_read(head)
     return code
 
 

@@ -1756,6 +1756,53 @@ class TrunkTests(LandCase):
         self.assertIn("main is at it", self.script("land.py", "checkpoint").stdout)
         self.assertEqual(len((self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()), 1)
 
+    def lock(self, text: str | None) -> None:
+        """The builder's own change to lock.md on dev."""
+        path = self.repo / ".product-studio/ideation/lock.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text) if text is not None else path.unlink()
+        sh(self.repo, "git", "add", "-A", "-f", ".product-studio/ideation")
+        sh(self.repo, "git", "commit", "-q", "-m", "the builder's lock")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def reviewed_checkpoint(self) -> str:
+        """Both runs of one checkpoint; a change to the lock is printed by each."""
+        first = self.script("land.py", "checkpoint")
+        self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
+        self.review()
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual("changed since it was last read" in first.stdout, "changed since it was last read" in done.stdout)
+        return done.stdout
+
+    def test_a_changed_lock_is_reported_at_the_next_checkpoint_with_the_old_and_new_line(self):
+        changed = "lock.md changed since it was last read:"
+        self.lock("# Lock\n\n- A timer app\n- No account\n")
+        self.assertNotIn(changed, self.reviewed_checkpoint(), "the first version read is no change")
+        self.lock("# Lock\n\n- A habit app\n- No account\n")
+        out = self.reviewed_checkpoint()
+        for says in (changed, "  old: - A timer app", "  new: - A habit app", "Write a D- entry"):
+            self.assertIn(says, out)
+        self.assertNotIn("old: - No account", out)
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        self.assertNotIn(changed, self.reviewed_checkpoint(), "read once")
+        # A session that writes the new lock into the store does not silence the change since the last checkpoint.
+        self.lock("# Lock\n\n- A diet app\n- No account\n")
+        store = self.repo / ".git/studio/lock-read.md"
+        store.write_text("# Lock\n\n- A diet app\n- No account\n")
+        self.assertIn("  old: - A habit app", self.reviewed_checkpoint())
+        self.lock(None)
+        self.assertIn("  old: - A diet app", self.reviewed_checkpoint(), "a removed or renamed lock is a change")
+
+    def test_a_lock_changed_before_the_first_checkpoint_is_reported_against_the_version_the_run_started_with(self):
+        self.lock("- A habit app\n")
+        (self.repo / ".git/studio").mkdir(exist_ok=True)
+        (self.repo / ".git/studio/lock-read.md").write_text("- A timer app\n")  # as studio.py preflight stores it
+        self.assertEqual(self.land("Score.swift").returncode, 0)
+        out = self.reviewed_checkpoint()
+        self.assertIn("  old: - A timer app", out)
+        self.assertIn("  new: - A habit app", out)
+
     def test_promote_moves_the_default_branch_only_to_the_last_checkpoint(self):
         self.assertEqual(self.land("Score.swift").returncode, 0)
         self.assertEqual(self.script("land.py", "promote").returncode, 0)

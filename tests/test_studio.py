@@ -1552,7 +1552,8 @@ class PreflightTests(unittest.TestCase):
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
         prompt, goal = out.split("\nultracode\n")[1].split("\n/goal ")
-        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "taste-board.md) and reference design", "explore no design directions", "at most 3 tries", "380 px", "A- entry"):
+        for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "taste-board.md) and reference design", "explore no design directions", "compare lock.md",
+                     "D- entry with the old line and the new line", "Only the builder edits lock.md", "at most 3 tries", "380 px", "A- entry"):
             self.assertIn(says, prompt)
         self.assertIn("BH-001 Cold start: the list shows", goal)
         self.assertNotIn("BH-008", goal)
@@ -1594,6 +1595,16 @@ class PreflightTests(unittest.TestCase):
         # A local branch of the same name does not stand in for what origin holds.
         self.git("update-ref", "refs/heads/origin/dev", "HEAD~3")
         self.assertIn("reference screens: home", self.preflight()[1])
+
+    def test_the_lock_the_run_starts_with_is_stored_once_for_the_checkpoint(self):
+        self.prepare()
+        store = self.root / ".git/studio/lock-read.md"
+        self.commit({studio.LOCK_FILE: "- A timer app\n"})
+        self.preflight()
+        self.assertEqual(store.read_text(), "- A timer app\n")
+        self.commit({studio.LOCK_FILE: "- A habit app\n"})
+        self.preflight()
+        self.assertEqual(store.read_text(), "- A timer app\n", "a later preflight does not take a change as read")
 
     def test_the_board_is_read_as_the_merge_policy_reads_it(self):
         sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))

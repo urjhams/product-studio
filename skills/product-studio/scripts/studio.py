@@ -1901,6 +1901,7 @@ COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
 # As merge_policy.py reads them (basis_gap, SCREENSHOT): studio.py is copied alone, and tests keep them equal.
 TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
 SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
+LOCK_FILE, LOCK_READ = ".product-studio/ideation/lock.md", "lock-read.md"  # as land.py names them
 GOAL_LIMIT = 4000
 
 
@@ -1955,6 +1956,16 @@ def taste_check(root: Path, integration: str) -> tuple[bool, str]:
                   "Read them: what was committed before the grant counts as yours")
 
 
+def _keep_lock(root: Path, integration: str) -> None:
+    """Store the lock.md a run starts with, as land.py checkpoint reads it back to report a change. Only when none is
+    stored: a later preflight does not take a changed lock as read."""
+    found, text = _git(root, "show", f"refs/remotes/origin/{integration}:{LOCK_FILE}")
+    known, common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found and known and not Path(common, "studio", LOCK_READ).exists():
+        Path(common, "studio").mkdir(exist_ok=True)
+        Path(common, "studio", LOCK_READ).write_text(text + "\n")
+
+
 def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], dict[str, Any] | None]:
     """Every check as (passed, line), all of them run, and the grant as origin records it."""
     checks: list[tuple[bool, str]] = []
@@ -1976,7 +1987,8 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
 
     try:
         _tip(root, integration)  # so granted() and taste_check() below read what origin holds now
-    except ValueError:
+        _keep_lock(root, integration)
+    except ValueError:  # also a lock.md that is not text
         pass
     grant = granted(root, doc)
     check(bool(grant), f"a delegate grant is live on origin/{integration}",
@@ -2047,6 +2059,10 @@ def run_prompt(grant: dict[str, Any]) -> str:
         "starts from the task statement. If that fails, cut the slice or use the demo fallback, and report it.",
         f"- With {REFERENCE_DIR}/ and {TASTE_BOARD} both there, the look is decided: explore no design directions and "
         "build the screens its README.md names.",
+        "- At each checkpoint compare lock.md with the version last read: land.py checkpoint prints a change with its old and "
+        "new lines. If it changed, write a D- entry with the old line and the new line, drop or rewrite the slices that no "
+        "longer fit, keep the rest and go on without asking. Remove merged work only when the new lock contradicts it. Only "
+        "the builder edits lock.md.",
         "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
         "desktop and at 380 px. Turn what it finds into fix slices.",
         "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "

@@ -1479,3 +1479,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Fault 10, not fixed in code:** the builder's request exempts interface work about looks from test first; the drill exempts only comments, class and style values and SwiftUI styling modifiers, so a new component or changed text needs a test that renders it. Widening the exemption lets a change land with no test, which is the builder's to order. Until then the run prompt and `roles.md` say what is really exempt.
 - **Decided while fixing, not by the builder:** the completion bar's two cells and `questions.jsonl` are not held; a fast loop with no passing test fails `preflight`; the drill's time budget is 25 minutes. **It changes production too,** where the drill now stubs every new function, one run each, and more shapes: a change with many new functions takes longer, and over 25 minutes reads `no_drill`.
 - **What still gets past** the drill: a test that runs a function and asserts nothing about its answer, a function that runs on import, a callback of a call whose answer gets no name (a route registered at module level), a test that fails only now and then. No review of the 3.10-17 fixes has run.
+
+## D-092 The floor job runs on Linux (2026-12-23)
+
+- **Order:** the builder's, while the 3.10.0 release waited: "i think switch to linux runner better?"
+- **Seen in the bundle:** on #86 the macOS floor job was not acquired by a runner on both runs and on their reruns, so the release could not merge. The same had happened on #40 and #45 (D-069).
+- **Built:** `floor` runs on `ubuntu-24.04` (26.04 has no Python 3.9 build) with Python 3.9 from setup-python, under the same job name, so the branch rule is unchanged. The 25-minute limit of D-069 stays.
+- **Lost:** CI no longer runs anything on macOS or on Apple's own Python. The `/usr/bin/python3` lines in the README are that check, by hand; they passed for 3.10.0.
+- **No version change:** CI only.

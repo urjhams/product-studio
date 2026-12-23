@@ -56,7 +56,7 @@ NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
 UNPINNED = ("unpinned: with the change outside the tests reverted, or with a function it adds stubbed to throw, "
             "every test still passes, so nothing pins it")
 UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinned?"
-NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
+NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, the change has no part outside the tests, or the drill could not tell",
                "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
 CLASSES = ("spine", "taste", "leaf")
 # Self-patch (spec P1-23). Answers: a recurring failure patched in place edits the files that gate every later change.
@@ -105,6 +105,9 @@ NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", "
                    "**/payment*/**", "**/*payment*.*", "**/billing/**", "**/*billing*.*", "**/*purchase*.*", "**/*storekit*.*",
                    "**/.env*", "**/*.pem", "**/*.p8", "**/*.p12", "**/*.mobileprovision", "**/*secret*", "**/*credential*",
                    "**/.npmrc", "**/.yarnrc*", "**/npm-shrinkwrap.json", "**/.gitattributes")  # what npm or git reads first
+# What the loop writes in .product-studio/ itself, and the one file of the builder's it fills in: not held under a grant.
+LOOP_FILES = tuple(f".product-studio/{name}.jsonl" for name in ("fix-slices", "runs", "retro-log", "tickets", "questions"))
+COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
 DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
 SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
 # What a new screen is judged against under a grant: the builder's taste board and reference design, read from the base
@@ -149,7 +152,8 @@ STUB = re.compile(r"raise NotImplementedError|new NotImplementedException|(?:fat
                   r"|^\s*(?:return\s+)?TODO\(|\b(?:todo|unimplemented)!\(", re.IGNORECASE)
 # What the revert-and-rerun drill reverts under a delegate grant (3.10.0): code a test can pin. Every language a logic
 # change would be written in, whatever its case; markup, data and style sheets are not drilled.
-PRODUCT_CODE = re.compile(CODE_PATH.pattern + r"|\.(?:mts|cts|astro|sql|scala|exs?|lua|clj|elm|zig|sol)$", re.IGNORECASE)
+PRODUCT_CODE = re.compile(CODE_PATH.pattern + r"|\.(?:mts|cts|cxx|hpp|bash|ps1|astro|sql|scala|exs?|lua|clj|elm|zig|sol)$",
+                          re.IGNORECASE)
 # Looks only, in an interface file: the quoted value of a class or style attribute, or a whole styling modifier line with
 # plain arguments. No call, closure or interpolation fits either.
 STYLE_VALUE = re.compile(r"""(^\s*|<[A-Za-z][\w.:-]*(?:\s+[\w:-]+(?:=(?:"[^"<>]*"|'[^'<>]*'))?)*?\s+)(class|className|style)="""
@@ -159,6 +163,11 @@ SWIFT_STYLE = re.compile(r"\s*\.(?:padding|font|fontWeight|foregroundStyle|foreg
 # A whole-line comment. `//go:`, `//export`, a shebang and `#[` change what runs, and `*/` can close a block comment
 # and run the rest of the line, so they count as code.
 HASH_COMMENT, SLASH_COMMENT = re.compile(r"\s*#(?![!\[])"), re.compile(r"\s*//(?!go:|export\b)(?!.*\*/)")
+# A comment or a string, whichever opens first, so a quote in a comment opens no string and `//` in a string no comment.
+STRINGS = r'"""(?:\\.|[^\\])*?"""|\'\'\'(?:\\.|[^\\])*?\'\'\'|`(?:\\.|[^\\`])*`'
+HASH_STRING = re.compile(r"#[^\n]*|(" + STRINGS + r"""|"(?:\\.|[^\\"\n])*"|'(?:\\.|[^\\'\n])*')""")
+SHELL_STRING = re.compile(r"(?<![$\w{])#[^\n]*|(" + STRINGS + r"""|"(?:\\.|[^\\"])*"|'[^']*')""")  # quotes may span lines
+SLASH_STRING = re.compile(r"//[^\n]*|/\*.*?(?:\*/|\Z)|(" + STRINGS + r"""|"(?:\\.|[^\\"\n])*"|'(?:\\.|[^\\'\n])*')""", re.DOTALL)
 DRILL = "no test pins the product code (revert-and-rerun under the delegate grant: {status}): the test agent writes one that fails without it"
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
 CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
@@ -222,12 +231,28 @@ def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None
     return [lens for lens in listed if lens != "taste" or ui_files]
 
 
+def shebang(item: dict[str, Any]) -> bool:
+    """A file with no extension that is a script: its first line, at either side, is `#!`."""
+    firsts = [next((text for mark, text in item["lines"] if mark in marks), "") for marks in (" -", " +")]
+    return "." not in item["path"].rpartition("/")[2] and any(text.startswith("#!") for text in firsts)
+
+
+def long_strings(lines: list[tuple[str, str]], marks: str, pattern: re.Pattern[str]) -> list[str]:
+    """The strings that span lines on one side of a diff: a line of one that reads as a comment is still its text."""
+    text = "\n".join(line for mark, line in lines if mark in marks)
+    return [found for found in (match.group(1) for match in pattern.finditer(text)) if found and "\n" in found]
+
+
 def looks_only(item: dict[str, Any], ui_paths: list[str]) -> bool:
     """True when one file of a diff changes nothing a test could pin: comments and blank lines, or, in an interface file,
     styling values. The old and the new file are compared whole and in order, so a moved line is a change."""
     path = item["path"].lower()
     ui = bool(matching([item["path"]], list(ui_paths)))
-    comment = HASH_COMMENT if path.endswith((".py", ".rb", ".sh")) else SLASH_COMMENT
+    shell = path.endswith((".sh", ".bash", ".ps1", ".rb")) or shebang(item)
+    comment = HASH_COMMENT if shell or path.endswith(".py") else SLASH_COMMENT
+    strings = SHELL_STRING if shell else HASH_STRING if path.endswith(".py") else SLASH_STRING
+    if long_strings(item["lines"], " -", strings) != long_strings(item["lines"], " +", strings):
+        return False
 
     def kept(marks: str) -> list[str]:
         found = []
@@ -248,10 +273,11 @@ def drill_files(files: list[str], diff_text: str, ui_paths: list[str]) -> list[s
     show counts."""
     parsed = diff_files(diff_text)
 
-    def changes(path: str) -> bool:
+    def drilled(path: str) -> bool:
         shown = [item for item in parsed if item["path"] == path]  # a type change shows twice
-        return not shown or not all(looks_only(item, ui_paths) for item in shown)
-    return sorted(path for path in files if PRODUCT_CODE.search(path) and not TEST_PATH.search(path) and changes(path))
+        code = PRODUCT_CODE.search(path) or any(shebang(item) for item in shown)
+        return bool(code) and (not shown or not all(looks_only(item, ui_paths) for item in shown))
+    return sorted(path for path in files if not TEST_PATH.search(path) and drilled(path))
 
 
 def named(label: str, items: list[str]) -> str:
@@ -839,6 +865,31 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
     return cleared, held
 
 
+def only_ticks(item: dict[str, Any]) -> bool:
+    """A change to the completion bar that leaves every state as the builder wrote it: only the Status and Evidence cells
+    of the same rows differ. "not applicable" would take a state out of the bar, so it is no status and no evidence."""
+    def states(sign: str) -> list[list[str] | None]:
+        found: list[list[str] | None] = []
+        for mark, text in item["lines"]:
+            if mark != sign:
+                continue
+            cells = [cell.strip() for cell in text.strip().strip("|").split("|")]
+            filled = (len(cells) == 7 and re.fullmatch(r"BH-\d{3}", cells[0]) and cells[5] in ("planned", "built", "verified")
+                      and "not applicable" not in cells[6].lower())
+            found.append(cells[:5] if filled else None)
+        return found
+    before, after = states("-"), states("+")
+    return not (item["added"] or item["deleted"] or item["binary"]) and None not in before + after and before == after
+
+
+def never_covered(files: list[str], diff_text: str) -> list[str]:
+    """The changed paths a grant never covers, whether or not anything else doubts them. The team file, the taste basis
+    and the project file have their own rules."""
+    bar = [item for item in diff_files(diff_text) if item["path"] == COMPLETION_BAR]
+    own = {*LOOP_FILES, TEAM_FILE, PROJECT_FILE, *([COMPLETION_BAR] if bar and all(map(only_ticks, bar)) else [])}
+    return [path for path in matching(files, list(NEVER_DELEGATED)) if path not in own and not matching([path], list(TASTE_BASIS))]
+
+
 def basis_gap(basis: Any) -> str:
     """Why the base branch holds nothing a new screen can be judged against, or empty. `basis` is the board's text, the
     reference README's and the paths of its regular, non-empty files. A statement is a checkbox line a person filled."""
@@ -1038,13 +1089,19 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     asked = f"{unpinned}. {facts['drill_reason']}" if facts.get("drill_reason") else unpinned  # a slice names the function
     if facts.get("grant") and TEAM_FILE in files:
         doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    never = never_covered(files, diff_text) if facts.get("grant") else []
+    if never:
+        doubt.append(named("never delegated, so the grant does not cover it", never))
     if change == "spine":
         if kind == "spine":
             doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it")
-        if mutation == "unpinned":
-            doubt.append(UNPINNED)
-        elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
-            doubt.append(NOT_DRILLED[mutation])
+        # A spine change the grant cleared is judged by facts["drill"] above: the store's record, written by that run,
+        # would send it to the builder on the second look at the same commit.
+        if not (granted and kind != "spine"):
+            if mutation == "unpinned":
+                doubt.append(UNPINNED)
+            elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
+                doubt.append(NOT_DRILLED[mutation])
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []

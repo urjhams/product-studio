@@ -1486,6 +1486,9 @@ class DelegateTests(unittest.TestCase):
         del doc["overrides"]["profile"]["gates"], doc["profile"]["gates"]["live_cmd"]
         (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
         self.assertEqual(studio.load(self.root)["profile"]["gates"]["live_cmd"], "")
+        del doc["profile"]["gates"]["setup_cmd"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["gates"]["setup_cmd"], "")
 
     def test_expired_production_and_checkout_only_grants_are_off(self):
         now = dt.datetime.now(dt.timezone.utc)
@@ -1565,7 +1568,7 @@ class PreflightTests(unittest.TestCase):
         doc = self.doc()
         domains = [*doc["profile"]["isolation"]["allowed_domains"], "*.example.com", "registry.npmjs.org"]
         self.assertEqual(run("set", f"profile.isolation.allowed_domains={json.dumps(domains)}",
-                             "profile.gates.smoke_cmd=true", cwd=self.root).returncode, 0)
+                             "profile.gates.smoke_cmd=true", "profile.gates.test_cmd=true", cwd=self.root).returncode, 0)
         bar = self.root / studio.COMPLETION_BAR
         bar.parent.mkdir(parents=True)
         bar.write_text(self.BAR)
@@ -1622,6 +1625,61 @@ class PreflightTests(unittest.TestCase):
         # A local branch of the same name does not stand in for what origin holds.
         self.git("update-ref", "refs/heads/origin/dev", "HEAD~3")
         self.assertIn("reference screens: home", self.preflight()[1])
+
+    def ready(self, **gates: str) -> None:
+        """A grant on origin and every other check passing."""
+        self.prepare()
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        domains = [*self.doc()["profile"]["isolation"]["allowed_domains"], "*.example.com", "registry.npmjs.org"]
+        self.set(f"profile.isolation.allowed_domains={json.dumps(domains)}", "profile.gates.smoke_cmd=true",
+                 *(f"profile.gates.{key}={value}" for key, value in {"test_cmd": "true", **gates}.items()))
+
+    def set(self, *values: str) -> None:
+        self.assertEqual(run("set", *values, cwd=self.root).returncode, 0)
+        self.git("commit", "-qam", "set")
+        self.git("push", "-q", "origin", "HEAD:dev")
+
+    def test_a_project_with_no_test_command_does_not_pass(self):
+        self.ready(test_cmd="")
+        self.set("profile.testing.fast_cmd=")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL gates.test_cmd is set", out)
+
+    def test_the_fast_loop_must_pass_in_a_fresh_worktree_after_the_projects_setup(self):
+        (self.root / ".gitignore").write_text("installed\n")
+        self.commit({".gitignore": "installed\n"})
+        (self.root / "installed").write_text("in this checkout only\n")
+        self.ready(test_cmd="test -e installed")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL the fast loop passes in a fresh worktree of origin/dev: `test -e installed` failed", out)
+        self.set("profile.gates.setup_cmd=touch installed")
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ok   the fast loop passes in a fresh worktree of origin/dev", out)
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "the worktree is removed")
+
+    def test_missing_planted_bugs_are_said_and_do_not_fail(self):
+        self.ready()
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so nothing is promoted until it is", out)
+        self.commit({"docs/agent/mutants.json": "{}"})
+        self.assertNotIn("is not on origin/dev yet", self.preflight()[1])
+
+    def test_pr_mode_does_not_pass_under_a_grant(self):
+        self.ready()
+        self.set("profile.integration.mode=pr")
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL integration.mode is trunk", out)
+
+    def test_the_run_prompt_says_what_is_exempt_from_test_first(self):
+        prompt = studio.run_prompt({"until": DelegateTests.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": []})
+        self.assertIn("class and style values", prompt)
+        self.assertIn("new markup and text included, needs a test that renders it", prompt)
+        self.assertNotIn("Interface work about looks is exempt.", prompt)
 
     def test_the_lock_the_run_starts_with_is_stored_once_for_the_checkpoint(self):
         self.prepare()

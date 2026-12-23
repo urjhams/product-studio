@@ -25,7 +25,7 @@
                                that differs from the integration branch, is refused. With a live delegate grant, product
                                code that no test pins (revert-and-rerun) is not pushed: it is a fix slice (land too)
   land.py land <branch>        trunk mode, from any worktree: merge the branch into origin/<integration> in a temporary
-                               worktree, refuse what commit refuses, npm ci --ignore-scripts when there is a lockfile,
+                               worktree, refuse what commit refuses, gates.setup_cmd, else npm ci when there is a lockfile,
                                run the free gate there, push. Refused too: work of a stacked or needs-human pull
                                request, or a failing verdict on the branch head. One landing at a time: commit,
                                checkpoint and auto's merge wait too
@@ -347,12 +347,20 @@ def gate_script(commit: str, name: str, args: list[str], data: str = "") -> subp
         return timed([sys.executable, str(script), *(str(extra) if item == "{data}" else item for item in args)])
 
 
-def fresh_setups(commit: str, files: list[str]) -> list[str]:
-    """What a fresh worktree of this commit needs before its tests run, as `--setup` arguments: `installs`, read from
-    the commit."""
+def fresh_setups(profile: dict[str, Any], commit: str, files: list[str]) -> list[str]:
+    """What a fresh worktree of this commit needs before its tests run, as `--setup` arguments: the project's
+    `gates.setup_cmd`, else `installs`, read from the commit."""
+    own = setup_command(profile.get("gates", {}))
+    if own:
+        return [f"--setup={own}"]
     folders = {""} | {path.rpartition("/")[0] for path in files if path.rpartition("/")[2] in merge_policy.NPM_FILES}
     return ["--setup=npm ci --ignore-scripts" + (f" --prefix {shlex.quote(folder)}" if folder else "")
             for folder in sorted(folders) if file_at(commit, f"{folder}/package-lock.json".lstrip("/")) is not None]
+
+
+def setup_command(gates: dict[str, Any]) -> str:
+    """What the project says a fresh worktree needs before its tests run; empty: `npm ci` where there is a lockfile."""
+    return str(gates.get("setup_cmd") or "").strip()
 
 
 def loops(profile: dict[str, Any]) -> tuple[str, str]:
@@ -363,19 +371,27 @@ def loops(profile: dict[str, Any]) -> tuple[str, str]:
 
 def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -> tuple[str, str]:
     """Revert-and-rerun for the product code this change holds: (status, reason), ("", "") when it holds none. The answer
-    is this run's own output, never the store's record, which any session can write. Only "pinned" lands."""
+    is this run's own output, never the store's record, which any session can write. Only "pinned" lands, and its reason
+    names what had no stub."""
     diff = diff_text(f"{base}...{head}", "--") or ""
     code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
     if not code:
         return "", ""
     done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
-                                                  *fresh_setups(head, files), *(f"--only={path}" for path in code)])
+                                                  *fresh_setups(profile, head, files), *(f"--only={path}" for path in code)])
     if done is None:
         return "no_drill", "origin has no scripts/studio/mutation_check.py: run the review-loop install again and land it"
     try:
         record = json.loads(done.stdout.strip().splitlines()[-1])
         if done.returncode == 0 and record["head"] == head and record["status"] in ("pinned", "unpinned", "no_drill", "skipped"):
-            return record["status"], f"{record.get('reason', '')} ({', '.join(code[:5])})"
+            reason = f"{record.get('reason', '')} ({', '.join(code[:5])})"
+            unchecked = record.get("not_stub_checked") or []
+            if record["status"] == "pinned" and unchecked:
+                reason = (f"pinned by the revert, but no stub checked {'; '.join(unchecked[:8])}"
+                          + (f" and {len(unchecked) - 8} more" if len(unchecked) > 8 else ""))
+            elif record["status"] == "pinned":
+                reason = ""
+            return record["status"], reason
     except (ValueError, IndexError, KeyError, TypeError):
         pass
     return "no_drill", f"the drill did not finish: {one_line((done.stderr or done.stdout)[-300:], 200)}"
@@ -384,6 +400,8 @@ def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -
 def unpinned(profile: dict[str, Any], files: list[str], base: str, head: str) -> str:
     """Why `commit` and `land` do not push this change under a live grant; empty when they may."""
     status, reason = pin_drill(profile, files, base, head)
+    if status == "pinned" and reason:
+        print(f"note: revert-and-rerun: {reason}")
     return "" if status in ("", "pinned") else f"{merge_policy.DRILL.format(status=status)}. {reason}"
 
 
@@ -423,7 +441,8 @@ def planted_gaps(profile: dict[str, Any], head: str, release: str) -> list[str]:
     if not mutants:
         return [f"the planted bugs did not run, none is in product code: {write}"]
     done = gate_script(head, "planted_bugs.py",
-                       ["--mutants", "{data}", "--cmd", loops(profile)[0], *fresh_setups(head, [item["file"] for item in mutants])],
+                       ["--mutants", "{data}", "--cmd", loops(profile)[0],
+                        *fresh_setups(profile, head, [item["file"] for item in mutants])],
                        json.dumps({"broken": broken, "mutants": mutants}))
     if done is None:
         return ["the planted bugs did not run, scripts/studio/planted_bugs.py is missing: run the review-loop install again"]
@@ -478,6 +497,7 @@ def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[
     if git("rev-parse", "HEAD") != head:
         return False, "check out the pull request head to test it: this checkout is on another commit"
     dirty = [line.split(maxsplit=1)[-1] for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line.strip()]
+    dirty = [path for path in dirty if path != FIX_SLICES]  # auto writes it itself; checkpoint and land pass it too
     if dirty:
         return False, ("tracked files have uncommitted changes, so the tests would not test the commit: "
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
@@ -657,6 +677,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
             facts["drill"] = status
             if status != "pinned":
                 facts["drill_reason"] = reason
+            if reason:
                 notes.append(f"revert-and-rerun: {reason}")
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)
@@ -1443,6 +1464,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         reasons += spine_why
     if grant and TEAM_FILE in files:
         reasons.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
+    never = merge_policy.never_covered(files, diff) if grant else []
+    if never:
+        reasons.append(merge_policy.named("never delegated, so the grant does not cover it", never))
     based = merge_policy.matching(files, list(merge_policy.TASTE_BASIS)) if grant else []
     if based:
         reasons.append(merge_policy.named("the builder's taste board or reference design changes, and the delegate grant never covers it", based))
@@ -1607,7 +1631,8 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         if refused:
             print(f"refused: {refused}. Nothing was pushed.")
             return EXIT["hold"], {}
-        passed, note = run_commands(installs(files + ["package.json"]))
+        own = setup_command(profile.get("gates", {}))
+        passed, note = run_commands([own] if own else installs(files + ["package.json"]))
         if passed:
             passed, note = free_gate(profile.get("gates", {}), files)
         if not passed:
@@ -2034,9 +2059,9 @@ def checkpoint(project: dict[str, Any]) -> int:
     base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{release}"
     live = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
     # A grant promotes with nobody reading the report, so everything a promotion would move is reviewed again: an
-    # earlier checkpoint held for a finding is not passed over.
-    if (reviewed and live
-            and run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode != 0):
+    # earlier checkpoint held for a finding is not passed over, and neither is work brought back after a restore, which
+    # the release branch no longer holds though the last checkpoint is in its history.
+    if reviewed and live and run("git", "diff", "--quiet", last, f"origin/{release}", check=False).returncode != 0:
         base = f"origin/{release}"
     # -z: a quoted name would match no UI path, so its lens would never be asked for.
     files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]

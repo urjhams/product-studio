@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills/review-loop/templates/scripts/mutation_check.py"
@@ -180,10 +182,62 @@ class StubTextTests(unittest.TestCase):
                 '    @StringBuilder func line() -> String { "a" }\n}\n'
                 'protocol Named {\n    func name() -> String\n    func id() -> Int\n}\n')
         out = stubbed(".swift", text)
-        self.assertEqual(sorted(out), ["Score.line", "Score.load", "Score.row", "Score.total"])
-        self.assertEqual((out["Score.row"], out["Score.line"]), ("an opaque return type", "a result builder"))
+        self.assertEqual(sorted(out), ["Score.body", "Score.line", "Score.load", "Score.row", "Score.total"])
+        self.assertEqual((out["Score.row"], out["Score.line"], out["Score.body"]),
+                         ("an opaque return type", "a result builder", "an opaque return type"))
         self.assertIn('-> Int { fatalError("studio stub") }\n    @MainActor', out["Score.total"])
         self.assertIn('where T == Int { fatalError("studio stub") }\n    var body', out["Score.load"])
+
+    def test_python_lambdas_bound_to_a_name_at_module_and_class_level(self):
+        head = ("add = lambda a, b: a - b\nwrapped = wrap(lambda a: (a,\n    1))\nclass C:\n    key: object = lambda self: 1\n"
+                "def f():\n    local = lambda: 1\n    return local\n")
+        out = stubbed(".py", head, "def f():\n    return 1\n")
+        self.assertEqual(sorted(out), ["C.key", "add", "wrapped"])
+        for name, new in out.items():
+            with self.subTest(name):
+                compile(new, name, "exec")
+                self.assertIn("throw(NotImplementedError)", new)
+
+    def test_javascript_constructors_and_callbacks_given_to_a_call_that_has_a_name(self):
+        text = ("class P extends Q {\n  constructor(n) {\n    super(n)\n    this.total = n\n  }\n}\n"
+                "class E extends Error { constructor(m) { super(m) } }\n"
+                "export const create = action(schema, async (input) => { return save(input) })\n"
+                "export const GET = withAuth(async (req) => json(req))\n"
+                "exports.POST = wrap(limit(async function (req) { return req }))\n"
+                "export const router = make({ list: t.procedure.input(z.object({})).query(async ({ input }) => { return input }) })\n"
+                "export default withAuth(async (req) => { return req })\n"
+                "export const piped = compose(auth, limit)(async () => 1)\n"
+                "export function old() { const rows = list.map((r) => r.id); return rows }\n")
+        out = stubbed(".ts", text, "export function old() { return [] }\n")
+        self.assertEqual(sorted(out), sorted(["P.constructor", "create", "GET", "exports.POST", "list", "default", "piped"]),
+                         "a constructor that only calls super, and a callback inside a function, are left out")
+        for name, new in out.items():
+            with self.subTest(name):
+                self.assertIn('throw new Error("studio stub")', new)
+        self.assertIn('super(n); if (Date.now() >= 0) throw new Error("studio stub");', out["P.constructor"])
+
+    def test_swift_initializers_subscripts_properties_and_closures(self):
+        text = ('struct Cart {\n    var items: [Int] = [] {\n        didSet { log(items) }\n    }\n'
+                '    var total: Int {\n        items.reduce(0, +)\n    }\n'
+                '    var first: Int {\n        get { items[0] }\n        set { items[0] = newValue }\n    }\n'
+                '    let double: (Int) -> Int = { x in x * 2 }\n'
+                '    let bare: (Int) -> Int = { $0 * 2 }\n'
+                '    let made: Int = { 4 }()\n'
+                '    init(_ items: [Int]) {\n        self.items = items.sorted()\n    }\n'
+                '    subscript(at i: Int) -> Int {\n        items[i]\n    }\n'
+                '    var body: some View { row() }\n}\n'
+                'protocol Named {\n    var name: String { get }\n    var age: Int { get set }\n    init(name: String)\n}\n')
+        out = stubbed(".swift", text)
+        self.assertEqual(sorted(out), sorted(["Cart.items", "Cart.total", "Cart.first", "Cart.double", "Cart.bare", "Cart.init",
+                                              "Cart.subscript", "Cart.body"]))
+        self.assertEqual(out["Cart.body"], "an opaque return type")
+        self.assertEqual(out["Cart.bare"], "a closure with no parameter list")
+        self.assertIn('var total: Int { fatalError("studio stub") }', out["Cart.total"])
+        self.assertIn('get { fatalError("studio stub") }\n        set { fatalError("studio stub") }', out["Cart.first"])
+        self.assertIn('didSet { fatalError("studio stub") }', out["Cart.items"])
+        self.assertIn('= { x in fatalError("studio stub") }', out["Cart.double"])
+        self.assertIn('init(_ items: [Int]) { fatalError("studio stub") }', out["Cart.init"])
+        self.assertIn('-> Int { fatalError("studio stub") }\n    var body', out["Cart.subscript"])
 
     def test_a_stub_that_does_not_parse_is_told_apart(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -263,13 +317,61 @@ class StubDrillTests(unittest.TestCase):
                     self.setUp()
                     self.run_language(self.JS, existing, hollow)
 
-    def test_only_the_first_eight_run_alone_and_the_rest_together(self):
-        code = "".join(f"def f{n}():\n    return {n}\n\n\n" for n in range(11))
-        test = self.PYTHON[1] + "".join(f"assert calc.f{n}() == {n}\n" for n in range(8)) + "assert callable(calc.f10)\n"
+    def test_every_new_function_is_stubbed_on_its_own_so_tested_ones_hide_no_hollow_one(self):
+        code = "".join(f"def f{n}():\n    return {n}\n\n\n" for n in range(10))
+        test = self.PYTHON[1] + "".join(f"assert calc.f{n}() == {n}\n" for n in range(9)) + "assert callable(calc.f9)\n"
         record = self.drill({}, {"calc.py": code, "tests/t": test}, f"{sys.executable} tests/t")
-        self.assertEqual((record["status"], record["stub_runs"], len(record["stubbed"])), ("unpinned", 9, 8))
-        self.assertEqual(record["stubbed_together"], ["calc.py:f8", "calc.py:f9", "calc.py:f10"])
-        self.assertIn("calc.py:f8, calc.py:f9, calc.py:f10", record["reason"])
+        self.assertEqual((record["status"], record["stub_runs"], len(record["stubbed"])), ("unpinned", 10, 10), record)
+        self.assertIn("stub that throws in: calc.py:f9", record["reason"])
+
+    def test_functions_the_time_ran_out_for_do_not_read_as_pinned(self):
+        self.commit({"README.md": "demo\n"})
+        sh(self.repo, "git", "switch", "-q", "-c", "task")
+        self.commit({"calc.py": "def add(a, b):\n    return a + b\n", "tests/t": self.PYTHON[1] + "assert calc.add(2, 3) == 5\n"})
+        before = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with mock.patch.object(mutation_check, "STUB_BUDGET", 0):
+                record = mutation_check.drill("main", "HEAD", f"{sys.executable} tests/t")
+        finally:
+            os.chdir(before)
+        self.assertEqual(record["status"], "no_drill", record)
+        self.assertIn("calc.py:add", record["reason"])
+
+    def test_tests_that_fail_the_second_time_in_one_worktree_do_not_read_as_pinned(self):
+        base = {"calc.py": "def add(a, b):\n    return a + b\n"}
+        test = self.PYTHON[1] + "import os\nos.mkdir('out')\nassert callable(calc.add)\n"
+        record = self.drill(base, {"calc.py": "def add(a, b):\n    return a - b\n", "tests/t": test}, f"{sys.executable} tests/t")
+        self.assertEqual(record["status"], "no_drill", record)
+        self.assertIn("do not pass twice in the same worktree", record["reason"])
+
+    def test_the_new_functions_are_still_stubbed_when_the_tests_rewrote_a_source_file(self):
+        base = {"calc.py": "def add(a, b):\n    return a + b\n"}
+        both = base["calc.py"] + "\n\ndef mul(a, b):\n    return a * b\n"
+        test = (self.PYTHON[1] + "assert callable(calc.mul)\n"
+                "text = open('calc.py').read()\nif 'mul' not in text:\n    open('calc.py', 'a').write('# changed\\n')\n    raise SystemExit(1)\n")
+        record = self.drill(base, {"calc.py": both, "tests/t": test}, f"{sys.executable} tests/t")
+        self.assertEqual((record["status"], record.get("stubbed")), ("unpinned", ["calc.py:mul"]), record)
+
+    def hollow(self, source: str, code: str, test: str, command: str, label: str) -> None:
+        record = self.drill({}, {source: code, "tests/t": test}, command)
+        self.assertEqual((record["status"], record.get("stubbed")), ("unpinned", [label]), record)
+
+    def test_a_python_lambda_bound_to_a_name_is_stubbed(self):
+        self.hollow("calc.py", "add = lambda a, b: a - b\n", self.PYTHON[1] + "assert callable(calc.add)\n",
+                    f"{sys.executable} tests/t", "calc.py:add")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_javascript_constructors_and_wrapped_handlers_are_stubbed(self):
+        rows = (("p.js", "class P {\n  constructor(n) {\n    this.total = n * 2\n  }\n}\nexports.P = P\n", "P", "p.js:P.constructor"),
+                ("p.js", "const wrap = (f) => f\nexports.GET = wrap(async (req) => {\n  return req.id\n})\n", "GET", "p.js:exports.GET"))
+        for source, code, name, label in rows:
+            with self.subTest(label):
+                self.setUp()
+                test = f"const p = require(process.cwd() + '/{source}')\nif (typeof p.{name} !== 'function') process.exit(1)\n"
+                record = self.drill({}, {source: code, "tests/t": test}, "node tests/t")
+                self.assertEqual(record["status"], "unpinned", record)
+                self.assertIn(f"stub that throws in: {label}", record["reason"])
 
     def test_a_moved_file_adds_no_function(self):
         code = "def add(a, b):\n    return a + b\n"

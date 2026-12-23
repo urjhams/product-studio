@@ -2076,6 +2076,67 @@ class GrantProofTests(LandCase):
         self.assertIn("edits a test tagged BH-004", done.stdout)
         self.assertEqual(self.origin("price.py"), self.CODE.strip())
 
+    def hollow_pull_request(self, files: dict[str, str], **info) -> None:
+        sh(self.repo, "git", "switch", "-q", "-C", "task", "dev")
+        self.write(files)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "hollow")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": path} for path in files], changedFiles=len(files), **info)
+        self.record("correctness", "tests", "security", "demo-impact")
+
+    def test_a_second_look_at_an_unpinned_pull_request_with_a_new_bh_test_asks_nobody(self):
+        self.hollow_pull_request({"price.py": self.NEW, "tests/t_price.py": "# BH-009: the price\n" + self.HOLLOW})
+        first = self.script("land.py", "status", "7")
+        for done in (self.script("land.py", "auto", "7"), self.script("land.py", "auto", "7")):
+            self.assertEqual(done.returncode, 11, first.stdout + done.stdout + done.stderr)
+        self.assertEqual(len(self.slices()), 1)
+        self.assertEqual(self.called("pr", "merge") + self.called("pr", "edit"), [])
+
+    def test_auto_runs_twice_with_no_ci_while_the_fix_slices_are_tracked(self):
+        self.person({".product-studio/fix-slices.jsonl": ""})
+        self.hollow_pull_request({"price.py": self.NEW, "tests/t_price.py": self.HOLLOW}, statusCheckRollup=[])
+        for _ in range(2):
+            done = self.script("land.py", "auto", "7")
+            self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertEqual(self.called("pr", "edit"), [])
+
+    def test_a_pinned_landing_names_the_new_functions_that_have_no_stub(self):
+        done = self.commit({"price.py": self.NEW, "tests/t_price.py": self.PINS, "score.go": "package score\n"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("score.go: no stub for .go files", done.stdout)
+
+    def test_the_project_names_what_a_fresh_worktree_needs(self):
+        (self.repo / ".gitignore").write_text("__pycache__/\ndeps/\n")
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        studio.set_value(doc, "profile.gates.setup_cmd", "mkdir -p deps && echo 1 > deps/ready")
+        path.write_text(json.dumps(doc))
+        self.person({"tests/t_deps.py": "open('deps/ready')\n"})
+        done = self.commit({"price.py": self.NEW, "tests/t_price.py": self.PINS})
+        self.assertEqual(done.returncode, 11, "the checkout has nothing installed, and commit installs only npm")
+        (self.repo / "deps").mkdir()
+        (self.repo / "deps/ready").write_text("1\n")
+        done = self.commit({"price.py": self.NEW, "tests/t_price.py": self.PINS})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        tree = self.repo.parent / "lane"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "lane", str(tree), "dev")
+        self.write({"price.py": "def price(n):\n    return n * 3\n", "tests/t_price.py": self.PINS.replace("== 4", "== 6")}, tree)
+        sh(tree, "git", "commit", "-q", "-am", "a slice")
+        done = subprocess.run([sys.executable, "scripts/studio/land.py", "land", "lane"], cwd=tree, env=self.env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_the_completion_bar_is_ticked_and_never_lowered(self):
+        bar = ".product-studio/ideation/completion-bar.md"
+        row = "| BH-001 | Cold start | new | open | the list shows within 2 s | {} | {} |\n"
+        self.person({bar: row.format("planned", "")})
+        done = self.commit({bar: row.format("planned", "").replace("within 2 s", "some day")})
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn(f"never delegated, so the grant does not cover it: {bar}", done.stdout)
+        done = self.commit({bar: row.format("verified", "tests/t_price.py")})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_auto_sends_a_hollow_pull_request_back_and_stacks_nothing(self):
         sh(self.repo, "git", "switch", "-q", "-C", "task", "dev")
         self.write({"price.py": self.NEW, "tests/t_price.py": self.HOLLOW})
@@ -2274,6 +2335,23 @@ class GrantPromoteTests(LandCase):
         self.slice("Score.swift", "let x = 3\n")
         self.assertIn("passed", self.checkpoint().stdout)
         self.assertEqual(self.count(), "0", "a promotion that passes starts the count again")
+
+    def test_a_new_screen_brought_back_after_a_restore_is_judged_by_the_taste_lens_again(self):
+        self.person(lambda doc: None, BASIS)
+        self.gates(live_cmd="test ! -e Views/CardView.swift")  # the previous version passes
+        (self.repo / "Views").mkdir()
+        self.slice("Views/CardView.swift", "struct CardView {}\n")
+        self.assertEqual(self.review().returncode, 11)
+        restored = self.remote("dev")
+        self.gates(live_cmd="true")
+        sh(self.repo, "git", "revert", "--no-edit", restored)
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        first = self.script("land.py", "checkpoint")
+        self.assertEqual(first.returncode, 12, first.stdout + first.stderr)
+        self.assertIn("taste", first.stdout)
+        done = self.review()
+        self.assertIn("main is at checkpoint-2", done.stdout, done.stderr)
+        self.assertIn("Questions: none", done.stdout)
 
     def test_two_failed_live_checks_in_a_row_stop_promotion_until_the_builder_grants_again(self):
         for number in (1, 2):
@@ -2783,6 +2861,13 @@ class GrantPullRequestTests(LandCase):
             self.assertEqual(self.called("pr", "merge"), [])
         self.assertEqual(process.wait(timeout=60), 0)
         self.assertEqual(len(self.called("pr", "merge")), 1)
+
+    def test_a_pull_request_that_lowers_the_completion_bar_goes_to_the_builder(self):
+        self.change({".product-studio/ideation/completion-bar.md": "nothing to meet\n"})
+        result = json.JSONDecoder().raw_decode(self.script("land.py", "status", "7").stdout)[0]
+        self.assertEqual(result["decision"], "stack", result["reasons"])
+        self.assertIn("never delegated, so the grant does not cover it: .product-studio/ideation/completion-bar.md",
+                      result["reasons"])
 
     def test_the_same_change_into_the_default_branch_reads_no_grant(self):
         self.change(npm_files("left-pad"))

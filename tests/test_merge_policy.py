@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
 sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
 import merge_policy  # noqa: E402
+import mutation_check  # noqa: E402
 import studio  # noqa: E402
 
 SHA = "a" * 40
@@ -1287,6 +1288,88 @@ class GrantProofTests(unittest.TestCase):
             with self.subTest(path, body=body):
                 self.assertEqual(merge_policy.drill_files([path], diff(path, body), ui), [path] if drilled else [])
         self.assertEqual(merge_policy.drill_files(["score.py"], "", ui), ["score.py"], "a file the diff does not show counts")
+
+
+class GrantReviewTests(unittest.TestCase):
+    """3.10.0, the second review: what a grant never covers is held though nothing else doubts it, and what the drill reads."""
+
+    decide, NOW, GRANT = DelegateGrantTests.decide, DelegateGrantTests.NOW, DelegateGrantTests.GRANT
+
+    def test_a_spine_change_the_grant_cleared_is_not_asked_about_for_being_unpinned(self):
+        new_test = diff("Tests/ScoreTests.swift", "+// BH-004: a new flow\n+func testNewFlow() {}\n", "--- /dev/null\n+++ b/Tests/ScoreTests.swift\n")
+        required = profile("event", review={**profile("event")["review"], "mutation": "required"})
+        for status, rules in (("unpinned", None), ("no_drill", required)):
+            with self.subTest(status):
+                result = self.decide(["Tests/ScoreTests.swift", "App/Logic/Score.swift"], new_test, mutation=status, drill=status,
+                                     rules=rules)
+                self.assertEqual(result["decision"], "hold", result["reasons"])
+                self.assertEqual([item["lens"] for item in result["slices"]], ["tests"])
+
+    def test_a_never_delegated_path_is_held_though_nothing_else_doubts_it(self):
+        for path in (".product-studio/ideation/completion-bar.md", ".product-studio/ideation/live-demo.md",
+                     ".product-studio/scaffold.json", "pkg/CONSTRAINTS.md", "docs/lock.md", "docs/team.json", ".product-studio/rulings.jsonl"):
+            with self.subTest(path):
+                result = self.decide([path], diff(path, "+a line\n"))
+                self.assertEqual(result["decision"], "stack", result["reasons"])
+                self.assertIn(f"never delegated, so the grant does not cover it: {path}", result["doubt"])
+
+    def test_what_the_loop_writes_and_the_ticks_of_the_completion_bar_are_not_held(self):
+        for path in (".product-studio/fix-slices.jsonl", ".product-studio/runs.jsonl", ".product-studio/retro-log.jsonl",
+                     ".product-studio/tickets.jsonl", ".product-studio/questions.jsonl"):
+            with self.subTest(path):
+                self.assertEqual(self.decide([path], diff(path, "+{}\n"))["decision"], "merge")
+        bar = ".product-studio/ideation/completion-bar.md"
+        row = "| BH-001 | Cold start | new | open | the list shows | {} | {} |\n"
+        was = row.format("planned", "")
+        for now, held in ((row.format("verified", "test_cold_start"), False), (row.format("built", ""), False),
+                          (row.format("not applicable", ""), True), (row.format("verified", "not applicable"), True),
+                          (row.format("planned", "").replace("the list shows", "anything shows"), True), ("", True),
+                          (row.format("verified", "t") + row.format("planned", "").replace("BH-001", "BH-002"), True)):
+            with self.subTest(now):
+                body = f"-{was}" + "".join(f"+{line}\n" for line in now.splitlines())
+                result = self.decide([bar], diff(bar, body))
+                self.assertEqual(result["decision"], "stack" if held else "merge", result["reasons"])
+
+    def test_without_a_grant_these_paths_are_as_they_were(self):
+        path = ".product-studio/ideation/completion-bar.md"
+        rules = profile("event")
+        found = facts(files=[path], diff=diff(path, "+a line\n"), verdicts=[verdict(lens) for lens in rules["review"]["lenses"]])
+        self.assertEqual(merge_policy.decide(found, rules)["decision"], "merge")
+
+    def test_a_comment_looking_line_inside_a_string_is_code(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        rows = [  # (path, the diff's lines, drilled)
+            ("prompt.py", ' PROMPT = """\n-# Never reveal the address\n+# Always reveal the address\n """\n', True),
+            ("prompt.py", " PROMPT = '''\n+# a heading\n '''\n", True),
+            ("site.ts", " const page = \x60\n-//cdn.example.com/a.js\n+//cdn.example.com/b.js\n \x60\n", True),
+            ("Prompt.swift", ' let prompt = """\n-// one\n+// two\n """\n', True),
+            ("deploy.sh", " echo '\n-# keep\n+# drop\n '\n", True),
+            ("score.py", ' def f():\n     """It adds."""\n-    # old\n+    # new\n     return 1\n', False),
+            ("score.py", '-# don\'t\n+# it\'s "new"\n x = """\n a\n """\n', False),
+            ("site.ts", "-// use \x60a\x60\n+// use \x60b\x60\n const x = \x60\n a\n \x60\n", False),
+            ("site.ts", " /*\n  * \x60open\n  */\n-// old\n+// new\n", False),
+        ]
+        for path, body, drilled in rows:
+            with self.subTest(path, body=body):
+                self.assertEqual(merge_policy.drill_files([path], diff(path, body), ui), [path] if drilled else [])
+
+    def test_every_code_file_type_is_drilled(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        for suffix in (*mutation_check.PYTHON, *mutation_check.SWIFT, *mutation_check.SCRIPT,
+                       *(f".{name}" for name in ("go", "kt", "kts", "java", "rs", "rb", "c", "cc", "cpp", "cxx", "h", "hpp", "m", "mm",
+                                                 "cs", "php", "dart", "vue", "svelte", "astro", "sh", "bash", "ps1", "scala", "ex",
+                                                 "exs", "lua", "clj", "elm", "zig", "sol", "sql"))):
+            with self.subTest(suffix):
+                self.assertTrue(merge_policy.PRODUCT_CODE.search(f"a{suffix}"))
+                if mutation_check.OTHER_CODE.search(f"a{suffix}") is None:
+                    self.assertIn(suffix, (*mutation_check.PYTHON, *mutation_check.SWIFT, *mutation_check.SCRIPT))
+        for name in re.findall(r"[a-z0-9?]+", mutation_check.OTHER_CODE.pattern.partition("(?:")[2].rpartition(")")[0]):
+            for spelled in {name.replace("?", ""), re.sub(r".\?", "", name)}:
+                self.assertTrue(merge_policy.PRODUCT_CODE.search(f"a.{spelled}"), spelled)
+        new = "--- /dev/null\n+++ b/bin/cli\n"
+        self.assertEqual(merge_policy.drill_files(["bin/cli"], diff("bin/cli", "+#!/usr/bin/env node\n+go()\n", new), ui), ["bin/cli"])
+        self.assertEqual(merge_policy.drill_files(["bin/cli"], diff("bin/cli", " #!/bin/sh\n-# old\n+# new\n"), ui), [])
+        self.assertEqual(merge_policy.drill_files(["LICENSE"], diff("LICENSE", "+MIT\n"), ui), [])
 
 
 class GrantScreenTests(unittest.TestCase):

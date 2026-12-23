@@ -23,6 +23,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -178,9 +179,11 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         "lead": {"model": "fable", "effort": "high", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
         # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
+        # setup_cmd: what a fresh worktree needs before the tests run (land.py land and the drill); empty: npm ci.
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
                   "merge_guard": True, "branch_first": True, "friction_log": True, "ci_required": ci_required,
-                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "live_cmd": "", "citations": citations},
+                  "build_cmd": "", "test_cmd": "", "format_cmd": "", "smoke_cmd": "", "live_cmd": "", "setup_cmd": "",
+                  "citations": citations},
         # Work lands on the integration branch. The release branch, the one testers get, moves only when a person says so.
         # Empty release_branch: the GitHub default branch (D-072).
         "merge": {"max_diff_lines": 400, "min_high_confidence": 2, "method": "merge",
@@ -574,7 +577,7 @@ def load(root: Path) -> dict[str, Any]:
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
-          or "live_cmd" not in doc["profile"].get("gates", {})  # a 3.9.0 file gets it empty
+          or {"live_cmd", "setup_cmd"} - set(doc["profile"].get("gates", {}))  # a 3.9.0 file gets them empty
           or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
@@ -1922,6 +1925,7 @@ COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
 TASTE_BOARD, REFERENCE_DIR = ".product-studio/taste-board.md", ".product-studio/reference"
 SCREENSHOT = re.compile(r"(.+)-(phone|desktop)\.(?:png|jpe?g|webp)", re.IGNORECASE)
 LOCK_FILE, LOCK_READ = ".product-studio/ideation/lock.md", "lock-read.md"  # as land.py names them
+MUTANTS = "docs/agent/mutants.json"  # as land.py names it
 GOAL_LIMIT = 4000
 
 
@@ -1984,6 +1988,43 @@ def _keep_lock(root: Path, integration: str) -> None:
     if found and known and not Path(common, "studio", LOCK_READ).exists():
         Path(common, "studio").mkdir(exist_ok=True)
         Path(common, "studio", LOCK_READ).write_text(text + "\n")
+
+
+LOOP_TIMEOUT = 30 * 60  # as land.py stops a gate command
+
+
+def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
+    """Why the fast loop does not pass in a fresh worktree of origin/<integration>, set up as land.py and the drill set
+    one up; empty when it does. A loop that only passes in this checkout lands nothing."""
+    import signal
+
+    ref = f"refs/remotes/origin/{integration}"
+    gates = profile["gates"]
+    setup = str(gates.get("setup_cmd", "")).strip()
+    if not setup and _git(root, "cat-file", "-e", f"{ref}:package-lock.json")[0]:
+        setup = "npm ci --ignore-scripts"
+    loop = str(profile["testing"].get("fast_cmd", "")).strip() or str(gates.get("test_cmd", "")).strip()
+    with tempfile.TemporaryDirectory(prefix="studio-preflight-") as folder:
+        tree = Path(folder) / "tree"
+        made, said = _git(root, "worktree", "add", "--detach", "--quiet", str(tree), ref)
+        if not made:
+            return f"no worktree could be made: {one_line(said)}"
+        try:
+            for command in filter(None, (setup, loop)):
+                with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
+                    process = subprocess.Popen(command, shell=True, cwd=tree, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+                                               env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
+                    try:
+                        code = process.wait(timeout=LOOP_TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        code = process.wait()
+                    out.seek(0)
+                    if code:
+                        return f"`{command}` failed: {one_line(out.read().decode(errors='replace')[-300:], 200)}"
+        finally:
+            _git(root, "worktree", "remove", "--force", str(tree))
+    return ""
 
 
 # The session of a run that nobody watches: Claude Code's version, its automatic continue and its permission rules.
@@ -2220,6 +2261,21 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
               "turn the grant on again with a higher --paid-cap")
 
     gates = profile["gates"]
+    if grant:  # what would leave a run with nobody there unable to land or to promote
+        mode = profile["integration"]["mode"]
+        check(mode == "trunk", "integration.mode is trunk",
+              f"it is {mode}: the checkpoint, its planted bugs and the promotion run only in trunk mode")
+        tests = bool(str(gates.get("test_cmd", "")).strip())
+        check(tests, "gates.test_cmd is set", "without it the free gate refuses every commit: "
+                                              "`studio.py set profile.gates.test_cmd=...`, then push")
+        if tests:
+            why = fresh_loop(root, integration, profile)
+            check(not why, f"the fast loop passes in a fresh worktree of origin/{integration}" + (f": {why}" if why else ""),
+                  "name what a fresh worktree needs in profile.gates.setup_cmd, or add one passing test")
+        planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
+        check(True, f"{MUTANTS} is on origin/{integration}" if planted else
+              f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
+              "planted bug for each core flow")
     live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
     check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
           "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
@@ -2237,14 +2293,16 @@ def run_prompt(grant: dict[str, Any]) -> str:
         "CONSTRAINTS.md, CLAUDE.md, AGENTS.md, team.json, auth, payment and secret paths. The builder's taste board "
         f"({TASTE_BOARD}) and reference design ({REFERENCE_DIR}/) are among them: read them, never edit them. "
         "A failing check never merges. "
-        "Never remove a needs-human label.",
+        "In the completion bar only a row's Status and Evidence cells are yours to change. Never remove a needs-human label.",
         "- Ask for one workflow per lane or per check, never one for the whole run: a workflow takes no input while it runs. "
         "Every agent and every workflow step names its own model (`studio.py show capabilities.budget.roles`): one without a "
         "name can run on the lead's.",
         "- A usage limit: Claude Code waits for the reset and goes on by itself, so build no wait and no sleeping loop. A "
         "workflow waits at most twice and then its agent fails: resume that workflow, or run it again.",
         "- Separate hands: one agent writes the failing test from the behaviour, another makes it pass and may not edit it; a "
-        "dispute goes to the lead. Put this in each agent's brief. Interface work about looks is exempt.",
+        "dispute goes to the lead. Put this in each agent's brief. Exempt is only interface work about looks: comments, class "
+        "and style values and SwiftUI styling modifiers. Any other change in a code file, new markup and text included, needs "
+        "a test that renders it.",
         "- The tests lens counts too. land.py commit and land revert the product code and run the tests again: what no test "
         "pins does not land and is a fix slice for the test agent. At each checkpoint the suite runs twice and every planted "
         "bug in docs/agent/mutants.json must be caught; keep one bug there per core flow.",

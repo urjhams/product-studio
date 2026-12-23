@@ -1469,7 +1469,7 @@ class DelegateTests(unittest.TestCase):
         grant = studio.granted(self.root, self.doc())
         says = "The grant is the builder's approval for the default branch: `land.py checkpoint` promotes."
         for text in (run("card", cwd=self.root).stdout, studio.render_pin(self.doc(), grant)):
-            self.assertIn("At the usage guard, wait for the reset and go on.", text)
+            self.assertNotIn("wait for the reset", text)
             self.assertIn(says, text)
         doc = self.doc()
         studio.set_value(doc, "profile.merge.release_branch", "main")
@@ -1519,12 +1519,17 @@ class PreflightTests(unittest.TestCase):
     def prepare(self, *failing: str) -> None:
         bin_dir = Path(self.tmp.name) / "bin"
         bin_dir.mkdir(exist_ok=True)
-        for tool in ("gh", "npm", "npx"):
-            (bin_dir / tool).write_text(f"#!/bin/sh\necho 1.0.0\nexit {int(tool in failing)}\n")
+        for tool in ("gh", "npm", "npx", "claude"):
+            says = "2.1.356 (Claude Code)" if tool == "claude" else "1.0.0"
+            (bin_dir / tool).write_text(f"#!/bin/sh\necho '{says}'\nexit {int(tool in failing)}\n")
             (bin_dir / tool).chmod(0o755)
-        patch = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
-        patch.start()
-        self.addCleanup(patch.stop)
+        # The machine's own user and managed settings are not this test's.
+        self.home, self.managed = Path(self.tmp.name) / "home", Path(self.tmp.name) / "managed"
+        for patch in (mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                                                   "CLAUDE_CONFIG_DIR": str(self.home)}),
+                      mock.patch.object(studio, "MANAGED_DIR", self.managed)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def preflight(self, unreachable: str = "") -> tuple[int, str]:
         out = io.StringIO()
@@ -1566,9 +1571,16 @@ class PreflightTests(unittest.TestCase):
         bar.write_text(self.BAR)
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
-        prompt, goal = out.split("\nultracode\n")[1].split("\n/goal ")
+        self.assertIn("\n\nclaude --model fable --effort high\n/effort ultracode\n\n", out)
+        self.assertNotIn("--effort ultracode", out)
+        self.assertIn("keep the computer awake, and write any line if automatic continue has stopped", out)
+        prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertNotIn("ultracode", prompt.lower(), "the keyword turns a request into one workflow")
+        self.assertNotIn("wait for the reset", prompt)
+        goal = goal.split("\n\n")[0]
         for says in (DelegateTests.UNTIL, "zod, @types/node", "team.json", "taste-board.md) and reference design", "explore no design directions", "compare lock.md",
-                     "D- entry with the old line and the new line", "Only the builder edits lock.md", "at most 3 tries", "380 px", "A- entry"):
+                     "D- entry with the old line and the new line", "Only the builder edits lock.md", "at most 3 tries", "380 px", "A- entry",
+                     "one workflow per lane or per check", "names its own model", "build no wait"):
             self.assertIn(says, prompt)
         self.assertIn("BH-001 Cold start: the list shows", goal)
         self.assertNotIn("BH-008", goal)
@@ -1620,6 +1632,131 @@ class PreflightTests(unittest.TestCase):
         self.commit({studio.LOCK_FILE: "- A habit app\n"})
         self.preflight()
         self.assertEqual(store.read_text(), "- A timer app\n", "a later preflight does not take a change as read")
+
+    def settings(self, where: Path, **data) -> None:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        where.write_text(json.dumps(data))
+
+    def session(self) -> str:
+        checks = studio.session_checks(self.root, self.doc()["profile"])
+        return "\n".join(f"{'ok' if passed else 'FAIL'} {line}" for passed, line in checks)
+
+    def test_an_old_or_unreadable_claude_code_fails(self):
+        self.prepare()
+        for says, passes in (("2.1.284 (Claude Code)", True), ("3.0.0", True), ("2.1.283 (Claude Code)", False),
+                             ("2.0.999 (Claude Code)", False), ("claude version 2.1.356", False), ("2.1 (Claude Code)", False), ("", False)):
+            (Path(self.tmp.name) / "bin/claude").write_text(f"#!/bin/sh\necho '{says}'\n")
+            with self.subTest(says):
+                self.assertEqual(studio.claude_version(self.root)[0], passes)
+        (Path(self.tmp.name) / "bin/claude").write_text("#!/bin/sh\necho 2.1.100\n")
+        self.assertEqual(run(*DelegateTests.ON, cwd=self.root).returncode, 0)
+        code, out = self.preflight()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL Claude Code is 2.1.284 or newer: `claude --version` said '2.1.100'", out)
+        self.assertNotIn("claude --model", out, "nothing to paste")
+        self.prepare("claude")
+        self.assertFalse(studio.claude_version(self.root)[0])
+
+    def test_automatic_continue_that_is_off_fails(self):
+        self.prepare()
+        user, managed = self.home / "settings.json", self.managed / "managed-settings.json"
+        project, local = self.root / ".claude/settings.json", self.root / ".claude/settings.local.json"
+        key = "autoContinueAtUsageLimit"
+        cases = (({}, True), ({user: True}, True), ({user: False}, False), ({managed: False}, False),
+                 ({project: True}, False), ({local: False}, False), ({user: True, project: False}, True),
+                 ({managed: True, local: True}, True), ({user: False, project: True}, False))
+        for files, passes in cases:
+            for path in (user, managed, project, local):
+                path.unlink(missing_ok=True)
+            for path, value in files.items():
+                self.settings(path, **{key: value})
+            with self.subTest({str(path.relative_to(self.tmp.name)): value for path, value in files.items()}):
+                line = "ok Claude Code continues by itself after a usage limit"
+                self.assertEqual(line in self.session(), passes, self.session())
+        user.write_text("{")
+        self.assertIn(f"FAIL {user} can be read as a settings file", self.session())
+        for template in ROOT.glob("skills/**/module.json"):
+            self.assertNotIn(key, template.read_text())
+
+    def test_a_step_of_a_slice_that_would_ask_fails_and_the_limits_are_said(self):
+        self.prepare()
+        user, project = self.home / "settings.json", self.root / ".claude/settings.json"
+        out = self.session()
+        self.assertIn("ok no rule and no mode asks at a step of a slice (permission mode auto", out)
+        self.assertIn("Not seen: hooks; auto mode's classifier", out)
+        lead = self.doc()["profile"]
+        lead["lead"]["ultracode"] = False
+        self.assertIn("first workflow launch asks once", studio.session_checks(self.root, lead)[-1][1])
+        # The installed rules ask for promote, approved and delegate: none is a step of a slice.
+        rules = json.loads((ROOT / "skills/review-loop/templates/module.json").read_text())["settings"]
+        installed = {kind: [rule for part in rules for rule in part["add"].get("permissions", {}).get(kind, [])]
+                     for kind in ("deny", "ask", "allow")}
+        self.settings(project, permissions={**installed, "defaultMode": "auto"})
+        self.assertIn("ok no rule and no mode asks", self.session())
+        self.settings(user, permissions={"ask": ["Bash(git commit:*)"], "deny": ["Bash(scripts/studio/land.py land *)"]})
+        out = self.session()
+        self.assertIn(f"FAIL a slice would stop: `git commit -m message` asks: the ask rule Bash(git commit:*) in {user}", out)
+        self.assertIn("`scripts/studio/land.py land branch` is refused by the deny rule", out)
+        self.settings(user, permissions={"ask": ["Agent", "Edit(src/**)"]})
+        self.assertEqual([line.split(" asks")[0] for line in self.session().split("\n") if line.startswith("FAIL")],
+                         ["FAIL a slice would stop: starting an agent"], "a rule on a path is not judged, as the line says")
+        # Manual mode: what no rule allows asks, an edit included; a project's own "auto" does not count.
+        self.settings(user, permissions={"defaultMode": "default"})
+        self.assertEqual(studio.permission_mode(studio.claude_settings(self.root)[0]), "default")
+        out = self.session()
+        for says in ("editing a file has no allow rule", "starting a workflow has no allow rule", "`git add file` has no allow rule",
+                     "`python3 scripts/studio/studio.py decide text` has no allow rule"):
+            self.assertIn(says, out)
+        self.assertNotIn("land.py checkpoint`", out, "the installed allow rule covers it")
+        self.settings(user, permissions={"defaultMode": "acceptEdits",
+                                         "allow": ["Workflow", "Bash(git *)", "Bash(npm test:*)",
+                                                                             "Bash(python3 scripts/studio/studio.py *)"]})
+        doc = self.doc()
+        studio.set_value(doc, "profile.gates.test_cmd", "npm test && ./check.sh 2>&1 | tail -5")
+        studio.save(self.root, doc)
+        self.assertEqual([line for line in self.session().split("\n") if line.startswith("FAIL")],
+                         ["FAIL a slice would stop: `./check.sh 2>&1` has no allow rule in permission mode acceptEdits: "
+                          "allow it, or run in auto mode"])
+        # A rule reaches a command behind a variable, a wrapper or a subshell; a settings file of another shape is reported.
+        self.settings(user, permissions={"ask": ["Bash(npm test)"]})
+        studio.set_value(doc, "profile.gates.test_cmd", "(cd web && CI=1 timeout 30 npm test)")
+        studio.save(self.root, doc)
+        self.assertIn("asks: the ask rule Bash(npm test)", self.session())
+        self.settings(user, permissions={"ask": None})
+        self.assertIn(f"FAIL {user} can be read as a settings file", self.session())
+
+    def test_the_mode_claude_starts_in(self):
+        def mode(*files: tuple[str, dict]) -> str:
+            return studio.permission_mode([(scope, Path(scope), {"permissions": data}) for scope, data in files])
+
+        for files, expected in (((), "auto"), ((("project", {"defaultMode": "auto"}),), "auto"),
+                                ((("project", {"defaultMode": "bypassPermissions"}),), "default"),
+                                ((("local", {"defaultMode": "auto"}), ("user", {"defaultMode": "acceptEdits"})), "acceptEdits"),
+                                ((("project", {"defaultMode": "plan"}), ("user", {"defaultMode": "auto"})), "plan"),
+                                ((("user", {"defaultMode": "auto", "disableAutoMode": "disable"}),), "default"),
+                                ((("user", {"defaultMode": "manual"}),), "default"),
+                                ((("user", {"defaultMode": "bypassPermissions", "disableBypassPermissionsMode": "disable"}),), "default"),
+                                ((("managed", {"defaultMode": "dontAsk"}), ("user", {"defaultMode": "auto"})), "dontAsk")):
+            with self.subTest(files):
+                self.assertEqual(mode(*files), expected)
+
+    def test_the_start_lines_name_the_lead_from_the_profile(self):
+        doc = self.doc()
+        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "high", "ultracode": True})
+        del doc["profile"]["lead"]
+        (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
+        self.assertEqual(studio.load(self.root)["profile"]["lead"]["model"], "fable", "an old file gets the defaults")
+        for key, value in (("model", "opus"), ("effort", "xhigh"), ("ultracode", "false")):
+            doc = studio.set_value(studio.load(self.root), f"profile.lead.{key}", value)
+            studio.save(self.root, doc)
+        self.assertEqual(studio.start_lines(self.doc()["profile"]["lead"]), "claude --model opus --effort xhigh")
+        for key, value in (("model", "sonnet"), ("effort", "ultracode"), ("ultracode", "on")):
+            with self.subTest(key), self.assertRaises(ValueError):
+                studio.set_value(studio.load(self.root), f"profile.lead.{key}", value)
+        hand = self.doc()
+        hand["profile"]["lead"]["model"] = "haiku"
+        self.assertIn("FAIL invalid lead", "\n".join(f"{'ok' if p else 'FAIL'} {line}"
+                      for p, line in studio.session_checks(self.root, hand["profile"])))
 
     def test_the_board_is_read_as_the_merge_policy_reads_it(self):
         sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))

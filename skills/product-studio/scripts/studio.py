@@ -72,6 +72,7 @@ STATE_ALIASES = {"mvp": "prototype"}
 # Read in an older project file and written nowhere (3.6.0): the review setting and the lens that were removed.
 OLD_REVIEW_KEYS, OLD_LENSES, LEAF_DOUBT_ALIASES = ("verifier",), ("validation-impact",), {"verifier_fixer": "fixer"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+LEAD_MODELS = ("fable", "opus")  # profile.lead: the session a delegate run starts as; preflight prints it
 # Lint, hazard bans and a debt ratchet. A hackathon carries none of it; a product does.
 GUARDRAILS = ("off", "standard")
 GUARDRAIL_ALIASES = {"strict": "standard"}
@@ -173,6 +174,8 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
         "testing": {"fast_cmd": "", "e2e_trigger": []},
+        # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
+        "lead": {"model": "fable", "effort": "high", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
         # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
         "gates": {"format": True, "secrets_guard": True, "git_guard": True,
@@ -382,6 +385,7 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError(f"invalid review.ui_proof: {profile['review']['ui_proof']} (expected one of {', '.join(UI_PROOFS)})")
     if profile["gates"]["citations"] not in CITATIONS:
         raise ValueError(f"invalid gates.citations: {profile['gates']['citations']} (expected one of {', '.join(CITATIONS)})")
+    check_lead(profile["lead"])
     testing = profile["testing"]
     if not isinstance(testing.get("fast_cmd"), str):
         raise ValueError(f"invalid testing.fast_cmd: {testing.get('fast_cmd')!r} (expected text)")
@@ -422,6 +426,13 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
         raise ValueError("time_allocation must add up to 100")
     # Stamped last so no override can forge either.
     return {**profile, "version": VERSION, "state": name}
+
+
+def check_lead(lead: Any) -> None:
+    if not (isinstance(lead, dict) and lead.get("model") in LEAD_MODELS and lead.get("effort") in EFFORTS
+            and isinstance(lead.get("ultracode"), bool)):
+        raise ValueError(f"invalid lead: {lead!r} (model is {' or '.join(LEAD_MODELS)}, effort one of {', '.join(EFFORTS)}, "
+                         "ultracode true or false)")
 
 
 def check_fixer_rounds(value: Any) -> None:
@@ -564,6 +575,7 @@ def load(root: Path) -> dict[str, Any]:
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
           or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
           or "live_cmd" not in doc["profile"].get("gates", {})  # a 3.9.0 file gets it empty
+          or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
           or doc["profile"]["isolation"].get("sandbox") in OLD_SANDBOX_MODES or doc["profile"].get("guardrails") in GUARDRAIL_ALIASES
           or (doc.get("state") == "production" and str(ATTRIBUTION) not in doc["profile"]["merge"]["spine_paths"])):
@@ -830,11 +842,10 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
 
 def grant_note(profile: dict[str, Any]) -> str:
     """What a live grant says of the release branch in trunk mode: the pinned rule stays true, the grant is the approval."""
-    wait = " At the usage guard, wait for the reset and go on."
     if profile.get("integration", {}).get("mode") != "trunk":
-        return wait
+        return ""
     release = one_line(profile["merge"]["release_branch"])
-    return (wait + f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
+    return (f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
             " `land.py checkpoint` promotes.")
 
 
@@ -1975,6 +1986,170 @@ def _keep_lock(root: Path, integration: str) -> None:
         Path(common, "studio", LOCK_READ).write_text(text + "\n")
 
 
+# The session of a run that nobody watches: Claude Code's version, its automatic continue and its permission rules.
+MIN_CLAUDE = (2, 1, 284)  # from here Ultracode is set apart from the effort level
+MANAGED_DIR = Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")
+# What Claude Code runs with no rule in any mode (code.claude.com/docs/en/permissions, "Read-only commands").
+READ_ONLY = ("cat", "cd", "diff", "du", "echo", "find", "grep", "head", "ls", "pwd", "stat", "tail", "wc", "which")
+BEFORE_COMMAND = re.compile(r"^(?:(?:[A-Za-z_]\w*=\S*|time|nohup|command|builtin|noglob|(?:timeout|nice|stdbuf)(?: -\S+)*(?: \d\S*)?) +)+")
+UNSEEN = ("hooks; auto mode's classifier (it can refuse a step, and prompts after repeated refusals); whether your account has "
+          "auto mode at all (without it the session starts in Manual); server or MDM policy; --settings; rules on a single "
+          "path; sandbox prompts; any command not in this list or worded differently")
+
+
+def claude_version(root: Path) -> tuple[bool, str]:
+    found, text = _call(root, "claude", "--version")
+    number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.split()[0]) if found and text.split() else None
+    wanted = ".".join(map(str, MIN_CLAUDE))
+    passed = bool(number) and tuple(map(int, number.groups())) >= MIN_CLAUDE
+    return passed, f"Claude Code is {wanted} or newer" + ("" if passed else
+                    f": `claude --version` said {one_line(text, 60) or 'nothing'!r}; run `claude update`")
+
+
+def claude_settings(root: Path) -> tuple[list[tuple[str, Path, dict[str, Any]]], list[Path]]:
+    """Every settings file a session started here reads, highest precedence first, and those that do not parse."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    places = [("managed", path) for path in (*sorted(MANAGED_DIR.glob("managed-settings.d/*.json"), reverse=True),
+                                             MANAGED_DIR / "managed-settings.json")]
+    places += [("local", root / ".claude/settings.local.json"), ("project", root / ".claude/settings.json"),
+               ("user", home / "settings.json")]
+    read: list[tuple[str, Path, dict[str, Any]]] = []
+    broken: list[Path] = []
+    for scope, path in places:
+        try:
+            data = json.loads(path.read_text())
+            permissions = data.get("permissions", {}) if isinstance(data, dict) else None
+            if not isinstance(permissions, dict) or not all(isinstance(permissions.get(kind, []), list)
+                                                            for kind in ("allow", "ask", "deny")):
+                raise ValueError(path)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            broken.append(path)
+            continue
+        read.append((scope, path, data))
+    return read, broken
+
+
+def auto_continue_off(layers: list[tuple[str, Path, dict[str, Any]]]) -> list[Path]:
+    """The files that turn the wait for a usage limit off. It is read from user and managed settings; when neither sets
+    it, a project or local file that sets it at all turns it off."""
+    key = "autoContinueAtUsageLimit"
+    owned = [(path, data[key]) for scope, path, data in layers if scope in ("managed", "user") and key in data]
+    if owned:
+        return [path for path, value in owned if value is not True]
+    return [path for _, path, data in layers if key in data]
+
+
+def permission_mode(layers: list[tuple[str, Path, dict[str, Any]]]) -> str:
+    """The mode `claude` starts in here with no --permission-mode flag."""
+    def disabled(key: str) -> bool:
+        return any("disable" in (data.get(key), data.get("permissions", {}).get(key)) for _, _, data in layers)
+
+    off, ignored = disabled("disableAutoMode"), ""
+    for scope, _, data in layers:
+        mode = data.get("permissions", {}).get("defaultMode")
+        # A project cannot give itself auto or bypassPermissions.
+        if scope in ("project", "local") and mode in ("auto", "bypassPermissions"):
+            ignored = ignored or ("default" if mode == "bypassPermissions" else "")
+        elif mode:
+            refused = (mode == "auto" and off) or (mode == "bypassPermissions" and disabled("disableBypassPermissionsMode"))
+            return "default" if mode == "manual" or refused else str(mode)
+    return ignored or ("default" if off else "auto")
+
+
+def _rule_matches(rule: str, tool: str, command: str) -> bool:
+    name, _, body = rule.partition("(")
+    if name != tool or not body:
+        return name == tool
+    body = body[:-1]
+    if tool != "Bash":
+        return body in ("*", "**")  # a rule on a path is not judged
+    body = body[:-2] + " *" if body.endswith(":*") else body
+    last = body.endswith(" *")
+    pattern = re.escape(body[:-2] if last else body).replace(r"\*", ".*") + ("(?: .*)?" if last else "")
+    return bool(re.fullmatch(pattern, command, re.DOTALL))
+
+
+def slice_commands(profile: dict[str, Any]) -> list[str]:
+    """The Bash commands a slice runs: the project's own, then the bundle's, as the skills word them."""
+    gates = profile["gates"]
+    own = [str(gates.get("format_cmd", "")).replace("{file}", "file"), gates.get("build_cmd", ""), gates.get("test_cmd", ""),
+           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", "")]
+    land = (["scripts/studio/land.py land branch", "scripts/studio/land.py commit -m message -- file",
+             "scripts/studio/land.py checkpoint"] if profile["integration"]["mode"] == "trunk" else
+            ["git switch -c branch", "git push -u origin branch", "gh pr create --fill", "scripts/studio/land.py auto 1"])
+    return [str(command).strip() for command in own if str(command).strip()] + [
+        "git add file", "git commit -m message", *land,
+        "python3 scripts/studio/studio.py decide text", "python3 scripts/studio/verdict.py record"]
+
+
+def permission_problems(layers: list[tuple[str, Path, dict[str, Any]]], commands: list[str]) -> list[str]:
+    """Each step of a slice that the mode and the rules would stop at: a prompt, or a refusal. Read from the settings
+    files as Claude Code documents its matching; nothing is run, so this is no proof that the run never asks."""
+    mode = permission_mode(layers)
+    if mode == "plan":
+        return ["permission mode plan changes nothing: every step of a slice stops"]
+    managed_only = any(scope == "managed" and data.get("allowManagedPermissionRulesOnly") is True for scope, _, data in layers)
+    rules: dict[str, list[tuple[str, Path]]] = {kind: [] for kind in ("deny", "ask", "allow")}
+    for scope, path, data in layers:
+        for kind, found in rules.items():
+            if not (kind == "allow" and managed_only and scope != "managed"):
+                found += [(str(rule), path) for rule in data.get("permissions", {}).get(kind, [])]
+
+    def judge(shown: str, tools: tuple[str, ...], part: str, allowed: bool) -> str:
+        # A deny or ask rule matches past leading variables and wrappers; an allow rule is held to the command as written.
+        bare = BEFORE_COMMAND.sub("", part)
+        for kind, says in (("deny", "is refused by the deny rule"), ("ask", "asks: the ask rule")):
+            for rule, path in rules[kind]:
+                if any(_rule_matches(rule, tool, text) for tool in tools for text in (part, bare)):
+                    return f"{shown} {says} {rule} in {path}"
+        if allowed or mode in ("auto", "bypassPermissions") or any(
+                _rule_matches(rule, tool, part) for rule, _ in rules["allow"] for tool in tools):
+            return ""
+        return f"{shown} has no allow rule in permission mode {mode}: allow it, or run in auto mode"
+
+    # Auto mode asks for no workflow launch while Ultracode is on; with it off, the first one only (said by session_checks).
+    problems = [judge("editing a file", ("Edit", "Write"), "", mode == "acceptEdits"),
+                judge("starting an agent", ("Agent",), "", True),
+                judge("starting a workflow", ("Workflow",), "", mode == "auto")]
+    for command in commands:
+        parts = re.split(r"&&|\|\||[;\n]|\|&|\||(?<![<>])&(?!>)", command)
+        for part in filter(None, (piece.strip(" \t(){}") for piece in parts)):
+            problems.append(judge(f"`{one_line(part)}`", ("Bash",), part, part.split()[0] in READ_ONLY))
+    return [problem for problem in dict.fromkeys(problems) if problem]
+
+
+def session_checks(root: Path, profile: dict[str, Any]) -> list[tuple[bool, str]]:
+    checks = [claude_version(root)]
+    layers, broken = claude_settings(root)
+    checks += [(False, f"{path} can be read as a settings file") for path in broken]
+    off = auto_continue_off(layers)
+    checks.append((not off, "Claude Code continues by itself after a usage limit" + (
+        f": autoContinueAtUsageLimit turns it off in {', '.join(map(str, off))}; remove it (a project or local file that sets "
+        "it at all turns it off)" if off else "")))
+    commands = slice_commands(profile)
+    problems = permission_problems(layers, commands)
+    checks += [(False, f"a slice would stop: {problem}") for problem in problems]
+    lead = profile.get("lead")
+    if not problems:
+        mode = permission_mode(layers)
+        once = ("Ultracode is off, so the first workflow launch asks once unless you have said yes before; "
+                if mode == "auto" and isinstance(lead, dict) and not lead.get("ultracode") else "")
+        checks.append((True, f"no rule and no mode asks at a step of a slice (permission mode {mode}: file edits, agents, workflows "
+                             f"and {len(commands)} commands). {once}Not seen: {UNSEEN}"))
+    try:
+        check_lead(lead)
+    except ValueError as error:
+        checks.append((False, one_line(error, 300)))
+    return checks
+
+
+def start_lines(lead: dict[str, Any]) -> str:
+    """How the builder starts the run. Never `--effort ultracode`, which also forces xhigh."""
+    return f"claude --model {lead['model']} --effort {lead['effort']}" + ("\n/effort ultracode" if lead["ultracode"] else "")
+
+
 def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], dict[str, Any] | None]:
     """Every check as (passed, line), all of them run, and the grant as origin records it."""
     checks: list[tuple[bool, str]] = []
@@ -2048,15 +2223,14 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
     live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
     check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
           "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
-    return checks, grant
+    return checks + session_checks(root, profile), grant
 
 
 def run_prompt(grant: dict[str, Any]) -> str:
     return "\n".join([
-        "ultracode",
         f"Build this project until every state in {COMPLETION_BAR} is verified and the live demo "
         "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and promote "
-        "with `land.py checkpoint`. At the usage guard, wait for the reset and go on.",
+        "with `land.py checkpoint`.",
         f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
         f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
         "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
@@ -2064,6 +2238,11 @@ def run_prompt(grant: dict[str, Any]) -> str:
         f"({TASTE_BOARD}) and reference design ({REFERENCE_DIR}/) are among them: read them, never edit them. "
         "A failing check never merges. "
         "Never remove a needs-human label.",
+        "- Ask for one workflow per lane or per check, never one for the whole run: a workflow takes no input while it runs. "
+        "Every agent and every workflow step names its own model (`studio.py show capabilities.budget.roles`): one without a "
+        "name can run on the lead's.",
+        "- A usage limit: Claude Code waits for the reset and goes on by itself, so build no wait and no sleeping loop. A "
+        "workflow waits at most twice and then its agent fails: resume that workflow, or run it again.",
         "- Separate hands: one agent writes the failing test from the behaviour, another makes it pass and may not edit it; a "
         "dispute goes to the lead. Put this in each agent's brief. Interface work about looks is exempt.",
         "- The tests lens counts too. land.py commit and land revert the product code and run the tests again: what no test "
@@ -3080,8 +3259,11 @@ def main(argv: list[str] | None = None) -> int:
             if failed or not grant:
                 print(f"preflight: {failed} check(s) failed", file=sys.stderr)
                 return 1
-            print(f"\nPaste this as the run prompt (typed by you, so the first word counts):\n\n{run_prompt(grant)}\n\n"
-                  f"Then paste this:\n\n{goal_condition(root, doc, grant)}")
+            print(f"\nStart an interactive session in this folder, signed in with a claude.ai subscription:\n\n"
+                  f"{start_lines(doc['profile']['lead'])}\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
+                  f"Then paste this:\n\n{goal_condition(root, doc, grant)}\n\n"
+                  "Claude Code waits for a usage limit to reset and goes on by itself, at most three times in a row and never for "
+                  "a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped")
             return 0
         if args.command == "show":
             value = lookup(doc, args.field) if args.field else doc

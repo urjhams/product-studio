@@ -9,7 +9,7 @@
 
 The verified limits are in `references/mechanisms.md`; the criteria follow below. Write the mechanism and the one-line reason for it in the Parallelism table of `TEAM.md`.
 
-**The budget is a hard input.** Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report (with a live delegate grant, wait for the reset and go on). Under Ultracode the workflow's own limit replaces `concurrency`, with at most as many writers as there are lanes with their own files. When a workflow is unavailable or over budget, use the `pro` column and record it: `studio.py decide "Ran <lane> with subagents in batches" --why "<what was unavailable>"`.
+**The budget is a hard input.** Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report. Claude Code waits for a usage limit's reset by itself: build no wait. Under Ultracode the workflow's own limit replaces `concurrency`, with at most as many writers as there are lanes with their own files. When a workflow is unavailable or over budget, use the `pro` column and record it: `studio.py decide "Ran <lane> with subagents in batches" --why "<what was unavailable>"`.
 
 ## Choosing
 

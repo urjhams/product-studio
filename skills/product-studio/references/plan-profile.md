@@ -44,15 +44,17 @@ When a workflow is not available, is switched off, or would pass the guard, use 
 
 ## The guard
 
-The guard is `advisory`: watch the usage window and stop fanning out at the percentage. With a live delegate grant, wait there for the window to reset and go on.
+The guard is `advisory`: watch the usage window and stop fanning out at the percentage. At the limit itself Claude Code waits for the reset and goes on by itself: build no wait.
 
 ## Under Ultracode
 
 The workflow's own concurrency limit applies, not `concurrency`. Count writers separately: at most as many as there are lanes with their own files.
 
+The lead session of a delegate run is `profile.lead`: `model` (`fable` or `opus`), `effort` and `ultracode`, set with `studio.py set` and printed by `studio.py preflight`.
+
 ## Plan profile and agents
 
 - **Choose the model tier and the effort before writing a brief.** Small for lookups and mechanical work, mid for building and review, strong only where judgment decides the result (the critic, the taste lens, the lead on `max`). The table is `python3 scripts/studio/studio.py show capabilities.budget.roles`.
 - Every agent definition and every spawn names both. Nothing inherits a strong model or a high effort by default.
-- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report; with a live delegate grant, wait for the reset and go on.
+- Stay inside `capabilities.budget.concurrency`. At `guard_pct` percent of the usage window, stop fanning out, finish inline and report.
 - When a workflow is unavailable or over budget, fall back to the `pro` column and record that you did (`studio.py decide`).

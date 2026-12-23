@@ -108,7 +108,7 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
     studio.save(repo, doc)
     (repo / "scripts/studio").mkdir(parents=True)
     # studio.py is installed the way a real project gets it (`studio.py init`), because land.py summary asks it for the Human load numbers.
-    for name in ("land.py", "merge_policy.py", "verdict.py") + (("mutation_check.py",) if state == "production" else ()):
+    for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py", "planted_bugs.py"):  # as the install does
         shutil.copy(SCRIPTS / name, repo / "scripts/studio" / name)
     shutil.copy(ROOT / "skills/product-studio/scripts/studio.py", repo / "scripts/studio/studio.py")
     (repo / ".claude/hooks/studio").mkdir(parents=True)

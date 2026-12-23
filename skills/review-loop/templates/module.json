@@ -111,9 +111,20 @@
       "exec": true,
       "fill": false,
       "when": {
-        "field": "profile.review.mutation",
-        "in": [
-          "required"
+        "any": [
+          {
+            "field": "profile.review.mutation",
+            "in": [
+              "required"
+            ]
+          },
+          {
+            "field": "state",
+            "in": [
+              "event",
+              "prototype"
+            ]
+          }
         ]
       }
     },
@@ -123,9 +134,20 @@
       "exec": true,
       "fill": false,
       "when": {
-        "field": "profile.review.mutation",
-        "in": [
-          "required"
+        "any": [
+          {
+            "field": "profile.review.mutation",
+            "in": [
+              "required"
+            ]
+          },
+          {
+            "field": "state",
+            "in": [
+              "event",
+              "prototype"
+            ]
+          }
         ]
       }
     },

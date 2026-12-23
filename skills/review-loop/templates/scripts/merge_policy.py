@@ -22,6 +22,8 @@ stacks: those guard the decision itself. Answers: a leaf finding that reaches th
 (glendonize L.8, L.16; the v2 eval stacked 9 of 9 pull requests). A taste change (no spine rule fires, a UI file
 changed) lands when the taste lens passes, with `report: before/after`; a taste fail or a new screen goes to the builder.
 Under a live delegate grant `screen_gap` says when a new screen is cleared, and a taste finding goes to the fixer, then to a fix slice.
+Under a live delegate grant the `tests` lens counts, and product code (`drill_files`) that no test pins (`facts["drill"]`)
+does not land: it is a fix slice for the test agent.
 Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. An `unpinned` spine change is a doubt that
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
@@ -144,6 +146,19 @@ SUPPRESSED = re.compile(r"swiftlint:disable|eslint-disable|@ts-(?:ignore|nocheck
                         r"|@SuppressWarnings|@Suppress\(|#!?\[allow\(|rubocop:disable", re.IGNORECASE)
 STUB = re.compile(r"raise NotImplementedError|new NotImplementedException|(?:fatalError|panic|new Error)\s*\(\s*[\"'`](?:not (?:yet )?implemented|todo)"
                   r"|^\s*(?:return\s+)?TODO\(|\b(?:todo|unimplemented)!\(", re.IGNORECASE)
+# What the revert-and-rerun drill reverts under a delegate grant (3.10.0): code a test can pin. Every language a logic
+# change would be written in, whatever its case; markup, data and style sheets are not drilled.
+PRODUCT_CODE = re.compile(CODE_PATH.pattern + r"|\.(?:mts|cts|astro|sql|scala|exs?|lua|clj|elm|zig|sol)$", re.IGNORECASE)
+# Looks only, in an interface file: the quoted value of a class or style attribute, or a whole styling modifier line with
+# plain arguments. No call, closure or interpolation fits either.
+STYLE_VALUE = re.compile(r"""(^\s*|<[A-Za-z][\w.:-]*(?:\s+[\w:-]+(?:=(?:"[^"<>]*"|'[^'<>]*'))?)*?\s+)(class|className|style)="""
+                         r"""("[^"{}<>$\\]*"|'[^'{}<>$\\]*')""")  # in a tag or on its own line: a variable of that name is code
+SWIFT_STYLE = re.compile(r"\s*\.(?:padding|font|fontWeight|foregroundStyle|foregroundColor|background|tint|opacity|cornerRadius|shadow"
+                         r"|lineSpacing|multilineTextAlignment|frame)\([\w\s.:,-]*\)\s*")
+# A whole-line comment. `//go:`, `//export`, a shebang and `#[` change what runs, and `*/` can close a block comment
+# and run the rest of the line, so they count as code.
+HASH_COMMENT, SLASH_COMMENT = re.compile(r"\s*#(?![!\[])"), re.compile(r"\s*//(?!go:|export\b)(?!.*\*/)")
+DRILL = "no test pins the product code (revert-and-rerun under the delegate grant: {status}): the test agent writes one that fails without it"
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
 CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
 
@@ -196,10 +211,46 @@ def round_limit(review: dict[str, Any]) -> int:
     return min(value, 3) if type(value) is int and value >= 0 else 2
 
 
-def required_lenses(profile: dict[str, Any], files: list[str]) -> list[str]:
-    """The profile's lenses; taste only when a file is UI."""
+def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
+    """The profile's lenses, taste only when a file is UI. Under a live grant the tests lens counts too: nothing is
+    rewritten, so the project's own list is back when the grant ends."""
     ui_files = matching(files, profile.get("merge", {}).get("ui_paths", []))
-    return [lens for lens in profile.get("review", {}).get("lenses", []) if lens != "taste" or ui_files]
+    listed = list(profile.get("review", {}).get("lenses", []))
+    if grant and "tests" not in listed:
+        listed.append("tests")
+    return [lens for lens in listed if lens != "taste" or ui_files]
+
+
+def looks_only(item: dict[str, Any], ui_paths: list[str]) -> bool:
+    """True when one file of a diff changes nothing a test could pin: comments and blank lines, or, in an interface file,
+    styling values. The old and the new file are compared whole and in order, so a moved line is a change."""
+    path = item["path"].lower()
+    ui = bool(matching([item["path"]], list(ui_paths)))
+    comment = HASH_COMMENT if path.endswith((".py", ".rb", ".sh")) else SLASH_COMMENT
+
+    def kept(marks: str) -> list[str]:
+        found = []
+        for mark, text in item["lines"]:
+            if mark not in marks or not text.strip() or comment.match(text):
+                continue
+            if ui and path.endswith(".swift") and SWIFT_STYLE.fullmatch(text):
+                continue
+            if ui and path.endswith((".tsx", ".jsx", ".vue", ".svelte")):
+                text = STYLE_VALUE.sub(r'\1\2=""', text)
+            found.append(text.rstrip())
+        return found
+    return not item["binary"] and kept(" -") == kept(" +")
+
+
+def drill_files(files: list[str], diff_text: str, ui_paths: list[str]) -> list[str]:
+    """The product code this change holds, which a test must pin while a delegate grant is live. A file the diff does not
+    show counts."""
+    parsed = diff_files(diff_text)
+
+    def changes(path: str) -> bool:
+        shown = [item for item in parsed if item["path"] == path]  # a type change shows twice
+        return not shown or not all(looks_only(item, ui_paths) for item in shown)
+    return sorted(path for path in files if PRODUCT_CODE.search(path) and not TEST_PATH.search(path) and changes(path))
 
 
 def named(label: str, items: list[str]) -> str:
@@ -917,7 +968,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     labels = set(facts.get("labels", []))
     verdicts = current_verdicts(facts)
     ui_files = matching(files, merge.get("ui_paths", []))
-    required = required_lenses(profile, files)
+    required = required_lenses(profile, files, facts.get("grant") if facts.get("base_kind", "integration") == "integration" else None)
 
     floor: list[str] = []
     if facts.get("draft"):
@@ -976,6 +1027,13 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if findings:
         lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
     doubt += lens_doubt
+    # 3.10.0: under a live grant the product code must be pinned by a test (facts["drill"], land.py's own run).
+    granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
+        and not facts.get("diff_missing") and not facts.get("files_missing")
+    unpinned = DRILL.format(status=facts.get("drill") or "not run") \
+        if granted and facts.get("drill") != "pinned" and drill_files(files, diff_text, merge.get("ui_paths", [])) else ""
+    if unpinned:
+        doubt.append(unpinned)
     if facts.get("grant") and TEAM_FILE in files:
         doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
     if change == "spine":
@@ -989,10 +1047,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
     # 3.10.0: under a live grant the taste lens judges a new screen, and its findings go to the fixer.
-    granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
-        and not facts.get("diff_missing") and not facts.get("files_missing")
     uncovered = screen_gap(verdicts, facts.get("taste_basis")) if granted and screens else ""
-    fixable = list(lens_doubt)  # what a fixer can answer of a taste change under a grant
+    fixable = list(lens_doubt) + ([unpinned] if unpinned else [])  # what an agent can answer of a taste change under a grant
     # A taste change that needs a UI proof and has none never lands on its own.
     if taste and review.get("ui_proof", "off") != "off":
         doubt += proof_gaps(dict(facts.get("ui_proof") or {}))
@@ -1087,8 +1143,15 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if used < limit:
             return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])
         left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
+        left += [{"lens": "tests", "severity": "medium", "summary": unpinned}] if unpinned else []
         return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
                                           "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
+    # An unpinned change goes back to the test agent as a fix slice, never to the builder, with the tests lens's findings.
+    absent = [f"no verdict on this commit from: {', '.join(missing)}"] if missing == ["tests"] else []
+    if unpinned and kind != "spine" and set(failed) <= {"tests"} and all(lens == "tests" for lens, _ in findings) \
+            and set(doubt) <= {unpinned, *lens_doubt, *absent}:
+        slices = [{"lens": "tests", "severity": "medium", "summary": unpinned}, *[{"lens": lens, **item} for lens, item in findings]]
+        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices}
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

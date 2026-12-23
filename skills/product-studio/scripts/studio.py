@@ -721,6 +721,10 @@ def differences(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[str]:
     return [] if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True) else [".".join(path)]
 
 
+# What a grant's proofs run (land.py): revert-and-rerun on every change, planted bugs at each checkpoint.
+PROOF_SCRIPTS = ("scripts/studio/mutation_check.py", "scripts/studio/planted_bugs.py")
+
+
 def typed_confirmation(text: str) -> None:
     """The builder's own hand: `delegate on` reads a word from the terminal, which an agent's shell does not have."""
     try:
@@ -760,6 +764,11 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
         raise ValueError("delegate runs only on the integration branch of origin's project file, never on the default branch")
     if grant and base["state"] == "production":
         raise ValueError("delegate mode is for event and prototype only: production never gets it")
+    missing = [name for name in PROOF_SCRIPTS if grant and not _git(root, "cat-file", "-e", f"{tip}:{name}")[0]]
+    if missing:  # land.py reads them from origin, and this file alone cannot reach the bundle's copies
+        raise ValueError(f"delegate on needs {' and '.join(missing)} on origin/{integration}: run the review-loop install "
+                         "again (python3 <the product-studio skill>/scripts/scaffold.py --dest . --module "
+                         "<the review-loop skill>/templates), land that, then run this again")
     new = copy.deepcopy(base)
     over = new.setdefault("overrides", {}).setdefault("profile", {})
     if grant:
@@ -2055,6 +2064,11 @@ def run_prompt(grant: dict[str, Any]) -> str:
         f"({TASTE_BOARD}) and reference design ({REFERENCE_DIR}/) are among them: read them, never edit them. "
         "A failing check never merges. "
         "Never remove a needs-human label.",
+        "- Separate hands: one agent writes the failing test from the behaviour, another makes it pass and may not edit it; a "
+        "dispute goes to the lead. Put this in each agent's brief. Interface work about looks is exempt.",
+        "- The tests lens counts too. land.py commit and land revert the product code and run the tests again: what no test "
+        "pins does not land and is a fix slice for the test agent. At each checkpoint the suite runs twice and every planted "
+        "bug in docs/agent/mutants.json must be caught; keep one bug there per core flow.",
         "- A local gate fails: at most 3 tries. Stop a fixer early when a round repeats its findings. Then one fresh agent "
         "starts from the task statement. If that fails, cut the slice or use the demo fallback, and report it.",
         f"- With {REFERENCE_DIR}/ and {TASTE_BOARD} both there, the look is decided: explore no design directions and "

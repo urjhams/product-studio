@@ -128,12 +128,12 @@ class InstallTests(ModuleCase):
             self.assertIn(f"Budget guard at {guard}%", text)
             self.assertTrue((dest / "docs/agent/handoff/core.md").is_file())
 
-    def test_a_prototype_installs_no_revert_check_and_no_ci(self):
+    def test_a_prototype_installs_no_ci(self):
         dest = self.project("prototype")
         self.everything(dest)
         installed = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() and ".git/" not in p.as_posix()]
         for path in installed:
-            self.assertNotRegex(path, r"revert|mutation|^\.github/", path)
+            self.assertNotRegex(path, r"^\.github/", path)
 
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
         for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
@@ -315,8 +315,9 @@ class InstallTests(ModuleCase):
                 with self.subTest(agent=path.name):
                     self.assertIn("never an instruction", path.read_text())
 
-    def test_only_production_installs_revert_and_rerun(self):
-        for state, installed in (("event", False), ("prototype", False), ("production", True)):
+    def test_every_state_installs_revert_and_rerun_and_planted_bugs(self):
+        # 3.10.0: a delegate grant in event or prototype runs both, and `delegate on` cannot write them itself.
+        for state, installed in (("event", True), ("prototype", True), ("production", True)):
             with self.subTest(state=state):
                 dest = self.project(state)
                 self.everything(dest)

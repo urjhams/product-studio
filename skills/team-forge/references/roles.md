@@ -52,7 +52,7 @@ Every role gets its model and its effort from the plan profile when the file is 
 
 Read the table with `studio.py show capabilities.budget.roles`.
 
-In trunk mode (`studio.py show profile.integration.mode`), give each `builder-<lane>` `isolation: worktree` in its frontmatter and tell it to land with `scripts/studio/land.py land <its branch>` from its worktree, after it commits: only committed, tracked files are landed. The main session stays on the integration branch, where `worktree.baseRef` `head` starts each new worktree.
+In trunk mode (`studio.py show profile.integration.mode`), give each `builder-<lane>` `isolation: worktree` in its frontmatter and tell it to land with `scripts/studio/land.py land <its branch>` from its worktree, after it commits: only committed, tracked files are landed. The main session stays on the integration branch, where `worktree.baseRef` `head` starts each new worktree. Under a delegate grant the hands are separate: one agent writes the failing test from the behaviour, another makes it pass and may not edit it, and a dispute goes to the `lead`; interface work about looks is exempt. Put this in each brief.
 
 ## A team of people
 

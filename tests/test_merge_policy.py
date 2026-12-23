@@ -36,6 +36,7 @@ def facts(**changes):
         "pr": 7, "head": SHA, "draft": False, "labels": [],
         "files": ["App/Logic/Score.swift", "Tests/ScoreTests.swift"], "additions": 80, "deletions": 20,
         "checks": "green", "base_kind": "integration", "gates_intact": True, "verdicts": copy.deepcopy(CLEAN_VERDICTS),
+        "drill": "pinned",  # read only under a delegate grant: the drill's own tests set it
     }
     base.update(changes)
     return base
@@ -967,7 +968,7 @@ class DelegateGrantTests(unittest.TestCase):
 
     def decide(self, files, diff_text="", state="event", rules=None, **changes):
         rules = rules or profile(state)
-        verdicts = changes.pop("verdicts", [verdict(lens) for lens in rules["review"]["lenses"]])
+        verdicts = changes.pop("verdicts", [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]])
         return merge_policy.decide(facts(files=files, diff=diff_text, verdicts=verdicts, grant=self.GRANT, now=self.NOW, **changes), rules)
 
     def assert_merges(self, result):
@@ -1170,7 +1171,8 @@ class DelegateGrantTests(unittest.TestCase):
     def test_an_edited_bh_test_needs_the_tests_lens_and_no_code_in_the_change(self):
         lenses = [verdict(lens) for lens in [*profile("event")["review"]["lenses"], "tests"]]
         self.assert_merges(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=lenses))
-        self.assert_held(self.decide(["tests/test_route.py"], diff_text=self.EDITED), "edits a test tagged BH-002")
+        unjudged = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assert_held(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=unjudged), "edits a test tagged BH-002")
         failed = lenses[:-1] + [verdict("tests", "fail")]
         self.assert_held(self.decide(["tests/test_route.py"], diff_text=self.EDITED, verdicts=failed), "edits a test tagged BH-002")
 
@@ -1214,6 +1216,79 @@ class DelegateGrantTests(unittest.TestCase):
 
 
 
+class GrantProofTests(unittest.TestCase):
+    """3.10.0: under a live grant the tests lens counts and product code that no test pins does not land."""
+
+    CODE = "App/Logic/Score.swift"
+
+    def decide(self, drill="pinned", files=(CODE,), diff_text="", grant=DelegateGrantTests.GRANT, verdicts=None, **changes):
+        rules = profile("event")
+        verdicts = verdicts or [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]]
+        return merge_policy.decide(facts(files=list(files), diff=diff_text, verdicts=verdicts, grant=grant, drill=drill,
+                                         now=DelegateGrantTests.NOW, **changes), rules)
+
+    def test_only_a_pinned_change_to_product_code_lands_and_the_rest_is_a_fix_slice_nobody_waits_on(self):
+        self.assertEqual(self.decide()["decision"], "merge")
+        for status in ("unpinned", "no_drill", "skipped", None):
+            with self.subTest(status):
+                result = self.decide(status)
+                self.assertEqual(result["decision"], "hold", result["reasons"])
+                self.assertEqual([item["lens"] for item in result["slices"]], ["tests"])
+                self.assertIn("no test pins the product code", result["slices"][0]["summary"])
+
+    def test_a_tests_lens_fail_goes_with_the_slice_and_another_lens_still_reaches_the_builder(self):
+        for lens, decision in (("tests", "hold"), ("security", "stack")):
+            with self.subTest(lens):
+                found = [verdict(x, "fail", findings=[finding("medium")]) if x == lens else verdict(x)
+                         for x in [*profile("event")["review"]["lenses"], "tests"]]
+                result = self.decide("unpinned", verdicts=found)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual("slices" in result, decision == "hold")
+
+    def test_a_missing_tests_verdict_does_not_send_an_unpinned_change_to_the_builder(self):
+        without = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assertEqual(self.decide("unpinned", verdicts=without)["decision"], "hold")
+
+    def test_the_tests_lens_counts_only_while_the_grant_is_read(self):
+        without = [verdict(lens) for lens in profile("event")["review"]["lenses"]]
+        self.assertIn("no verdict on this commit from: tests", self.decide(verdicts=without)["reasons"])
+        for changes in ({"grant": None}, {"grant": None, "drill": "unpinned"}):
+            self.assertEqual(self.decide(verdicts=without, **changes)["decision"], "merge", changes)
+
+    def test_what_holds_no_logic_is_not_drilled(self):
+        ui = profile("event")["merge"]["ui_paths"]
+        rows = [  # (path, the diff's lines, drilled)
+            ("docs/agent/CONTRACTS.md", "+a line\n", False),
+            ("tests/test_score.py", "+assert True\n", False),
+            ("web/app.css", "+a { color: red; }\n", False),
+            ("score.py", "+# why\n+\n", False),
+            ("Score.swift", "-// old\n+// new\n", False),
+            ("App/Views/A.swift", " VStack {\n-        .padding(4)\n+        .padding(8)\n+        .font(.title2)\n }\n", False),
+            ("web/A.tsx", "-<p className=\"a\">Hi</p>\n+<p className=\"b c\">Hi</p>\n", False),
+            ("score.py", "-x = 1\n+x = 2\n", True),
+            ("SCORE.PY", "+x = 2\n", True),
+            ("lib/score.mts", "+export const x = 2\n", True),
+            ("score.py", "-check()\n x = 1\n+check()\n", True),  # moved below: the order changed
+            ("score.py", "-check()\n+# check()\n", True),
+            ("main.go", "+//go:build linux\n", True),
+            ("run.sh", "+#!/bin/sh\n", True),
+            ("App/Views/A.swift", "+        .padding(limit(of: user))\n", True),
+            ("App/Views/A.swift", "+        .onAppear { pay() }\n", True),
+            ("App/Logic/A.swift", "+        .padding(8)\n", True),  # no interface file: nothing there is only looks
+            ("web/A.tsx", "-<p className={a}>Hi</p>\n+<p className={b}>Hi</p>\n", True),
+            ("web/A.tsx", "-<p onClick=\"a\">Hi</p>\n+<p onClick=\"b\">Hi</p>\n", True),
+            ("web/A.tsx", "-<p data-class=\"a\">Hi</p>\n+<p data-class=\"b\">Hi</p>\n", True),
+            ("web/A.tsx", "-<p id=\"x\" className=\"a\">Hi</p>\n+<p id=\"x\" className=\"b\">Hi</p>\n", False),
+            ("web/A.tsx", "-  className=\"a\"\n+  className=\"b\"\n", False),
+            ("web/A.tsx", "-const style=\"free\";\n+const style=\"paid\";\n", True),
+            ("score.js", "+// */ charge(); /*\n", True),
+        ]
+        for path, body, drilled in rows:
+            with self.subTest(path, body=body):
+                self.assertEqual(merge_policy.drill_files([path], diff(path, body), ui), [path] if drilled else [])
+        self.assertEqual(merge_policy.drill_files(["score.py"], "", ui), ["score.py"], "a file the diff does not show counts")
+
+
 class GrantScreenTests(unittest.TestCase):
     """3.10.0: under a live grant the taste lens judges a new screen, and a taste finding waits for no person."""
 
@@ -1227,7 +1302,8 @@ class GrantScreenTests(unittest.TestCase):
 
     def decide(self, taste=PASS, files=(SCREEN,), diff_text=NEW_SCREEN, grant=GRANT, basis=BASIS, others=(), state="event", **changes):
         rules = profile(state)
-        verdicts = [verdict(lens) for lens in rules["review"]["lenses"] if lens not in {"taste", *(item["lens"] for item in others)}]
+        verdicts = [verdict(lens) for lens in [*rules["review"]["lenses"], "tests"]
+                    if lens not in {"taste", *(item["lens"] for item in others)}]
         return merge_policy.decide(facts(files=list(files), diff=diff_text, verdicts=verdicts + [taste, *others], grant=grant,
                                          taste_basis=basis, now=DelegateGrantTests.NOW, **changes), rules)
 

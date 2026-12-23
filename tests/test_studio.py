@@ -1327,6 +1327,9 @@ class DelegateTests(unittest.TestCase):
             self.git("config", key, value)
         self.git("remote", "add", "origin", str(self.origin))
         self.assertEqual(run("init", "Demo", "--state", "prototype", "--plan", "max", cwd=self.root).returncode, 0)
+        (self.root / "scripts/studio").mkdir(parents=True, exist_ok=True)
+        for name in studio.PROOF_SCRIPTS:  # what the review-loop install puts there
+            (self.root / name).write_text("# installed\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "setup")
         self.git("push", "-q", "origin", "main")
@@ -1420,6 +1423,18 @@ class DelegateTests(unittest.TestCase):
         self.git("commit", "-q", "-am", "edited by hand")
         self.git("push", "-q", "origin", "dev")
         self.refused(*self.ON, says="profile.merge.auto_to_default")
+
+    def test_delegate_on_refuses_with_the_install_command_while_origin_lacks_a_proof_script(self):
+        for name in studio.PROOF_SCRIPTS:
+            with self.subTest(name):
+                self.git("rm", "-q", "--cached", name)  # still in the checkout: origin is what counts
+                self.git("commit", "-q", "-m", "not on origin")
+                self.git("push", "-q", "origin", "dev")
+                self.refused(*self.ON, says=f"delegate on needs {name} on origin/dev: run the review-loop install again")
+                self.git("add", name)
+                self.git("commit", "-q", "-m", "back")
+                self.git("push", "-q", "origin", "dev")
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
 
     def test_delegate_on_needs_a_terminal_and_the_typed_word(self):
         head = self.git("rev-parse", "HEAD")

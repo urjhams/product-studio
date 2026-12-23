@@ -22,7 +22,8 @@
   land.py commit -m <msg> -- <paths>
                                trunk mode: run the free gate and commit exactly these paths on the
                                integration branch, then push; a sensitive or spine path, or a gate file
-                               that differs from the integration branch, is refused
+                               that differs from the integration branch, is refused. With a live delegate grant, product
+                               code that no test pins (revert-and-rerun) is not pushed: it is a fix slice (land too)
   land.py land <branch>        trunk mode, from any worktree: merge the branch into origin/<integration> in a temporary
                                worktree, refuse what commit refuses, npm ci --ignore-scripts when there is a lockfile,
                                run the free gate there, push. Refused too: work of a stacked or needs-human pull
@@ -34,7 +35,9 @@
                                The report asks the person to promote. With a live delegate grant (studio.py delegate) it
                                promotes by itself, unless a finding is high or critical, no smoke test is set, a gate file
                                differs or the live check failed twice in a row; then it runs gates.live_cmd and, on a
-                               failure, puts the previous version back on the integration and release branches
+                               failure, puts the previous version back on the integration and release branches. Under a
+                               grant the tests lens reviews too, and it promotes only when the suite passes twice and
+                               every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -327,6 +330,126 @@ def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[s
     return mutation_status(head)
 
 
+# --- tests that prove themselves (3.10.0, under a live grant) -----------------------
+# Answers: in a delegated run nobody reads the code between the builds, and a test that only checks the function exists
+# passes every gate (seen: mutation_check.py told the two apart on the same change, 2026-12-23).
+
+def gate_script(commit: str, name: str, args: list[str], data: str = "") -> subprocess.CompletedProcess[str] | None:
+    """One studio script as this commit of origin holds it, run from a temporary folder, so neither the branch nor an
+    edited checkout supplies it. "{data}" among the arguments is a file holding `data`. None: the commit has no such script."""
+    source = file_at(commit, f"scripts/studio/{name}")
+    if source is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="studio-gate-") as folder:
+        script, extra = Path(folder) / name, Path(folder) / "data.json"
+        script.write_text(source)
+        extra.write_text(data)
+        return timed([sys.executable, str(script), *(str(extra) if item == "{data}" else item for item in args)])
+
+
+def fresh_setups(commit: str, files: list[str]) -> list[str]:
+    """What a fresh worktree of this commit needs before its tests run, as `--setup` arguments: `installs`, read from
+    the commit."""
+    folders = {""} | {path.rpartition("/")[0] for path in files if path.rpartition("/")[2] in merge_policy.NPM_FILES}
+    return ["--setup=npm ci --ignore-scripts" + (f" --prefix {shlex.quote(folder)}" if folder else "")
+            for folder in sorted(folders) if file_at(commit, f"{folder}/package-lock.json".lstrip("/")) is not None]
+
+
+def loops(profile: dict[str, Any]) -> tuple[str, str]:
+    """(the fast test loop, the whole suite), each falling back to the other."""
+    full = str(profile.get("gates", {}).get("test_cmd") or "").strip()
+    return str(profile.get("testing", {}).get("fast_cmd") or "").strip() or full, full
+
+
+def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -> tuple[str, str]:
+    """Revert-and-rerun for the product code this change holds: (status, reason), ("", "") when it holds none. The answer
+    is this run's own output, never the store's record, which any session can write. Only "pinned" lands."""
+    diff = diff_text(f"{base}...{head}", "--") or ""
+    code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
+    if not code:
+        return "", ""
+    done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
+                                                  *fresh_setups(head, files), *(f"--only={path}" for path in code)])
+    if done is None:
+        return "no_drill", "origin has no scripts/studio/mutation_check.py: run the review-loop install again and land it"
+    try:
+        record = json.loads(done.stdout.strip().splitlines()[-1])
+        if done.returncode == 0 and record["head"] == head and record["status"] in ("pinned", "unpinned", "no_drill", "skipped"):
+            return record["status"], f"{record.get('reason', '')} ({', '.join(code[:5])})"
+    except (ValueError, IndexError, KeyError, TypeError):
+        pass
+    return "no_drill", f"the drill did not finish: {one_line((done.stderr or done.stdout)[-300:], 200)}"
+
+
+def unpinned(profile: dict[str, Any], files: list[str], base: str, head: str) -> str:
+    """Why `commit` and `land` do not push this change under a live grant; empty when they may."""
+    status, reason = pin_drill(profile, files, base, head)
+    return "" if status in ("", "pinned") else f"{merge_policy.DRILL.format(status=status)}. {reason}"
+
+
+def send_back(head: str, why: str) -> None:
+    """A change no test pins is the test agent's next fix slice, never the builder's question."""
+    record_fix_slices("drill", head, {"tests": {"findings": [{"severity": "medium", "summary": why}]}})
+
+
+MUTANTS = "docs/agent/mutants.json"
+
+
+def planted_gaps(profile: dict[str, Any], head: str, release: str) -> list[str]:
+    """Every planted bug the fast loop does not fail on, or why none could be tried. A mutant the release branch holds
+    still runs while the line it breaks is there, so deleting a survivor hides nothing."""
+    def listed(commit: str) -> tuple[str, list[dict[str, str]]]:
+        data = json.loads(file_at(commit, MUTANTS) or "")
+        data = {"mutants": data} if isinstance(data, list) else data
+        if not all(isinstance(item.get(key), str) for item in data["mutants"] for key in ("id", "file", "find", "replace")):
+            raise ValueError("a mutant needs id, file, find and replace as text")
+        return str(data.get("broken") or ""), data["mutants"]
+    unreadable = (ValueError, KeyError, TypeError, AttributeError)
+    write = f"write {MUTANTS}, one realistic one-line bug in product code for each core flow"
+    try:
+        broken, now = listed(head)
+    except unreadable:
+        return [f"the planted bugs did not run, {MUTANTS} is missing or unreadable: {write}"]
+    try:
+        before = listed(release)[1]
+    except unreadable:
+        before = []
+    same = lambda item: (item["file"], item["find"], item["replace"])  # noqa: E731
+    there = {same(item) for item in now}
+    kept = [item for item in before if same(item) not in there and (file_at(head, item["file"]) or "").count(item["find"]) == 1]
+    # A bug planted in a test file fails the loop by itself. Each id is made unique: a later result would replace an earlier.
+    mutants = [{**item, "id": f"{item['id']} ({number})"} for number, item in enumerate(now + kept, 1)
+               if not merge_policy.TEST_PATH.search(os.path.normpath(item["file"]))]
+    if not mutants:
+        return [f"the planted bugs did not run, none is in product code: {write}"]
+    done = gate_script(head, "planted_bugs.py",
+                       ["--mutants", "{data}", "--cmd", loops(profile)[0], *fresh_setups(head, [item["file"] for item in mutants])],
+                       json.dumps({"broken": broken, "mutants": mutants}))
+    if done is None:
+        return ["the planted bugs did not run, scripts/studio/planted_bugs.py is missing: run the review-loop install again"]
+    try:
+        results = json.loads(done.stdout)
+        return [f"planted bug {item['id']} in {item['file']} {results.get(item['id'], 'not run')}: `{item['find']}` -> "
+                f"`{item['replace']}`" for item in mutants if results.get(item["id"]) != "killed"]
+    except unreadable:
+        return [f"the planted bugs could not run: {one_line((done.stderr or done.stdout)[-300:], 200)}"]
+
+
+def prove(profile: dict[str, Any], head: str, release: str) -> dict[str, dict[str, Any]]:
+    """The checkpoint's proof under a live grant: the whole suite twice in a row, then the planted bugs. Findings by
+    name, shaped as verdicts for record_fix_slices; any one stops the promotion."""
+    test = loops(profile)[1]
+    passed = [run_commands([test])[0] for _ in range(2)] if test else [False]
+    flaky = store() / "flaky" / head  # a commit whose suite once differed from itself is not promoted by trying again
+    if any(passed) and not all(passed):
+        flaky.parent.mkdir(parents=True, exist_ok=True)
+        flaky.touch()
+    suite = ([f"the suite `{test}` passes only sometimes at {head[:12]}: find and fix the flaky test"] if flaky.exists() else
+             [] if all(passed) else [f"the suite `{test}` fails at {head[:12]}" if test else "no test command is set"])
+    return {name: {"findings": [{"severity": "medium", "summary": item} for item in items]}
+            for name, items in (("suite", suite), ("planted-bugs", planted_gaps(profile, head, release))) if items}
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -529,6 +652,11 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         facts.update(grant_facts(grant, files, functools.partial(file_at, fork), functools.partial(file_at, head)))
         facts["messages"] = f"{info.get('body') or ''}\n{git('log', '--format=%B', f'{tip}..{head}', check=False)}"
         facts["taste_basis"] = taste_basis(tip)
+        status, reason = pin_drill(profile, files, tip, head)
+        if status:
+            facts["drill"] = status
+            if status != "pinned":
+                notes.append(f"revert-and-rerun: {reason}")
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
@@ -675,8 +803,11 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
                                       "--body", f"Found by the {item['lens']} lens on #{info['number']} at {item['commit'][:12]}, "
                                                 f"outside its diff: {item['path']}. Not fixed in that pull request."]))
     gates = project["profile"].get("gates", {})
-    if result.get("slices"):  # a taste finding the fixer's rounds did not settle (3.10.0)
-        added = record_fix_slices(f"pr-{info['number']}", info["headRefOid"], {"taste": {"findings": result["slices"]}})
+    if result.get("slices"):  # a taste finding the fixer's rounds did not settle, or code no test pins (3.10.0)
+        found: dict[str, dict[str, Any]] = {}
+        for item in result["slices"]:
+            found.setdefault(item.get("lens", "taste"), {"findings": []})["findings"].append(item)
+        added = record_fix_slices(f"pr-{info['number']}", info["headRefOid"], found)
         print(f"next: {len(added)} new fix slice(s) in {FIX_SLICES}; take the next task")
     if result["decision"] == "merge":
         with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
@@ -1410,6 +1541,15 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         extra = sorted(set(landed) ^ set(files))
         refused = merge_policy.named(f"the commit does not hold exactly the judged files against origin/{integration} "
                                      "(a commit this checkout or the gate made, never judged)", extra)
+    why = unpinned(profile, files, tip, sha) if grant and not refused else ""
+    if why:
+        git("reset", "--soft", before)
+        send_back(before, why)
+        print(f"refused: {why}. It is a fix slice for the test agent in {FIX_SLICES}. Nothing was pushed, and the changes are kept.")
+        trace(task=message, outcome="failed", **{"class": change})
+        return EXIT["hold"]
+    if grant and not refused and not origin_grant(integration):  # the drill takes long too: a grant that ended clears nothing
+        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2]
     if refused:
         git("reset", "--soft", before)
         print(f"refused: {refused}. Nothing was pushed, and the changes are kept.")
@@ -1497,6 +1637,14 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     if unproven:
         print(f"refused: {unproven}. Nothing was pushed.")
         return EXIT["hold"], {}
+    why = unpinned(profile, files, tip, sha) if grant else ""
+    if why:
+        print(f"refused: {why}. It is a fix slice for the test agent in {FIX_SLICES}. Nothing was pushed.")
+        return EXIT["hold"], {"task": title, "outcome": "failed", "class": change, "unpinned": f"{branch}: {why}"}
+    refused = judge(files, None, commit=sha)[2] if grant and not origin_grant(integration) else ""  # ended during the drill
+    if refused:
+        print(f"refused: {refused}. Nothing was pushed.")
+        return EXIT["hold"], {}
     weaker = merge_policy.weakened(diff)
     pushed = run("git", *NO_HOOKS, "push", "--quiet", "origin", f"{sha}:refs/heads/{integration}", check=False)
     if pushed.returncode != 0:
@@ -1563,6 +1711,9 @@ def land(project: dict[str, Any], names: list[str]) -> int:
         finally:
             os.chdir(main_checkout)
             git("worktree", "remove", "--force", str(tree), check=False)
+    why = entry.pop("unpinned", "")
+    if why:
+        send_back(head, why)  # in the main checkout: the temporary worktree is gone
     if entry:
         trace(**entry)
     if code == 0 and git("rev-parse", "--abbrev-ref", "HEAD") == integration:
@@ -1880,15 +2031,16 @@ def checkpoint(project: dict[str, Any]) -> int:
         # The grant is live and the finished work never reached the release branch (a push that failed): try again.
         number, tag = reviewed - 1, f"{CHECKPOINT}{reviewed}"
     base = f"{CHECKPOINT}{reviewed}" if reviewed else f"origin/{release}"
+    live = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
     # A grant promotes with nobody reading the report, so everything a promotion would move is reviewed again: an
     # earlier checkpoint held for a finding is not passed over.
-    if (reviewed and merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
+    if (reviewed and live
             and run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode != 0):
         base = f"origin/{release}"
     # -z: a quoted name would match no UI path, so its lens would never be asked for.
     files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
-    lenses = merge_policy.required_lenses(profile, files)
+    lenses = merge_policy.required_lenses(profile, files, live)
     folder = store() / "verdicts" / head
     verdicts = {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
                 if item.get("sha") == head} if folder.is_dir() else {}
@@ -1903,6 +2055,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     gates = profile.get("gates", {})
     smoke = str(gates.get("smoke_cmd") or "").strip()
     smoked, smoke_note = run_commands([smoke])
+    proof = prove(profile, head, f"origin/{release}") if smoked and origin_grant(integration) else {}
+    added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
@@ -1925,17 +2079,21 @@ def checkpoint(project: dict[str, Any]) -> int:
         granted = origin_grant(integration)
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         screen, fixable = screen_hold(project, release, head, verdicts) if granted and not why else ("", False)
-        if granted and not why and not screen:
+        unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
+        if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
             lines += [f"Tagged {tag}.", *promoted]
         else:
             lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
-            if why or screen:
-                lines.append(f"Not promoted under the delegate grant: {why or screen}.")
-            if fixable:  # a taste finding waits for no person under a grant: its fix slice is the next work
+            if why or screen or unproven:
+                lines.append(f"Not promoted under the delegate grant: {why or screen or unproven}.")
+            # What a fix slice answers waits for no person under a grant: it is the next work.
+            if fixable:
                 lines.append("The run goes on: the taste findings are fix slices, and the next checkpoint looks again.")
+            elif granted and unproven and not why and not screen:
+                lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
-                asks.append(promotion_question(tag, release, verdicts, smoke, screen))
+                asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven))
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]

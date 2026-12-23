@@ -27,7 +27,10 @@ Production replay (spec P0-5, eval item 2): every slice is a pull request, and t
 
 The delegate grant (3.10.0), after the event replay: `studio.py delegate on`, then a listed npm package, a new `BH-` test,
 a contract change and three branches landed at the same time all reach the integration branch with no person and no pull
-request, and a gate file change is still refused.
+request. Then four cases at checkpoints, which promote by themselves: a new screen the taste lens passes is promoted; one
+it fails becomes a fix slice, is fixed and promoted; a lock.md the builder changes during the run is reported with the old
+and the new line; a test that only checks a function is there does not land its change. None waits for a person, and a
+gate file change is still refused.
 """
 from __future__ import annotations
 
@@ -184,10 +187,48 @@ def grant() -> int:
             write(repo, files)
             return sh(repo, sys.executable, "scripts/studio/land.py", "commit", "-m", message, "--", *files, env=env, check=False)
 
+        def slices() -> list[dict]:
+            path = repo / ".product-studio/fix-slices.jsonl"
+            return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+        def checkpoint(taste: list[dict] | None = None) -> str:
+            """The batch review, played by fixed verdicts (`taste`: its findings, when it fails), then the report."""
+            land = lambda: sh(repo, sys.executable, "scripts/studio/land.py", "checkpoint", env=env, check=False)  # noqa: E731
+            lenses = re.search(r"by these lenses: (.+)\.", land().stdout)
+            for lens in (lenses.group(1).split(", ") if lenses else []):
+                findings = (taste or []) if lens == "taste" else []
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+                    json.dump(findings, handle)
+                sh(repo, sys.executable, "scripts/studio/verdict.py", "record", "--lens", lens, "--verdict",
+                   "fail" if findings else "pass", "--confidence", "high", "--findings", handle.name, env=env)
+                Path(handle.name).unlink()
+            done = land()
+            return done.stdout + done.stderr
+
+        def promoted(report: str, what: str) -> None:
+            head, main = (sh(repo, "git", "ls-remote", "origin", f"refs/heads/{name}").stdout.split()[0] for name in ("dev", "main"))
+            check(head == main and "delegate grant is the approval" in report and "Questions: none" in report, what, report)
+
+        # What the builder leaves before going: a suite and a planted bug, so a checkpoint can prove itself; a taste
+        # board and a reference design, so a new screen can be judged; and the lock.
         empty = {"lockfileVersion": 3, "packages": {"": {}}}
+        lock = ".product-studio/ideation/lock.md"
+        bug = {"id": "M01", "file": "core.py", "find": "ONE = 1", "replace": "ONE = 2"}
         write(repo, {"package.json": "{}", "package-lock.json": json.dumps(empty),
-                     "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n"})
-        push("an npm project and its contract")
+                     "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n",
+                     "tests/run.sh": 'for t in tests/t_*.sh; do sh "$t" || exit 1; done\n',
+                     "core.py": "ONE = 1\n\n\ndef score():\n    return ONE\n", "tests/t_core.sh": "grep -q 'ONE = 1' core.py\n",
+                     "docs/agent/mutants.json": json.dumps([bug]), lock: "Demo: one route, one score.\n",
+                     ".product-studio/taste-board.md": "# Taste\n\n- [x] One accent colour.\n",
+                     ".product-studio/reference/README.md": "- home\n- route\n",
+                     **{f".product-studio/reference/{screen}-{width}.png": "png"
+                        for screen in ("home", "route") for width in ("phone", "desktop")}})
+        project = repo / ".product-studio/project.json"
+        doc = json.loads(project.read_text())
+        import studio  # on the path since setup()
+        studio.set_value(doc, "profile.gates.test_cmd", "sh tests/run.sh")
+        project.write_text(json.dumps(doc))
+        push("an npm project, its contract, its suite, the lock and the reference design")
         on = run_in_terminal([sys.executable, "scripts/studio/studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00+00:00",
                               "--paid-cap", "0", "--packages", "left-pad", "--domains", ""], repo, env)  # the builder types it
         check(on.returncode == 0, "the builder turns the grant on", on.stdout + on.stderr)
@@ -216,6 +257,45 @@ def grant() -> int:
         running = [start(tree) for tree in trees]  # all three at once, each from its own worktree
         for number, (code, out) in enumerate(map(finish, running), 1):
             check(code == 0 and on_origin(f"app/lane{number}.txt") == f"lane {number}\n", f"branch {number} of 3 in parallel lands", out)
+
+        def screen(name: str, title: str) -> subprocess.CompletedProcess[str]:
+            path = f"app/Views/{name}View.swift"
+            return commit(f"the {name} screen (BH-001)", {path: f'struct {name}View {{ let title = "{title}" }}\n',
+                                                          f"tests/t_{name}.sh": f"""grep -qF '"{title}"' {path}\n"""})
+
+        sh(repo, "git", "pull", "-q", "--ff-only")
+        done = screen("Home", "Routes")
+        check(done.returncode == 0, "a new screen lands", done.stdout + done.stderr)
+        promoted(checkpoint(), "a new screen the taste lens passes is promoted")
+
+        done = screen("Route", "Rowte")
+        report = checkpoint([{"severity": "medium", "summary": "the title is misspelt", "path": "app/Views/RouteView.swift", "line": 1}])
+        held = on_origin("app/Views/RouteView.swift") and not sh(repo, "git", "cat-file", "-e", "origin/main:app/Views/RouteView.swift",
+                                                               check=False).returncode == 0
+        check(done.returncode == 0 and held and "The run goes on: the taste findings are fix slices" in report and "Questions: none" in report
+              and any(item["lens"] == "taste" for item in slices()), "a new screen that fails is a fix slice and is not promoted",
+              done.stdout + report)
+        done = screen("Route", "Route")
+        check(done.returncode == 0, "the fix lands", done.stdout + done.stderr)
+        promoted(checkpoint(), "and the fixed screen is promoted")
+
+        write(repo, {lock: "Demo: one route, two scores.\n"})  # only the builder edits the lock, here during the run
+        sh(repo, "git", "add", "--", lock)
+        sh(repo, "git", "commit", "-q", "-m", "a second score", "--", lock)
+        sh(repo, "git", "push", "-q", "origin", "dev")
+        report = checkpoint()
+        check("lock.md changed since it was last read:\n  old: Demo: one route, one score.\n  new: Demo: one route, two scores." in report,
+              "a changed lock.md is reported with the old and the new line", report)
+        promoted(report, "and the run goes on")
+
+        changed = "ONE = 1\n\n\ndef score():\n    return ONE + ONE\n"
+        done = commit("two scores", {"core.py": changed, "tests/t_score.sh": "grep -q 'def score' core.py\n"})
+        check(done.returncode == 11 and "unpinned" in done.stdout and on_origin("core.py") != changed
+              and any(item["lens"] == "tests" for item in slices()), "a hollow test is sent back as a fix slice",
+              done.stdout + done.stderr)
+        done = commit("two scores", {"core.py": changed, "tests/t_score.sh": "grep -qF 'return ONE + ONE' core.py\n"})
+        check(done.returncode == 0 and on_origin("core.py") == changed, "a test that pins it lands", done.stdout + done.stderr)
+        promoted(checkpoint(), "and is promoted")
 
         gate_file = {".github/workflows/deploy.yml": "on: push\n"}
         code, out = finish(start(lane("gate-file", gate_file, "a workflow")))

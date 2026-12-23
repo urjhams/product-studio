@@ -248,6 +248,12 @@ Built on `dev` at 3.9.0: delegate mode for `event` and `prototype`, from the bui
 | 3.10-06 | `v3.10/06-models` | Unnamed subagents on `sonnet`; a granted run waits at the usage guard | D-090 |
 | 3.10-07 | `v3.10/07-preflight` | `studio.py preflight`, the run prompt and the `/goal` line | D-090 |
 | 3.10-08 | `v3.10/08-release` | The replay with a grant, version 3.10.0, README, this plan and the results | D-091 |
+| 3.10-09 | `v3.10/09-review-fixes` | The 14 faults of the review of the first 3.10.0 commit | D-091 |
+| 3.10-10 | `v3.10/10-screens-taste` | A grant clears a new screen the taste lens passed; a taste finding goes to the fixer | D-090 |
+| 3.10-11 | `v3.10/11-reference` | The taste lens judges against the board and reference design on origin | D-090 |
+| 3.10-12 | `v3.10/12-lock-change` | The checkpoint reports a changed `lock.md` | D-090 |
+| 3.10-13 | `v3.10/13-tests-proof` | Under a grant the tests lens counts and unpinned product code does not land | D-090 |
+| 3.10-14 | `v3.10/14-replay-release` | The four follow-up cases replayed, the documents brought up to them | D-091 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

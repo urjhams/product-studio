@@ -1484,6 +1484,6 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 
 - **Order:** the builder's, while the 3.10.0 release waited: "i think switch to linux runner better?"
 - **Seen in the bundle:** on #86 the macOS floor job was not acquired by a runner on both runs and on their reruns, so the release could not merge. The same had happened on #40 and #45 (D-069).
-- **Built:** `floor` runs on `ubuntu-latest` with Python 3.9 from setup-python, under the same job name, so the branch rule is unchanged. The 25-minute limit of D-069 stays.
+- **Built:** `floor` runs on `ubuntu-24.04` (26.04 has no Python 3.9 build) with Python 3.9 from setup-python, under the same job name, so the branch rule is unchanged. The 25-minute limit of D-069 stays.
 - **Lost:** CI no longer runs anything on macOS or on Apple's own Python. The `/usr/bin/python3` lines in the README are that check, by hand; they passed for 3.10.0.
 - **No version change:** CI only.

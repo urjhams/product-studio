@@ -255,6 +255,7 @@ Built on `dev` at 3.9.0: delegate mode for `event` and `prototype`, from the bui
 | 3.10-13 | `v3.10/13-tests-proof` | Under a grant the tests lens counts and unpinned product code does not land | D-090 |
 | 3.10-14 | `v3.10/14-replay-release` | The four follow-up cases replayed, the documents brought up to them | D-091 |
 | 3.10-15 | `v3.10/15-lead-model` | The lead model, effort and Ultracode from the profile; `preflight` checks the session; no second wait for a usage limit | D-090 |
+| 3.10-16 | `v3.10/16-stub-drill` | Revert-and-rerun also stubs each new function, so a test that only checks it exists does not pin it | D-090 |
 
 ## Conventions (every implementer reads this part, then only its own layer)
 

@@ -656,6 +656,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         if status:
             facts["drill"] = status
             if status != "pinned":
+                facts["drill_reason"] = reason
                 notes.append(f"revert-and-rerun: {reason}")
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)

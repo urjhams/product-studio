@@ -53,7 +53,8 @@ STACKING = ("stack_on_doubt", "trunk_gate")  # a doubt parks the pull request fo
 BLOCKING_SEVERITIES = ("medium", "high", "critical")
 NEEDS_HUMAN, HUMAN_APPROVED = "needs-human", "human-approved"
 # Revert-and-rerun (spec P1-6). An unpinned spine change asks the builder in its stack message.
-UNPINNED = "unpinned: with the change outside the tests reverted, every test still passes, so nothing pins it"
+UNPINNED = ("unpinned: with the change outside the tests reverted, or with a function it adds stubbed to throw, "
+            "every test still passes, so nothing pins it")
 UNPINNED_QUESTION = "Pin it with a BH- test first, or rule that it lands unpinned?"
 NOT_DRILLED = {"no_drill": "revert-and-rerun did not run (no_drill): no test command is set, or the change has no part outside the tests",
                "skipped": "revert-and-rerun was skipped: the reverse patch did not apply on the head commit"}
@@ -1034,6 +1035,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if granted and facts.get("drill") != "pinned" and drill_files(files, diff_text, merge.get("ui_paths", [])) else ""
     if unpinned:
         doubt.append(unpinned)
+    asked = f"{unpinned}. {facts['drill_reason']}" if facts.get("drill_reason") else unpinned  # a slice names the function
     if facts.get("grant") and TEAM_FILE in files:
         doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
     if change == "spine":
@@ -1143,14 +1145,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if used < limit:
             return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])
         left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
-        left += [{"lens": "tests", "severity": "medium", "summary": unpinned}] if unpinned else []
+        left += [{"lens": "tests", "severity": "medium", "summary": asked}] if unpinned else []
         return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
                                           "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
     # An unpinned change goes back to the test agent as a fix slice, never to the builder, with the tests lens's findings.
     absent = [f"no verdict on this commit from: {', '.join(missing)}"] if missing == ["tests"] else []
     if unpinned and kind != "spine" and set(failed) <= {"tests"} and all(lens == "tests" for lens, _ in findings) \
             and set(doubt) <= {unpinned, *lens_doubt, *absent}:
-        slices = [{"lens": "tests", "severity": "medium", "summary": unpinned}, *[{"lens": lens, **item} for lens, item in findings]]
+        slices = [{"lens": "tests", "severity": "medium", "summary": asked}, *[{"lens": lens, **item} for lens, item in findings]]
         return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices}
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)

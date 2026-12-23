@@ -77,7 +77,7 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | Pull request for | a spine change or a sensitive path only | a spine change or a sensitive path only | every slice |
 | Review | at each checkpoint, every 3 hours: one batch review of the range since the last `checkpoint-N` tag | at each checkpoint, daily | per pull request |
 | Merge policy | `trunk_gate` | `trunk_gate` | `stack_on_doubt` with spine (replaces `ask`) |
-| Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped` |
+| Revert-and-rerun (`review.mutation`): the tests run with a spine change reverted, to prove one pins it | off | off | `required`: `pinned`, `unpinned` (asks you), `no_drill` or `skipped`; a new function is also stubbed to throw |
 | Citation check (`gates.citations`): an id such as `(D-012)` or `(BH-004)` in a tracked file must be in the registers | off (decisions are still logged) | off | `all`: an unresolved id fails the gate and names the file and id |
 | Doubt pass (`review.doubt`): a fresh read-only agent tries to disprove a spine slice's plan before it is built | off | off | `spine`: surviving objections go into the slice brief, not to the builder |
 | Framework sources (`review.sources`): framework code is checked against a cited official doc | off | off | `required`: a contradicted pattern fails the correctness lens, an uncited one is a medium finding |
@@ -126,7 +126,7 @@ task branch -> local gates (format, secrets, build and tests)
                  stack   a doubt: needs-human, the body says why and how to run it, next task
                  hold    the policy does not merge on its own
                  fix     a leaf with only a lens finding goes back to the fixer (production)
-            -> scripts/studio/mutation_check.py     production, or a delegate grant: revert the change and rerun the tests, to show a test pins it
+            -> scripts/studio/mutation_check.py     production, or a delegate grant: revert the change and stub each new function, to show a test pins it
             -> scripts/studio/land.py summary     one message for you
             -> scripts/studio/land.py promote     integration branch into the default branch, when you approve
 ```
@@ -168,7 +168,7 @@ scripts/studio/studio.py delegate off
 - **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
 - **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**` (your taste board and `reference/` design are in it), `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A failing check never merges, and no `needs-human` label is removed.
 - **New screens** are promoted with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
-- **Tests prove themselves** while the grant is live: the `tests` lens counts, product code lands only when a test fails with it reverted, and a checkpoint runs the suite twice and the planted bugs of `docs/agent/mutants.json`.
+- **Tests prove themselves** while the grant is live: the `tests` lens counts, product code lands only when a test fails with it reverted and also fails with each new function stubbed to throw (Python, JS, TS and Swift), and a checkpoint runs the suite twice and the planted bugs of `docs/agent/mutants.json`.
 - **A changed `lock.md`** is printed at the next checkpoint with its old and new lines. The run goes on; only you edit the lock.
 - **Promotion:** `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
 - **The run:** `preflight` checks `gh`, the branches, the grant, the names in `env.example`, a test browser for a web project, the domains, the packages, the paid cap, `smoke_cmd` and, for a project with interface files, a filled taste board on the integration branch. It also checks the session: Claude Code 2.1.284 or newer, automatic continue at a usage limit not turned off, and no step of a slice that the starting permission mode or a deny or ask rule would stop. That last one reads your settings files and runs nothing, so it does not see hooks, auto mode's classifier, server policy or a command an agent words differently. On success it prints how to start the session, then two things to paste: a run prompt and a `/goal` condition that ends with the grant. You type them yourself.
@@ -278,6 +278,7 @@ Version 3.10.0 adds delegate mode (D-090), `profile.gates.live_cmd`, empty by de
 - **`land.py checkpoint` prints a changed `lock.md`** with its old and new lines. It holds nothing.
 - **`.npmrc`, `.yarnrc*`, `npm-shrinkwrap.json` and `.gitattributes` are sensitive paths** (at the next recompile of the project file).
 - **`land.py commit` publishes only what it judged**: it refuses while local commits are not on origin, runs no git hook, and runs `npm ci --ignore-scripts` when a manifest or lock changed (it reinstalls `node_modules`).
+- **In `production`, revert-and-rerun also stubs each new function** to throw: a spine change whose new function no test runs now reads `unpinned` and asks you. A change that adds no function reads as before.
 
 Then in each project, from its root:
 

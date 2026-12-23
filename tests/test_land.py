@@ -1999,6 +1999,18 @@ class GrantProofTests(LandCase):
         self.assertEqual((self.repo / "price.py").read_text(), self.NEW, "the changes are kept")
         self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), head)
 
+    def test_a_test_that_only_checks_a_new_function_exists_does_not_land_and_one_that_calls_it_does(self):
+        head = "import sys\nsys.path.insert(0, '.')\nfrom tax import tax\n"
+        files = {"tax.py": "def tax(n):\n    return n // 10\n", "tests/t_tax.py": head + "assert callable(tax)\n"}
+        done = self.commit(files)  # the revert fails it (the import does), the stub does not
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertEqual([(item["lens"], item["status"]) for item in self.slices()], [("tests", "open")])
+        self.assertIn("tax.py:tax", self.slices()[0]["summary"])
+        self.assertEqual(self.called("pr", "create"), [])
+        done = self.commit({**files, "tests/t_tax.py": head + "assert tax(50) == 5\n"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("n // 10", self.origin("tax.py"))
+
     def test_a_pinned_change_and_a_text_change_land(self):
         done = self.commit({"price.py": self.NEW, "tests/t_price.py": self.PINS})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -2075,6 +2087,7 @@ class GrantProofTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertEqual([item["checkpoint"] for item in self.slices()], ["pr-7"])
+        self.assertIn("still passes with the change reverted", self.slices()[0]["summary"])
         self.assertEqual(self.called("pr", "merge") + self.called("pr", "edit"), [])
 
 

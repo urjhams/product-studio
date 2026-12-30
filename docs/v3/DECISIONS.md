@@ -1565,3 +1565,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **How to wait** is in the team plan every lane reads (`TEAM.md`): under ten minutes in the foreground, longer in the background by the lead. The row on polling in `production-more.md` now says that it is about code inside a UI test.
 - **One heavy run at a time** on a machine: the lock is in `heavy.py` (D-101), taken by full suites, area suites, the drill, the planted bugs and any run through `studio.py heavy`.
 - **Limit:** the hook sees failures only. An agent that asks with a command that succeeds (`ls`, `sleep 30`) is not seen.
+
+## D-099 3.11.0 item 6: effort is never inherited by accident (2026-12-30)
+
+- **Seen in a project:** in a builder's web project small agents ran at the lead's high effort, because their spawns named none.
+- **Built:** `profile.lead.effort` starts at `medium`, and `preflight` prints `/effort high` for the plan and the contract pull request. A project that has its own value keeps it. The install sets `CLAUDE_CODE_SUBAGENT_EFFORT=medium` in event and prototype, where it sets the model; an agent's own `effort` and a spawn's still win, and a value already in the project's settings stays. `preflight` fails below Claude Code 2.1.315 when a settings file sets the variable, since an older version ignores it without a word.
+- **Never `CLAUDE_CODE_EFFORT_LEVEL`:** it overrides every agent's effort, the security lens included.
+- **Limit:** the variable does not reach forks, forked skills and teammates.

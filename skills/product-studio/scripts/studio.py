@@ -180,7 +180,7 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # fast_budget_s and ci_budget_min (D-097): what the fast loop and a pull request's CI may take before the loop says so.
         "testing": {"fast_cmd": "", "e2e_trigger": [], "areas": [], "fast_budget_s": 60, "ci_budget_min": 10},
         # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
-        "lead": {"model": "fable", "effort": "high", "ultracode": True},
+        "lead": {"model": "fable", "effort": "medium", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
         # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
         # setup_cmd: what a fresh worktree needs before the tests run (land.py land and the drill); empty: npm ci.
@@ -2139,6 +2139,7 @@ def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
 
 # The session of a run that nobody watches: Claude Code's version, its automatic continue and its permission rules.
 MIN_CLAUDE = (2, 1, 284)  # from here Ultracode is set apart from the effort level
+SUBAGENT_EFFORT, MIN_EFFORT = "CLAUDE_CODE_SUBAGENT_EFFORT", (2, 1, 315)  # an older version ignores it without a word (D-099)
 MANAGED_DIR = Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")
 # What Claude Code runs with no rule in any mode (code.claude.com/docs/en/permissions, "Read-only commands").
 READ_ONLY = ("cat", "cd", "diff", "du", "echo", "find", "grep", "head", "ls", "pwd", "stat", "tail", "wc", "which")
@@ -2148,11 +2149,11 @@ UNSEEN = ("hooks; auto mode's classifier (it can refuse a step, and prompts afte
           "path; sandbox prompts; any command not in this list or worded differently")
 
 
-def claude_version(root: Path) -> tuple[bool, str]:
+def claude_version(root: Path, least: tuple[int, int, int] = MIN_CLAUDE) -> tuple[bool, str]:
     found, text = _call(root, "claude", "--version")
     number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.split()[0]) if found and text.split() else None
-    wanted = ".".join(map(str, MIN_CLAUDE))
-    passed = bool(number) and tuple(map(int, number.groups())) >= MIN_CLAUDE
+    wanted = ".".join(map(str, least))
+    passed = bool(number) and tuple(map(int, number.groups())) >= least
     return passed, f"Claude Code is {wanted} or newer" + ("" if passed else
                     f": `claude --version` said {one_line(text, 60) or 'nothing'!r}; run `claude update`")
 
@@ -2272,8 +2273,9 @@ def permission_problems(layers: list[tuple[str, Path, dict[str, Any]]], commands
 
 
 def session_checks(root: Path, profile: dict[str, Any]) -> list[tuple[bool, str]]:
-    checks = [claude_version(root)]
     layers, broken = claude_settings(root)
+    relies = any(isinstance(data.get("env"), dict) and data["env"].get(SUBAGENT_EFFORT) for _, _, data in layers)
+    checks = [claude_version(root, max(MIN_CLAUDE, MIN_EFFORT) if relies else MIN_CLAUDE)]
     checks += [(False, f"{path} can be read as a settings file") for path in broken]
     off = auto_continue_off(layers)
     checks.append((not off, "Claude Code continues by itself after a usage limit" + (
@@ -3515,7 +3517,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"preflight: {failed} check(s) failed", file=sys.stderr)
                 return 1
             print(f"\nStart an interactive session in this folder, signed in with a claude.ai subscription:\n\n"
-                  f"{start_lines(doc['profile']['lead'])}\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
+                  f"{start_lines(doc['profile']['lead'])}\n\nFor the plan and the contract pull request type `/effort high` first, and "
+                  f"`/effort {doc['profile']['lead']['effort']}` after.\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
                   f"Then paste this:\n\n{goal_condition(root, doc, grant)}\n\n"
                   "Claude Code waits for a usage limit to reset and goes on by itself, at most three times in a row and never for "
                   "a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped")

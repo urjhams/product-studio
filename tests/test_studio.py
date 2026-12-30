@@ -1580,7 +1580,7 @@ class PreflightTests(unittest.TestCase):
         bar.write_text(self.BAR)
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
-        self.assertIn("\n\nclaude --model fable --effort high\n/effort ultracode\n\n", out)
+        self.assertIn("\n\nclaude --model fable --effort medium\n/effort ultracode\n\nFor the plan and the contract pull request type `/effort high` first", out)
         self.assertNotIn("--effort ultracode", out)
         self.assertIn("keep the computer awake, and write any line if automatic continue has stopped", out)
         prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
@@ -1718,6 +1718,10 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL Claude Code is 2.1.284 or newer: `claude --version` said '2.1.100'", out)
         self.assertNotIn("claude --model", out, "nothing to paste")
+        self.settings(self.root / ".claude/settings.json", env={studio.SUBAGENT_EFFORT: "medium"})
+        for says, passes in (("2.1.314", False), ("2.1.315", True)):
+            (Path(self.tmp.name) / "bin/claude").write_text(f"#!/bin/sh\necho {says}\n")
+            self.assertEqual("ok Claude Code is 2.1.315 or newer" in self.session(), passes, "only where the project relies on it")
         self.prepare("claude")
         self.assertFalse(studio.claude_version(self.root)[0])
 
@@ -1806,7 +1810,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_the_start_lines_name_the_lead_from_the_profile(self):
         doc = self.doc()
-        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "high", "ultracode": True})
+        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "medium", "ultracode": True})
         del doc["profile"]["lead"]
         (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
         self.assertEqual(studio.load(self.root)["profile"]["lead"]["model"], "fable", "an old file gets the defaults")

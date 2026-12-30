@@ -3501,6 +3501,7 @@ class ProtectionTests(LandCase):
 # A test runner with the strict reader of the waiting list: a listed test must fail, any other must pass.
 WAITING_RUNNER = """for t in tests/t_*.sh; do
   id=$(sed -n 's/^# \\(BH-[0-9]*\\).*/\\1/p' "$t")
+  if [ "$STUDIO_WAITING" = skip ] && [ -z "$STUDIO_PROOF" ] && grep -qx "${id:-none}" docs/agent/waiting-tests.txt; then continue; fi
   if grep -qx "${id:-none}" docs/agent/waiting-tests.txt; then ! sh "$t" || { echo "$id passes and is listed"; exit 1; }
   else sh "$t" || { echo "$t fails"; exit 1; }; fi
 done
@@ -3525,7 +3526,7 @@ class WaitingListTests(LandCase):
         self.write({**self.PHASE, **files})
         path = self.repo / ".product-studio/project.json"
         doc = json.loads(path.read_text())
-        studio.set_value(doc, "profile.gates.test_cmd", "sh tests/run.sh")
+        studio.set_value(doc, "profile.gates.test_cmd", "STUDIO_WAITING=skip sh tests/run.sh")  # the proof runs a listed test all the same
         path.write_text(json.dumps(doc))
         sh(self.repo, "git", "add", "-A")
         sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "the contract of the phase")  # two cases can share a base

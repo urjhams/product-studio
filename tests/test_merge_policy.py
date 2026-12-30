@@ -1144,6 +1144,12 @@ class DelegateGrantTests(unittest.TestCase):
             with self.subTest(paths):
                 self.assert_held(case.decide(paths, text, taste_basis=basis), word)
 
+    def test_a_contract_change_names_its_lines_and_the_lanes_of_that_contract_only(self):
+        text = diff("docs/agent/CONTRACTS.md", " ## A\n - Consumers: `ui` and export\n-- Shape: 1\n+- Shape: 2\n ## B\n - Consumers: admin\n - Shape: 1\n")
+        self.assertEqual(merge_policy.contract_change(text), (["- Shape: 1"], ["- Shape: 2"], ["ui", "export"]))
+        empty = diff("docs/agent/CONTRACTS.md", " ## A\n - Consumers: <lanes>\n+- Shape: 2\n")
+        self.assertEqual(merge_policy.contract_change(empty)[2], [])
+
     def test_only_a_change_that_ends_the_grant_and_nothing_else_lands_without_a_person(self):
         log = "docs/agent/DECISIONS.md"
         doc = lambda grant, **more: json.dumps({"profile": {"merge_policy": "ask", **({"delegate": grant} if grant else {}), **more}})  # noqa: E731

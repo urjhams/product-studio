@@ -104,6 +104,7 @@ INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAIN
 # land.py only from the base branch's copy of the project file, only when the base is the integration branch. Every other
 # doubt stands: findings, confidence, weakened checks, unpinned, taste and size.
 TEAM_FILE, DECISIONS_FILE = ".product-studio/team.json", "docs/agent/DECISIONS.md"
+CONTRACTS_FILE = "docs/agent/CONTRACTS.md"
 # Never cleared, grant or not: the gate, the builder's intent files, agent instructions, secrets, auth and payments.
 NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", ".github/**", ".mcp.json", "**/lock.md",
                    "**/CONSTRAINTS.md", "**/CLAUDE.md", "**/AGENTS.md", "**/team.json", "**/auth/**", "**/*auth*.*",
@@ -1096,6 +1097,27 @@ def project_change(base: Any, head: Any, filters_registries: bool = False) -> tu
     return (False, "; ".join(reasons)) if reasons else (True, "")
 
 
+def contract_change(diff_text: str) -> tuple[list[str], list[str], list[str]]:
+    """The lines a change takes out of CONTRACTS.md, the lines it puts in, and the lanes the changed contracts name under
+    `Consumers:` (D-105). A template's `<lanes>` names nobody."""
+    old: list[str] = []
+    new: list[str] = []
+    consumers: dict[str, str] = {}
+    touched: list[str] = []
+    section = ""
+    for mark, text in (line for item in diff_files(diff_text) if item["path"] == CONTRACTS_FILE for line in item["lines"]):
+        if text.startswith("## "):
+            section = text
+        found = re.match(r"\s*- Consumers:(.*)", text)
+        if found:
+            consumers[section] = f"{consumers.get(section, '')},{found[1]}"
+        if mark in "+-" and text.strip():
+            (old if mark == "-" else new).append(text)
+            touched.append(section)
+    names = [name.strip(" .`") for part in dict.fromkeys(touched) for name in re.split(r",|\band\b", consumers.get(part, ""))]
+    return old, new, [name for name in dict.fromkeys(names) if name and not name.startswith("<") and name.lower() != "none"]
+
+
 def ends_grant(files: list[str], diff_text: str, facts: dict[str, Any]) -> bool:
     """D-105: the change only takes the delegate grant away. The project file loses the grant and changes nothing else but
     routine state, and the decision log only gains lines. It gives nobody anything, so it waits for CI and for no person."""
@@ -1239,6 +1261,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(str(facts["hero_rule"]))
     if screens and granted and not uncovered:
         notes.append(named("the delegate grant clears a new screen the taste lens passed", screens))
+        waived += [f"{path} (a new screen)" for path in screens]
     elif screens:
         doubt.append(named("a new screen, which the builder judges", screens))
         if uncovered:
@@ -1292,7 +1315,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if taste and decision == "merge" else "",
-                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets}
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets, "cleared": list(waived)}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])

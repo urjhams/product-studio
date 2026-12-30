@@ -95,6 +95,8 @@ The label is bound to a commit. When `land.py` stacks a pull request it records 
 
 An agent may ask and may end, never give: `studio.py delegate request --until <date> --why <sentence>` opens a pull request that changes only the grant and its D- entry and always waits for the builder; `studio.py delegate off` runs for anyone, at any time, from any branch, and `trust --escaped` runs it too. Where the integration branch takes no direct push, `on` and `off` open a pull request; one that only ends a grant lands with green CI and no person, and the grant holds until it does.
 
+Nothing it clears is silent. The promotion question (in production, the promotion pull request) lists every cleared change since the last promotion. A changed contract is told at once, on its pull request or in the landing's output: old and new lines, the lanes under its `Consumers:` line, and the commands that take it back. Work in one of those lanes lands only from a branch that holds the new contract.
+
 In production a grant clears less: npm packages, `CONTRACTS.md` and `BEHAVIORS.md`, and an added `BH-` test, by the rows below. An edited `BH-` test, a schema path and a new screen stay held there. A grant ends with the state it was given in.
 
 | Held today | Cleared by a live grant when |

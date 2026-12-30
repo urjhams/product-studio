@@ -1153,7 +1153,7 @@ class ReportTests(LandCase):
         self.studio("rule", "Drop the table?", "no", "--approval")  # a plain no is a ruling
         done = self.script("land.py", "summary")
         self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
-        self.assertIn("interrupts since the last report: 0", done.stdout, "the first report marked the interrupt as reported")
+        self.assertIn("interrupts since last report: 0", done.stdout, "the first report marked the interrupt as reported")
 
     def test_a_waiting_pull_request_quotes_its_proof(self):
         self.pr(files=[{"path": "Score.swift"}])
@@ -1223,7 +1223,7 @@ class ReportTests(LandCase):
         self.assertEqual(interrupts, 3)
         self.assertEqual(refused, 5)
         done = self.script("land.py", "summary")
-        self.assertIn("interrupts since the last report: 3", done.stdout)
+        self.assertIn("interrupts since last report: 3", done.stdout)
         self.assertIn("questions asked: 30", done.stdout)
         self.assertIn("auto-land rate: 90%", done.stdout)
 
@@ -3749,6 +3749,25 @@ class OverBudgetTests(LandCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("CI took 77 minutes, over its budget of 10", done.stdout)
         self.assertIn("more machines last", done.stdout)
+
+    def test_a_fix_round_says_what_it_cost_and_a_first_review_does_not(self):
+        at = int(sh(self.repo, "git", "show", "-s", "--format=%ct", self.head))
+        stamp = lambda s: self.land.dt.datetime.fromtimestamp(at + s, self.land.dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        rollup = [{"name": name, "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": stamp(start), "completedAt": stamp(end)}
+                  for name, start, end in (("fast", 10, 40), ("area (web)", 10, 4512))]
+        with mock.patch.object(self.land, "root", return_value=self.repo), mock.patch.object(self.land, "git", lambda *a, **k: str(at)), \
+                mock.patch.object(self.land, "GATE_TIMES", []):
+            self.assertEqual(self.land.review_round(self.head, rollup), {"round_s": 4512, "round_cmd": {"cmd": "area (web)", "s": 4502.0}})
+            self.assertEqual(self.land.review_round(self.head, []), {}, "nothing ran, no number")
+        for rounds in (0, 1):
+            with self.subTest(rounds):
+                self.pr(statusCheckRollup=rollup)
+                self.record("correctness", "tests", "security", "scope")
+                if rounds:
+                    self.script("verdict.py", "round", "--pr", "7")
+                self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+                entry = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+                self.assertEqual(entry.get("round_s"), 4512 if rounds else None)
 
     def test_in_production_a_slow_fast_loop_is_a_doubt_and_without_one_a_note(self):
         self.change_base_project(lambda doc: (studio.set_value(doc, "profile.review.leaf_doubt", "fixer"), studio.set_value(doc, "profile.testing.fast_budget_s", "0.001"),

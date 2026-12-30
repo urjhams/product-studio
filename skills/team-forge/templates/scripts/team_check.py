@@ -12,14 +12,17 @@ when present, is a list of globs (they add to the profile's spine paths, spec P0
 each slice (spec P1-8) is one behaviour with a check, 10 to 40 minutes long, owned by a lane, at most 10 under
 one feature, with one active slice per builder agent.
   Outside an event, a task row in docs/agent/FACTORY.md with an empty answer fails ("not wired", spec P1-17).
+  It warns, and still passes, when product files have no owner or every dated checkpoint has passed (D-100).
   team_check.py --stacked lane=n   also fail a lane that already holds 5 stacked pull requests (the count is
                                    passed in, never fetched)
 Standard library only.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -148,6 +151,39 @@ def slice_warnings(team: dict) -> list[str]:
     return []
 
 
+def stale_warnings(root: Path, team: dict) -> list[str]:
+    """A plan the work has outgrown (D-100): product files no lane owns, and checkpoints that lie in the past. Warnings,
+    because a finished phase is no fault. Answers: a builder's web project ran for days on a plan whose checkpoints had all
+    passed, with new folders that no lane owned."""
+    warnings: list[str] = []
+    claims = [owned(str(path)) for lane in team.get("lanes") or [] if isinstance(lane, dict) for path in lane.get("paths") or []]
+    claims = [claim for claim in claims if claim]
+    git = lambda *args: subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True).stdout  # noqa: E731
+    loose: dict[str, int] = {}
+    for path in filter(None, git("ls-files", "-z").split("\0")):
+        # Product code lives in a folder; the root's settings, documents and the loop's own files belong to the lead.
+        if "/" not in path or path.startswith((".", "docs/", "scripts/studio/")) or path.lower().endswith((".md", ".mdx", ".txt")):
+            continue
+        if not any(overlap((path.lower(), False), claim) for claim in claims):
+            folder = "/".join(path.split("/")[:-1][:2]) + "/"
+            loose[folder] = loose.get(folder, 0) + 1
+    if loose:
+        most = sorted(loose, key=lambda name: (-loose[name], name))
+        warnings.append(f"{sum(loose.values())} product file(s) have no owner: " + ", ".join(f"{name} ({loose[name]})" for name in most[:5])
+                        + (" and more" if len(most) > 5 else "") + ". Give each folder to a lane")
+    try:
+        section = re.search(r"^## Checkpoints\n(.*?)(?=^## |\Z)", (root / TEAM_DOC).read_text(), re.MULTILINE | re.DOTALL)
+    except OSError:
+        section = None
+    rows = [line.split("|")[1].strip() for line in section.group(1).splitlines() if line.startswith("|")][2:] if section else []
+    days = [re.search(r"\b(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", row) for row in rows if row and not row.startswith("<")]
+    if days and all(days):  # a clock time with no date says nothing about the day
+        last = max(f"{day[1]} {day[2] or '23:59'}" for day in days)
+        if last < dt.datetime.now().strftime("%Y-%m-%d %H:%M"):
+            warnings.append(f"every checkpoint has passed, the last at {last}: plan the next phase, or close the lanes")
+    return warnings
+
+
 def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str], dict]:
     team = read(root / TEAM)
     if not team:
@@ -251,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__)
         return 2
     problems, team = check(Path.cwd(), stacked)
-    for warning in slice_warnings(team):
+    for warning in slice_warnings(team) + stale_warnings(Path.cwd(), team):
         print(f"team plan: warning: {warning}", file=sys.stderr)
     for problem in problems:
         print(f"team plan: {problem}", file=sys.stderr)

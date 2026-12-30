@@ -37,6 +37,6 @@ Slices go in `"slices"`: `{"id", "behaviour" (one sentence), "check", "est_min" 
 |---|---|---|---|
 | `task_admission` | `TaskCreated` | a task cites a contract, a `BH-###` or a demo step, and an owned path | ci-enforced |
 | `guard_git` | `PreToolUse` on Bash | no force push to a shared branch, no `reset --hard` there, no branch deletion, no work on a shared branch | ci-enforced |
-| `team_check.py` | run by hand and at checkpoints | no two lanes own the same files; the mechanism fits the plan profile; the spike has a pass rule | enforced |
+| `team_check.py` | run by hand and at checkpoints | no two lanes own the same files; the mechanism fits the plan profile; the spike has a pass rule. It only warns of product files with no owner and of checkpoints that have all passed | enforced |
 
 - On a host without hooks, everything in this table except `team_check.py` is advisory. Say so once.

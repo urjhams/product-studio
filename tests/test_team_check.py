@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,6 +54,28 @@ class TeamCheckTests(unittest.TestCase):
 
     def test_a_sound_plan_passes(self):
         self.assertEqual(self.problems(), [])
+
+    def test_a_stale_plan_warns_and_still_passes(self):
+        self.assertEqual(self.problems(), [])
+        for path in ("Sources/Core/a.swift", "App/Views/b.swift", "App/Models/c.swift", "App/Models/d.swift", "docs/x.html", "setup.py", "App/README.md"):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text("x\n")
+        for args in (("init", "-q"), ("add", "-A")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True)
+        (self.root / "docs/agent").mkdir()
+        plan = "## Checkpoints\n\n| Time | What must run |\n|---|---|\n| 2026-01-02 14:00 | the spike |\n| {last} | the demo |\n"
+        for last, warns in (("2026-01-03", True), ("2999-01-01 09:00", False), ("14:00", False), ("<clock time>", True)):
+            with self.subTest(last):
+                (self.root / "docs/agent/TEAM.md").write_text(plan.format(last=last))
+                before = os.getcwd()
+                os.chdir(self.root)
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()) as said, contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(team_check.main([]), 0)
+                finally:
+                    os.chdir(before)
+                self.assertIn("2 product file(s) have no owner: App/Models/ (2).", said.getvalue())
+                self.assertEqual("every checkpoint has passed" in said.getvalue(), warns)
 
     def test_two_lanes_never_own_the_same_files(self):
         cases = [

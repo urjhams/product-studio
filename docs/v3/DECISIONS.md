@@ -1572,3 +1572,9 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** `profile.lead.effort` starts at `medium`, and `preflight` prints `/effort high` for the plan and the contract pull request. A project that has its own value keeps it. The install sets `CLAUDE_CODE_SUBAGENT_EFFORT=medium` in event and prototype, where it sets the model; an agent's own `effort` and a spawn's still win, and a value already in the project's settings stays. `preflight` fails below Claude Code 2.1.315 when a settings file sets the variable, since an older version ignores it without a word.
 - **Never `CLAUDE_CODE_EFFORT_LEVEL`:** it overrides every agent's effort, the security lens included.
 - **Limit:** the variable does not reach forks, forked skills and teammates.
+
+## D-100 3.11.0 item 8: a stale team plan says so (2026-12-30)
+
+- **Seen in a project:** a builder's web project worked for days on a plan whose checkpoints had all passed, with product folders no lane owned, and `team_check.py` said it was fine.
+- **Built:** `team_check.py` warns, and still exits 0, about tracked product files that no lane owns, by folder, and about a plan whose checkpoints all lie in the past. Files in the root, documents, `docs/`, dot folders and `scripts/studio/` are the lead's and are not counted.
+- **Limit:** a checkpoint is dated only when its row holds a date. The template asks for one now; a plan with clock times alone gets no such warning.

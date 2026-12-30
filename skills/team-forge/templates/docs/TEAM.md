@@ -40,7 +40,7 @@ Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike pas
 
 | Time | What must run | Who integrates | What is broadcast |
 |---|---|---|---|
-| <clock time> | <what must work by then> | <lead or person> | <superseding decisions, affected lanes> |
+| <date and clock time, as 2026-12-30 14:00> | <what must work by then> | <lead or person> | <superseding decisions, affected lanes> |
 
 ## Time allocation
 

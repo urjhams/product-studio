@@ -1487,3 +1487,12 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Built:** `floor` runs on `ubuntu-24.04` (26.04 has no Python 3.9 build) with Python 3.9 from setup-python, under the same job name, so the branch rule is unchanged. The 25-minute limit of D-069 stays.
 - **Lost:** CI no longer runs anything on macOS or on Apple's own Python. The `/usr/bin/python3` lines in the README are that check, by hand; they passed for 3.10.0.
 - **No version change:** CI only.
+
+## D-093 3.11.0: less waiting, the delivery freeze lifted for eight items; item 1, time is measured (2026-12-30)
+
+- **Order:** the builder, 2026-12-30: "Plan and build version 3.11.0 of this bundle: less waiting, in event, prototype and production", then "Start the plan" to the written plan, the design of the waiting list (D-095) included.
+- **Ruling it carries:** the D-067 freeze is lifted for exactly the order's eight items, as D-078 did for 3.9.0: measured time, test budgets, suites by area, one test result per commit, no waiting by asking again, effort never inherited by accident, one approval for a phase, a stale plan that says so. Everything else stays frozen.
+- **Seen in a project:** a builder's web project on 3.10.0, 2026-12-23 to 2026-12-29: 98 trace lines and none with a duration, so `metrics` and `bench` had nothing to show while CI went from 4 minutes to between 58 and 77.
+- **Built:** `land.py` writes `gates` (each command, its seconds, whether it passed), `drill_s` and `commit_to_landing_s` (from the committer date of the head commit) into its trace line. `studio.py metrics` reads them in the next change.
+- **Found while building:** `land.py auto` wrote the trace in the worktree it ran in, so a lane's lines went with the lane. `land.py` and `studio.py` now use the main checkout's file from every worktree, and fall back to their own when that one cannot be written.
+- **Not measured:** models and tokens. `land.py` cannot know them; `studio.py run` still records them when a session gives them. `land.py commit` writes no `commit_to_landing_s`: it makes the commit it lands.

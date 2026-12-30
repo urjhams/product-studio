@@ -2028,9 +2028,13 @@ def _run_loop(command: str, cwd: Path, limit: float) -> tuple[int, float, str]:
         try:
             code = process.wait(timeout=limit)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            code = process.wait()
+            code = -signal.SIGKILL
         seconds = round(time.monotonic() - started, 1)
+        try:  # what the loop left running ends with it
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        process.wait()
         out.seek(0)
         return code, seconds, out.read().decode(errors="replace")
 
@@ -3163,7 +3167,19 @@ def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list
 
 # --- command line -----------------------------------------------------------------
 
+def heavy(argv: list[str]) -> int:
+    """`studio.py heavy [--timeout s] -- <command>`: the review-loop's wrapper, one heavy run at a time, nothing left behind."""
+    script = Path(__file__).resolve().parent / "heavy.py"
+    if not script.is_file():
+        print("error: heavy.py is not beside this script: run the review-loop install again", file=sys.stderr)
+        return 2
+    os.execv(sys.executable, [sys.executable, str(script), *argv])
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["heavy"]:  # its command follows --, which argparse would read as this script's own
+        return heavy(argv[1:])
     parser = argparse.ArgumentParser(description="Product Studio project state.")
     parser.add_argument("--dir", type=Path, default=Path.cwd(), help="project root (default: current directory)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -3262,6 +3278,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    sub.add_parser("heavy", help="[--timeout s] -- <command>: run a browser, simulator or full test run alone on this machine, and end all it started")
     p = sub.add_parser("measure", help="run the fast loop once and say its seconds against profile.testing.fast_budget_s")
     p.add_argument("--once", action="store_true", help="only when the trace holds no run of it: what the scaffold calls")
     p = sub.add_parser("ci-gate", help="production with no CI: write .github/workflows/studio-gate.yml from the template; with a workflow, print the steps to add")

@@ -263,6 +263,45 @@ def carried(number: Any, files: list[str], head: str, tip: str, rules: dict[str,
     return found
 
 
+def review_history(number: Any, head: str) -> dict[str, Any]:
+    """The rounds of one pull request for its trace line (D-105): findings of high and of medium severity in each, and the
+    hours from the first verdict to the last. Empty when no lens reported."""
+    rounds = [list(verdicts_at(at).values()) for at in dict.fromkeys([*round_heads(number), head])]
+    rounds = [found for found in rounds if found]
+    times = sorted(str(verdict.get("at")) for found in rounds for verdict in found if verdict.get("at"))
+    if not times:
+        return {}
+    count = lambda found, levels: sum(item.get("severity") in levels for verdict in found for item in verdict.get("findings", []))  # noqa: E731
+    waited = dt.datetime.fromisoformat(times[-1]) - dt.datetime.fromisoformat(times[0])
+    return {"found": [[count(found, ("high", "critical")), count(found, ("medium",))] for found in rounds],
+            "hours": round(waited.total_seconds() / 3600, 1)}
+
+
+def review_lines() -> list[str]:
+    """What the reviews of the last 20 pull requests cost, for the report, and whether round 1 finds too little."""
+    changes = {str(item["pr"]): item for item in read_jsonl(RUNS_FILE)
+               if item.get("pr") and isinstance(item.get("review"), dict) and item["review"].get("found")}
+    last = list(changes.values())[-20:]
+    slices = sum(item.get("status") == "open" for item in read_jsonl(FIX_SLICES))
+    lines = [f"Open fix slices: {slices}."] if slices else []
+    if not last:
+        return lines
+    rounds = [len(item["review"]["found"]) for item in last]
+    most = max(last, key=lambda item: len(item["review"]["found"]))
+    by_round = [[sum(item["review"]["found"][at][level] for item in last if len(item["review"]["found"]) > at) for level in (0, 1)]
+                for at in range(max(rounds))]
+    if max(rounds) == 1 and not any(by_round[0]):  # nothing found, nothing to say: the report has one screen
+        return lines
+    lines.append(f"Reviews, last {len(last)} changes: rounds median {statistics.median(rounds):g}, most {max(rounds)} (#{most['pr']}); high/medium findings by round "
+                 + ", ".join(f"{high}/{medium}" for high, medium in by_round[:4])
+                 + f"; first to last review {statistics.median(item['review']['hours'] for item in last):g} h.")
+    late, every = sum(high for high, _ in by_round[1:]), sum(high for high, _ in by_round)
+    if late >= 3 and late * 4 >= every:
+        lines.append(f"The first review is too weak: {late} of {every} high findings came after round 1. Make the slices smaller, or give "
+                     "the lens that found them late a stronger model in its agent file.")
+    return lines
+
+
 GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
 DRILL_TIMES: list[float] = []  # seconds of each revert-and-rerun drill this run made
 
@@ -1508,7 +1547,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
         why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
-              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12],
+              rework_rounds=facts["fix_rounds"], review=review_history(info["number"], info["headRefOid"]), commit=info["headRefOid"][:12],
               commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why, **cost)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
@@ -1855,7 +1894,7 @@ def summary(project: dict[str, Any]) -> int:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
     for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
         print(line)
-    print(human_load(waiting))
+    print("\n".join([*review_lines(), human_load(waiting)]))
     sampled = run(sys.executable, str(Path(__file__).resolve().parent / "studio.py"), "--dir", str(root()), "trust", "--brief", check=False)
     if sampled.returncode == 0 and sampled.stdout.strip():
         print(sampled.stdout.strip())
@@ -2883,6 +2922,7 @@ def checkpoint(project: dict[str, Any]) -> int:
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
+    lines += review_lines()
     if smoked and every_suite(profile):
         lines.append(f"Full suite: `{every_suite(profile)[0]}` passed.")
     lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Failed, {failed}: {smoke_note}" if not smoked else

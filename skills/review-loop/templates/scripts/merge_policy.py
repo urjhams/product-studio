@@ -1288,7 +1288,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
     blocking, unread, later, twice = after_round_one(facts, blocking)
     state, spent = str(facts.get("state") or ""), int(facts.get("fix_rounds", 0)) >= round_limit(review)
-    blocking, put, left_open = put_off(state, change, spent, blocking)
+    # A new screen a grant left with the taste lens keeps its own way: the fixer, then a fix slice, and it never lands failed.
+    kept = [found for found in blocking if found[0] == "taste" and facts.get("grant") and matching(new_files(diff_text), merge.get("ui_paths", []))]
+    blocking, put, left_open = put_off(state, change, spent, [found for found in blocking if found not in kept])
+    blocking += kept
     later += put
     unread, twice = ([found for found in part if found in blocking] for part in (unread, twice))
     for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails

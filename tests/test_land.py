@@ -3884,6 +3884,34 @@ class FixRoundTests(LandCase):
         self.change(statusCheckRollup=self.REAL_RUN)
         self.assertEqual(self.auto(), 0, self.said.stdout)
 
+    def test_a_run_that_a_newer_one_replaced_does_not_count_and_a_cancelled_newest_one_does(self):
+        # Seen on the pull requests of 3.11.0 itself: two runs for one head, the older one cancelled.
+        self.record("correctness", "tests", "security", "scope")
+        run = lambda number, result, name: {"name": name, "status": "COMPLETED", "conclusion": result, "workflowName": "studio-gate",  # noqa: E731
+                                            "detailsUrl": f"https://github.com/o/r/actions/runs/{number}/job/1"}
+        draft = "studio-gate, draft (fast loop only)"
+        for name, checks, code in (("the newest was cancelled", [run(8, "SUCCESS", "studio-gate"), run(9, "CANCELLED", "studio-gate")], 10),
+                                   ("the older one failed", [run(8, "FAILURE", draft), run(9, "SUCCESS", "studio-gate")], 10),
+                                   ("only the cancelled one named the gate", [run(8, "CANCELLED", "studio-gate"), run(9, "SUCCESS", draft)], 12),
+                                   ("the draft's run was replaced", [run(8, "CANCELLED", draft), run(9, "SUCCESS", "studio-gate")], 0)):
+            with self.subTest(name):
+                self.pr(statusCheckRollup=checks)
+                self.assertEqual(self.auto(), code, self.said.stdout + self.said.stderr)
+
+    def test_a_loop_draft_does_not_stick_when_a_person_decides(self):
+        self.pr(statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.script("verdict.py", "round", "--pr", "7")
+        self.assertTrue(self.draft())
+        done = self.script("land.py", "approved", "7")
+        self.assertEqual((done.returncode, self.draft(), self.called("pr", "merge")), (12, False, []), done.stdout + done.stderr)
+        self.assertIn("land.py approved 7", done.stdout)
+        self.script("verdict.py", "round", "--pr", "7")
+        self.change(isDraft=False, statusCheckRollup=self.DRAFT_RUN)  # the person takes it out by hand, and later makes it a draft again
+        self.auto()
+        self.change(isDraft=True)
+        self.assertEqual((self.auto(), self.draft()), (11, True), "that draft is the person's")
+
     def test_a_persons_own_draft_stays_one_and_a_plan_without_drafts_goes_on(self):
         self.pr(isDraft=True, statusCheckRollup=self.DRAFT_RUN)
         self.record("correctness", "tests", "security", "scope")

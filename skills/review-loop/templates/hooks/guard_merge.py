@@ -36,6 +36,7 @@ READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET 
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
              "Spawn the lens agent (lens-<name>) and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
+PERSONS = re.compile(r"land\.py .*\b(?:approved|promote)\b")  # their ask rules match the start of a command
 DECIDES = {"auto", "approved", "status", "land", "checkpoint", "verify"}
 
 
@@ -170,6 +171,9 @@ def main() -> None:
         if granting:
             ask(GRANT)
         return
+    if any(word.rsplit("/", 1)[-1] in ("heavy", "heavy.py") for words in parsed for word in words) and any(PERSONS.search(" ".join(words)) for words in parsed):
+        block("Blocked by the merge guard: inside `studio.py heavy` no permission rule sees land.py, and this step is a person's. "
+              "Run it on its own, without the wrapper: it takes its own turn.", root=root, tool="Bash", key="land.py in heavy")
     for words in parsed:
         if records_a_verdict(words) and not is_lens:
             block(LENS_ONLY, root=root, tool="Bash", key="verdict.py record")

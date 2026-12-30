@@ -64,7 +64,7 @@ def processes() -> Table:
     """Every process: its parent, group, start time and command. Empty when ps does not answer (a sandbox can refuse it)."""
     try:
         done = subprocess.run(["ps", "-axwwo", "pid=,ppid=,pgid=,lstart=,command="], capture_output=True, text=True, errors="replace",
-                              env={**os.environ, "LC_ALL": "C"}, timeout=20)
+                              env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"}, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return {}
     found = {}
@@ -256,7 +256,9 @@ def session(what: str, by_hand: bool = False) -> Iterator[Watch]:
     try:
         yield watch
     finally:
-        for number in handlers:  # a second signal does not stop the cleaning
+        if handlers:  # a second signal does not stop the cleaning
+            handlers[signal.SIGINT] = signal.getsignal(signal.SIGINT)
+        for number in handlers:
             signal.signal(number, signal.SIG_IGN)
         watch.over.set()
         watch.join()
@@ -325,7 +327,7 @@ def main(argv: list[str]) -> int:
         parser.error("no command after --")
     what = " ".join(command)
     # land.py takes its own turn, after its landing lock: holding one here first could make two runs wait for each other.
-    alone = contextlib.nullcontext() if any(item.endswith("land.py") for item in command) else turn(what)
+    alone = contextlib.nullcontext() if any("land.py" in item for item in command) else turn(what)
     with alone, session(what, by_hand=True) as watch:
         try:
             process = subprocess.Popen(command[0] if len(command) == 1 else command, shell=len(command) == 1, start_new_session=True)

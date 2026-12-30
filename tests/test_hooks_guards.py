@@ -78,6 +78,9 @@ class MergeGuardTests(GuardCase):
             ("python3 scripts/studio/studio.py heavy -- gh pr merge 5", 2),
             ("scripts/studio/heavy.py --timeout 60 -- 'npm test && gh pr merge 5'", 2),
             ("python3 scripts/studio/studio.py heavy -- npm run e2e", 0),
+            ("python3 scripts/studio/studio.py heavy -- scripts/studio/land.py approved 7", 2),
+            ("scripts/studio/heavy.py -- 'scripts/studio/land.py promote'", 2),
+            ("python3 scripts/studio/land.py approved 7", 0),  # its ask rule prompts
             ("gh pr -R o/r merge 5", 2),
             ("gh -R o/r pr merge 5", 2),
             ("gh --repo o/r pr merge 5", 2),

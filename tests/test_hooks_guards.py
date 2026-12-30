@@ -377,7 +377,8 @@ class MergeGuardTests(GuardCase):
         for command in ("D=delegate; python3 scripts/studio/studio.py $D on --until x",
                         "python3 scripts/studio/studio.py $(echo delegate) on", "scripts/studio/studio.py --dir . \"$SUB\" on",
                         "cp scripts/studio/studio.py /tmp/s.py; python3 /tmp/s.py delegate on",
-                        "python3 -c \"import studio; studio.main(['delegate','on'])\""):
+                        "python3 -c \"import studio; studio.main(['delegate','on'])\"",
+                        "python3 -c 'import os; os.system(\"studio.py delegate on\")' studio.py delegate off"):
             with self.subTest(command):
                 self.assertTrue(asks(command))
         for command in ("python3 scripts/studio/studio.py delegate off", "cd app && scripts/studio/studio.py --dir . delegate off",

@@ -1631,13 +1631,19 @@ class AfterRoundOneTests(unittest.TestCase):
                 ("high, no steps", {**new, "severity": "high", "steps": ""}, "merge", "no input or steps"),
                 ("the second reader did not see it", {**new, "severity": "high", "second": "pass"}, "merge", "did not see it"),
                 ("no second reader yet", {**new, "severity": "high"}, "wait", ""),
-                ("open is only a claim", {**new, "open": True}, "merge", "in code round 1 had read")):
+                ("still open, moved by the fix and in other words", {**new, "open": True, "steps": ""}, "fix", ""),
+                ("the same, naming no file", {"severity": "high", "summary": "late", "open": True}, "fix", "")):
             with self.subTest(name):
                 result = self.decide(finding)
                 self.assertEqual(result["decision"], decision, result["reasons"])
                 self.assertEqual([item["summary"] for item in result.get("slices", [])], ["late"] if why else [])
                 self.assertIn(why, " ".join(item["why"] for item in result.get("slices", [])))
                 self.assertEqual("no second reader has looked at correctness finding 1 (late)" in " ".join(result["reasons"]), decision == "wait")
+
+    def test_a_medium_open_finding_of_a_lens_that_had_none_is_only_a_claim(self):
+        new = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late", "steps": "press twice", "open": True}
+        self.assertEqual(self.decide(new, earlier={"correctness": []})["decision"], "merge")
+        self.assertEqual(self.decide({**new, "severity": "high", "steps": ""}, earlier={"correctness": []})["decision"], "fix")
 
     def test_a_high_security_finding_blocks_at_once_in_every_state(self):
         leak = {"severity": "high", "path": "App/Logic/Score.swift", "line": 200, "summary": "a leak"}
@@ -1722,6 +1728,7 @@ class LightStateTests(unittest.TestCase):
                 ("a prototype", self.HEAD + self.OLD + new, "prototype", False),
                 ("production", test, "production", False),
                 ("a line in an old behaviour", self.HEAD + self.OLD + "+- Hero: no\n", "event", False),
+                ("one new id used twice", self.HEAD + self.OLD + new + "+## BH-040 Again\n+\n+- Then: x\n", "event", False),
                 ("a heading that takes an old behaviour's lines", self.HEAD + " ## BH-002 Empty\n+## BH-040 Late\n - Then: a hint\n", "event", False),
                 ("the same id again", self.HEAD + self.OLD + "+## BH-002 Other\n+- Then: nothing\n", "event", False),
                 ("a comment that hides the rest", self.HEAD + self.OLD + "+## BH-040 Late\n+<!--\n" + third, "event", False),

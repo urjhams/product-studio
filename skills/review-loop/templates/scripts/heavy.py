@@ -320,7 +320,8 @@ def stored(command: list[str]) -> int | None:
     case by name is another command, so it runs."""
     git = lambda *args: subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()  # noqa: E731
     with contextlib.suppress(OSError, ValueError, KeyError, AttributeError):
-        if git("status", "--porcelain", "--untracked-files=no"):
+        if any(not line.endswith((".product-studio/fix-slices.jsonl", ".product-studio/runs.jsonl"))  # land.py writes both itself
+               for line in git("status", "--porcelain", "--untracked-files=all").splitlines()):
             return None
         for path in sorted((Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/results" / git("rev-parse", "HEAD")).glob("*.json")):
             kept = json.loads(path.read_text())

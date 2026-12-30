@@ -4,8 +4,10 @@ An invariant is a sentence that must hold after everything the product does: "st
 
 ```markdown
 - Invariants:
-  - INV-001: stock is never negative. Test: `INV-001 stock is never negative`
+  - INV-001: stock is never negative. Test: `test_INV_001_stock_is_never_negative`
 ```
+
+The name is written as the code holds it: `INV-002 a paid order is never edited` for the JavaScript test below, `checkStockIsNeverNegative` for the Swift one.
 
 `team_check.py` names an invariant with no test, or with no planted bug: a warning at an event and in a prototype, a failure in production. Write `none` for a contract that has no invariant.
 

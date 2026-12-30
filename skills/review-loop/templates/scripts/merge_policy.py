@@ -311,7 +311,7 @@ def after_round_one(facts: dict[str, Any], blocking: list[Any]) -> tuple[list[An
         before = [other for other in earlier.get(lens, []) if near(item, other)]
         same = any(other["summary"] == item["summary"] for other in earlier.get(lens, []))  # said again, flag or no flag
         high, why = item.get("severity") in ("high", "critical"), ""
-        if (lens == "security" and high) or lens not in earlier or same or (item.get("open") is True and before):
+        if (lens == "security" and high) or lens not in earlier or same or (item.get("open") is True and (high or earlier[lens])):
             pass
         elif not str(item.get("steps") or "").strip():
             why = "found after round 1, with no input or steps that show it"
@@ -1046,7 +1046,8 @@ def adds_behaviours(item: dict[str, Any]) -> bool:
     lines = [(mark, text) for mark, text in item["lines"] if text.strip()]
     heads = lambda marks: [text for mark, text in lines if mark in marks and text.startswith("#")]  # noqa: E731
     known, new = (set(re.findall(r"BH-\d+", " ".join(heads(marks)))) for marks in (" ", "+"))
-    if item["added"] or item["deleted"] or item["binary"] or not new or new & known \
+    ids = [found[1] for text in heads("+") for found in [re.match(r"## (BH-\d+)", text)] if found]
+    if item["added"] or item["deleted"] or item["binary"] or not new or new & known or len(ids) != len(set(ids)) \
             or any(mark == "-" or (mark == "+" and re.search(r"<!--|-->|```|~~~", text)) for mark, text in item["lines"]) \
             or not all(re.match(r"## BH-\d+\b", text) for text in heads("+")):
         return False

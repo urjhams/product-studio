@@ -30,8 +30,9 @@ The delegate grant (3.10.0), after the event replay: `studio.py delegate on`, th
 a contract change and three branches landed at the same time all reach the integration branch with no person and no pull
 request. Then four cases at checkpoints, which promote by themselves: a new screen the taste lens passes is promoted; one
 it fails becomes a fix slice, is fixed and promoted; a lock.md the builder changes during the run is reported with the old
-and the new line; a test that only checks a function is there does not land its change. None waits for a person, and a
-gate file change is still refused.
+and the new line; a test that only checks a function is there does not land its change. None waits for a person. Then
+a night under a grant for the integration branch alone (3.12.0): three checkpoints pass, the default branch does not
+move, and one `land.py promote` brings it up. A gate file change is still refused.
 """
 from __future__ import annotations
 
@@ -297,6 +298,20 @@ def grant() -> int:
         done = commit("two scores", {"core.py": changed, "tests/t_score.sh": "grep -qF 'return ONE + ONE' core.py\n"})
         check(done.returncode == 0 and on_origin("core.py") == changed, "a test that pins it lands", done.stdout + done.stderr)
         promoted(checkpoint(), "and is promoted")
+
+        # A night under a grant for the integration branch alone (3.12.0): the default branch waits for the morning.
+        on = run_in_terminal([sys.executable, "scripts/studio/studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00+00:00",
+                              "--paid-cap", "0", "--packages", "left-pad", "--domains", ""], repo, env)
+        check(on.returncode == 0 and "`main` waits for you" in on.stdout, "the builder grants the integration branch only", on.stdout + on.stderr)
+        tip = lambda name: sh(repo, "git", "ls-remote", "origin", f"refs/heads/{name}").stdout.split()[0]  # noqa: E731
+        evening = tip("main")
+        for hour in (1, 2, 3):
+            done = commit(f"hour {hour}", {f"app/night{hour}.txt": f"{hour}\n"})
+            report = checkpoint()
+            check(done.returncode == 0 and tip("main") == evening and "The run goes on: only the builder promotes" in report
+                  and "Recommended: yes" in report, f"checkpoint {hour} of the night passes and the default branch waits", done.stdout + report)
+        done = sh(repo, sys.executable, "scripts/studio/land.py", "promote", env=env, check=False)
+        check(done.returncode == 0 and tip("main") == tip("dev") != evening, "one word in the morning promotes the night", done.stdout + done.stderr)
 
         gate_file = {".github/workflows/deploy.yml": "on: push\n"}
         code, out = finish(start(lane("gate-file", gate_file, "a workflow")))

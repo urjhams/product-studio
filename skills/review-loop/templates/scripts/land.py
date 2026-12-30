@@ -32,7 +32,7 @@
   land.py checkpoint           trunk mode: one batch review of the range since the last checkpoint-N
                                tag, findings to fix slices, smoke test, tag checkpoint-N+1, report. A lock.md
                                changed since it was last read is printed first, with old and new lines.
-                               The report asks the person to promote. With a live delegate grant (studio.py delegate) it
+                               The report asks the person to promote. With a delegate grant of scope release it
                                promotes by itself, unless a finding is high or critical, no smoke test is set, a gate file
                                differs or the live check failed twice in a row; then it runs gates.live_cmd and, on a
                                failure, puts the previous version back on the integration and release branches. Under a

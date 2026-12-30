@@ -2368,6 +2368,34 @@ class GrantPromoteTests(LandCase):
         out = self.script("land.py", "checkpoint").stdout
         self.assertIn("confirmed fixed by the same lens: checkpoint-1: taste: label clipped (high)", out)
 
+    def test_a_grant_that_ran_out_during_the_review_still_asks_to_look_at_a_new_screen(self):
+        self.grant(scope="integration", until="2000-01-01T00:00:00+00:00")  # past its time, not yet turned off
+        done = self.screen(confidence="medium")
+        self.assertIn("Recommended: no, not before you have seen it: a new screen since origin/main is not cleared", done.stdout)
+        self.assertIn("a new screen since", (self.repo / ".git/studio/checkpoints/checkpoint-1.json").read_text())
+
+    def test_a_retry_names_no_older_failed_proof_that_its_first_try_passed(self):
+        self.ends_during("release")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.assert_not_promoted(self.checkpoint(), "planted-bugs check did not pass")
+        self.slice("Other.swift")
+        self.assert_not_promoted(self.checkpoint(), "planted-bugs check did not pass")
+        path = self.repo / ".git/studio/checkpoints/checkpoint-2.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "proved": True, "unproven": ""}))  # as after a refused push
+        (self.repo / ".git/end").touch()
+        self.assertIn("Recommended: yes", self.script("land.py", "checkpoint").stdout)
+
+    def test_a_failed_proof_is_named_before_the_findings_are_cut_at_three(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.checkpoint([{**self.HIGH, "summary": text} for text in ("one", "two", "three")])
+        self.grant(scope="integration", until="2000-01-01T00:00:00+00:00")
+        done = self.checkpoint()
+        self.assertIn("this is fixed: checkpoint-1: the planted-bugs check did not pass; ", done.stdout)
+        self.assertIn("this is fixed: checkpoint-1: the planted-bugs check did not pass; ", self.script("land.py", "checkpoint").stdout)
+
     def test_a_verdict_file_that_went_bad_later_stops_no_checkpoint(self):
         self.grant(scope="integration")
         self.slice("Score.swift")

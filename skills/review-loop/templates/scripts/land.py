@@ -2568,7 +2568,7 @@ def checkpoint(project: dict[str, Any]) -> int:
                   f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
             items, unproved, _ = open_items(release)
             if not at and (items or unproved):
-                print(f"Check first that this is fixed: {first_three([*items.values(), *filter(None, [unproved])])}.")
+                print(f"Check first that this is fixed: {first_three([*filter(None, [unproved]), *items.values()])}.")
             return 0
         # The grant is live and the finished work never reached the release branch (a push that failed): try again.
         number, tag = reviewed - 1, f"{CHECKPOINT}{reviewed}"
@@ -2633,11 +2633,11 @@ def checkpoint(project: dict[str, Any]) -> int:
         items, unproved, fixed = open_items(release, tag)
         names = confirmed(items, verdicts, head)
         fixed += [items.pop(name) for name in names]
-        earlier = [*items.values()] + ([unproved] if unproved and not proved else [])
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
         if last == head and not proved and record.is_file():  # tried again, and the grant ended before the proof could run
             before = json.loads(record.read_text())
             proved, unproven = bool(before.get("proved")), str(before.get("unproven") or "")
+        earlier = ([unproved] if unproved and not proved else []) + [*items.values()]  # the proof first: the list is cut at three
         kept = {"tag": tag, "commit": head, "open": severe_findings(verdicts), "proved": proved, "unproven": unproven, "fixed": names}
         record.write_text(json.dumps(kept) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
@@ -2647,7 +2647,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         granted = merge_policy.promotes(grant) and merge_policy.promotes(live)
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
-        screen, fixable = screen_hold(project, *since, head, verdicts) if grant or live else ("", False)
+        # A grant past its time counts here too: it may have run out while the lenses read.
+        screen, fixable = screen_hold(project, *since, head, verdicts) if grant or profile.get("delegate") else ("", False)
         if screen:
             record.write_text(json.dumps({**kept, "open": [*kept["open"], screen]}) + "\n")
         if granted and not why and not screen and not unproven:

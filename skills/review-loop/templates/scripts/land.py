@@ -291,9 +291,11 @@ def review_lines() -> list[str]:
     most = max(last, key=lambda item: len(item["review"]["found"]))
     by_round = [[sum(item["review"]["found"][at][level] for item in last if len(item["review"]["found"]) > at) for level in (0, 1)]
                 for at in range(max(rounds))]
-    lines.append(f"Reviews of the last {len(last)} pull request(s): median {statistics.median(rounds):g} round(s), most {max(rounds)} (#{most['pr']}). "
-                 "Findings, high and medium: " + ", ".join(f"round {at} {high} and {medium}" for at, (high, medium) in enumerate(by_round[:4], 1))
-                 + f". First to last review: median {statistics.median(item['review']['hours'] for item in last):g} h.")
+    if max(rounds) == 1 and not any(by_round[0]):  # nothing found, nothing to say: the report has one screen
+        return lines
+    lines.append(f"Reviews, last {len(last)} changes: rounds median {statistics.median(rounds):g}, most {max(rounds)} (#{most['pr']}); high/medium findings by round "
+                 + ", ".join(f"{high}/{medium}" for high, medium in by_round[:4])
+                 + f"; first to last review {statistics.median(item['review']['hours'] for item in last):g} h.")
     late, every = sum(high for high, _ in by_round[1:]), sum(high for high, _ in by_round)
     if late >= 3 and late * 4 >= every:
         lines.append(f"The first review is too weak: {late} of {every} high findings came after round 1. Make the slices smaller, or give "

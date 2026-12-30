@@ -2327,12 +2327,12 @@ def owner(item: str) -> str:
     return "taste" if is_screen(item) else item.split(": ", 1)[1].split(":", 1)[0]
 
 
-def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: str) -> list[str]:
+def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: str, state: str = "") -> list[str]:
     """The ids the lenses of this checkpoint confirmed as fixed: each by its own lens with high confidence, a screen only by
     the rule that clears one."""
     names = [name for lens, verdict in verdicts.items() if verdict.get("confidence") == "high" for name in verdict.get("fixed", [])
              if name in items and owner(items[name]) == lens]
-    unclear = any(is_screen(items[name]) for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head))
+    unclear = any(is_screen(items[name]) for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head), state)
     return [name for name in dict.fromkeys(names) if not (unclear and is_screen(items[name]))]
 
 
@@ -2405,7 +2405,7 @@ def screen_hold(project: dict[str, Any], since: str, commit: str, head: str, ver
     added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", commit, head, "--").split("\0")
     screens = merge_policy.matching([path for path in added if path], project["profile"].get("merge", {}).get("ui_paths", []))
     basis = taste_basis(head) if screens else {}
-    gap = merge_policy.screen_gap(verdicts, basis) if screens else ""
+    gap = merge_policy.screen_gap(verdicts, basis, str(project.get("state"))) if screens else ""
     if not gap:
         return "", False
     fixable = not merge_policy.basis_gap(basis) and bool(verdicts.get("taste", {}).get("findings"))
@@ -2632,7 +2632,7 @@ def checkpoint(project: dict[str, Any]) -> int:
         record.parent.mkdir(parents=True, exist_ok=True)
         # The question names what the checkpoints before this one found, whatever range this one reviewed.
         items, unproved, fixed = open_items(release, tag)
-        names = confirmed(items, verdicts, head)
+        names = confirmed(items, verdicts, head, str(project.get("state")))
         fixed += [items.pop(name) for name in names]
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
         if last == head and not proved and record.is_file():  # tried again, and the grant ended before the proof could run

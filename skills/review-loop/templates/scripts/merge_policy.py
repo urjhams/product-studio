@@ -190,16 +190,22 @@ CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s
 
 
 GRANT_SCOPES = ("integration", "release")
+PRODUCTION_DAYS = 14  # the longest grant in production, from the day it was given (D-105)
 
 
 def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
     """The delegate grant while it holds, else None. studio.py has the same function; a test keeps them equal."""
     grant = profile.get("delegate") if isinstance(profile, dict) else None
-    if state not in ("event", "prototype") or not isinstance(grant, dict):
+    if state not in ("event", "prototype", "production") or not isinstance(grant, dict):
+        return None
+    if grant.get("state", "" if state == "production" else state) != state:  # it ends with the state it was given in
         return None
     try:
-        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+        until, start = (dt.datetime.fromisoformat(str(grant.get(key, grant.get("until"))).replace("Z", "+00:00")) for key in ("until", "from"))
     except ValueError:
+        return None
+    if state == "production" and ("from" not in grant or grant.get("scope") != "integration" or start.tzinfo is None or until.tzinfo is None
+                                  or start > now or until - start > dt.timedelta(days=PRODUCTION_DAYS)):
         return None
     cap = grant.get("paid_cap_usd")
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
@@ -913,7 +919,8 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
             held.append(named(f"the dependencies in {folder or 'the root'} stay held", gaps))
         else:
             manifests |= {f"{folder}/{name}".lstrip("/") for name in NPM_FILES}
-    unstored = profile.get("isolation", {}).get("real_user_data") is False
+    production = grant.get("state") == "production"  # D-105: there only what can be taken back, so less than at an event
+    unstored = profile.get("isolation", {}).get("real_user_data") is False and not production
     patterns = [*merge_rules.get("sensitive_paths", []), *merge_rules.get("spine_paths", [])]
     for path in every - never:
         covered = {f"**/{name}" for name in NPM_FILES} if path in manifests else set()
@@ -938,8 +945,10 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
         focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
                       for item in parsed for mark, text in item["lines"])
         only_added = not focused and all(adds for found in changes.values() for adds, _ in found)
-        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code):
+        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code and not production):
             cleared["tagged"] = set(changes) - never
+        elif production:
+            held.append("a BH- test that is not only added stays held: in production it waits for the builder")
         else:
             held.append("a BH- test that is not only added stays held: it needs a pass of the tests lens (lens-tests) on this "
                         "commit and no code outside the tests in the same change")
@@ -990,9 +999,11 @@ def basis_gap(basis: Any) -> str:
     return ""
 
 
-def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any) -> str:
+def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any, state: str = "") -> str:
     """Why a live grant leaves a new screen to the builder, or empty: it takes a taste pass with high confidence on this
-    commit, against a board and a reference design the base branch holds."""
+    commit, against a board and a reference design the base branch holds. In production no grant clears one."""
+    if state == "production":
+        return "in production a new screen waits for the builder"
     taste = verdicts.get("taste", {})
     passed = (taste.get("verdict") == "pass" and taste.get("confidence") == "high"
               and not any(item.get("severity") in BLOCKING_SEVERITIES for item in taste.get("findings", [])))
@@ -1199,7 +1210,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
     # 3.10.0: under a live grant the taste lens judges a new screen, and its findings go to the fixer.
-    uncovered = screen_gap(verdicts, facts.get("taste_basis")) if granted and screens else ""
+    production = granted and facts["grant"].get("state") == "production"
+    uncovered = screen_gap(verdicts, facts.get("taste_basis"), "production" if production else "") if granted and screens else ""
     fixable = list(lens_doubt) + ([unpinned] if unpinned else [])  # what an agent can answer of a taste change under a grant
     # A taste change that needs a UI proof and has none never lands on its own.
     if taste and review.get("ui_proof", "off") != "off":
@@ -1213,7 +1225,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(named("a new screen, which the builder judges", screens))
         if uncovered:
             notes.append(f"delegate grant: {uncovered}")
-            if taste_doubt and not basis_gap(facts.get("taste_basis")):
+            if taste_doubt and not production and not basis_gap(facts.get("taste_basis")):
                 fixable.append(doubt[-1])
     based = matching(files, list(TASTE_BASIS)) if facts.get("grant") else []
     if based:
@@ -1292,7 +1304,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A taste finding is never cleared, and under a grant it waits for no person: the fixer, then a fix slice. A spine
     # change the grant did not clear, another kind of doubt, or a finding only a person rules on still stacks.
     only_taste = set(failed) <= {"taste"} and all(lens == "taste" for lens, _ in findings)
-    if granted and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
+    if granted and not production and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used < limit:
             return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])

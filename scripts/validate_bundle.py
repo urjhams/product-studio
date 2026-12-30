@@ -54,7 +54,7 @@ ALWAYS_FROZEN_CHARS = 5982
 # number to come down when its brief shrinks, and for a brief that reaches 90% to be listed here at its count.
 FROZEN_BRIEFS = {"skills/review-loop/templates/agents/lens-correctness-tests.md": 388,  # D-082
                  "skills/review-loop/templates/agents/lens-correctness.md": 363,  # D-082
-                 "skills/review-loop/templates/agents/lens-tests.md": 382,  # D-082
+                 "skills/review-loop/templates/agents/lens-tests.md": 381,  # D-094
                  "skills/ideation-lab/agents/idea-critic.md": 377, "skills/review-loop/templates/agents/lens-taste.md": 372,
                  "skills/review-loop/templates/agents/lens-security-scope.md": 365}
 STATES = ("event", "prototype", "production")

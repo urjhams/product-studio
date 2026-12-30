@@ -478,7 +478,7 @@ class ProfileTests(unittest.TestCase):
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.
         for state in studio.PRESETS:
-            self.assertEqual(studio.compile_profile(state)["review"]["fixer_rounds"], 2)
+            self.assertEqual(studio.compile_profile(state)["review"]["fixer_rounds"], 2 if state == "production" else 1)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             studio.save(root, studio.new_project("Demo", "production", "max"))

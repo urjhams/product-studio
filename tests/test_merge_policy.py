@@ -1563,7 +1563,7 @@ class GrantScreenTests(unittest.TestCase):
             with self.subTest(name):
                 first = self.decide(taste=self.FAIL, **changes)
                 self.assertEqual(first["decision"], "fix", first["reasons"])
-                self.assertIn("fixer round 1 of 2", first["reasons"][-1])
+                self.assertIn("fixer round 1 of 1", first["reasons"][-1])
                 self.assertNotIn("slices", first)
                 done = self.decide(taste=self.FAIL, fix_rounds=2, **changes)
                 self.assertEqual(done["decision"], "hold", done["reasons"])
@@ -1660,6 +1660,53 @@ class AfterRoundOneTests(unittest.TestCase):
         self.assertTrue(said({**self.OLD, "open": True}))
         self.assertTrue(said(near))
         self.assertFalse(said({**near, "severity": "high", "line": 200}))
+
+
+class LightStateTests(unittest.TestCase):
+    """D-105: at an event and in a prototype one fixer round, then medium findings are fix slices. Production has two."""
+    MEDIUM = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 3, "summary": "a slow path"}
+
+    def decide(self, finding, state="event", rounds=0, **changes):
+        verdicts = [verdict("correctness", "fail", findings=[finding]), *CLEAN_VERDICTS[1:], verdict("demo-impact")]
+        return merge_policy.decide(facts(**{"state": state, "verdicts": verdicts, "fix_rounds": rounds, **changes}), profile(state))
+
+    def test_one_round_then_a_medium_finding_lands_with_a_slice_when_the_smoke_test_passed(self):
+        for state in ("event", "prototype"):
+            with self.subTest(state):
+                self.assertEqual(self.decide(self.MEDIUM, state)["decision"], "fix")
+                for smoke, decision in ((None, "hold"), ("failed: x", "hold"), ("is not set", "hold"), ("passed", "merge")):
+                    result = self.decide(self.MEDIUM, state, 1, smoke=smoke)
+                    self.assertEqual(result["decision"], decision, (smoke, result["reasons"]))
+                    self.assertIn("open after the last fixer round", result["slices"][0]["why"])
+
+    def test_a_high_finding_is_held_by_name_and_production_keeps_two_rounds(self):
+        high = {**self.MEDIUM, "severity": "high", "summary": "it loses the draft"}
+        held = self.decide(high, rounds=1, smoke="passed")
+        self.assertEqual(held["decision"], "hold")
+        self.assertIn("high correctness: it loses the draft", held["reasons"][-1])
+        self.assertEqual([self.decide(self.MEDIUM, "production", rounds)["decision"] for rounds in (0, 1, 2)], ["fix", "fix", "hold"])
+
+    def test_a_contract_change_still_waits_for_the_builder_after_its_round(self):
+        spine = {"files": ["docs/agent/CONTRACTS.md"]}
+        self.assertEqual(self.decide(self.MEDIUM, **spine)["decision"], "fix")
+        after = self.decide(self.MEDIUM, rounds=1, smoke="passed", **spine)
+        self.assertEqual((after["decision"], len(after["slices"])), ("stack", 1), after["reasons"])
+
+    def test_a_missing_test_takes_no_round_unless_it_is_the_hero_flow_or_a_spine_change_in_production(self):
+        absent = {**self.MEDIUM, "summary": "no test for the empty list", "missing_test": True}
+        for state, finding, changes, decision in (
+                ("event", absent, {}, "merge"), ("prototype", absent, {}, "merge"), ("production", absent, {}, "merge"),
+                ("event", {**absent, "hero": True}, {}, "fix"), ("event", {**absent, "summary": "no test for BH-001"}, {}, "fix"),
+                ("event", {**absent, "severity": "high"}, {}, "fix"), ("production", {**absent, "missing_test": False}, {}, "fix"),
+                ("production", absent, {"files": ["docs/agent/CONTRACTS.md"]}, "stack")):
+            with self.subTest(state=state, finding=finding, changes=changes):
+                result = self.decide(finding, state, **changes)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual("slices" in result, decision == "merge")
+
+    def test_a_project_that_set_its_own_rounds_keeps_them(self):
+        self.assertEqual([studio.compile_profile(state)["review"]["fixer_rounds"] for state in ("event", "prototype", "production")], [1, 1, 2])
+        self.assertEqual(studio.compile_profile("event", {"review": {"fixer_rounds": 3}})["review"]["fixer_rounds"], 3)
 
 
 if __name__ == "__main__":

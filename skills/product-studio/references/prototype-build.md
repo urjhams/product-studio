@@ -6,7 +6,7 @@ Light automated gates and review lenses are ON. Agents run them, so they cost to
 
 - Integration: `trunk`. A leaf slice lands on the integration branch (`dev` by default) with `scripts/studio/land.py commit -m "<message>" -- <paths>`, after the free gate (format, secrets, build, tests, then the smoke test). No pull request.
 - A sensitive path or a spine change (an intent file, a `BH-` tagged test, or an irreversible class such as a schema, a migration, auth or payments) is refused by `land.py commit` and goes through a pull request and the merge policy, `trunk_gate`, which stacks it for the builder. A stacked spine change is named in the checkpoint report for the builder's ruling.
-- A leaf finding (`profile.review.leaf_doubt` is `next_slice`) becomes a fix slice for the next slice: no fixer loop, nothing stacks.
+- A leaf finding (`profile.review.leaf_doubt` is `next_slice`) becomes a fix slice for the next slice. A pull request gets one fixer round; then it lands with its medium findings as fix slices when the smoke test passes, and a high one holds it.
 - Review: `checkpoint`, daily. `scripts/studio/land.py checkpoint` asks for one batch review of the range since the last `checkpoint-N` tag, turns findings into fix slices (`.product-studio/fix-slices.jsonl`), runs the smoke test, tags `checkpoint-N+1`, and reports with at most 3 questions. The first asks the builder to promote the tag to testers.
 - Lenses: correctness, security; taste when the range touches UI.
 - Smoke test: the hero flow, `profile.gates.smoke_cmd`. While it is empty, the report says so.

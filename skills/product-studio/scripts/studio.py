@@ -247,6 +247,8 @@ PRESETS: dict[str, dict[str, Any]] = {
     ),
 }
 
+PRESETS["event"]["review"]["fixer_rounds"] = 1  # D-105: one round, then it lands with the medium findings as fix slices
+
 # A prototype starts as an event: one question, a short timebox, no CI. It differs only where its goal does.
 PRESETS["prototype"] = {
     **copy.deepcopy(PRESETS["event"]),
@@ -261,7 +263,7 @@ PRESETS["prototype"] = {
     "timebox_days": 14,
     "revisit_when": "the validation question is answered",
 }
-PRESETS["prototype"]["review"] = {"lenses": ["correctness", "security", "taste"], "fixer_rounds": 2,
+PRESETS["prototype"]["review"] = {"lenses": ["correctness", "security", "taste"], "fixer_rounds": 1,
                                   "timing": "checkpoint", "leaf_doubt": "next_slice",
                                   "mutation": "off", "doubt": "off", "sources": "off", "ui_proof": "hero"}
 # A prototype has no submission, so no video: the one preset field that follows the goal and not the event.

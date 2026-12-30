@@ -329,6 +329,26 @@ def after_round_one(facts: dict[str, Any], blocking: list[Any]) -> tuple[list[An
     return blocks, unread, later, twice
 
 
+LIGHT = ("event", "prototype")  # one fixer round, then a medium finding is a fix slice (D-105)
+
+
+def put_off(state: str, change: str, spent: bool, blocking: list[Any]) -> tuple[list[Any], list[dict[str, Any]], bool]:
+    """(what still blocks, the medium findings that become fix slices, whether one of them was left after the last round).
+    A missing test takes no round, unless it is about the hero flow, or in production the change is spine."""
+    blocks, later, left = [], [], False
+    for found in blocking:
+        lens, _, item = found
+        hero = item.get("hero") is True or re.search(r"\bBH-001\b|\bhero\b", str(item.get("summary")), re.IGNORECASE)
+        absent = item.get("missing_test") is True and (not hero if state in LIGHT else state == "production" and change != "spine")
+        if item.get("severity") != "medium" or not (absent or (state in LIGHT and spent)):
+            blocks.append(found)
+            continue
+        left = left or not absent
+        later.append({"lens": lens, **item, "why": "a missing test is a fix slice, never a round" if absent
+                      else f"medium, open after the last fixer round: in this state ({state}) it lands and the report counts it"})
+    return blocks, later, left
+
+
 def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
     """The profile's lenses, taste only when a file is UI. Under a live grant the tests lens counts too: nothing is
     rewritten, so the project's own list is back when the grant ends."""
@@ -1267,6 +1287,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]
     blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
     blocking, unread, later, twice = after_round_one(facts, blocking)
+    state, spent = str(facts.get("state") or ""), int(facts.get("fix_rounds", 0)) >= round_limit(review)
+    blocking, put, left_open = put_off(state, change, spent, blocking)
+    later += put
+    unread, twice = ([found for found in part if found in blocking] for part in (unread, twice))
     for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails
         if any(name == lens for name, _, item in every if item.get("severity") in BLOCKING_SEVERITIES) and lens not in {name for name, _, _ in blocking}:
             failed.remove(lens)
@@ -1286,6 +1310,11 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # A high security finding, or any other that blocks already, does not wait for the second reader.
     second = "no second reader has looked at " + "; ".join(f"{lens} finding {index + 1} ({item['summary']})" for lens, index, item in unread) \
         + ": start another lens agent than the one that found it" if unread and len(unread) == len(blocking) else ""
+    # A medium finding is left behind only where the hero flow works (D-105). land.py runs the smoke test and asks again.
+    smoke = f"medium findings are left open and the hero smoke test {facts.get('smoke') or 'has not run'}: it is held" \
+        if left_open and kind != "spine" and facts.get("smoke") != "passed" else ""
+    if smoke:
+        doubt.append(smoke)
     # 3.10.0: under a live grant the product code must be pinned by a test (facts["drill"], land.py's own run).
     granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
         and not facts.get("diff_missing") and not facts.get("files_missing")
@@ -1301,9 +1330,11 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(str(facts["slow_loop"]))
     if never:
         doubt.append(named("never delegated, so the grant does not cover it", never))
+    ruling = ""
     if change == "spine":
         if kind == "spine":
-            doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it")
+            ruling = f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it"
+            doubt.append(ruling)
         # A spine change the grant cleared is judged by facts["drill"] above: the store's record, written by that run,
         # would send it to the builder on the second look at the same commit.
         if not (granted and kind != "spine"):
@@ -1441,6 +1472,15 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
             and set(doubt) <= {unpinned, *lens_doubt, *absent}:
         slices = [{"lens": "tests", "severity": "medium", "summary": asked}, *[{"lens": lens, **item} for lens, item in findings]]
         return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices + later}
+    # D-105: at an event and in a prototype a finding gets its fixer round, on a spine change before the person rules on it.
+    if state in LIGHT and policy in STACKING and lens_doubt and set(doubt) <= {*lens_doubt, ruling, smoke}:
+        if not spent:
+            return answer("fix", doubt + [f"a finding goes to the fixer: fixer round {int(facts.get('fix_rounds', 0)) + 1} of {round_limit(review)}"])
+        if not ruling:
+            return answer("hold", doubt + ["held after the last fixer round: " + "; ".join(
+                f"{item['severity']} {lens}: {item['summary']}" for lens, item in findings)])
+    if smoke and doubt == [smoke]:
+        return answer("hold", doubt)
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

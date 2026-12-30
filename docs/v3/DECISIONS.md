@@ -1645,3 +1645,7 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Unread is not dropped:** a late finding with steps and no second reader makes `auto` answer wait, so leaving the reader out cannot land it. A high or critical security finding never waits for one.
 - **The second reader is another lens agent** (`verdict.py record --second`), because the merge guard already lets only lens agents record. `lens-doubt` has no shell and is installed in production only. Which agent answered is not checked.
 - **Same place twice:** the same file within 10 lines, by the same lens. The next patch is a fresh agent's, or the part comes out. The rounds left do not change.
+- **Event and prototype:** one fixer round, on a spine change too, then medium findings become fix slices and the pull request lands when `profile.gates.smoke_cmd` passes on that commit. No smoke test set: held. A high finding: held and named. A spine change the grant does not clear still waits for the builder after that round (choice 3).
+- **Against agent-skills 0.6.21** (choice 4): it fixes before the merge, because later rarely comes, and allows a deferred finding with a reason. Here the reason is in each slice, and the report counts the open ones.
+- **A missing test** is marked by the lens (`missing_test`), so an unmarked one still blocks. The marker only ever moves a medium finding.
+- **Production keeps 2 rounds.** A project that set `fixer_rounds` itself keeps its number; a compiled 3.12.0 file keeps 2 until it is compiled again.

@@ -31,7 +31,7 @@ A reason is one of two kinds.
 |---|---|---|
 | No lens required | the list of required lenses is not empty; an empty list reviews nothing | `profile.review.lenses` |
 | A lens is missing | every required lens has a verdict on the head commit | `profile.review.lenses` |
-| A lens failed, or a finding is open | no verdict is a fail; no finding of medium severity or higher | none; where the fixer answers it, `profile.review.fixer_rounds` sets how many rounds (2 by default, at most 3) |
+| A lens failed, or a finding is open | no verdict is a fail; no finding of medium severity or higher | none; where the fixer answers it, `profile.review.fixer_rounds` sets how many rounds (1 at an event and in a prototype, 2 in production, at most 3) |
 | Size | additions plus deletions are at most 400 | `profile.merge.max_diff_lines=600` |
 | Sensitive paths | none touched (list below) | `profile.merge.sensitive_paths=["vault/**"]` adds to the list; nothing removes from it |
 | Spine | the change is not spine: no intent file, no `BH-` tagged test, no spine path (see "Spine, taste and leaf") | `profile.merge.spine_paths` and `spine_paths` in `.product-studio/team.json` add to the path list; nothing removes from it |
@@ -64,7 +64,9 @@ Routine state in the project file (D-029) is what `studio.py` writes in the norm
 | A doubt | hold | hold | hold | hold | stack |
 | Only a lens doubt, on a leaf, with `leaf_doubt` `fixer` | hold | hold | hold | hold | fix (hold once the fixer rounds are used up) |
 
-`trunk_gate` decides a pull request exactly as `stack_on_doubt` does. In trunk mode only a sensitive or spine change opens one, so it is stacked for a person.
+`trunk_gate` decides a pull request as `stack_on_doubt` does, with one difference at an event and in a prototype (D-105): a finding gets one fixer round (`profile.review.fixer_rounds`; a project that set its own number keeps it). After it a medium finding becomes a fix slice with the reason, and the pull request lands when the hero smoke test passes on that commit; no smoke test set means held. A high finding holds it, by name. A spine change still waits for the person, after that round.
+
+A missing test (`"missing_test": true`) is a fix slice, never a round, unless it is about the hero flow. In production it blocks on a spine change only.
 
 ## Spine, taste and leaf
 

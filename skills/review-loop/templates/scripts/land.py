@@ -1110,7 +1110,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "pr": info["number"], "head": head, "draft": info.get("isDraft", False),
         "labels": [label["name"] for label in info.get("labels", [])],
         "files": files, "files_missing": files_missing, "policy_from_base": project is not None,
-        "stacked_head": stacked_head(info["number"]),
+        "stacked_head": stacked_head(info["number"]), "state": (project or local).get("state"),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": gate_state(info, head),
         "base_kind": base_kind(base, rules, *copies),
@@ -1299,6 +1299,7 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc)) if base == rules.get("integration_branch", "dev") else None
     required = merge_policy.required_lenses(profile, files, grant)
     heads = [item for item in round_heads(info["number"]) if item != head]
+    absent = 'A test that is missing: add "missing_test": true, and "hero": true when it is about the hero flow. It becomes a fix slice, not a round.'
     if not heads:
         large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not verdicts_at(head) else ""
         if large:
@@ -1306,7 +1307,7 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
             return EXIT["hold"]
         todo = [lens for lens in required if lens not in verdicts_at(head)]
         print(f"Round 1 of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
-              f"git diff {tip[:12]}...{head[:12]}.")
+              f"git diff {tip[:12]}...{head[:12]}.\n{absent}")
         return 0
     before, start = last_verdicts(heads), heads[-1]
     kept = carried(info["number"], files, head, tip, rules)
@@ -1319,7 +1320,7 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
         print(f"Each reads only the fix, git diff {start[:12]}..{head[:12]}, and answers two questions: is each finding below closed, "
               "and did the fix break something?")
         print('A finding below that is not closed is recorded again with "open": true. A new one blocks only with "steps", the input or '
-              'steps that show it, and after a second lens agent followed them (verdict.py record --second). A high security finding always blocks.')
+              'steps that show it, and after a second lens agent followed them (verdict.py record --second). A high security finding always blocks. ' + absent)
     for lens in todo:
         if lens not in before:
             print(f"- {lens}: it has not read this change yet, so it reads all of it: git diff {tip[:12]}...{head[:12]}")
@@ -1395,6 +1396,18 @@ def old_contract(files: list[str], head: str, tip: str) -> str:
     return ""
 
 
+def hero_smoke(head: str, profile: dict[str, Any]) -> str:
+    """"passed", or why the smoke test does not vouch for this commit (D-105)."""
+    command = str(profile.get("gates", {}).get("smoke_cmd") or "").strip()
+    if not command:
+        return "is not set (studio.py set profile.gates.smoke_cmd=<command>)"
+    why = unclean(head)
+    if why:
+        return f"did not run: {why}. Check out {head[:12]} and run auto again"
+    passed, note = run_commands([command])
+    return "passed" if passed else f"failed: {one_line(note, 160)}"
+
+
 def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> int:
     info, facts, notes, project = gather(pr, project)
     if approved:
@@ -1414,6 +1427,9 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         return EXIT["wait"]
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))
+        result = merge_policy.decide(facts, project["profile"])
+    if any("hero smoke test has not run" in item for item in result["doubt"]) and len(result["doubt"]) == 1 and not dry_run:
+        facts["smoke"] = hero_smoke(facts["head"], project["profile"])
         result = merge_policy.decide(facts, project["profile"])
     # The tests above take long: a grant that ended or was turned off meanwhile clears nothing.
     if facts.get("grant") and not origin_grant(info["baseRefName"]):

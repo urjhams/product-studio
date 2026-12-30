@@ -4306,6 +4306,31 @@ class LaterRoundTests(LandCase):
         self.assertEqual([(item["summary"], "round 1" in item["why"] or "second reader" in item["why"]) for item in slices],
                          [("a30 is wrong", True), ("a35 is odd", True)])
 
+    def test_at_an_event_the_medium_findings_left_land_as_slices_once_the_smoke_test_passed(self):
+        def event(doc: dict, smoke: str) -> None:
+            doc.update(state="event")
+            doc["profile"]["review"].update(fixer_rounds=1)
+            doc["profile"]["gates"].update(smoke_cmd=smoke)
+        left = [{"severity": "medium", "path": "Score.swift", "line": 1, "summary": "a slow path", "open": True}]
+        for smoke, code, said in (("", 11, "the hero smoke test is not set"), ("false", 11, "the hero smoke test failed"), ("true", 0, "merged #7")):
+            with self.subTest(smoke):
+                (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")  # the slices of the pass before
+                self.change_base_project(lambda doc: event(doc, smoke))  # noqa: B023
+                self.pr()
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                self.assertEqual(self.script("land.py", "auto", "7").returncode, 13)
+                self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+                self.push({"Score.swift": f"let score = {len(smoke)}\n"})
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                done = self.script("land.py", "auto", "7")
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertIn("open after the last fixer round", slices[-1]["why"])
+
     def test_a_change_over_the_limit_is_split_before_the_first_lens(self):
         self.change_base_project(lambda doc: studio.set_value(doc, "profile.merge.max_diff_lines", "20"))
         big = "".join(f"let a{n} = {n}\n" for n in range(25))

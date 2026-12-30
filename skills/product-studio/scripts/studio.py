@@ -24,6 +24,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -176,7 +177,8 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
         # areas (D-096): [{"name", "paths", "cmd"}]. With a list, a change runs the suites of the areas it touches in place of
         # the full suite; a file no area covers runs the full suite, and so do a checkpoint and a promotion. Empty: as before.
-        "testing": {"fast_cmd": "", "e2e_trigger": [], "areas": []},
+        # fast_budget_s and ci_budget_min (D-097): what the fast loop and a pull request's CI may take before the loop says so.
+        "testing": {"fast_cmd": "", "e2e_trigger": [], "areas": [], "fast_budget_s": 60, "ci_budget_min": 10},
         # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
         "lead": {"model": "fable", "effort": "high", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
@@ -412,6 +414,10 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     if not isinstance(trigger, list) or not all(isinstance(p, str) and p for p in trigger):
         raise ValueError(f"invalid testing.e2e_trigger: {trigger!r} (expected a list of path globs)")
     check_areas(testing.get("areas"))
+    for key in ("fast_budget_s", "ci_budget_min"):
+        value = testing.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 100_000:
+            raise ValueError(f"invalid testing.{key}: {value!r} (expected a number above 0)")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -593,7 +599,7 @@ def load(root: Path) -> dict[str, Any]:
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
-          or "areas" not in doc["profile"].get("testing", {})  # D-070, D-096: an older file gets the empty test fields
+          or {"areas", "fast_budget_s", "ci_budget_min"} - set(doc["profile"].get("testing", {}))  # D-070, D-096, D-097: an older file gets the defaults
           or {"live_cmd", "setup_cmd"} - set(doc["profile"].get("gates", {}))  # a 3.9.0 file gets them empty
           or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
@@ -2010,11 +2016,64 @@ def _keep_lock(root: Path, integration: str) -> None:
 LOOP_TIMEOUT = 30 * 60  # as land.py stops a gate command
 
 
+def _run_loop(command: str, cwd: Path, limit: float) -> tuple[int, float, str]:
+    """(exit code, seconds, output) of one test command, killed with all it started after `limit` seconds."""
+    import signal
+
+    started = time.monotonic()
+    with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
+        process = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
+        try:
+            code = process.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            code = process.wait()
+        seconds = round(time.monotonic() - started, 1)
+        out.seek(0)
+        return code, seconds, out.read().decode(errors="replace")
+
+
+def _record_loop(root: Path, command: str, seconds: float, passed: bool) -> None:
+    path = runs_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"time": now(), "task": "measure the fast loop", "gates": [{"cmd": command, "s": seconds, "ok": passed}]}) + "\n")
+
+
+MEASURE_LIMIT = 300  # seconds: the first measurement stops here; five minutes is over any fast loop
+
+
+def loop_line(root: Path, profile: dict[str, Any]) -> str:
+    """The newest passing fast loop against its budget, from the trace; empty without one."""
+    seconds, budget = times(root)["fast_loop_s"], profile["testing"]["fast_budget_s"]
+    if seconds is None:
+        return ""
+    return f"the fast loop takes {seconds:g} s, " + (
+        f"within its budget of {budget:g} s" if seconds <= budget else
+        f"over its budget of {budget:g} s: make it faster, set a faster profile.testing.fast_cmd, or raise profile.testing.fast_budget_s")
+
+
+def measure(root: Path, profile: dict[str, Any], once: bool) -> str:
+    """Run the fast loop here and say its seconds (D-097). With `once`, empty when there is no loop or the trace has a run
+    of it. Seen in a builder's web project: the loop grew for weeks and nobody had a number to compare it with."""
+    command = fast_loop(root)
+    if not command:
+        return "" if once else "no fast loop: set profile.testing.fast_cmd or profile.gates.test_cmd"
+    if once and any(gate.get("cmd") == command for item in runs(root) if isinstance(item.get("gates"), list)
+                    for gate in item["gates"] if isinstance(gate, dict)):
+        return ""
+    code, seconds, said = _run_loop(command, root, MEASURE_LIMIT)
+    _record_loop(root, command, seconds, not code)
+    if code:
+        why = f"was stopped after {MEASURE_LIMIT} s" if seconds >= MEASURE_LIMIT else f"failed after {seconds:g} s: {one_line(said[-300:], 200)}"
+        return f"the fast loop `{one_line(command, 80)}` {why}"
+    return loop_line(root, profile)
+
+
 def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
     """Why the fast loop does not pass in a fresh worktree of origin/<integration>, set up as land.py and the drill set
     one up; empty when it does. A loop that only passes in this checkout lands nothing."""
-    import signal
-
     ref = f"refs/remotes/origin/{integration}"
     gates = profile["gates"]
     setup = str(gates.get("setup_cmd", "")).strip()
@@ -2028,17 +2087,11 @@ def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
             return f"no worktree could be made: {one_line(said)}"
         try:
             for command in filter(None, (setup, loop)):
-                with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
-                    process = subprocess.Popen(command, shell=True, cwd=tree, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
-                                               env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
-                    try:
-                        code = process.wait(timeout=LOOP_TIMEOUT)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        code = process.wait()
-                    out.seek(0)
-                    if code:
-                        return f"`{command}` failed: {one_line(out.read().decode(errors='replace')[-300:], 200)}"
+                code, seconds, said = _run_loop(command, tree, LOOP_TIMEOUT)
+                if command == loop:
+                    _record_loop(root, loop, seconds, not code)
+                if code:
+                    return f"`{command}` failed: {one_line(said[-300:], 200)}"
         finally:
             _git(root, "worktree", "remove", "--force", str(tree))
     return ""
@@ -2289,6 +2342,8 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
             why = fresh_loop(root, integration, profile)
             check(not why, f"the fast loop passes in a fresh worktree of origin/{integration}" + (f": {why}" if why else ""),
                   "name what a fresh worktree needs in profile.gates.setup_cmd, or add one passing test")
+            if not why:
+                check(True, loop_line(root, profile))
         planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
         check(True, f"{MUTANTS} is on origin/{integration}" if planted else
               f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
@@ -3199,6 +3254,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    p = sub.add_parser("measure", help="run the fast loop once and say its seconds against profile.testing.fast_budget_s")
+    p.add_argument("--once", action="store_true", help="only when the trace holds no run of it: what the scaffold calls")
     p = sub.add_parser("ci-gate", help="production with no CI: write .github/workflows/studio-gate.yml from the template; with a workflow, print the steps to add")
     p.add_argument("--template", type=Path, required=True, help="graduate's templates/studio-gate.yml")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
@@ -3436,6 +3493,9 @@ def main(argv: list[str] | None = None) -> int:
             if hits:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
+        if args.command == "measure":
+            print(measure(root, doc["profile"], args.once))
+            return 0
         if args.command == "ci-gate":
             print(ci_gate(root, doc, args.template))
             return 0

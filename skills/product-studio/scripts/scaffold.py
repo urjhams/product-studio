@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -48,7 +49,7 @@ RELEASED_STUDIO = {
     "78c5275b993c4902bc3059495a2b6914f82ccf2d702b48b9c2780f195e9ddd62": "3.8.1",  # ebc1f11, the last change to studio.py before 3.8.1 (D-074, D-075)
     "6e59758b9dfdf43302fc2ec0a25fa03f0aab45456e786cb4f0218eeef22994de": "3.9.0",  # 32d6b02, the last change to studio.py before 3.9.0 (D-077, D-080, D-084)
     "edf3570291c51c58711305bdead41f1bf210ea71722168a134364ccf2e491fc9": "3.10.0",  # setup_cmd and the preflight checks of the second review, the last change to studio.py before 3.10.0 (D-091)
-    "7711b485f8a088ee7e333fd8a10536d429a5622b63c60c3e82ab3abc8d9b9593": "3.11.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
+    "47a34583d5ce101afc3f3a0af519a3e310d6bd42d053fb6e87d8ba970e3c1c1c": "3.11.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.
@@ -537,6 +538,11 @@ def main(argv: list[str] | None = None) -> int:
         code = install(dest, module_dir.resolve(), extra, force=args.force, dry_run=args.dry_run)
         if code:
             return code
+    if not args.dry_run and (dest / "scripts/studio/land.py").is_file():  # D-097: a first number to compare later ones with
+        said = subprocess.run([sys.executable, str(Path(__file__).with_name("studio.py")), "--dir", str(dest), "measure", "--once"],
+                              capture_output=True, text=True).stdout.strip()
+        if said:
+            print(said)
     return 0
 
 

@@ -2331,17 +2331,17 @@ def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
     return "the release gate is not met" if release_gate(project) is not None else ""
 
 
-def screen_hold(project: dict[str, Any], release: str, head: str, verdicts: dict[str, dict[str, Any]]) -> tuple[str, bool]:
-    """Why a live grant does not promote a new screen since the release branch, or empty, and whether a fix slice can
+def screen_hold(project: dict[str, Any], since: str, commit: str, head: str, verdicts: dict[str, dict[str, Any]]) -> tuple[str, bool]:
+    """Why a live grant does not clear a new screen since `since` (at `commit`), or empty, and whether a fix slice can
     answer it (merge_policy.screen_gap; the board and the reference are read from the commit origin holds)."""
-    added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", fetched(release), head, "--").split("\0")
+    added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", commit, head, "--").split("\0")
     screens = merge_policy.matching([path for path in added if path], project["profile"].get("merge", {}).get("ui_paths", []))
     basis = taste_basis(head) if screens else {}
     gap = merge_policy.screen_gap(verdicts, basis) if screens else ""
     if not gap:
         return "", False
     fixable = not merge_policy.basis_gap(basis) and bool(verdicts.get("taste", {}).get("findings"))
-    return merge_policy.named(f"a new screen since {release} is not cleared ({gap})", screens), fixable
+    return merge_policy.named(f"a new screen since {since} is not cleared ({gap})", screens), fixable
 
 
 def restore(previous: str, head: str, release: str, integration: str, tag: str) -> tuple[str, str]:
@@ -2506,7 +2506,9 @@ def checkpoint(project: dict[str, Any]) -> int:
     # A grant promotes with nobody reading the report, so everything a promotion would move is reviewed again: an
     # earlier checkpoint held for a finding is not passed over, and neither is work brought back after a restore, which
     # the release branch no longer holds though the last checkpoint is in its history.
-    if reviewed and live and run("git", "diff", "--quiet", last, f"origin/{release}", check=False).returncode != 0:
+    # Under a grant for the integration branch alone the builder reads and promotes, so each range starts at the last one:
+    # the release branch may wait for days, and the whole of it would be read again at every checkpoint.
+    if reviewed and merge_policy.promotes(live) and run("git", "diff", "--quiet", last, f"origin/{release}", check=False).returncode != 0:
         base = f"origin/{release}"
     # -z: a quoted name would match no UI path, so its lens would never be asked for.
     files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
@@ -2556,7 +2558,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         grant = origin_grant(integration)
         granted = merge_policy.promotes(grant)  # a grant for the integration branch alone leaves this to the builder
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
-        screen, fixable = screen_hold(project, release, head, verdicts) if granted and not why else ("", False)
+        since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
+        screen, fixable = screen_hold(project, *since, head, verdicts) if grant and not why else ("", False)
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
         if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
@@ -2566,7 +2569,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             if granted and (why or screen or unproven):
                 lines.append(f"Not promoted under the delegate grant: {why or screen or unproven}.")
             # What a fix slice answers waits for no person under a grant: it is the next work.
-            if fixable:
+            if granted and fixable:
                 lines.append("The run goes on: the taste findings are fix slices, and the next checkpoint looks again.")
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")

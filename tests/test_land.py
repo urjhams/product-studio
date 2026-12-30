@@ -4283,6 +4283,29 @@ class LaterRoundTests(LandCase):
                 self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
                 (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
 
+    def test_a_late_finding_waits_for_its_second_reader_and_a_medium_one_becomes_a_slice(self):
+        self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(40))})
+        self.first_round()
+        self.push({"Score.swift": "let a0 = 5\n" + "".join(f"let a{n} = {n}\n" for n in range(1, 40))})
+        late = [{"severity": "high", "path": "Score.swift", "line": 30, "summary": "a30 is wrong", "steps": "read a30"},
+                {"severity": "medium", "path": "Score.swift", "line": 35, "summary": "a35 is odd", "steps": "read a35"}]
+        self.record("security")
+        self.record("correctness", verdict="fail", findings=late)
+        waits = self.script("land.py", "auto", "7")
+        self.assertEqual(waits.returncode, 12, waits.stdout)
+        self.assertIn("no second reader has looked at correctness finding 1 (a30 is wrong)", waits.stdout)
+        second = lambda number, answer: self.script("verdict.py", "record", "--lens", "correctness", "--second", number,  # noqa: E731
+                                                    "--verdict", answer, "--confidence", "high")
+        self.assertIn("has no finding 3", second("3", "fail").stderr)
+        self.assertEqual(second("1", "fail").returncode, 0)
+        self.assertNotIn(self.decision()["decision"], ("merge", "wait"))
+        self.assertEqual(second("1", "pass").returncode, 0)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([(item["summary"], "round 1" in item["why"] or "second reader" in item["why"]) for item in slices],
+                         [("a30 is wrong", True), ("a35 is odd", True)])
+
     def test_a_change_over_the_limit_is_split_before_the_first_lens(self):
         self.change_base_project(lambda doc: studio.set_value(doc, "profile.merge.max_diff_lines", "20"))
         big = "".join(f"let a{n} = {n}\n" for n in range(25))

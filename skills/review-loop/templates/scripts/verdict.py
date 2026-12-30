@@ -7,6 +7,8 @@ again. The lens that did the review records its own verdict; nobody records one 
 a commit they did not review.
 
   verdict.py record --lens tests --verdict pass --confidence high [--findings - < the JSON list] [--fixed checkpoint-1.2]
+  verdict.py record --lens tests --second 1 --verdict fail --confidence high   # another lens agent followed the steps of
+                                  # finding 1 of the tests lens and saw it; pass: it did not
   verdict.py show [--sha <sha>]
   verdict.py round --pr 12        # counts fixer rounds, one per head commit; exits 1 when the limit is used up
 """
@@ -95,6 +97,8 @@ def main() -> int:
     p.add_argument("--findings", help="a JSON file holding a list of findings, or - for stdin")
     p.add_argument("--fixed", default="", help="comma-separated: findings of earlier checkpoints that you checked in the code at "
                    "this commit and that are fixed, by the ids land.py checkpoint printed for your lens")
+    p.add_argument("--second", type=int, metavar="N", help="after round 1: answer finding N of this lens as its second reader. "
+                   "fail: you followed its steps and saw it; pass: you did not")
     p = sub.add_parser("show")
     p.add_argument("--sha")
     p = sub.add_parser("round")
@@ -121,6 +125,16 @@ def main() -> int:
             raise SystemExit("error: --fixed takes ids as land.py checkpoint prints them, such as checkpoint-1.2")
         sha = git("rev-parse", "HEAD")
         target = store() / "verdicts" / sha / f"{args.lens}.json"
+        if args.second is not None:
+            listed = json.loads(target.read_text())["findings"] if target.is_file() else []
+            if not 1 <= args.second <= len(listed):
+                raise SystemExit(f"error: the {args.lens} lens has no finding {args.second} on {sha[:12]}")
+            seen = target.parent / "second" / target.name
+            answers = json.loads(seen.read_text()) if seen.is_file() else {}
+            seen.parent.mkdir(parents=True, exist_ok=True)
+            seen.write_text(json.dumps({**answers, listed[args.second - 1]["summary"]: args.verdict}, indent=2) + "\n")
+            print(f"second reader, {args.lens} finding {args.second}: {'seen' if args.verdict == 'fail' else 'not seen'} on {sha[:12]}")
+            return 0
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps({
             "lens": args.lens, "sha": sha, "verdict": args.verdict, "confidence": args.confidence,

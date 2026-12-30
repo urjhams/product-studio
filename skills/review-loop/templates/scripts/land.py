@@ -214,6 +214,35 @@ def last_verdicts(heads: list[str]) -> dict[str, dict[str, Any]]:
     return {lens: verdict for head in heads for lens, verdict in verdicts_at(head).items()}
 
 
+def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[str, Any]:
+    """What merge_policy.after_round_one reads: each lens's blocking findings of the rounds before, the lines the fixes
+    changed since round 1, and on each finding of this head its second reader's answer. Empty in round 1."""
+    heads = [item for item in round_heads(number) if item != head]
+    shown = run("git", "diff", "-U0", "--no-renames", "--no-ext-diff", heads[0], head, "--", check=False) if heads else None
+    if shown is None or shown.returncode:
+        return {}
+    earlier: dict[str, list[dict[str, Any]]] = {}
+    for at in heads:
+        for lens, verdict in verdicts_at(at).items():
+            earlier.setdefault(lens, []).extend(item for item in verdict["findings"] if item["severity"] in merge_policy.BLOCKING_SEVERITIES)
+    lines: dict[str, list[list[int]]] = {path: [] for path in changed_between(heads[0], head)}
+    path = ""
+    for line in shown.stdout.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:].rstrip("\t").strip('"')
+        hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+        if hunk and path in lines:
+            lines[path].append([int(hunk[1]), int(hunk[1]) + max(int(hunk[2] or 1), 1) - 1])
+    for verdict in verdicts:
+        try:
+            answers = json.loads((store() / "verdicts" / head / "second" / f"{verdict['lens']}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        for item in verdict["findings"]:
+            item["second"] = answers.get(item["summary"])
+    return {"earlier": earlier, "fix_lines": lines}
+
+
 def carried(number: Any, files: list[str], head: str, tip: str, rules: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The passes of earlier rounds that still say something of this head (D-105): the fix changed only files that lens had
     read, and nothing sensitive or spine. The security lens reads every fix, so its pass is never carried."""
@@ -1144,6 +1173,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     if kept:
         facts["verdicts"] += kept.values()
         notes.append("passes carried over, the fix stays in what these lenses read: " + ", ".join(sorted(kept)))
+    facts.update(after_first(info["number"], head, facts["verdicts"]))
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", tip, "--", *GATE_PATHS, check=False).returncode == 0
     if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
@@ -1288,7 +1318,12 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
     if todo:
         print(f"Each reads only the fix, git diff {start[:12]}..{head[:12]}, and answers two questions: is each finding below closed, "
               "and did the fix break something?")
+        print('A finding below that is not closed is recorded again with "open": true. A new one blocks only with "steps", the input or '
+              'steps that show it, and after a second lens agent followed them (verdict.py record --second). A high security finding always blocks.')
     for lens in todo:
+        if lens not in before:
+            print(f"- {lens}: it has not read this change yet, so it reads all of it: git diff {tip[:12]}...{head[:12]}")
+            continue
         open_ = [item for item in before.get(lens, {}).get("findings", []) if item.get("severity") in merge_policy.BLOCKING_SEVERITIES]
         print(f"- {lens}: " + ("; ".join(f"{item['severity']} {item.get('path', '')}:{item.get('line', '')} {item['summary']}" for item in open_)
                               or "no finding of its own is open, so only the second question"))
@@ -2454,7 +2489,7 @@ def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) 
             seen.add((head, lens, item.get("summary")))
             added.append({"id": f"FX-{len(known) + len(added) + 1:03d}", "checkpoint": tag, "sha": head, "lens": lens,
                           "severity": item.get("severity"), "summary": item.get("summary"), "path": item.get("path", ""),
-                          "line": item.get("line"), "fix": item.get("fix", ""), "status": "open", "at": stamp})
+                          "line": item.get("line"), "fix": item.get("fix", ""), **({"why": item["why"]} if item.get("why") else {}), "status": "open", "at": stamp})
     if added:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:

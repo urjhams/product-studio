@@ -1611,5 +1611,56 @@ class SelfPatchTests(unittest.TestCase):
                         self.assertEqual(got["decision"], "stack", policy)
 
 
+class AfterRoundOneTests(unittest.TestCase):
+    """D-105: what still blocks once every lens has read the whole change."""
+    OLD = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 50, "summary": "the score starts at 1"}
+
+    def decide(self, *findings, lens="correctness", state="production", **changes):
+        verdicts = [item for item in CLEAN_VERDICTS if item["lens"] != lens] + [verdict(lens, "fail", findings=list(findings))]
+        given = {"verdicts": verdicts, "fix_rounds": 1, "fix_lines": {"App/Logic/Score.swift": [[50, 52]]},
+                 "earlier": {"correctness": [self.OLD], "tests": [], "security": [], "scope": []}, **changes}
+        return merge_policy.decide(facts(**given), profile(state))
+
+    def test_a_late_finding_blocks_only_when_it_is_shown_seen_twice_and_high_or_in_the_fix(self):
+        new = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late", "steps": "press twice"}
+        for name, finding, decision, why in (
+                ("still open", {**self.OLD, "open": True}, "fix", ""),
+                ("medium, in code round 1 read", new, "merge", "in code round 1 had read"),
+                ("medium, in the fix", {**new, "line": 51, "second": "fail"}, "fix", ""),
+                ("high, in code round 1 read", {**new, "severity": "high", "second": "fail"}, "fix", ""),
+                ("high, no steps", {**new, "severity": "high", "steps": ""}, "merge", "no input or steps"),
+                ("the second reader did not see it", {**new, "severity": "high", "second": "pass"}, "merge", "did not see it"),
+                ("no second reader yet", {**new, "severity": "high"}, "wait", ""),
+                ("open is only a claim", {**new, "open": True}, "merge", "in code round 1 had read")):
+            with self.subTest(name):
+                result = self.decide(finding)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual([item["summary"] for item in result.get("slices", [])], ["late"] if why else [])
+                self.assertIn(why, " ".join(item["why"] for item in result.get("slices", [])))
+                self.assertEqual("no second reader has looked at correctness finding 1 (late)" in " ".join(result["reasons"]), decision == "wait")
+
+    def test_a_high_security_finding_blocks_at_once_in_every_state(self):
+        leak = {"severity": "high", "path": "App/Logic/Score.swift", "line": 200, "summary": "a leak"}
+        for state in ("event", "prototype", "production"):
+            for checks in ("green", "pending"):
+                with self.subTest(state=state, checks=checks):
+                    result = self.decide(leak, lens="security", state=state, checks=checks)
+                    self.assertNotIn(result["decision"], ("merge",) if checks == "pending" else ("merge", "wait"))
+                    self.assertNotIn("slices", result)
+
+    def test_round_one_a_lens_that_had_not_read_and_unknown_facts_block_as_before(self):
+        late = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late"}
+        for name, changes in (("round 1", {"earlier": None}), ("no lines", {"fix_lines": None}), ("a new lens", {"earlier": {"tests": []}})):
+            with self.subTest(name):
+                self.assertEqual(self.decide(late, **changes)["decision"], "fix")
+
+    def test_a_second_failure_in_one_place_is_no_third_patch(self):
+        said = lambda finding: "failed twice in one place" in " ".join(self.decide(finding)["reasons"])  # noqa: E731
+        near = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 52, "summary": "now it starts at 2", "steps": "open it", "second": "fail"}
+        self.assertTrue(said({**self.OLD, "open": True}))
+        self.assertTrue(said(near))
+        self.assertFalse(said({**near, "severity": "high", "line": 200}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,7 @@ A change to a sensitive path is not forbidden. It is stacked, so a person looks 
 ## Verdicts
 
 - A verdict is stored outside the working tree, under the repository's git directory, keyed by commit: `<git dir>/studio/verdicts/<sha>/<lens>.json`. A new commit has none.
+- After round 1 (D-105) a finding blocks when it is one of the earlier rounds that is still open (`"open": true` at the same place, or the same summary), or when it carries `steps`, a second lens agent saw it, and it is high or lies in what the fixes changed. Anything else becomes a fix slice with the reason. A high or critical security finding always blocks. The script cannot tell which lens agent was the second reader; the session starts another one.
 - A pass cannot carry a finding of medium severity or higher. `verdict.py` refuses it.
 - Only a lens agent records a verdict. The `guard_merge` hook reads which agent is calling and blocks the rest, and it blocks any direct write to the store. Label: ci-enforced in Claude Code. On other hosts this is advisory, and a self-review must not be recorded as a lens verdict.
 - Fixer rounds are counted per pull request in the same store. `verdict.py round --pr <n>` exits 1 when they are used up: 2 by default, at most 3 (`profile.review.fixer_rounds`). `--limit` only lowers that number.

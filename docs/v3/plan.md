@@ -289,6 +289,20 @@ Built on `dev` at 3.10.0 from the builder's written order, "less waiting", and i
 | 3.11-10 | `v3.11/10-review-fixes` | The seven findings of the release review | D-095, D-096, D-098, D-101 |
 | 3.11-11 | `v3.11/11-release` | Version 3.11.0, README, this plan and the results | D-102 |
 
+## v3.12.0 (2026-12-30)
+
+Built on `dev` at 3.11.0 from the builder's order, a delegate grant for the integration branch only. One branch each, stacked.
+
+| v3.12 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.12-01 | `v3.12/01-scope` | The grant names its scope; the checkpoint promotes only under `release` | D-103 |
+| 3.12-02 | `v3.12/02-range` | Under the narrow scope each checkpoint reviews what landed since the last | D-103 |
+| 3.12-03 | `v3.12/03-question` | The promotion question names what every waiting checkpoint left open | D-103 |
+| 3.12-04 | `v3.12/04-run-text` | The run's prompt and goal leave promotion out; `promote` runs the live check | D-103 |
+| 3.12-05 | `v3.12/05-replay-docs` | A night under the narrow grant in `replay event`; the documents | D-103 |
+| 3.12-06 | `v3.12/06-review-fixes` | The findings of the release review | D-103 |
+| 3.12-07 | `v3.12/07-release` | Version 3.12.0, README, this plan and the results | D-104 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

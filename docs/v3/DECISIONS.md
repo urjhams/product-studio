@@ -1606,3 +1606,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Against agent-skills 0.6.21, compared before building:** nothing goes against it. Its shipping skill wants a way back before a release, and its git skill wants branches that do not drift for long. The gap between the two branches is the one a project without a grant has today; the card counts it.
 - **The release review of 3.12.0** found no way for the release branch to move under the narrow scope, and six faults, all fixed, each of the first five with a test: a failed proof was gone from the question at the next checkpoint; a grant widened while a checkpoint ran promoted what only a narrow range had reviewed (now it asks, and the next one reviews from the release branch); an uncleared screen was not kept when another reason held the promotion; `promote`, run again after a failed live check, named the same version as the one before; a checkpoint recorded by 3.11.0 lost its high findings (they are read from its verdicts now); three README lines were wrong for the default scope. No review of these fixes ran.
 - **Production never gets a grant,** of any scope.
+
+## D-104 Version 3.12.0 (2026-12-30)
+
+- **What is in it:** D-103, a delegate grant that covers the integration branch only.
+- **Why a minor version:** a new option with a new default. `delegate on` without `--scope` no longer promotes; a grant that is on keeps what it was given for. A 3.11.0 project file loads unchanged.
+- **What a project meets without a grant:** the promotion question keeps the high findings of earlier checkpoints until a promotion, and `land.py promote` runs `gates.live_cmd` where it is set. Production merges as before.
+- **Review:** one release review, its findings in D-103. No review of the fixes.

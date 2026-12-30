@@ -579,6 +579,24 @@ The gate on the release tree, on Python 3.12.12: `python3 -m pytest -q`, 1,043 p
 
 Not verified in 3.11.0: nothing ran in a real Claude Code session or on real GitHub. The workflow template was read and checked as text and its picks were run, but no Actions run has shown its drafts, its cancelled runs, its machines side by side or its cache. The wrapper ended real processes in the tests; simulators, emulators and containers were stand-ins. The `SubagentStop` hook, the advice text of `friction_log.py` and `CLAUDE_CODE_SUBAGENT_EFFORT` act as the documentation of Claude Code says, not as seen. The Vitest reader of the waiting list was run by hand once, on Vitest 4.1.12. No project has measured yet how much waiting this saves.
 
+## v3.12.0
+
+A delegate grant for the integration branch only, on `dev` at 3.11.0. The decisions are D-103 and D-104. Paid runs: none.
+
+| v3.12 layer | Gate that passed | Tests that prove it |
+|---|---|---|
+| 3.12-01 | the touched test files and the validator, then the gate below; D-103 | test_studio, test_land, test_modules |
+| 3.12-02 | the touched test files and the validator, then the gate below; D-103 | test_land |
+| 3.12-03 | the touched test files and the validator, then the gate below; D-103 | test_land |
+| 3.12-04 | the touched test files and the validator, then the gate below; D-103 | test_land, test_studio |
+| 3.12-05 | the touched test files and the validator, then the gate below; D-103 | `replay event`, test_bundle, test_replay |
+| 3.12-06 | the touched test files and the validator, then the gate below; D-103 | test_land |
+| 3.12-07 | the touched test files and the validator, then the gate below; D-104 | test_release: test_all_three_manifests_say_3_12_0, test_the_readme_lists_what_a_3_11_0_project_must_change |
+
+The gate on the tree of 3.12-07, on Python 3.12.12: `python3 -m pytest -q`, 1,059 passed and 2,245 subtests passed in 42 min 20 s, the replays on Python 3.9 among them; `validate_bundle.py --report --budget`, `evals/run.py policy`, `replay event` (with both grant scenarios) and `replay production` pass. Always loaded is unchanged (5,982 characters). After it came only this paragraph.
+
+Not verified in 3.12.0: no model has run a night under a grant of either scope, and nothing ran in a real Claude Code session or on real GitHub. The tests use scratch repositories and a fake `gh`, and the word `delegate on` reads was typed through a pseudo-terminal. The live check was a shell command on the checkout, never a public address. The migration from 3.11.0 was tried in scratch folders, its pull request was not. No review ran after the fixes of the release review.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

@@ -2530,6 +2530,20 @@ class RetroAndMemoryTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.startswith("Retro due")
 
+    def test_a_long_chain_is_one_row_with_its_minutes_and_is_said_once_at_the_next_session(self):
+        for state in studio.PRESETS:
+            with self.subTest(state), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                studio.save(root, studio.new_project("Demo", state, "max"))
+                start = dt.datetime(2026, 12, 27, 1, 0, tzinfo=dt.timezone.utc)
+                lines = [{"ts": (start + dt.timedelta(seconds=10 * n)).isoformat(), "event": "PostToolUseFailure", "tool": "Read", "key": "out/a.json", "reason": "x"}
+                         for n in range(738)] + [{"ts": (start + dt.timedelta(hours=9)).isoformat(), "tool": "Read", "key": "out/a.json", "reason": "x"}]
+                (root / ".product-studio/friction.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+                (row,) = studio.friction(root)
+                self.assertEqual((row["count"], row["minutes"]), (739, 122.8))
+                self.assertIn("for 123 minutes: Read `out/a.json`", studio.card(root))
+                self.assertNotIn("minutes: Read", studio.card(root))
+
     def test_one_session_in_five_without_friction(self):
         root = self.project()
         self.assertEqual([self.due(root) for _ in range(10)], [False] * 4 + [True] + [False] * 4 + [True])

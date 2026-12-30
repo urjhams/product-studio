@@ -63,6 +63,7 @@ Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 wai
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import datetime as dt
 import fcntl
@@ -86,6 +87,7 @@ from typing import Any, Callable
 
 sys.dont_write_bytecode = True  # a __pycache__ beside this script would make the tree look dirty
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import heavy  # noqa: E402
 import merge_policy  # noqa: E402
 
 GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json", ".product-studio/project.json")
@@ -350,6 +352,7 @@ def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | No
             "no_check": [r["detail"] for r in rows if r["status"] == "no_check"]}
 
 
+@heavy.turn("revert-and-rerun")
 def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any], waited: bool = False) -> str:
     """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit, and once per commit that takes
     an id off the waiting list. Off the spine: skipped."""
@@ -360,8 +363,9 @@ def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[s
     if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
         print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
         started = time.monotonic()
-        run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
-            "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
+        with heavy.session("revert-and-rerun"):
+            run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
+                "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
         DRILL_TIMES.append(time.monotonic() - started)
     return mutation_status(head)
 
@@ -399,12 +403,17 @@ def setup_command(gates: dict[str, Any]) -> str:
     return str(gates.get("setup_cmd") or "").strip()
 
 
+HEAVY: set[str] = set()  # the full suite and the areas' suites: one at a time on this machine (D-098). The fast loop waits for nothing
+
+
 def loops(profile: dict[str, Any]) -> tuple[str, str]:
     """(the fast test loop, the whole suite), each falling back to the other."""
     full = str(profile.get("gates", {}).get("test_cmd") or "").strip()
+    HEAVY.update({full, *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])})
     return str(profile.get("testing", {}).get("fast_cmd") or "").strip() or full, full
 
 
+@heavy.turn("revert-and-rerun")
 def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -> tuple[str, str]:
     """Revert-and-rerun for the product code this change holds: (status, reason), ("", "") when it holds none. The answer
     is this run's own output, never the store's record, which any session can write. Only "pinned" lands, and its reason
@@ -457,6 +466,7 @@ def names_test(commit: str, item: str) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+@heavy.turn("the waiting list")
 def put_back(command: str, setups: tuple[str, ...], gone: tuple[str, ...], fork: str, head: str) -> dict[str, str]:
     """In a temporary worktree at this commit, with the tests as they were before the change: the loop passes, and with one
     id back on the list it fails and names it. The change's own tests stay out, because any of them, a dummy one included,
@@ -519,6 +529,7 @@ def send_back(head: str, why: str) -> None:
 MUTANTS = "docs/agent/mutants.json"
 
 
+@heavy.turn("the planted bugs")
 def planted_gaps(profile: dict[str, Any], head: str, release: str) -> list[str]:
     """Every planted bug the fast loop does not fail on, or why none could be tried. A mutant the release branch holds
     still runs while the line it breaks is there, so deleting a survivor hides nothing."""
@@ -881,37 +892,34 @@ def citation_command(gates: dict[str, Any]) -> str:
     script = Path(__file__).resolve().parent / "citation_check.py"
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
 
-
 def timed(command: str | list[str]) -> subprocess.CompletedProcess[str]:
-    """One gate command in the project root, in its own process group: after GATE_TIMEOUT it dies with everything in that
-    group (exit 124). A string runs in the shell. The output goes to files, not pipes: a child in a session of its own
-    survives the kill, and reading its end of a pipe would hold the landing lock as long as it lives."""
+    """One gate command in the project root, in its own process group. After GATE_TIMEOUT it is stopped (exit 124), and whatever
+    ended it, all it started ends with it (D-101). A string runs in the shell. The output goes to files, not pipes: reading a
+    pipe's end would hold the landing lock as long as anything holds the other one."""
     with tempfile.TemporaryFile("a+b") as out, tempfile.TemporaryFile("a+b") as err:
         def read(handle: Any) -> str:
             handle.seek(0)
             return handle.read().decode(errors="replace")
 
-        process = subprocess.Popen(command, shell=isinstance(command, str), stdout=out, stderr=err, cwd=root(), start_new_session=True)
-        try:
-            process.wait(timeout=GATE_TIMEOUT)
-            return subprocess.CompletedProcess(command, process.returncode, read(out), read(err))
-        except BaseException as stopped:  # an interrupt too: its own group does not get the terminal's signal
+        late = ""
+        with heavy.session(command if isinstance(command, str) else shlex.join(command)) as watch:
+            process = subprocess.Popen(command, shell=isinstance(command, str), stdout=out, stderr=err, cwd=root(), start_new_session=True)
+            watch.group = process.pid
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            if not isinstance(stopped, subprocess.TimeoutExpired):
-                raise
-            process.wait()
-            return subprocess.CompletedProcess(command, 124, read(out), f"{read(err)}\ntimed out after {GATE_TIMEOUT} seconds")
+                process.wait(timeout=GATE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                late = f"\ntimed out after {GATE_TIMEOUT} seconds"
+        code = 124 if late else process.wait()
+        return subprocess.CompletedProcess(command, code, read(out), read(err) + late)
 
 
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
     """Each set command in the project root, timed for the trace; the first failure ends it, with the tail of its output."""
     for command in commands:
         if command:
-            started = time.monotonic()
-            done = timed(command)
+            with heavy.turn(command) if str(command) in HEAVY else contextlib.nullcontext():  # its wait is in no number
+                started = time.monotonic()
+                done = timed(command)
             GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
             SLOWEST[str(command)] = slowest_files(done.stdout)  # a command can be a list
             if done.returncode != 0:
@@ -1761,7 +1769,7 @@ def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
             return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    tests = test_commands(profile, files) if every_suite(profile) else [gates["test_cmd"]]
+    tests = test_commands(profile, files) if every_suite(profile) else [loops(profile)[1]]
     return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd")])
 
 

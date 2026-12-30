@@ -121,4 +121,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        import heavy
+    except ImportError:  # land.py runs this file alone, from a temporary folder, inside its own turn and session
+        sys.exit(main())
+    with heavy.turn("the planted bugs"), heavy.session("the planted bugs"):
+        sys.exit(main())

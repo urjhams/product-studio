@@ -821,7 +821,7 @@ class LandTests(LandCase):
 
     def leaf_doubt_goes_to_the_fixer(self) -> None:
         """Production's setting on the base branch, where the policy is read."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
+        self.change_base_project(lambda doc: (doc.update(state="production"), doc["profile"]["review"].update(leaf_doubt="fixer", fixer_rounds=2)))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
@@ -839,6 +839,11 @@ class LandTests(LandCase):
         self.leaf_doubt_goes_to_the_fixer()
         for _ in range(2):
             self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+            sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a fix")
+            self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+            self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertIn("park it as a Q-", done.stdout)
@@ -862,6 +867,8 @@ class LandTests(LandCase):
     def test_a_spine_change_posts_a_low_finding_and_one_outside_the_diff(self):
         """D-004: on a spine change no filter applies; every finding reaches the builder, one per message."""
         self.pr(files=[{"path": "db/schema.sql"}])
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a nit", "path": "db/schema.sql"},
                                        {"severity": "high", "summary": "elsewhere", "path": "App/Other.swift"}])
@@ -894,11 +901,13 @@ class LandTests(LandCase):
     def test_without_a_fixer_no_retro_log_and_no_ticket_is_written(self):
         """D-004, narrowed to production: a prototype keeps every finding on the pull request."""
         self.pr()
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift"},
                                                        {"severity": "high", "summary": "elsewhere", "path": "App/Parser.swift"}])
         done = self.script("land.py", "auto", "7")
-        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertNotIn("gh issue create", done.stdout)
         self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
         self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
@@ -1119,6 +1128,20 @@ class ReportTests(LandCase):
         self.trace(task="c", **{"class": "spine"}, outcome="landed")
         self.trace(task="d", outcome="landed")  # a line the lead added: no class, not a leaf run
         self.assertIn("auto-land rate: 50%", self.script("land.py", "summary").stdout)
+
+    def test_the_report_says_what_the_reviews_cost_and_when_the_first_one_is_too_weak(self):
+        self.trace(task="a", pr=3, outcome="landed", review={"found": [[0, 0]], "hours": 0.0})
+        self.assertNotIn("Reviews, last", self.script("land.py", "summary").stdout)
+        (self.repo / ".product-studio/runs.jsonl").unlink()
+        for pr, found, hours in ((4, [[2, 5]], 0.2), (5, [[1, 3], [0, 1]], 2.0), (6, [[9, 9]], 9.0), (6, [[2, 4], [1, 2], [1, 0]], 5.0)):
+            self.trace(task="a", pr=pr, outcome="landed", review={"found": found, "hours": hours})
+        (self.repo / ".product-studio/fix-slices.jsonl").write_text('{"id": "FX-001", "status": "open"}\n{"id": "FX-002", "status": "done"}\n')
+        said = self.script("land.py", "summary").stdout
+        self.assertIn("Open fix slices: 1.", said)
+        self.assertIn("Reviews, last 3 changes: rounds median 2, most 3 (#6); high/medium findings by round 5/12, 1/3, 1/0; first to last review 2 h.", said)
+        self.assertNotIn("too weak", said)
+        self.trace(task="b", pr=7, outcome="landed", review={"found": [[0, 1], [1, 0]], "hours": 1.0})
+        self.assertIn("The first review is too weak: 3 of 8 high findings came after round 1.", self.script("land.py", "summary").stdout)
 
     def test_nothing_waiting_is_a_pass_and_unknown_numbers_say_n_a(self):
         done = self.script("land.py", "summary")
@@ -1852,7 +1875,7 @@ class TrunkTests(LandCase):
         self.assertEqual(self.remote("main"), main)
 
 
-GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": []}
+GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": [], "scope": "release"}
 BASIS = {".product-studio/taste-board.md": "- [ ] the route name is readable at arm's length\n",
          ".product-studio/reference/README.md": "- home: the list of routes\n",
          ".product-studio/reference/home-phone.png": "phone\n", ".product-studio/reference/home-desktop.png": "desktop\n"}
@@ -1873,6 +1896,90 @@ def npm_files(name: str) -> dict[str, str]:
     entry = {"version": "1.3.0", "resolved": f"https://registry.npmjs.org/{name}/-/{name}-1.3.0.tgz", "integrity": "sha512-x"}
     lock = {"lockfileVersion": 3, "packages": {"": package, f"node_modules/{name}": entry}}
     return {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)}
+
+
+class EventLandingTests(LandCase):
+    """D-105: at an event what only adds lands without a pull request and is named, and a late checkpoint is said."""
+    MODE = ()
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        path = self.repo / ".product-studio/project.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "state": "event"}))
+        (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/agent/BEHAVIORS.md").write_text("# Behaviors\n\n## BH-002 Empty\n\n- Then: a hint\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "an event")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def commit(self, path: str, text: str) -> subprocess.CompletedProcess[str]:
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+        return self.script("land.py", "commit", "-m", "Say when it is late", "--", path)
+
+    def test_an_added_behaviour_and_test_land_named_and_an_edited_one_is_refused(self):
+        old = (self.repo / "docs/agent/BEHAVIORS.md").read_text()
+        done = self.commit("docs/agent/BEHAVIORS.md", old + "\n## BH-040 Late\n\n- Then: it says so\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("it only adds BH- tests or behaviours (docs/agent/BEHAVIORS.md), so it landed like a leaf", done.stdout)
+        self.assertNotIn("delegate grant", done.stdout)
+        self.assertEqual(self.commit("Tests/LateTests.swift", "// BH-040\nfunc testLate() {}\n").returncode, 0)
+        kept = [json.loads(line)["why"] for line in (self.repo / ".git/studio/cleared.jsonl").read_text().splitlines()]
+        self.assertEqual(kept, ["adds in docs/agent/BEHAVIORS.md", "adds in Tests/LateTests.swift"])
+        self.assertNotEqual(self.commit("Tests/LateTests.swift", "// BH-040\nfunc testLate() { skip() }\n").returncode, 0)
+
+    def test_a_landing_runs_the_slow_files_of_what_it_touches_and_the_checkpoint_reads_them(self):
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["testing"]["areas"] = [{"name": "web", "paths": ["web/**"], "cmd": "true", "slow": {"files": ["web/e2e/**"], "cmd": "sh {file}"}},
+                                              {"name": "api", "paths": ["api/**"], "cmd": "true"}]
+        path.write_text(json.dumps(doc))
+        (self.repo / "web/e2e").mkdir(parents=True)
+        (self.repo / "web/e2e/menu.sh").write_text('echo run >> "$FAKE_GH/slow"\n')
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "areas")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        runs = lambda: len((self.fake / "slow").read_text().splitlines()) if (self.fake / "slow").exists() else 0  # noqa: E731
+        for name, count in (("api/list.swift", 0), ("web/menu.swift", 1)):
+            done = self.commit(name, "let a = 1\n")
+            self.assertEqual((done.returncode, runs()), (0, count), done.stdout + done.stderr)
+        self.assertEqual((self.script("land.py", "verify", "--all").returncode, runs()), (0, 1), "the landing's run is stored for its commit")
+        self.assertEqual(self.commit("web/e2e/new.sh", "exit 1\n").returncode, 11, "a new slow file runs before it lands")
+        (self.repo / "web/e2e/new.sh").unlink()
+        sh(self.repo, "git", "mv", "web/e2e/menu.sh", "web/e2e/first.sh")
+        done = self.script("land.py", "commit", "-m", "rename it", "--", "web/e2e")
+        self.assertEqual((done.returncode, runs()), (0, 3), done.stdout + done.stderr)
+        # The checkpoint: a stray file is said before anything runs, and another agent's run is a wait, not a failure.
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "next")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        (self.repo / "stray.txt").write_text("x\n")
+        done = self.script("land.py", "checkpoint")
+        self.assertIn("their result needs a clean checkout: it holds changes that are not in the commit: stray.txt", done.stderr)
+        self.assertEqual((self.script("heavy.py", "--", "sh web/e2e/first.sh").returncode, runs()), (0, 4), "nor does a stored result answer for it")
+        (self.repo / "stray.txt").unlink()
+        self.record(*re.search(r"by these lenses: (.+)\.", self.script("land.py", "checkpoint").stdout)[1].split(", "))
+        lock = self.repo / ".git/studio/results" / f"{sh(self.repo, 'git', 'rev-parse', 'HEAD')}.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 12, done.stdout + done.stderr)
+        self.assertNotIn("Not tagged", done.stdout)
+        self.assertEqual(self.script("land.py", "checkpoint").returncode, 0)
+
+    def test_a_late_checkpoint_is_said_at_each_landing_and_in_the_card(self):
+        self.assertNotIn("The checkpoint is late", self.commit("Score.swift", "let score = 5\n").stdout)
+        (self.repo / "Old.swift").write_text("let old = 1\n")
+        sh(self.repo, "git", "add", "-A")
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"{int(time.time()) - 5 * 3600} +0000"}):
+            sh(self.repo, "git", "commit", "-q", "-m", "landed five hours ago")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        said = "has waited 5 hours for its review, and this state asks for one every 3"
+        self.assertIn(said, self.commit("Score.swift", "let score = 6\n").stdout)
+        self.assertIn(said, studio.card(self.repo))
+        sh(self.repo, "git", "tag", "checkpoint-1")
+        self.assertNotIn(said, studio.card(self.repo))
 
 
 class TrunkGrantTests(LandCase):
@@ -2232,6 +2339,17 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), self.remote("dev"))
         self.assertEqual(self.called("pr", "create"), [])
 
+    def test_the_promotion_question_lists_what_the_grant_cleared(self):
+        self.grant(scope="integration")
+        for name, text in npm_files("left-pad").items():
+            (self.repo / name).write_text(text)
+        done = self.script("land.py", "commit", "-m", "Add left-pad", "--", *npm_files("left-pad"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("the delegate grant cleared this", done.stdout)
+        done = self.checkpoint()
+        self.assertIn("Promote checkpoint-1 to main?", done.stdout)
+        self.assertRegex(done.stdout, r"nobody asked: 1\n +- [0-9a-f]{7} Add left-pad: sensitive paths: package-lock.json, package.json")
+
     def test_a_grant_for_the_integration_branch_never_moves_the_release_branch(self):
         self.grant(scope="integration")
         main = self.remote("main")
@@ -2246,6 +2364,23 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), main)
         self.assertEqual(self.script("land.py", "promote").returncode, 0)  # the builder's click
         self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_a_grant_that_names_no_scope_leaves_the_release_branch_to_the_builder_and_says_so_once(self):
+        def unscoped(doc: dict) -> None:
+            for profile in (doc["profile"], doc["overrides"]["profile"]):
+                del profile["delegate"]["scope"]  # as before 3.12.0, when every grant promoted
+        self.person(unscoped)
+        main = self.remote("main")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Tagged checkpoint-1. main has not moved", done.stdout)
+        self.assertIn("Promote checkpoint-1 to main? Recommended: yes", done.stdout)
+        self.assertIn("This grant names no scope", done.stdout)
+        self.assertIn("delegate on --until 2999-01-01T00:00:00+00:00 --paid-cap 0 --packages left-pad --domains '' --scope release", done.stdout)
+        self.slice("Other.swift")
+        self.assertNotIn("names no scope", self.checkpoint().stdout, "said once")
+        self.assertEqual(self.remote("main"), main)
 
     def test_under_a_narrow_grant_each_checkpoint_reviews_only_what_landed_since_the_last(self):
         self.grant(scope="integration")
@@ -2844,6 +2979,27 @@ class LandBranchTests(LandCase):
                          [("slice one", "landed"), ("slice three", "landed"), ("slice two", "failed")])
         self.assertIn("nothing to land", self.land("one")[1])
 
+    def test_a_lane_that_builds_on_a_contract_a_grant_changed_lands_only_from_the_new_one(self):
+        contract = GrantPullRequestTests.CONTRACT
+        self.on_dev({"docs/agent/CONTRACTS.md": contract, "docs/agent/DECISIONS.md": "# Decisions\n", "front/a.txt": "a\n", "core/a.txt": "a\n",
+                     ".product-studio/team.json": json.dumps({"lanes": [{"name": "ui", "paths": ["front/**"]}, {"name": "core", "paths": ["core/**"]}]})},
+                    delegate=GRANT)
+        ui, _ = self.lane("ui-slice", {"front/a.txt": "b\n"}), self.lane("core-slice", {"core/a.txt": "b\n"})
+        tree = self.lane("contract", {"docs/agent/CONTRACTS.md": contract.replace("{ id }", "{ id, name }"),
+                                      "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 · 2027-01-10 · a name\n"}, "Add the name (D-001)")
+        self.verdict(tree, "correctness")
+        code, out = self.land("contract")
+        self.assertEqual(code, 0, out)
+        for part in ("the delegate grant cleared this", "+- Shape: { id, name }", "Lanes that build on it: ui, export"):
+            self.assertIn(part, out)
+        code, out = self.land("ui-slice")
+        self.assertEqual(code, 11, out)
+        self.assertIn("the ui lane builds on a contract that changed in", out)
+        self.assertEqual(self.land("core-slice")[0], 0, "a lane that does not build on it goes on")
+        sh(ui, "git", "merge", "-q", "--no-edit", "origin/dev")
+        code, out = self.land("ui-slice")
+        self.assertEqual(code, 0, out)
+
     def test_land_and_commit_store_their_own_run(self):
         self.lane("one", {"One.swift": "let one = 1\n"})
         self.assertEqual(self.land("one")[0], 0)
@@ -3134,6 +3290,52 @@ class GrantPullRequestTests(LandCase):
         self.assertEqual(result["decision"], "merge", done.stdout + done.stderr)
         self.assertIn("the delegate grant clears", " ".join(result["notes"]))
 
+    CONTRACT = "# Contracts\n\n## Score\n\n- Owner lane: core\n- Consumers: ui, export\n- Shape: { id }\n"
+
+    def test_a_cleared_contract_is_told_at_once_listed_at_the_promotion_and_can_be_taken_back(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for path, text in (("docs/agent/CONTRACTS.md", self.CONTRACT), ("docs/agent/DECISIONS.md", "# Decisions\n")):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "contracts")
+        sh(self.repo, "git", "push", "-q", "origin", "dev", "dev:main")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        self.change({"docs/agent/CONTRACTS.md": self.CONTRACT.replace("{ id }", "{ id, name }"),
+                     "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 · 2027-01-10 · a name\n"}, message="Add the name (D-001)")
+        tree = sh(self.repo, "git", "rev-parse", "task^{tree}")
+        landed = sh(self.repo, "git", "commit-tree", tree, "-p", "dev", "-p", "task", "-m", "Merge #7")  # what GitHub makes
+        info = json.loads((self.fake / "pr.json").read_text())
+        (self.fake / "pr.json").write_text(json.dumps({**info, "mergeCommit": {"oid": landed}}))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        comment = self.called("pr", "comment")[0]["args"][-1]
+        for part in ("-- Shape: { id }", "+- Shape: { id, name }", "Lanes that build on it: ui, export", f"git revert -n -m 1 {landed}"):
+            self.assertIn(part, comment)
+        sh(self.repo, "git", "push", "-q", "origin", f"{landed}:refs/heads/dev")
+        line = "- #7 Add scoring: docs/agent/CONTRACTS.md; lanes that build on it: ui, export"
+        self.assertIn(line, self.script("land.py", "promote").stdout)
+        create = self.called("pr", "create")[0]["args"]
+        self.assertIn(line, create[create.index("--body") + 1])
+        block = comment.split("```sh\n")[1].split("\n```")[0]
+        sh(self.repo, "sh", "-ec", block)  # the way back works as written, and the decision log keeps its entry
+        self.assertEqual((self.repo / "docs/agent/CONTRACTS.md").read_text(), self.CONTRACT)
+        self.assertIn("## D-001", (self.repo / "docs/agent/DECISIONS.md").read_text())
+        sh(self.repo, "git", "push", "-q", "origin", f"{landed}:refs/heads/main")
+        self.assertNotIn(line, self.script("land.py", "promote").stdout, "the release branch holds it now")
+
+    def test_an_open_promotion_gets_what_was_cleared_since(self):
+        store = self.repo / ".git/studio/cleared.jsonl"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(json.dumps({"commit": self.head, "pr": 7, "title": "Add zod", "why": "package.json", "lanes": []}) + "\n")
+        (self.fake / "below.json").write_text(json.dumps([{"number": 9, "url": "https://example.test/pr/9"}]))
+        self.pr(body="Promotes `dev` into `main`.\n\nThe builder's own note.")
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        body = self.called("pr", "edit")[0]["args"][-1]
+        self.assertIn("The builder's own note.", body)
+        self.assertIn("nobody asked: 1\n\n- #7 Add zod: package.json", body)
+
     def test_auto_reads_the_grant_again_after_the_tests_it_ran_itself(self):
         until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=15)).isoformat()
         self.change_base_project(lambda doc: (doc["profile"].update(delegate={**GRANT, "until": until}),
@@ -3419,6 +3621,8 @@ class TraceTests(LandCase):
 
 
 class VerdictTests(LandCase):
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
+
     def test_a_pass_cannot_carry_a_blocking_finding(self):
         (self.fake / "f.json").write_text(json.dumps([{"severity": "high", "summary": "unchecked input"}]))
         done = self.script("verdict.py", "record", "--lens", "security", "--verdict", "pass", "--confidence", "high", "--findings", str(self.fake / "f.json"))
@@ -3431,16 +3635,24 @@ class VerdictTests(LandCase):
         self.assertEqual((shown[0]["lens"], shown[0]["sha"]), ("tests", self.head))
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
 
-    def test_fixer_rounds_stop_at_the_limit(self):
-        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
-        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+    def push(self) -> None:
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a fix")
+
+    def test_fixer_rounds_stop_at_the_limit_and_one_head_counts_once(self):
+        for said in ("1 of 2", "2 of 2"):
+            for _ in range(2):  # the session asks, then the fixer, on the same commit
+                self.assertIn(said, self.script("verdict.py", "round", "--pr", "7").stdout)
+            self.push()
         third = self.script("verdict.py", "round", "--pr", "7")
         self.assertEqual(third.returncode, 1)
         self.assertIn("used up", third.stdout)
 
     def rounds(self, pr: str, *args: str) -> int:
         """How many rounds verdict.py allows before it stops, at most 6 asked."""
-        return [self.script("verdict.py", "round", "--pr", pr, *args).returncode for _ in range(6)].index(1)
+        def ask() -> int:
+            self.push()
+            return self.script("verdict.py", "round", "--pr", pr, *args).returncode
+        return [ask() for _ in range(6)].index(1)
 
     def test_the_limit_option_lowers_the_projects_limit_and_never_raises_it(self):
         self.assertEqual(self.rounds("7", "--limit", "5"), 2)
@@ -3908,6 +4120,88 @@ class StoredResultTests(LandCase):
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
         self.assertEqual(self.runs(), 1)
 
+    def slow(self, test: str = "true") -> None:
+        """Two areas; web has one slow browser file. Each run of it leaves a line."""
+        areas = [{"name": "web", "paths": ["web/**"], "cmd": "true", "slow": {"files": ["web/e2e/**"], "cmd": f'sh {{file}} && {test}'}},
+                 {"name": "api", "paths": ["api/**"], "cmd": "true"}]
+        self.change_base_project(lambda doc: doc["profile"]["testing"].update(areas=areas))
+        self.change("web/e2e/menu.sh", 'sleep 1; echo run >> "$FAKE_GH/slow"; echo "4 passed"\n')
+
+    def change(self, path: str, text: str) -> None:
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "a change")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def slow_runs(self) -> int:
+        path = self.fake / "slow"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def test_a_fixer_a_checker_and_three_lenses_run_one_slow_file_once_for_a_commit(self):
+        self.slow()
+        everyone = [subprocess.Popen([sys.executable, str(self.repo / "scripts/studio/land.py"), "verify"], cwd=self.repo, env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(5)]
+        said = [(process.communicate()[0], process.returncode) for process in everyone]
+        self.assertEqual(self.slow_runs(), 1, said)
+        self.assertLessEqual({code for _, code in said}, {0, 12})
+        self.assertTrue(all("Do not start them again" in text for text, code in said if code == 12), said)
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        (kept,) = [item for item in self.stored() if item.get("file")]
+        self.assertEqual((kept["file"], kept["sha"], kept["passed"], kept["cases_passed"], kept["cases_failed"], kept["runs"]),
+                         ("web/e2e/menu.sh", self.head, True, 4, 0, 1))
+        by_hand = self.script("heavy.py", "--", kept["cmd"])
+        self.assertIn("ran on this commit already: passed", by_hand.stdout)
+        self.assertEqual((by_hand.returncode, self.slow_runs()), (0, 1))
+        self.assertEqual(self.script("heavy.py", "--", "sh", "-c", "exit 3").returncode, 3, "anything else still runs")
+        self.assertIn("Slowest test file: web/e2e/menu.sh", self.script("land.py", "summary").stdout)
+        self.change("web/menu.swift", "let menu = 2\n")
+        self.assertEqual((self.script("land.py", "verify").returncode, self.slow_runs()), (0, 2), "a new commit runs it once more")
+
+    def test_a_stored_failure_of_a_slow_file_is_not_run_again_and_never_a_pass(self):
+        self.slow("false")
+        for _ in range(2):
+            done = self.script("land.py", "verify")
+            self.assertEqual(done.returncode, 11, done.stdout)
+            self.assertIn("slow test files failed", done.stdout)
+        self.assertEqual(self.slow_runs(), 1)
+        self.reviewed()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual((done.returncode, self.called("pr", "merge")), (11, []), done.stdout)
+
+    def test_a_round_leaves_an_untouched_areas_slow_file_out_and_the_merge_asks_for_the_whole_set(self):
+        self.slow()
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:dev")
+        for path, runs in (("api/list.swift", 0), ("loose.swift", 1)):
+            with self.subTest(path):
+                self.change(path, "let a = 1\n")
+                self.assertEqual(self.script("land.py", "verify", f"{self.head}~1").returncode, 0)
+                self.assertEqual(self.slow_runs(), runs, "a path in no area runs everything")
+        self.change("api/list.swift", "let a = 2\n")
+        self.reviewed()
+        for command in ("auto", "approved"):
+            done = self.script("land.py", command, "7")
+            self.assertEqual((done.returncode, self.called("pr", "merge")), (12, []), done.stdout)
+            self.assertIn("slow test files have not run on this commit: web/e2e/menu.sh", done.stdout)
+        self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
+        self.assertEqual((self.script("land.py", "auto", "7").returncode, self.slow_runs()), (0, 2))
+
+    def test_a_change_to_the_default_branch_lands_where_there_is_no_integration_branch(self):
+        self.reviewed(baseRefName="main")
+        sh(self.repo, "git", "push", "-q", "origin", "--delete", "dev")
+        done = self.script("land.py", "approved", "7")
+        self.assertNotIn("couldn't find remote ref", done.stdout + done.stderr)
+
+    def test_a_release_waits_for_the_commands_verify_runs(self):
+        self.slow()
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:main")
+        self.change_base_project(lambda doc: doc["profile"]["testing"]["areas"][0]["slow"].update(cmd="sh -e {file}"))
+        self.reviewed(baseRefName="main")
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 12)
+        self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
+        done = self.script("land.py", "approved", "7")
+        self.assertNotIn("slow test files have not run", done.stdout)
+
     def test_a_dirty_checkout_stores_nothing(self):
         for name, text in (("Score.swift", "let score = 2\n"), ("new.txt", "x\n")):
             with self.subTest(name):
@@ -4118,9 +4412,184 @@ class CiSuitesTests(LandCase):
         self.assertEqual(self.suites("HEAD~1"), [])
 
 
+class LaterRoundTests(LandCase):
+    """D-105: after round 1 only the lenses that failed read again, and only the fix; security reads every fix."""
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
+    OPEN = [{"severity": "high", "path": "Score.swift", "line": 1, "summary": "the score starts at 1"}]
+
+    def push(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "a push")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr()
+
+    def first_round(self) -> str:
+        self.pr()
+        self.record("tests", "security", "scope")
+        self.record("correctness", verdict="fail", findings=self.OPEN)
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        return self.head
+
+    def lenses(self) -> str:
+        done = self.script("land.py", "lenses", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def decision(self) -> dict:
+        return json.JSONDecoder().raw_decode(self.script("land.py", "status", "7").stdout)[0]
+
+    def test_round_two_is_the_failed_lens_and_security_on_the_fix_alone(self):
+        self.pr()
+        self.assertIn(f"Round 1 of #7 at {self.head[:12]}: correctness, tests, security, scope", self.lenses())
+        start = self.first_round()
+        self.push({"Score.swift": "let score = 0\n"})
+        said = self.lenses()
+        self.assertIn(f"Round 2 of #7 at {self.head[:12]}: correctness, security.", said)
+        self.assertIn(f"- correctness, git diff {start[:12]}..{self.head[:12]}: high Score.swift:1 the score starts at 1", said)
+        self.assertIn(f"- security, git diff {start[:12]}..{self.head[:12]}: no finding of its own is open", said)
+        self.record("correctness")
+        self.assertIn("no verdict on this commit from: security", self.decision()["reasons"])
+        self.record("security")
+        result = self.decision()
+        self.assertEqual(result["decision"], "merge", result["reasons"])
+        self.assertIn("passes carried over, the fix stays in what these lenses read: scope, tests", " ".join(result["reasons"]))
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        traced = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(traced["review"]["found"], [[1, 0], [0, 0]])
+
+    def test_a_pass_is_not_carried_past_a_new_file_a_spine_path_or_a_push_no_round_started(self):
+        for name, files, rounds in (("a new file", {"Other.swift": "let other = 1\n"}, True), ("a spine path", {"db/schema.sql": "x\n"}, True),
+                                    ("no round", {"Score.swift": "let score = 9\n"}, False)):
+            with self.subTest(name):
+                self.first_round()
+                if not rounds:
+                    (self.repo / ".git/studio/rounds/7.json").unlink()
+                self.push(files)
+                self.record("correctness", "security")
+                self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
+                (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+
+    def test_a_push_after_the_rounds_drops_no_finding_and_every_lens_reads_it(self):
+        self.pr()
+        self.record("correctness", "tests", "scope")
+        self.record("security", verdict="fail", findings=self.OPEN)
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = eval(x)\n"})
+        self.record("correctness", verdict="fail", findings=[{**self.OPEN[0], "summary": "eval of input"}])
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 1\n"})  # nobody started a round for this one
+        self.assertIn(f"No fixer round started this push of #7 at {self.head[:12]}: correctness, tests, security, scope", self.lenses())
+        self.record("security")
+        result = self.decision()
+        self.assertIn("no verdict on this commit from: correctness, tests, scope", result["reasons"])
+        # Nobody recorded a verdict on the round's own push, but it was asked about: the next push is not the round's either.
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = 1\n"})
+        self.assertIn("Round 3", self.lenses())
+        self.push({"Score.swift": "let score = 2\n"})
+        self.assertIn("No fixer round started this push", self.lenses())
+
+    def test_a_finding_on_a_push_that_another_push_followed_is_not_lost_in_the_next_round(self):
+        self.first_round()
+        self.push({"Score.swift": "let score = eval(x)\n"})
+        self.record("tests", verdict="fail", findings=[{**self.OPEN[0], "summary": "eval of input"}])
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 1\n"})
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 2\n"})
+        self.record("correctness", "security")
+        self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
+        # The size stop belongs to the first lens of all, not to a later push that every lens reads whole.
+        self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(450))})
+        self.assertIn("No fixer round started this push", self.lenses())
+
+    def test_each_lens_reads_from_the_commit_it_read_last(self):
+        start = self.first_round()
+        self.push({"Score.swift": "let score = 0\n"})
+        self.record("correctness", verdict="fail", findings=self.OPEN)  # security has not reported when the next round starts
+        middle = self.head
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = 3\n"})
+        said = self.lenses()
+        self.assertIn(f"- correctness, git diff {middle[:12]}..{self.head[:12]}: ", said)
+        self.assertIn(f"- security, git diff {start[:12]}..{self.head[:12]}: ", said)
+
+    def test_a_medium_fault_the_fix_made_blocks_whatever_the_file_is_called_and_git_is_set_to(self):
+        sh(self.repo, "git", "config", "diff.noprefix", "true")
+        self.push({"Café.swift": "let a = 1\n"})
+        self.first_round()
+        self.push({"Café.swift": "let a = 2\n"})
+        self.record("security")
+        self.record("correctness", verdict="fail", findings=[{"severity": "medium", "path": "Café.swift", "line": 1, "summary": "a is 2", "steps": "read a"}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 12, "it waits for its second reader")
+
+    def test_a_late_finding_waits_for_its_second_reader_and_a_medium_one_becomes_a_slice(self):
+        self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(40))})
+        self.first_round()
+        self.push({"Score.swift": "let a0 = 5\n" + "".join(f"let a{n} = {n}\n" for n in range(1, 40))})
+        late = [{"severity": "high", "path": "Score.swift", "line": 30, "summary": "a30 is wrong", "steps": "read a30"},
+                {"severity": "medium", "path": "Score.swift", "line": 35, "summary": "a35 is odd", "steps": "read a35"}]
+        self.record("security")
+        self.record("correctness", verdict="fail", findings=late)
+        waits = self.script("land.py", "auto", "7")
+        self.assertEqual(waits.returncode, 12, waits.stdout)
+        self.assertIn("no second reader has looked at correctness finding 1 (a30 is wrong)", waits.stdout)
+        second = lambda number, answer: self.script("verdict.py", "record", "--lens", "correctness", "--second", number,  # noqa: E731
+                                                    "--verdict", answer, "--confidence", "high")
+        self.assertIn("has no finding 3", second("3", "fail").stderr)
+        self.assertEqual(second("1", "fail").returncode, 0)
+        self.assertNotIn(self.decision()["decision"], ("merge", "wait"))
+        self.assertEqual(second("1", "pass").returncode, 0)
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([(item["summary"], "round 1" in item["why"] or "second reader" in item["why"]) for item in slices],
+                         [("a30 is wrong", True), ("a35 is odd", True)])
+
+    def test_at_an_event_the_medium_findings_left_land_as_slices_once_the_smoke_test_passed(self):
+        def event(doc: dict, smoke: str) -> None:
+            doc.update(state="event")
+            doc["profile"]["review"].update(fixer_rounds=1)
+            doc["profile"]["gates"].update(smoke_cmd=smoke)
+        left = [{"severity": "medium", "path": "Score.swift", "line": 1, "summary": "a slow path", "open": True}]
+        for smoke, code, said in (("", 11, "the hero smoke test is not set"), ("false", 11, "the hero smoke test failed"), ("true", 0, "merged #7")):
+            with self.subTest(smoke):
+                (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")  # the slices of the pass before
+                self.change_base_project(lambda doc: event(doc, smoke))  # noqa: B023
+                self.pr()
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                self.assertEqual(self.script("land.py", "auto", "7").returncode, 13)
+                self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+                self.push({"Score.swift": f"let score = {len(smoke)}\n"})
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                done = self.script("land.py", "auto", "7")
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertIn("open after the last fixer round", slices[-1]["why"])
+
+    def test_a_change_over_the_limit_is_split_before_the_first_lens(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.merge.max_diff_lines", "20"))
+        big = "".join(f"let a{n} = {n}\n" for n in range(25))
+        self.push({"Tests/ScoreTests.swift": big, "package-lock.json": big, "docs/notes.md": big})
+        self.assertIn("Round 1", self.lenses(), "tests, documents and lock files are not product code")
+        self.push({"Score.swift": big})
+        done = self.script("land.py", "lenses", "7")
+        self.assertEqual(done.returncode, 11, done.stdout)
+        self.assertIn("No lens yet: 25 changed lines of product code, over the limit of 20: split it before the first lens", done.stdout)
+        self.assertNotIn("correctness", done.stdout)
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 11)
+        self.assertEqual(self.called("pr", "edit"), [], "it waits for the split, not for a person")
+
+
 class FixRoundTests(LandCase):
     """D-096: while findings are fixed the pull request is a draft and CI runs the fast loop alone; the area suites run once,
     on the head that may merge."""
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
     DRAFTS = "on: {pull_request: {types: [ready_for_review]}}\njobs: {studio-gate: {}}\n"
     DRAFT_RUN = [{"name": "fast", "status": "COMPLETED", "conclusion": "SUCCESS"},
                  {"name": "studio-gate, draft (fast loop only)", "status": "COMPLETED", "conclusion": "SUCCESS"}]

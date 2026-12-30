@@ -47,6 +47,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shlex
 import sys
 import unicodedata
 from collections import Counter
@@ -103,6 +104,7 @@ INTENT_FILES = ("docs/agent/BEHAVIORS.md", "docs/agent/CONTRACTS.md", "CONSTRAIN
 # land.py only from the base branch's copy of the project file, only when the base is the integration branch. Every other
 # doubt stands: findings, confidence, weakened checks, unpinned, taste and size.
 TEAM_FILE, DECISIONS_FILE = ".product-studio/team.json", "docs/agent/DECISIONS.md"
+CONTRACTS_FILE = "docs/agent/CONTRACTS.md"
 # Never cleared, grant or not: the gate, the builder's intent files, agent instructions, secrets, auth and payments.
 NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", ".github/**", ".mcp.json", "**/lock.md",
                    "**/CONSTRAINTS.md", "**/CLAUDE.md", "**/AGENTS.md", "**/team.json", "**/auth/**", "**/*auth*.*",
@@ -112,7 +114,8 @@ NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", "
 # What the loop writes in .product-studio/ itself, and the one file of the builder's it fills in: not held under a grant.
 LOOP_FILES = tuple(f".product-studio/{name}.jsonl" for name in ("fix-slices", "runs", "retro-log", "tickets", "questions"))
 COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
-DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
+BEHAVIORS_FILE = "docs/agent/BEHAVIORS.md"
+DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", BEHAVIORS_FILE)
 SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
 # What a new screen is judged against under a grant: the builder's taste board and reference design, read from the base
 # branch. A change to either is held on every path, as they are what the clearance rests on.
@@ -152,6 +155,7 @@ SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|tes
 # The same test paths as mutation_check.py TEST_PATH; a test keeps them equal.
 TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
                        r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
+LOCK_PATH = re.compile(r"(?:^|/)(?:package-lock\.json|[^/]*\.lock|[^/]*\.lockb|pnpm-lock\.yaml|Package\.resolved|go\.sum|npm-shrinkwrap\.json)$")
 CODE_PATH = re.compile(r"\.(?:swift|m|mm|h|c|cc|cpp|py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|go|rs|kt|kts|java|rb|php|cs|dart|sh)$")
 # A focused test switches every other one off: in its file (Jest, Vitest) or in the whole run (Playwright, Jasmine).
 FOCUSED = re.compile(r"\b(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only\b|(?<![\w.])(?:fit|fdescribe|fcontext)\s*\(")
@@ -189,29 +193,47 @@ CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s
 
 
 GRANT_SCOPES = ("integration", "release")
+PRODUCTION_DAYS = 14  # the longest grant in production, from the day it was given (D-105)
 
 
 def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
     """The delegate grant while it holds, else None. studio.py has the same function; a test keeps them equal."""
     grant = profile.get("delegate") if isinstance(profile, dict) else None
-    if state not in ("event", "prototype") or not isinstance(grant, dict):
+    if state not in ("event", "prototype", "production") or not isinstance(grant, dict):
+        return None
+    if grant.get("state", "" if state == "production" else state) != state:  # it ends with the state it was given in
         return None
     try:
-        until = dt.datetime.fromisoformat(str(grant.get("until")).replace("Z", "+00:00"))
+        until, start = (dt.datetime.fromisoformat(str(grant.get(key, grant.get("until"))).replace("Z", "+00:00")) for key in ("until", "from"))
     except ValueError:
+        return None
+    if state == "production" and ("from" not in grant or grant.get("scope") != "integration" or start.tzinfo is None or until.tzinfo is None
+                                  or start > now or until - start > dt.timedelta(days=PRODUCTION_DAYS)):
         return None
     cap = grant.get("paid_cap_usd")
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
         return None
     lists = (grant.get("packages"), grant.get("domains"))
-    if grant.get("scope", "release") not in GRANT_SCOPES:  # a grant from before 3.12.0 names none: it promoted, and still does
+    if grant.get("scope", "integration") not in GRANT_SCOPES:
         return None
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
 def promotes(grant: dict[str, Any] | None) -> bool:
     """Whether the checkpoint may move the release branch under this grant: only when its scope says so (3.12.0)."""
-    return bool(grant) and grant.get("scope", "release") == "release"
+    return bool(grant) and grant.get("scope", "integration") == "release"
+
+
+def old_grant(grant: dict[str, Any], state: str, release: str) -> str:
+    """What to say, once, of a grant that names no scope (given before 3.12.0): it promoted, and since 3.13.0 it does
+    not (D-105). Empty for any other. studio.py has the same function; a test keeps them equal."""
+    if "scope" in grant:
+        return ""
+    wide = shlex.join(["delegate", "on", "--until", str(grant["until"]), "--paid-cap", f"{grant['paid_cap_usd']:g}",
+                       "--packages", ",".join(grant["packages"]), "--domains", ",".join(grant["domains"]), "--scope", "release"])
+    return (f"This grant names no scope: before 3.13.0 it moved `{release}`, and now `{release}` waits for you, `land.py promote`. "
+            f"To give that back: `python3 scripts/studio/studio.py {wide}`."
+            + (f" Judges open `{release}`: promote before you submit." if state == "event" else ""))
 
 
 def glob_match(path: str, pattern: str) -> bool:
@@ -244,6 +266,88 @@ def round_limit(review: dict[str, Any]) -> int:
     here as it is, so a value studio.py would refuse is bounded here too, and so it is in verdict.py project_limit."""
     value = review.get("fixer_rounds")
     return min(value, 3) if type(value) is int and value >= 0 else 2
+
+
+def product_lines(diff_text: str) -> int:
+    """The changed lines a reviewer reads as product: no test, no document, no lock file. What the size stop before the first
+    lens counts (D-105); `decide` still counts every line."""
+    return sum(mark in "+-" for item in diff_files(diff_text)
+               if not (TEST_PATH.search(item["path"]) or is_document(item["path"]) or LOCK_PATH.search(item["path"])) for mark, _ in item["lines"])
+
+
+def split_first(diff_text: str, merge_rules: dict[str, Any]) -> str:
+    """Why no lens reads this change yet, or empty."""
+    size, limit = product_lines(diff_text), int(merge_rules.get("max_diff_lines", 400))
+    return (f"{size} changed lines of product code, over the limit of {limit}: split it before the first lens. Each part is one "
+            "behaviour with its test, and lands on its own") if size > limit else ""
+
+
+def near(item: dict[str, Any], other: dict[str, Any]) -> bool:
+    """The same place: the same file, and lines a fix can have moved. A finding with no line is the whole file."""
+    lines = [found.get("line") for found in (item, other)]
+    return bool(item.get("path")) and finding_path(item["path"]) == finding_path(other.get("path") or "") \
+        and (not all(type(line) is int for line in lines) or abs(lines[0] - lines[1]) <= 10)
+
+
+def in_the_fix(item: dict[str, Any], fix_lines: dict[str, Any]) -> bool:
+    """Whether the finding points at what the fixes changed. One that names no file is taken as theirs: it may block."""
+    if not item.get("path"):
+        return True
+    spans = fix_lines.get(finding_path(item["path"]))
+    return spans is not None and (type(item.get("line")) is not int or any(start - 3 <= item["line"] <= end + 3 for start, end in spans))
+
+
+def after_round_one(facts: dict[str, Any], blocking: list[Any]) -> tuple[list[Any], list[Any], list[dict[str, Any]], list[Any]]:
+    """(what blocks, what of it no second reader has read, what becomes a fix slice, what failed twice in one place) (D-105).
+    Answers: in a builder's web project about nine in ten findings after the first round were medium, and one pull request took
+    twelve rounds. A high security finding blocks at once, always. land.py gives `earlier` (each lens's findings of the rounds
+    before) and `fix_lines`; without them, or for a lens that had not read this change, everything blocks as in round 1."""
+    earlier, lines = facts.get("earlier"), facts.get("fix_lines")
+    if not isinstance(earlier, dict) or not isinstance(lines, dict):
+        return blocking, [], [], []
+    blocks, unread, later, twice = [], [], [], []
+    for found in blocking:
+        lens, _, item = found
+        before = [other for other in earlier.get(lens, []) if near(item, other)]
+        same = any(other["summary"] == item["summary"] for other in earlier.get(lens, []))  # said again, flag or no flag
+        high, why = item.get("severity") in ("high", "critical"), ""
+        if (lens == "security" and high) or lens not in earlier or same or (item.get("open") is True and (high or earlier[lens])):
+            pass
+        elif not str(item.get("steps") or "").strip():
+            why = "found after round 1, with no input or steps that show it"
+        elif not high and not in_the_fix(item, lines):
+            why = "medium, found after round 1 in code round 1 had read"
+        elif item.get("second") == "pass":
+            why = "a second reader followed the steps and did not see it"
+        elif item.get("second") != "fail":
+            unread.append(found)
+        if why:
+            later.append({"lens": lens, **item, "why": why})
+            continue
+        blocks.append(found)
+        if before:
+            twice.append(found)
+    return blocks, unread, later, twice
+
+
+LIGHT = ("event", "prototype")  # one fixer round, then a medium finding is a fix slice (D-105)
+
+
+def put_off(state: str, change: str, spent: bool, blocking: list[Any]) -> tuple[list[Any], list[dict[str, Any]], bool]:
+    """(what still blocks, the medium findings that become fix slices, whether one of them was left after the last round).
+    A missing test takes no round, unless it is about the hero flow, or in production the change is spine."""
+    blocks, later, left = [], [], False
+    for found in blocking:
+        lens, _, item = found
+        hero = item.get("hero") is True or re.search(r"\bBH-001\b|\bhero\b", str(item.get("summary")), re.IGNORECASE)
+        absent = item.get("missing_test") is True and (not hero if state in LIGHT else state == "production" and change != "spine")
+        if item.get("severity") != "medium" or not (absent or (state in LIGHT and spent)):
+            blocks.append(found)
+            continue
+        left = left or not absent
+        later.append({"lens": lens, **item, "why": "a missing test is a fix slice, never a round" if absent
+                      else f"medium, open after the last fixer round: in this state ({state}) it lands and the report counts it"})
+    return blocks, later, left
 
 
 def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
@@ -900,7 +1004,8 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
             held.append(named(f"the dependencies in {folder or 'the root'} stay held", gaps))
         else:
             manifests |= {f"{folder}/{name}".lstrip("/") for name in NPM_FILES}
-    unstored = profile.get("isolation", {}).get("real_user_data") is False
+    production = grant.get("state") == "production"  # D-105: there only what can be taken back, so less than at an event
+    unstored = profile.get("isolation", {}).get("real_user_data") is False and not production
     patterns = [*merge_rules.get("sensitive_paths", []), *merge_rules.get("spine_paths", [])]
     for path in every - never:
         covered = {f"**/{name}" for name in NPM_FILES} if path in manifests else set()
@@ -925,12 +1030,45 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
         focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
                       for item in parsed for mark, text in item["lines"])
         only_added = not focused and all(adds for found in changes.values() for adds, _ in found)
-        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code):
+        if only_added or (verdicts.get("tests", {}).get("verdict") == "pass" and not code and not production):
             cleared["tagged"] = set(changes) - never
+        elif production:
+            held.append("a BH- test that is not only added stays held: in production it waits for the builder")
         else:
             held.append("a BH- test that is not only added stays held: it needs a pass of the tests lens (lens-tests) on this "
                         "commit and no code outside the tests in the same change")
     return cleared, held
+
+
+def adds_behaviours(item: dict[str, Any]) -> bool:
+    """A change to BEHAVIORS.md that only adds whole new behaviours: nothing is removed, each added run starts at the heading of
+    an id the file does not hold and ends before a heading or the end, so no old behaviour loses, gains or hides a line."""
+    lines = [(mark, text) for mark, text in item["lines"] if text.strip()]
+    heads = lambda marks: [text for mark, text in lines if mark in marks and text.startswith("#")]  # noqa: E731
+    known, new = (set(re.findall(r"BH-\d+", " ".join(heads(marks)))) for marks in (" ", "+"))
+    ids = [found[1] for text in heads("+") for found in [re.match(r"## (BH-\d+)", text)] if found]
+    if item["added"] or item["deleted"] or item["binary"] or not new or new & known or len(ids) != len(set(ids)) \
+            or any(mark == "-" or (mark == "+" and re.search(r"<!--|-->|```|~~~", text)) for mark, text in item["lines"]) \
+            or not all(re.match(r"## BH-\d+\b", text) for text in heads("+")):
+        return False
+    return all(text.startswith("## ") for index, (mark, text) in enumerate(lines)
+               if index and (mark == "+") != (lines[index - 1][0] == "+"))
+
+
+def event_adds(state: str, files: list[str], diff_text: str) -> dict[str, set[str]]:
+    """What an event lands like a leaf, with a grant or without (D-105): BH- tests and behaviours that are only added. One that is
+    edited, skipped or deleted in the same change leaves all of it with the builder. Answers: in a builder's web project most pull
+    requests waited for a ruling on a contract, a behaviour or a BH- test, and an added one takes nothing away."""
+    adds: dict[str, set[str]] = {"paths": set(), "intent": set(), "tagged": set()}
+    parsed = diff_files(diff_text)
+    changes = {item["path"]: found for item in parsed for found in [tagged_changes(item)] if found}
+    behaviours = [item for item in parsed if item["path"] == BEHAVIORS_FILE]
+    if state != "event" or not all(kind for found in changes.values() for kind, _ in found) or not all(map(adds_behaviours, behaviours)) \
+            or any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text) for item in parsed for mark, text in item["lines"]):
+        return adds
+    adds["tagged"] = set(changes) - set(matching(list(changes), list(NEVER_DELEGATED)))
+    adds["intent"] = {item["path"] for item in behaviours}
+    return adds
 
 
 def only_ticks(item: dict[str, Any]) -> bool:
@@ -977,9 +1115,11 @@ def basis_gap(basis: Any) -> str:
     return ""
 
 
-def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any) -> str:
+def screen_gap(verdicts: dict[str, dict[str, Any]], basis: Any, state: str = "") -> str:
     """Why a live grant leaves a new screen to the builder, or empty: it takes a taste pass with high confidence on this
-    commit, against a board and a reference design the base branch holds."""
+    commit, against a board and a reference design the base branch holds. In production no grant clears one."""
+    if state == "production":
+        return "in production a new screen waits for the builder"
     taste = verdicts.get("taste", {})
     passed = (taste.get("verdict") == "pass" and taste.get("confidence") == "high"
               and not any(item.get("severity") in BLOCKING_SEVERITIES for item in taste.get("findings", [])))
@@ -1072,6 +1212,45 @@ def project_change(base: Any, head: Any, filters_registries: bool = False) -> tu
     return (False, "; ".join(reasons)) if reasons else (True, "")
 
 
+def contract_change(diff_text: str) -> tuple[list[str], list[str], list[str]]:
+    """The lines a change takes out of CONTRACTS.md, the lines it puts in, and the lanes the changed contracts name under
+    `Consumers:` (D-105). A template's `<lanes>` names nobody."""
+    old: list[str] = []
+    new: list[str] = []
+    consumers: dict[str, str] = {}
+    touched: list[str] = []
+    section = ""
+    for mark, text in (line for item in diff_files(diff_text) if item["path"] == CONTRACTS_FILE for line in item["lines"]):
+        if text.startswith("## "):
+            section = text
+        found = re.match(r"\s*- Consumers:(.*)", text)
+        if found:
+            consumers[section] = f"{consumers.get(section, '')},{found[1]}"
+        if mark in "+-" and text.strip():
+            (old if mark == "-" else new).append(text)
+            touched.append(section)
+    names = [name.strip(" .`") for part in dict.fromkeys(touched) for name in re.split(r",|\band\b", consumers.get(part, ""))]
+    return old, new, [name for name in dict.fromkeys(names) if name and not name.startswith("<") and name.lower() != "none"]
+
+
+def ends_grant(files: list[str], diff_text: str, facts: dict[str, Any]) -> bool:
+    """D-105: the change only takes the delegate grant away. The project file loses the grant and changes nothing else but
+    routine state, and the decision log only gains lines. It gives nobody anything, so it waits for CI and for no person."""
+    if PROJECT_FILE not in files or not set(files) <= {PROJECT_FILE, DECISIONS_FILE} or facts.get("files_missing") or facts.get("diff_missing"):
+        return False
+    versions = facts.get("project_file") if isinstance(facts.get("project_file"), dict) else {}
+    try:
+        base, head = json.loads(versions.get("base")), json.loads(versions.get("head"))
+    except (TypeError, ValueError, RecursionError):
+        return False
+    places = [("profile",), ("overrides", "profile")]
+    if any(value_at(head, (*place, "delegate")) is not _MISSING for place in places):
+        return False
+    had = [value_at(base, place).pop("delegate") for place in places if value_at(base, (*place, "delegate")) is not _MISSING]
+    return bool(had) and project_change(json.dumps(base), json.dumps(head))[0] and not any(
+        mark == "-" for item in diff_files(diff_text) if item["path"] == DECISIONS_FILE for mark, _ in item["lines"])
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
@@ -1081,8 +1260,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
     rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
     proof = dict(facts.get("waiting") or {})
-    change, why = classify(files, diff_text, rules, proof=proof)
+    known = facts.get("base_kind", "integration") == "integration" and not facts.get("diff_missing") and not facts.get("files_missing")
+    adds = event_adds(str(facts.get("state") or "") if known else "", files, diff_text)
+    change, why = classify(files, diff_text, rules, adds, proof)
     cleared, held = delegated(files, diff_text, rules, facts, profile)
+    cleared = {name: cleared[name] - adds[name] for name in cleared}
+    waived = sorted(set().union(*cleared.values()))
+    held = [item for item in held if not (adds["intent"] and item.startswith(f"{BEHAVIORS_FILE} stays held"))]
+    cleared = {name: cleared[name] | adds[name] for name in cleared}
     kind, open_why = classify(files, diff_text, rules, cleared, proof)  # the same, less what a live grant clears
     taste = "taste" in (change, kind)  # a spine change the grant cleared is still judged by its screens
     mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
@@ -1109,7 +1294,6 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         floor += [f"constraint {item}" for item in constraints.get("block", [])]
         floor += list(constraints.get("no_check", []))
         notes += [f"constraint {item}" for item in constraints.get("warn", [])]
-    waived = sorted(set().union(*cleared.values()))
     if waived:
         notes.append(named("the delegate grant clears", waived))
     notes += [f"delegate grant: {item}" for item in held]
@@ -1139,6 +1323,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     inside = lambda lens, item: not routed or lens == "taste" or not item.get("path") or finding_path(item["path"]) in files  # noqa: E731
     tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]
     blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
+    blocking, unread, later, twice = after_round_one(facts, blocking)
+    state, spent = str(facts.get("state") or ""), int(facts.get("fix_rounds", 0)) >= round_limit(review)
+    # A new screen a grant left with the taste lens keeps its own way: the fixer, then a fix slice, and it never lands failed.
+    kept = [found for found in blocking if found[0] == "taste" and facts.get("grant") and matching(new_files(diff_text), merge.get("ui_paths", []))]
+    blocking, put, left_open = put_off(state, change, spent, [found for found in blocking if found not in kept])
+    blocking += kept
+    later += put
+    unread, twice = ([found for found in part if found in blocking] for part in (unread, twice))
     for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails
         if any(name == lens for name, _, item in every if item.get("severity") in BLOCKING_SEVERITIES) and lens not in {name for name, _, _ in blocking}:
             failed.remove(lens)
@@ -1150,7 +1342,19 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         lens_doubt.append(f"lens did not pass: {', '.join(failed)}")
     if findings:
         lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+    if twice:
+        lens_doubt.append("failed twice in one place, so no third patch: " + ", ".join(sorted({str(item["path"]) for _, _, item in twice}))
+                          + ". A fresh agent gets that finding alone, or the part comes out and becomes a fix slice")
     doubt += lens_doubt
+    notes += [f"not blocking, a fix slice: {item['lens']}: {item['summary']} ({item['why']})" for item in later]
+    # A high security finding, or any other that blocks already, does not wait for the second reader.
+    second = "no second reader has looked at " + "; ".join(f"{lens} finding {index + 1} ({item['summary']})" for lens, index, item in unread) \
+        + ": start another lens agent than the one that found it" if unread and len(unread) == len(blocking) else ""
+    # A medium finding is left behind only where the hero flow works (D-105). land.py runs the smoke test and asks again.
+    smoke = f"medium findings are left open and the hero smoke test {facts.get('smoke') or 'has not run'}: it is held" \
+        if left_open and kind != "spine" and facts.get("smoke") != "passed" else ""
+    if smoke:
+        doubt.append(smoke)
     # 3.10.0: under a live grant the product code must be pinned by a test (facts["drill"], land.py's own run).
     granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
         and not facts.get("diff_missing") and not facts.get("files_missing")
@@ -1166,9 +1370,11 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(str(facts["slow_loop"]))
     if never:
         doubt.append(named("never delegated, so the grant does not cover it", never))
+    ruling = ""
     if change == "spine":
         if kind == "spine":
-            doubt.append(f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it")
+            ruling = f"a spine change, it changes what the product must do or cannot be undone ({'; '.join(open_why)}): a person rules on it"
+            doubt.append(ruling)
         # A spine change the grant cleared is judged by facts["drill"] above: the store's record, written by that run,
         # would send it to the builder on the second look at the same commit.
         if not (granted and kind != "spine"):
@@ -1186,7 +1392,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
     # 3.10.0: under a live grant the taste lens judges a new screen, and its findings go to the fixer.
-    uncovered = screen_gap(verdicts, facts.get("taste_basis")) if granted and screens else ""
+    production = granted and facts["grant"].get("state") == "production"
+    uncovered = screen_gap(verdicts, facts.get("taste_basis"), "production" if production else "") if granted and screens else ""
     fixable = list(lens_doubt) + ([unpinned] if unpinned else [])  # what an agent can answer of a taste change under a grant
     # A taste change that needs a UI proof and has none never lands on its own.
     if taste and review.get("ui_proof", "off") != "off":
@@ -1196,11 +1403,12 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         doubt.append(str(facts["hero_rule"]))
     if screens and granted and not uncovered:
         notes.append(named("the delegate grant clears a new screen the taste lens passed", screens))
+        waived += [f"{path} (a new screen)" for path in screens]
     elif screens:
         doubt.append(named("a new screen, which the builder judges", screens))
         if uncovered:
             notes.append(f"delegate grant: {uncovered}")
-            if taste_doubt and not basis_gap(facts.get("taste_basis")):
+            if taste_doubt and not production and not basis_gap(facts.get("taste_basis")):
                 fixable.append(doubt[-1])
     based = matching(files, list(TASTE_BASIS)) if facts.get("grant") else []
     if based:
@@ -1232,8 +1440,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
         doubt += weakened(diff_text)
+        settled = {item["lens"] for item in later} - set(failed)
         confident = [lens for lens, verdict in verdicts.items()
-                     if verdict.get("verdict") == "pass" and verdict.get("confidence") == "high"]
+                     if (verdict.get("verdict") == "pass" or lens in settled) and verdict.get("confidence") == "high"]
         needed = int(merge.get("min_high_confidence", 2))
         if len(confident) < needed:
             doubt.append(f"{len(confident)} lens(es) report high confidence, {needed} needed")
@@ -1249,7 +1458,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if taste and decision == "merge" else "",
-                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets}
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets, "cleared": list(waived),
+                "added": sorted(adds["intent"] | adds["tagged"]),
+                **({"slices": later} if later and decision in ("merge", "stack", "hold") else {})}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])
@@ -1257,6 +1468,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", ["merge_policy is never: merging is a person's call"])
     if checks == "pending" and not floor:
         # Review does not wait for CI (3.11.0): a finding goes to the fixer now. Everything else needs both.
+        if second and not facts.get("approved_by_person"):
+            return answer("wait", [second])
         early = decide({**facts, "checks": "green"}, profile) if lens_doubt and not unpinned else {}
         return early if early.get("decision") == "fix" else answer("wait", ["checks are still running"])
     # The label counts only on the commit that was stacked: a later push is a new change to look at.
@@ -1271,28 +1484,44 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
     if NEEDS_HUMAN in labels:
         return answer("hold", ["labelled needs-human: it waits for a person"] + doubt)
+    if not verdicts and not facts.get("fix_rounds") and policy != "auto_on_approve" and product_lines(diff_text) > int(merge.get("max_diff_lines", 400)):
+        return answer("hold", [split_first(diff_text, merge)])
+    if second:
+        return answer("wait", [second])
     if policy == "ask":
         # Asking is this script's job, not a permission setting's: nothing lands without a person's go.
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
+    if facts.get("base_kind", "integration") == "integration" and facts.get("policy_from_base", True) and facts.get("gates_intact", True) \
+            and ends_grant(files, diff_text, facts):
+        return answer("merge", ["it only ends the delegate grant, so it waits for CI and for no person"])
     # A taste finding is never cleared, and under a grant it waits for no person: the fixer, then a fix slice. A spine
     # change the grant did not clear, another kind of doubt, or a finding only a person rules on still stacks.
     only_taste = set(failed) <= {"taste"} and all(lens == "taste" for lens, _ in findings)
-    if granted and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
+    if granted and not production and taste_doubt and kind != "spine" and (only_taste or fixer_route(review)) and set(doubt) <= set(fixable):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used < limit:
             return answer("fix", doubt + [f"a taste finding goes to the fixer under the delegate grant: fixer round {used + 1} of {limit}"])
         left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
         left += [{"lens": "tests", "severity": "medium", "summary": asked}] if unpinned else []
         return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
-                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
+                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left + later}
     # An unpinned change goes back to the test agent as a fix slice, never to the builder, with the tests lens's findings.
     absent = [f"no verdict on this commit from: {', '.join(missing)}"] if missing == ["tests"] else []
     if unpinned and kind != "spine" and set(failed) <= {"tests"} and all(lens == "tests" for lens, _ in findings) \
             and set(doubt) <= {unpinned, *lens_doubt, *absent}:
         slices = [{"lens": "tests", "severity": "medium", "summary": asked}, *[{"lens": lens, **item} for lens, item in findings]]
-        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices}
+        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices + later}
+    # D-105: at an event and in a prototype a finding gets its fixer round, on a spine change before the person rules on it.
+    if state in LIGHT and policy in STACKING and lens_doubt and set(doubt) <= {*lens_doubt, ruling, smoke}:
+        if not spent:
+            return answer("fix", doubt + [f"a finding goes to the fixer: fixer round {int(facts.get('fix_rounds', 0)) + 1} of {round_limit(review)}"])
+        if not ruling:
+            return answer("hold", doubt + ["held after the last fixer round: " + "; ".join(
+                f"{item['severity']} {lens}: {item['summary']}" for lens, item in findings)])
+    if smoke and doubt == [smoke]:
+        return answer("hold", doubt)
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

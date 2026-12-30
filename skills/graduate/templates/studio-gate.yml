@@ -43,6 +43,8 @@ jobs:
       # Licences runs before any code of the pull request (the test command), which could move the fetched ref or replace studio.py.
       - name: Licences, against the fetched branch
         run: python3 scripts/studio/studio.py licences
+      - name: Every invariant in CONTRACTS.md names its test (D-105)
+        run: "[ ! -f scripts/studio/team_check.py ] || ! grep -q -e --invariants scripts/studio/team_check.py || python3 scripts/studio/team_check.py --invariants"
       # Before any code of the pull request too, so that it cannot choose its own suites. An older land.py has no areas.
       - name: Pick the suites of the areas this change touches
         id: pick

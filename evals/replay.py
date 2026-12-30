@@ -33,6 +33,11 @@ it fails becomes a fix slice, is fixed and promoted; a lock.md the builder chang
 and the new line; a test that only checks a function is there does not land its change. None waits for a person. Then
 a night under a grant for the integration branch alone (3.12.0): three checkpoints pass, the default branch does not
 move, and one `land.py promote` brings it up. A gate file change is still refused.
+
+3.13.0 (D-105). After the event replay, with no grant: a slice that adds a `BH-` test lands with no pull request and one that
+edits one does not; a medium finding left after the one fixer round lands with a fix slice and a high one is held; the
+second round leaves out the lens that passed; five agents on one commit run a slow test file once. After the production
+replay: seven kinds of change with no grant, under a production grant and after it ended.
 """
 from __future__ import annotations
 
@@ -327,7 +332,7 @@ def grant() -> int:
 
 def replay(state: str) -> int:
     if state == "production":
-        return production()
+        return production() or production_grant()
     failures: list[str] = []
 
     def check(ok: bool, what: str) -> None:
@@ -398,7 +403,216 @@ def replay(state: str) -> int:
         check(checkpoints == SLICES // EVERY[state] and reviews == checkpoints, f"{reviews} batch review(s) for {checkpoints} checkpoint(s)")
         check(len(slices) == checkpoints, f"{len(slices)} fix slice(s), one per correctness finding")
     print(f"replay {state}: {'passed' if not failures else f'{len(failures)} failed'}")
-    return (1 if failures else 0) | (grant() if state == "event" else 0)
+    return (1 if failures else 0) | (grant() | event_rounds() if state == "event" else 0)
+
+
+def pulls(repo: Path, env: dict[str, str]):
+    """(open a pull request with its lens verdicts and ask `land.py auto`, what gh was asked). gh is played: nothing merges."""
+    fake = Path(env["REPLAY_GH"])
+    (fake / "prs").mkdir(exist_ok=True)
+
+    def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]],
+                     also: dict[str, str] | None = None, body: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
+        sh(repo, "git", "switch", "-q", "-c", branch, "dev")
+        for name, content in {path: text, **(also or {})}.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(content)
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-q", "-m", branch)
+        sh(repo, "git", "push", "-q", "-u", "origin", branch)
+        head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
+        (fake / "prs" / f"{number}.json").write_text(json.dumps({
+            "number": number, "title": branch, "url": f"https://example.test/pr/{number}", "body": body, "state": "OPEN",
+            "headRefOid": head, "headRefName": branch, "baseRefName": "dev", "isDraft": False, "labels": [],
+            "files": [{"path": name} for name in (path, *(also or {}))], "changedFiles": 1 + len(also or {}), "additions": 1, "deletions": 1,
+            "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}))
+        for lens, findings in lenses.items():  # the lenses, played by fixed verdicts on this commit
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+                json.dump(findings, handle)
+            sh(repo, sys.executable, "scripts/studio/verdict.py", "record", "--lens", lens, "--verdict",
+                   "fail" if any(item["severity"] != "low" for item in findings) else "pass",
+               "--confidence", "high", "--findings", handle.name, env=env)
+            Path(handle.name).unlink()
+        return sh(repo, sys.executable, "scripts/studio/land.py", "auto", str(number), env=env, check=False), head
+
+    def calls(*prefix: str, number: int) -> list[list[str]]:
+        found = [json.loads(line) for line in (fake / "calls.jsonl").read_text().splitlines()]
+        return [call for call in found if call[:len(prefix)] == list(prefix) and str(number) in call]
+
+    return pull_request, calls
+
+
+def production_grant() -> int:
+    """3.13.0 (D-105): the same seven pull requests with no grant, under a production grant, and after it ended."""
+    failures: list[str] = []
+
+    def check(ok: bool, what: str, done: str = "") -> None:
+        print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok or not done else f"\n{done.strip()}"))
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, env = setup(Path(tmp), "production")
+        base = {"package.json": "{}", "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {}}}), "Tests/ScoreTests.swift": TAGGED_TEST,
+                "docs/agent/CONTRACTS.md": "# Contracts\n\n## route\n\n- name: string\n", "tests/schema.sh": "#!/bin/sh\nexit 0\n",
+                "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 Start\n", "app/Views/HomeView.swift": "struct HomeView {}\n"}
+        for path, text in base.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        (repo / "tests/schema.sh").chmod(0o755)
+        project = repo / ".product-studio/project.json"
+
+        def push(message: str) -> None:
+            sh(repo, "git", "add", "-A")
+            sh(repo, "git", "commit", "-q", "-m", message)
+            sh(repo, "git", "push", "-q", "origin", "dev")
+
+        push("the product so far")
+        pull_request, _ = pulls(repo, env)
+        package = {"dependencies": {"left-pad": "1.3.0"}}
+        entry = {"version": "1.3.0", "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", "integrity": "sha512-x"}
+        clean = {lens: [] for lens in ("correctness", "tests", "security", "scope")}
+        later = {"until": "2000-01-01T00:00:00+00:00"}
+        cases = (("a listed npm package", True, {"package.json": json.dumps(package), "package-lock.json": json.dumps(
+                      {"lockfileVersion": 3, "packages": {"": package, "node_modules/left-pad": entry}})}, clean),
+                 ("a contract change", True, {"docs/agent/CONTRACTS.md": base["docs/agent/CONTRACTS.md"] + "- name: at most 80 characters\n", "docs/agent/DECISIONS.md":
+                      base["docs/agent/DECISIONS.md"] + "\n## D-900 A route name has at most 80 characters\n"}, clean),
+                 ("a new BH- test", True, {"Tests/PadTests.swift": "import XCTest\n\nfinal class PadTests: XCTestCase {\n    // BH-004\n    func testPads() {}\n}\n"}, clean),
+                 ("a migration", False, {"db/migrations/001.sql": "drop table route;\n"}, clean),
+                 ("a deleted BH- test", False, {"Tests/ScoreTests.swift": "import XCTest\n\nfinal class ScoreTests: XCTestCase {\n}\n"}, clean),
+                 ("a new screen", False, {"app/Views/MapView.swift": "struct MapView {}\n"}, {**clean, "taste": []}),
+                 ("a change of the grant itself", False, {}, clean))
+        number = 0
+        for when, granted in (("with no grant", False), ("under the grant", True), ("after it ended", False)):
+            if when == "under the grant":
+                import datetime as dt
+                until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7)).replace(microsecond=0).isoformat()
+                sh(repo, "git", "switch", "-q", "dev")
+                on = run_in_terminal([sys.executable, "scripts/studio/studio.py", "delegate", "on", "--until", until, "--paid-cap", "0",
+                                      "--packages", "left-pad", "--domains", ""], repo, env)
+                check(on.returncode == 0, "the builder gives a grant in production", on.stdout)
+            elif when == "after it ended":
+                sh(repo, "git", "switch", "-q", "dev")
+                doc = json.loads(project.read_text())
+                start = "1999-12-25T00:00:00+00:00"
+                for given in (doc["profile"]["delegate"], doc["overrides"]["profile"]["delegate"]):
+                    given.update(later, **{"from": start})
+                project.write_text(json.dumps(doc))
+                push("time passes")
+            for name, clears, files, lenses in cases:
+                number += 1
+                changed = dict(files)
+                if not files:
+                    doc = json.loads(project.read_text())
+                    doc["profile"]["delegate"] = {**doc["profile"].get("delegate", {}), "until": "2999-01-01T00:00:00+00:00", "paid_cap": 9}
+                    changed = {".product-studio/project.json": json.dumps(doc)}
+                first, *rest = changed.items()
+                done, _ = pull_request(number, f"case-{number}", *first, lenses, also=dict(rest), body="As D-900 says.")
+                sh(repo, "git", "switch", "-q", "dev")
+                lands = granted and clears
+                check((done.returncode == 0) == lands, f"{when}: {name} {'lands' if lands else 'waits'}", done.stdout + done.stderr)
+    print(f"replay production with a delegate grant: {'passed' if not failures else f'{len(failures)} failed'}")
+    return 1 if failures else 0
+
+
+def event_rounds() -> int:
+    """3.13.0 (D-105): review rounds that end, at an event, with no grant."""
+    failures: list[str] = []
+
+    def check(ok: bool, what: str, done: str = "") -> None:
+        print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok or not done else f"\n{done.strip()}"))
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, env = setup(Path(tmp), "event")
+        (repo / "Tests").mkdir()
+        (repo / "Tests/ScoreTests.swift").write_text(TAGGED_TEST)
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-q", "-m", "a tagged test")
+        sh(repo, "git", "push", "-q", "origin", "dev")
+        pull_request, calls = pulls(repo, env)
+        script = lambda name, *args: sh(repo, sys.executable, f"scripts/studio/{name}", *args, env=env, check=False)  # noqa: E731
+
+        def commit(path: str, text: str) -> subprocess.CompletedProcess[str]:
+            (repo / path).write_text(text)
+            return script("land.py", "commit", "-m", "a slice", "--", path)
+
+        done = commit("Tests/PadTests.swift", "// BH-004\nfunc testPads() {}\n")
+        check(done.returncode == 0 and "landed like a leaf" in done.stdout and not calls("pr", number=1), "a slice that adds a BH- test lands with no pull request", done.stdout)
+        done = commit("Tests/ScoreTests.swift", TAGGED_TEST.replace("value, 0)", "value, 1)"))
+        check(done.returncode == 11 and "is a pull request" in done.stdout, "one that edits a BH- test needs a pull request", done.stdout)
+        sh(repo, "git", "checkout", "-q", "--", ".")
+
+        clean = {lens: [] for lens in ("correctness", "security", "demo-impact")}
+        for number, severity, code, what in ((1, "medium", 0, "a medium finding left after one round lands"), (2, "high", 11, "a high one is held")):
+            found = [{"severity": severity, "summary": "a slow path", "path": f"app/part{number}.txt", "line": 1, "open": True}]
+            branch, path = f"part-{number}", f"app/part{number}.txt"
+            done, _ = pull_request(number, branch, path, "one\n", {**clean, "correctness": found})
+            check(done.returncode == 13, f"#{number} goes to the fixer once", done.stdout)
+            script("verdict.py", "round", "--pr", str(number))
+            (repo / path).write_text("two\n")
+            sh(repo, "git", "commit", "-q", "-am", "the fix")
+            sh(repo, "git", "push", "-q", "origin", branch)
+            record = Path(env["REPLAY_GH"]) / f"prs/{number}.json"
+            record.write_text(json.dumps({**json.loads(record.read_text()), "headRefOid": sh(repo, "git", "rev-parse", "HEAD").stdout.strip()}))
+            said = script("land.py", "lenses", str(number)).stdout
+            check("Not again: demo-impact" in said and "- correctness, git diff " in said, f"#{number} the second round leaves out the lens that passed", said)
+            script("verdict.py", "record", "--lens", "security", "--verdict", "pass", "--confidence", "high")
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
+                handle.write(json.dumps(found))
+                handle.flush()
+                script("verdict.py", "record", "--lens", "correctness", "--verdict", "fail", "--confidence", "high", "--findings", handle.name)
+            done = script("land.py", "auto", str(number))
+            check(done.returncode == code, f"#{number} {what}", done.stdout + done.stderr)
+        slices = (repo / ".product-studio/fix-slices.jsonl").read_text()
+        check(slices.count('"a slow path"') == 1 and "open after the last fixer round" in slices, "and it is one fix slice with its reason", slices)
+        # A fixer, a checker and three lenses on one commit with one slow browser file, all at once.
+        project = repo / ".product-studio/project.json"
+        sh(repo, "git", "switch", "-q", "dev")
+        sh(repo, "git", "pull", "-q", "origin", "dev")
+        doc = json.loads(project.read_text())
+        areas = [{"name": name, "paths": [f"{name}/**"], "cmd": "true"} for name in ("web", "api")]
+        areas[0]["slow"] = {"files": ["web/e2e/**"], "cmd": "sh {file}"}
+        doc["profile"]["testing"]["areas"] = areas
+        project.write_text(json.dumps(doc))
+        (repo / "web/e2e").mkdir(parents=True)
+        (repo / "api").mkdir()
+        (repo / "web/e2e/menu.sh").write_text('sleep 1; echo run >> "$REPLAY_GH/slow"; test ! -f web/broken\n')
+
+        def change(path: str, text: str) -> None:
+            (repo / path).write_text(text)
+            sh(repo, "git", "add", "-A")
+            sh(repo, "git", "commit", "-q", "-m", path)
+
+        runs = lambda: len((Path(env["REPLAY_GH"]) / "slow").read_text().splitlines())  # noqa: E731
+        change("app/base.txt", "one\n")
+        sh(repo, "git", "push", "-q", "origin", "dev")
+        sh(repo, "git", "switch", "-q", "-c", "slow-lane")
+        change("web/menu.txt", "one\n")
+        everyone = [subprocess.Popen([sys.executable, "scripts/studio/land.py", "verify"], cwd=repo, env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(5)]
+        said = "\n".join(process.communicate()[0] for process in everyone)
+        check(runs() == 1, "five agents on one commit run the slow file once", said)
+        for path, times, what in (("web/menu.txt", 2, "a new commit runs it once more"), ("api/list.txt", 2, "a change outside its area does not start it in a round")):
+            change(path, "two\n")
+            if path.startswith("api"):  # its own branch, so that the round sees only this change
+                sh(repo, "git", "push", "-q", "origin", "HEAD~1:dev")
+                sh(repo, "git", "fetch", "-q", "origin")
+            done = script("land.py", "verify")
+            check(done.returncode == 0 and runs() == times, what, done.stdout + done.stderr)
+        done = script("land.py", "verify", "--all")
+        check(done.returncode == 0 and runs() == 3, "and the whole set runs before the merge", done.stdout + done.stderr)
+        change("web/broken", "")
+        codes = [script("land.py", "verify").returncode for _ in range(2)]
+        check(codes == [11, 11] and runs() == 4, "a stored failure is not run again and is not a pass", str(codes))
+        sh(repo, "git", "switch", "-q", "dev")
+
+        done, _ = pull_request(3, "too-large", "app/large.py", "x = 1\n" * 500, {})
+        said = script("land.py", "lenses", "3")
+        check(done.returncode == said.returncode == 11 and "split it before the first lens" in said.stdout, "a change over the limit gets no lens", done.stdout + said.stdout)
+    print(f"replay event, review rounds: {'passed' if not failures else f'{len(failures)} failed'}")
+    return 1 if failures else 0
 
 
 def production() -> int:
@@ -412,7 +626,6 @@ def production() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         repo, env = setup(Path(tmp), "production")
         fake = Path(env["REPLAY_GH"])
-        (fake / "prs").mkdir()
         land = lambda *args: sh(repo, sys.executable, "scripts/studio/land.py", *args, env=env, check=False)  # noqa: E731
         store = Path(sh(repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "studio"
         base = {"app/Score.swift": "struct Score { var value = 0 }\n", "Tests/ScoreTests.swift": TAGGED_TEST,
@@ -431,32 +644,7 @@ def production() -> int:
         check(refused.returncode != 0 and "pull request" in refused.stdout + refused.stderr, "production: land.py commit is refused, every slice is a pull request")
         (repo / "app/Next.swift").unlink()
 
-        def pull_request(number: int, branch: str, path: str, text: str, lenses: dict[str, list[dict]],
-                         also: dict[str, str] | None = None, body: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
-            sh(repo, "git", "switch", "-q", "-c", branch, "dev")
-            for name, content in {path: text, **(also or {})}.items():
-                (repo / name).parent.mkdir(parents=True, exist_ok=True)
-                (repo / name).write_text(content)
-            sh(repo, "git", "add", "-A")
-            sh(repo, "git", "commit", "-q", "-m", branch)
-            sh(repo, "git", "push", "-q", "-u", "origin", branch)
-            head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
-            (fake / "prs" / f"{number}.json").write_text(json.dumps({
-                "number": number, "title": branch, "url": f"https://example.test/pr/{number}", "body": body, "state": "OPEN",
-                "headRefOid": head, "headRefName": branch, "baseRefName": "dev", "isDraft": False, "labels": [],
-                "files": [{"path": name} for name in (path, *(also or {}))], "changedFiles": 1 + len(also or {}), "additions": 1, "deletions": 1,
-                "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}))
-            for lens, findings in lenses.items():  # the lenses, played by fixed verdicts on this commit
-                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
-                    json.dump(findings, handle)
-                sh(repo, sys.executable, "scripts/studio/verdict.py", "record", "--lens", lens, "--verdict", "pass",
-                   "--confidence", "high", "--findings", handle.name, env=env)
-                Path(handle.name).unlink()
-            return land("auto", str(number)), head
-
-        def calls(*prefix: str, number: int) -> list[list[str]]:
-            found = [json.loads(line) for line in (fake / "calls.jsonl").read_text().splitlines()]
-            return [call for call in found if call[:len(prefix)] == list(prefix) and str(number) in call]
+        pull_request, calls = pulls(repo, env)
 
         clean = {lens: [] for lens in ("correctness", "tests", "security", "scope")}
         done, _ = pull_request(1, "leaf-refactor", "app/Score.swift", "struct Score { var value: Int = 0 }\n", clean)

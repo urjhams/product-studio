@@ -4,6 +4,7 @@
   land.py auto <pr>            ask the merge policy; merge, stack, hold or wait
   land.py approved <pr>...     a person approved these in the conversation; bottom-up
   land.py status <pr>          print the decision, change nothing
+  land.py lenses <pr>          the lenses of this round, what each reads and answers; or: split it first
   land.py summary              the report: PASS / ISSUES / BLOCKED, quoted proof, at most 3 questions, the
                                six human-load numbers
   land.py inbox                read the builder's comments on needs-human pull requests and issues and
@@ -38,9 +39,10 @@
                                failure, puts the previous version back on the integration and release branches. Under a
                                grant the tests lens reviews too, and it promotes only when the suite passes twice and
                                every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
-  land.py verify [<base>] [--show]
+  land.py verify [<base>] [--show | --all]
                                run the tests this commit needs, once, on a clean checkout, and store the result for the
-                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing
+                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing;
+                               --all runs every slow test file (an area's slow entry) with no result on this commit, before the merge
   land.py suites [<base>]      CI: the suites of the areas HEAD touches since that commit, as JSON; no base, one that is not
                                there, or the release branch: the full suite. "[]" when no areas are set
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
@@ -199,6 +201,133 @@ def fix_rounds(number: Any) -> int:
         return 0
 
 
+def round_heads(number: Any) -> list[str]:
+    """The commit each fixer round started from, oldest first."""
+    try:
+        found = json.loads((store() / "rounds" / f"{number}.json").read_text()).get("heads", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [head for head in found if isinstance(head, str)] if isinstance(found, list) else []
+
+
+def last_verdicts(heads: list[str]) -> dict[str, dict[str, Any]]:
+    """The newest verdict of each lens over these commits."""
+    return {lens: verdict for head in heads for lens, verdict in verdicts_at(head).items()}
+
+
+def rounds_before(number: Any, head: str) -> list[str]:
+    """The commits the rounds before this head started from, back to the last push no fixer round started (D-105): that one is
+    read whole by every lens, and what was said before it no longer counts. Empty when this head is such a push. A round starts
+    one push: the first head asked about after it, with no verdict on a commit in between."""
+    heads = round_heads(number)
+    heads = heads[:heads.index(head)] if head in heads else heads
+    if not heads:
+        return []
+    path, first = store() / "rounds" / f"{number}.push", {}
+    with contextlib.suppress(OSError, ValueError):
+        first = json.loads(path.read_text())
+    if heads[-1] not in first:
+        first[heads[-1]] = head
+        path.write_text(json.dumps(first))
+    chain: list[str] = []
+    for start, push in zip(reversed(heads), [head, *reversed(heads)]):
+        between = git("rev-list", "--first-parent", f"{start}..{push}", check=False).splitlines()
+        if first.get(start, push) != push or any(verdicts_at(at) for at in between if at != push):
+            break
+        chain.insert(0, start)
+    return chain
+
+
+def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[str, Any]:
+    """What merge_policy.after_round_one reads: each lens's blocking findings of the rounds before, the lines the fixes
+    changed since round 1, and on each finding of this head its second reader's answer. Empty in round 1."""
+    heads = rounds_before(number, head)
+    shown, text = as_text("-c", "core.quotepath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                          "--src-prefix=a/", "--dst-prefix=b/", heads[0], head, "--") if heads else (1, "")
+    if shown:
+        return {}
+    earlier: dict[str, list[dict[str, Any]]] = {}
+    for at in heads:
+        for lens, verdict in verdicts_at(at).items():
+            earlier.setdefault(lens, []).extend(item for item in verdict["findings"] if item["severity"] in merge_policy.BLOCKING_SEVERITIES)
+    lines: dict[str, list[list[int]]] = {path: [] for path in changed_between(heads[0], head)}
+    path = ""
+    for line in text.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:].rstrip("\t").strip('"')
+        hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+        if hunk and path in lines:
+            lines[path].append([int(hunk[1]), int(hunk[1]) + max(int(hunk[2] or 1), 1) - 1])
+    for verdict in verdicts:
+        try:
+            answers = json.loads((store() / "verdicts" / head / "second" / f"{verdict['lens']}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        for item in verdict["findings"]:
+            item["second"] = answers.get(item["summary"])
+    return {"earlier": earlier, "fix_lines": lines}
+
+
+def carried(number: Any, files: list[str], head: str, tip: str, rules: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The passes of earlier rounds that still say something of this head (D-105): the fix changed only files that lens had
+    read, and nothing sensitive or spine. The security lens reads every fix, so its pass is never carried."""
+    heads = rounds_before(number, head)
+    found = {}
+    for lens, verdict in last_verdicts(heads).items():
+        since = verdict["sha"]
+        if verdict["verdict"] != "pass" or lens == "security" or run("git", "cat-file", "-e", f"{since}^{{commit}}", check=False).returncode:
+            continue
+        read = set(changed_between(git("merge-base", tip, since), since))
+        fixed = [path for path in sorted(read | set(files)) if git("rev-parse", "-q", "--verify", f"{since}:{path}", check=False)
+                 != git("rev-parse", "-q", "--verify", f"{head}:{path}", check=False)]
+        text = diff_text(since, head, "--", *fixed) if fixed else ""
+        if text is None or not set(fixed) <= read or merge_policy.matching(fixed, [*rules.get("sensitive_paths", []), *merge_policy.SELF_PATCH]) \
+                or merge_policy.classify(fixed, text, rules)[0] == "spine":
+            continue
+        found[lens] = {**verdict, "sha": head, "carried": since}
+    return found
+
+
+def review_history(number: Any, head: str) -> dict[str, Any]:
+    """The rounds of one pull request for its trace line (D-105): findings of high and of medium severity in each, and the
+    hours from the first verdict to the last. Empty when no lens reported."""
+    rounds = [list(verdicts_at(at).values()) for at in dict.fromkeys([*round_heads(number), head])]
+    rounds = [found for found in rounds if found]
+    times = sorted(str(verdict.get("at")) for found in rounds for verdict in found if verdict.get("at"))
+    if not times:
+        return {}
+    count = lambda found, levels: sum(item.get("severity") in levels for verdict in found for item in verdict.get("findings", []))  # noqa: E731
+    waited = dt.datetime.fromisoformat(times[-1]) - dt.datetime.fromisoformat(times[0])
+    return {"found": [[count(found, ("high", "critical")), count(found, ("medium",))] for found in rounds],
+            "hours": round(waited.total_seconds() / 3600, 1)}
+
+
+def review_lines() -> list[str]:
+    """What the reviews of the last 20 pull requests cost, for the report, and whether round 1 finds too little."""
+    changes = {str(item["pr"]): item for item in read_jsonl(RUNS_FILE)
+               if item.get("pr") and isinstance(item.get("review"), dict) and item["review"].get("found")}
+    last = list(changes.values())[-20:]
+    slices = sum(item.get("status") == "open" for item in read_jsonl(FIX_SLICES))
+    lines = [f"Open fix slices: {slices}."] if slices else []
+    if not last:
+        return lines
+    rounds = [len(item["review"]["found"]) for item in last]
+    most = max(last, key=lambda item: len(item["review"]["found"]))
+    by_round = [[sum(item["review"]["found"][at][level] for item in last if len(item["review"]["found"]) > at) for level in (0, 1)]
+                for at in range(max(rounds))]
+    if max(rounds) == 1 and not any(by_round[0]):  # nothing found, nothing to say: the report has one screen
+        return lines
+    lines.append(f"Reviews, last {len(last)} changes: rounds median {statistics.median(rounds):g}, most {max(rounds)} (#{most['pr']}); high/medium findings by round "
+                 + ", ".join(f"{high}/{medium}" for high, medium in by_round[:4])
+                 + f"; first to last review {statistics.median(item['review']['hours'] for item in last):g} h.")
+    late, every = sum(high for high, _ in by_round[1:]), sum(high for high, _ in by_round)
+    if late >= 3 and late * 4 >= every:
+        lines.append(f"The first review is too weak: {late} of {every} high findings came after round 1. Make the slices smaller, or give "
+                     "the lens that found them late a stronger model in its agent file.")
+    return lines
+
+
+CASES: dict[str, dict[str, int]] = {}  # what each command's own output says of its passed and failed cases
 GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
 DRILL_TIMES: list[float] = []  # seconds of each revert-and-rerun drill this run made
 
@@ -831,7 +960,7 @@ def unclean(sha: str) -> str:
     return f"it holds changes that are not in the commit: {', '.join(changed[:5])}" if changed else ""
 
 
-def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
+def store_result(sha: str, command: str, passed: bool, seconds: float, **more: Any) -> None:
     """The caller has checked that the tests saw exactly this commit. A failure stays on the record of its commit, so a
     test that passes on a second try shows as flaky."""
     before = stored_result(sha, command)
@@ -839,6 +968,7 @@ def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"sha": sha, "cmd": command, "passed": passed, "s": seconds,
                                 "failures": int(before.get("failures", 0)) + (not passed),
+                                **more, **({"runs": int(before.get("runs", 0)) + 1} if more else {}),
                                 "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
 
 
@@ -868,9 +998,94 @@ def keep_results(sha: str, profile: dict[str, Any]) -> None:
     for item in GATE_TIMES:
         if item["cmd"] in (*loops(profile), *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])):
             store_result(sha, item["cmd"], item["ok"], item["s"])
+    for name, command in slow_files(profile, sha).items():
+        for item in GATE_TIMES:
+            if item["cmd"] == command:
+                store_result(sha, command, item["ok"], item["s"], file=name, **CASES.get(command, {}))
 
 
-def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
+# --- slow test files, once per commit (D-105) ---------------------------------------
+# Answers: in a builder's web project a browser test file took 5 to 23 minutes and CI ran none of them. The fixer, a checker
+# and each lens started the same files again for the same commit, and one lane waited about an hour.
+
+def cases(output: str) -> dict[str, int]:
+    """Passed and failed cases as the runner's own last lines count them (pytest, Vitest, Jest, Playwright, node, XCTest). Empty: unknown."""
+    done = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", output)
+    if done:
+        return {"cases_passed": int(done[-1][0]) - int(done[-1][1]), "cases_failed": int(done[-1][1])}
+    found = {key: re.findall(rf"\b(\d+) {word}\b|^\W*{short} (\d+)$", output, re.M)
+             for key, word, short in (("cases_passed", "passed", "pass"), ("cases_failed", "failed", "fail"))}
+    return {key: int(next(filter(None, hits[-1]), 0)) if hits else 0 for key, hits in found.items()} if any(found.values()) else {}
+
+
+def slow_files(profile: dict[str, Any], sha: str, changed: list[str] | None = None, landing: bool = False) -> dict[str, str]:
+    """Each slow test file and its command: the `slow` entry of the areas this change touches, by the same map as their suites.
+    All of them with no `changed`, and when a changed file is in no area. `landing`: the change is in the working tree and not in
+    `sha` yet, so a file it adds counts and one it removes does not."""
+    areas = [area for area in profile.get("testing", {}).get("areas") or [] if area.get("slow")]
+    if not areas:
+        return {}
+    names = {item["name"] for item in suites(profile, changed)} if changed is not None else {"full"}
+    held = git("ls-tree", "-r", "-z", "--name-only", sha).split("\0")
+    if landing:
+        held = sorted(path for path in {*held, *(changed or [])} if path and (root() / path).is_file())
+    return {path: area["slow"]["cmd"].replace("{file}", shlex.quote(path)) for area in areas if names & {"full", area["name"]}
+            for path in merge_policy.matching([item for item in held if item], area["slow"]["files"])}
+
+
+def slow_gaps(sha: str, files: dict[str, str]) -> tuple[list[str], list[str]]:
+    """(files with no result on this commit, files that failed on it or passed only on a second try)."""
+    known = {path: stored_result(sha, command) for path, command in files.items()}
+    return ([path for path, record in known.items() if not record],
+            [path for path, record in known.items() if record and (record.get("passed") is not True or record.get("failures"))])
+
+
+def run_slow(sha: str, files: dict[str, str]) -> tuple[int, str]:
+    """Run each file that has no result on this commit, once, through heavy, by one agent. A stored failure stands: the commit
+    that fixes it is another one."""
+    if not files:
+        return 0, ""
+    path = store() / "results" / f"{sha}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        if slow_gaps(sha, files)[0]:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return EXIT["wait"], (f"another agent runs the slow test files of {sha[:12]} now. Do not start them again: go on with work that "
+                                      "does not need them, then read land.py verify --show")
+        for name in slow_gaps(sha, files)[0]:
+            why = unclean(sha)
+            if why:
+                return EXIT["hold"], f"{name} has not run: {why}. Remove or ignore them first"
+            HEAVY.add(files[name])
+            passed, _ = run_commands([files[name]])
+            why = unclean(sha)
+            if why:
+                return EXIT["hold"], f"{name} ran and is not stored: {why}. Let git ignore what the test writes"
+            store_result(sha, files[name], passed, GATE_TIMES[-1]["s"], file=name, **CASES.get(files[name], {}))
+    failed = slow_gaps(sha, files)[1]
+    if failed:
+        return EXIT["hold"], merge_policy.named(f"slow test files failed on {sha[:12]}; the fix is a new commit", failed)
+    return 0, f"{len(files)} slow test file(s) passed on {sha[:12]}"
+
+
+def slow_lines() -> list[str]:
+    """For the report: the slowest test file, and how often it ran on one commit."""
+    found = []
+    for path in sorted((store() / "results").glob("*/*.json"), key=lambda item: item.stat().st_mtime)[-200:]:
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            record = json.loads(path.read_text())
+            found += [record] if record.get("file") and float(record.get("s")) >= 0 else []
+    if not found:
+        return []
+    top = max(found, key=lambda item: item["s"])
+    runs = max(int(item.get("runs", 1)) for item in found if item["file"] == top["file"])
+    return [f"Slowest test file: {top['file']}, {top['s'] / 60:.1f} min, run at most {runs} time(s) on one commit."
+            + (" Split it, and replace fixed sleeps by waiting until the screen stands still." if top["s"] > 300 else "")]
+
+
+def verify(project: dict[str, Any], show: bool, names: list[str], everything: bool = False) -> int:
     """The tests this commit needs, once: run on a clean checkout and stored for the lenses. --show prints what is stored.
     The change is what the commit adds to `names` (a branch or a checkpoint tag), by default the integration branch."""
     sha = git("rev-parse", "HEAD")
@@ -885,21 +1100,29 @@ def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
     if why:
         print(f"refused: {why}. Commit first: a result belongs to one exact commit.")
         return EXIT["hold"]
+    if everything:
+        code, note = run_slow(sha, slow_files(profile, sha))
+        if GATE_TIMES:
+            trace(task="verify", commit=sha[:12])
+        print(note or "no area names slow test files (profile.testing.areas, slow)")
+        return code
     base = next((name for name in ([f"origin/{names[0]}", names[0]] if names else [tip])
                  if run("git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}", check=False).returncode == 0), "")
     if not base:
         raise SystemExit(f"error: there is no commit named {names[0]}")
-    commands = test_commands(profile, [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path])
+    changed = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path]
+    commands = test_commands(profile, changed)
     if not any(commands):
         print("refused: no test command is set (studio.py set profile.gates.test_cmd=...)")
         return EXIT["hold"]
     passed, note = run_tests(sha, commands, reuse=True)
+    code, slow = run_slow(sha, slow_files(profile, sha, changed)) if passed else (EXIT["hold"], "")
     if GATE_TIMES:
         trace(task="verify", commit=sha[:12])
     left = unclean(sha)
     print(f"{'passed' if passed else 'failed'} on {sha[:12]}: {', '.join(f'`{command}`' for command in commands)}"
-          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else ""))
-    return 0 if passed else EXIT["hold"]
+          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else "") + (f"\n{slow}" if slow else ""))
+    return code
 
 
 def citation_command(gates: dict[str, Any]) -> str:
@@ -937,6 +1160,7 @@ def run_commands(commands: list[Any]) -> tuple[bool, str]:
                 done = timed(command)
             GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
             SLOWEST[str(command)] = slowest_files(done.stdout)  # a command can be a list
+            CASES[str(command)] = cases(done.stdout + done.stderr)
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -1046,7 +1270,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "pr": info["number"], "head": head, "draft": info.get("isDraft", False),
         "labels": [label["name"] for label in info.get("labels", [])],
         "files": files, "files_missing": files_missing, "policy_from_base": project is not None,
-        "stacked_head": stacked_head(info["number"]),
+        "stacked_head": stacked_head(info["number"]), "state": (project or local).get("state"),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
         "checks": gate_state(info, head),
         "base_kind": base_kind(base, rules, *copies),
@@ -1103,6 +1327,13 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         notes.append(slow)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+    have = {item["lens"] for item in facts["verdicts"]}
+    kept = {lens: item for lens, item in carried(info["number"], files, head, tip, {**rules, "spine_paths": [*rules.get("spine_paths", []), *facts["spine_paths"]]}).items()
+            if lens not in have}
+    if kept:
+        facts["verdicts"] += kept.values()
+        notes.append("passes carried over, the fix stays in what these lenses read: " + ", ".join(sorted(kept)))
+    facts.update(after_first(info["number"], head, facts["verdicts"]))
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", tip, "--", *GATE_PATHS, check=False).returncode == 0
     if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
@@ -1211,6 +1442,162 @@ def merge(info: dict[str, Any], rules: dict[str, Any], releases: list[str]) -> N
         print(f"could not delete branch {branch}: {done.stderr.strip()}. The merge is done: delete it by hand with: git push origin --delete {branch}")
 
 
+# --- the lenses of a round (D-105) ---------------------------------------------------
+# Answers: every push started every lens again on the whole diff. In a builder's web project the median pull request took
+# three rounds, and one took twelve.
+
+def lenses(pr: str, local: dict[str, Any]) -> int:
+    """Which lenses read this head, what each reads and answers. Prints only: a lens records its own verdict."""
+    info = gh_json("pr", "view", pr, "--json", "number,headRefOid,headRefName,baseRefName,files,changedFiles")
+    head, base = info["headRefOid"], info["baseRefName"]
+    tip = fetched(base)
+    project = base_project(tip, base) or local
+    profile = project["profile"]
+    files, _ = changed_files(info, tip)
+    spine = team_spine(file_at(tip, TEAM_FILE))
+    rules = {**profile.get("merge", {}), "spine_paths": [*profile.get("merge", {}).get("spine_paths", []), *spine]}
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc)) if base == rules.get("integration_branch", "dev") else None
+    required = merge_policy.required_lenses(profile, files, grant)
+    heads = rounds_before(info["number"], head)
+    absent = 'A test that is missing: add "missing_test": true, and "hero": true when it is about the hero flow. It becomes a fix slice, not a round.'
+    begun = len([item for item in round_heads(info["number"]) if item != head])
+    if not heads:
+        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not begun and not verdicts_at(head) else ""
+        if large:
+            print(f"No lens yet: {large}.")
+            return EXIT["hold"]
+        todo = [lens for lens in required if lens not in verdicts_at(head)]
+        name = "No fixer round started this push" if begun else "Round 1"
+        print(f"{name} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
+              f"git diff {tip[:12]}...{head[:12]}.\n{absent}")
+        return 0
+    before = last_verdicts(heads)
+    kept = carried(info["number"], files, head, tip, rules)
+    done = verdicts_at(head)
+    todo = [lens for lens in required if lens not in done and lens not in kept]
+    print(f"Round {begun + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
+    if kept:
+        print(f"Not again: {', '.join(sorted(kept))}. The fix stays in the files they read, so their pass is carried over.")
+    if todo:
+        print("Each reads only the fix, from the commit it read last, and answers two questions: is each finding below closed, "
+              "and did the fix break something?")
+        print('A finding below that is not closed is recorded again with "open": true. A new one blocks only with "steps", the input or '
+              'steps that show it, and after a second lens agent followed them (verdict.py record --second). A high security finding always blocks. ' + absent)
+    for lens in todo:
+        if lens not in before:
+            print(f"- {lens}: it has not read this change yet, so it reads all of it: git diff {tip[:12]}...{head[:12]}")
+            continue
+        open_ = [item for item in before.get(lens, {}).get("findings", []) if item.get("severity") in merge_policy.BLOCKING_SEVERITIES]
+        print(f"- {lens}, git diff {before[lens]['sha'][:12]}..{head[:12]}: " + ("; ".join(f"{item['severity']} {item.get('path', '')}:{item.get('line', '')} {item['summary']}" for item in open_)
+                              or "no finding of its own is open, so only the second question"))
+    return 0
+
+
+# --- what a grant cleared (D-105) ---------------------------------------------------
+# Answers: a change that needed no person must still reach one. Each is kept until the release branch holds it, the
+# promotion question lists them all, and a changed contract is told at once, with the way back.
+
+def cleared_rows() -> list[dict[str, Any]]:
+    path = store() / CLEARED
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+def holds(commit: str, branch: str) -> bool:
+    return run("git", "merge-base", "--is-ancestor", commit, branch, check=False).returncode == 0
+
+
+def cleared_lines(release: str) -> list[str]:
+    """Every change a grant cleared that the release branch does not hold yet, one line each."""
+    return [f"- {'#' + str(row['pr']) if row.get('pr') else row['commit'][:7]} {row['title']}: {row['why']}"
+            + (f"; lanes that build on it: {', '.join(row['lanes'])}" if row.get("lanes") else "")
+            for row in cleared_rows() if not holds(row["commit"], f"origin/{release}")]
+
+
+def note_cleared(title: str, why: str, commit: str, diff: str, integration: str, pr: Any = None, commits: int = 1) -> None:
+    """Keep one cleared change. A changed contract is told at once: on its pull request, or here where there is none."""
+    old, new, lanes = merge_policy.contract_change(diff)
+    path = store() / CLEARED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"commit": commit, "pr": pr, "title": one_line(title, 100), "why": one_line(why, 160), "lanes": lanes}) + "\n")
+    print(f"the delegate grant cleared this: {one_line(why, 160)}. The next promotion question lists it.")
+    if not old and not new:
+        return
+    parents = len(git("rev-list", "--parents", "-n", "1", commit, check=False).split()) - 1
+    what = f"-m 1 {commit}" if parents > 1 else f"{commit}~{commits}..{commit}" if commits > 1 else commit
+    # The decision log is written once, so the way back leaves it as it stands.
+    text = "\n".join([
+        f"**A contract changed under the delegate grant**, in {commit[:12]}. Nobody was asked.", "", "```diff",
+        *[f"-{line}" for line in old], *[f"+{line}" for line in new], "```", "",
+        f"Lanes that build on it: {', '.join(lanes)}. Their next slice starts from the new contract, or it does not land." if lanes else
+        "Lanes that build on it: none is named. Fill the `Consumers:` line of the contract, so the next change can tell them.", "",
+        "To take it back:", "", "```sh", f"git fetch origin && git switch -c take-back-{commit[:7]} origin/{integration}", f"git revert -n {what}",
+        f"git checkout HEAD -- {merge_policy.DECISIONS_FILE}", f'git commit -m "Take back {commit[:7]}"', "```", "",
+        "Then record why with `scripts/studio/studio.py decide` and open the pull request."])
+    if pr:
+        done = run("gh", "pr", "comment", str(pr), "--body", text, check=False)
+        if done.returncode == 0:
+            print(f"told on #{pr}: the old and new lines of the contract, the lanes, and how to take it back")
+            return
+        print(f"error: could not comment on #{pr}: {one_line(done.stderr or done.stdout, 160)}. It says:")
+    print(text)
+
+
+def note_added(title: str, adds: dict[str, set[str]], commit: str, pr: Any = None) -> None:
+    """Keep a change that only added BH- tests or behaviours at an event: it landed like a leaf, and the next report names it."""
+    paths = sorted(set().union(*adds.values()))
+    if not paths:
+        return
+    path = store() / CLEARED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"commit": commit, "pr": pr, "title": one_line(title, 100), "why": one_line(f"adds in {', '.join(paths)}", 160), "lanes": []}) + "\n")
+    print(f"it only adds BH- tests or behaviours ({', '.join(paths[:3])}), so it landed like a leaf. The next report names it.")
+
+
+def late_checkpoint(project: dict[str, Any], integration: str) -> None:
+    """Say it when the oldest landed work has waited longer for its review than the state allows (D-105; studio.py says the
+    same in the card). Trunk mode only."""
+    every = {"event": 3, "prototype": 24}.get(str(project.get("state")))
+    if not every or not trunk(project):
+        return
+    release = project["profile"].get("merge", {}).get("release_branch") \
+        or git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False).removeprefix("origin/") or "main"
+    base = last_checkpoint()[1] or f"origin/{release}"
+    times = [int(at) for at in git("log", "--format=%ct", f"{base}..origin/{integration}", "--", check=False).split() if at.isdigit()]
+    waited = (dt.datetime.now(dt.timezone.utc).timestamp() - min(times)) / 3600 if times else 0
+    if waited > every:
+        print(f"The checkpoint is late: the oldest landed work has waited {waited:.0f} hours for its review, and this state asks for one "
+              f"every {every}. Run scripts/studio/land.py checkpoint.")
+
+
+def old_contract(files: list[str], head: str, tip: str) -> str:
+    """Why this work may not land yet, or empty: it is in a lane that builds on a contract a grant changed, and its branch
+    does not hold that change. The lanes and their paths are the integration branch's."""
+    try:
+        lanes = {lane["name"]: lane["paths"] for lane in json.loads(file_at(tip, TEAM_FILE) or "{}").get("lanes", [])}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    for row in cleared_rows():
+        mine = [name for name in row.get("lanes") or [] if merge_policy.matching(files, lanes.get(name, []))]
+        if mine and holds(row["commit"], tip) and not holds(row["commit"], head):
+            return (f"the {mine[0]} lane builds on a contract that changed in {row['commit'][:12]} ({row['title']}), and this branch "
+                    "started before it: merge the integration branch into it, follow the new contract, and land it again")
+    return ""
+
+
+def hero_smoke(head: str, profile: dict[str, Any]) -> str:
+    """"passed", or why the smoke test does not vouch for this commit (D-105)."""
+    command = str(profile.get("gates", {}).get("smoke_cmd") or "").strip()
+    if not command:
+        return "is not set (studio.py set profile.gates.smoke_cmd=<command>)"
+    why = unclean(head)
+    if why:
+        return f"did not run: {why}. Check out {head[:12]} and run auto again"
+    passed, note = run_commands([command])
+    return "passed" if passed else f"failed: {one_line(note, 160)}"
+
+
 def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> int:
     info, facts, notes, project = gather(pr, project)
     if approved:
@@ -1231,11 +1618,30 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))
         result = merge_policy.decide(facts, project["profile"])
+    if any("hero smoke test has not run" in item for item in result["doubt"]) and len(result["doubt"]) == 1 and not dry_run:
+        facts["smoke"] = hero_smoke(facts["head"], project["profile"])
+        result = merge_policy.decide(facts, project["profile"])
     # The tests above take long: a grant that ended or was turned off meanwhile clears nothing.
     if facts.get("grant") and not origin_grant(info["baseRefName"]):
         del facts["grant"]
         result = merge_policy.decide(facts, project["profile"])
+    tip = f"origin/{info['baseRefName']}"
+    behind_contract = old_contract(facts["files"], facts["head"], tip) if result["decision"] == "merge" and not approved else ""
+    if behind_contract:
+        result = {**result, "decision": "hold", "reasons": [behind_contract]}
+    if result["decision"] == "merge":  # the whole set, once, after the last round: CI runs none of these files
+        integration = project["profile"].get("merge", {}).get("integration_branch", "dev")  # the commands verify --all runs, for a release too
+        other = fetched(integration, missing_ok=True) if facts["base_kind"] == "default" else ""
+        whole = (base_project(other, integration) if other else None) or project
+        absent, bad = slow_gaps(facts["head"], slow_files(whole["profile"], facts["head"]))
+        if absent or bad:
+            result = {**result, "decision": "hold" if bad else "wait", "reasons": [
+                merge_policy.named("slow test files failed on this commit; the fix is a new commit", bad) if bad else
+                merge_policy.named("slow test files have not run on this commit", absent)
+                + f". One agent checks out {facts['head'][:12]} and runs scripts/studio/land.py verify --all, then auto again"]}
     doubts = [one_line(reason, 160) for reason in result["reasons"]]
+    if facts["base_kind"] == "default":
+        notes += [f"landed without your ruling: {line[2:]}" for line in cleared_lines(info["baseRefName"])]
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
@@ -1254,7 +1660,17 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         print(f"next: {len(added)} new fix slice(s) in {FIX_SLICES}; take the next task")
     if result["decision"] == "merge":
         with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
+            commits = int(git("rev-list", "--count", f"{tip}..{facts['head']}", check=False) or 1)
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
+        late_checkpoint(project, info["baseRefName"])
+        if (result["cleared"] or result["added"]) and not approved:
+            landed = (gh_json("pr", "view", str(info["number"]), "--json", "mergeCommit") or {}).get("mergeCommit") or {}
+            fetched(info["baseRefName"])
+            squashed = project["profile"].get("merge", {}).get("method") == "squash"
+            if result["cleared"]:
+                note_cleared(info["title"], ", ".join(result["cleared"]), landed.get("oid") or facts["head"], facts["diff"] or "",
+                             info["baseRefName"], info["number"], 1 if squashed else commits)
+            note_added(info["title"], {"added": set(result["added"])}, landed.get("oid") or facts["head"], info["number"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     cost = review_round(info["headRefOid"], info.get("statusCheckRollup") or []) if facts["fix_rounds"] and facts["checks"] != "pending" else {}
@@ -1264,7 +1680,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
         why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
-              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12],
+              rework_rounds=facts["fix_rounds"], review=review_history(info["number"], info["headRefOid"]), commit=info["headRefOid"][:12],
               commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why, **cost)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
@@ -1313,14 +1729,22 @@ def promote(project: dict[str, Any]) -> int:
         print(f"{release} has everything {integration} has: nothing to promote.")
         return 0
     found = gh_json("pr", "list", "--base", release, "--head", integration, "--state", "open", "--json", "number,url")
+    cleared = cleared_lines(release)
+    listed = "\n".join(["", "", CLEARED_TITLE.format(count=len(cleared)), "", *cleared]) if cleared else ""
     if found:
         number, url = found[0]["number"], found[0]["url"]
+        said = str((gh_json("pr", "view", str(number), "--json", "body") or {}).get("body") or "")
+        if listed and listed.strip() not in said:  # more was cleared since it was opened
+            kept = said.split("\n\n" + CLEARED_TITLE.split("{")[0])[0]
+            run("gh", "pr", "edit", str(number), "--body", kept.rstrip() + listed)
     else:
         body = (f"Promotes `{integration}` into `{release}`: {count} commit(s), each already landed through the merge policy.\n\n"
-                f"`{release}` moves only when a person approves.")
+                f"`{release}` moves only when a person approves.") + listed
         url = run("gh", "pr", "create", "--base", release, "--head", integration,
                   "--title", f"Promote {integration} to {release}", "--body", body).stdout.strip()
         number = url.rstrip("/").rsplit("/", 1)[-1]
+    if listed:
+        print(listed.strip())
     print(f"{release} is {count} commit(s) behind {integration}. Pull request #{number} promotes it: {url}")
     print(f"It lands when a person approves: scripts/studio/land.py approved {number}")
     return 0
@@ -1603,7 +2027,7 @@ def summary(project: dict[str, Any]) -> int:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
     for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
         print(line)
-    print(human_load(waiting))
+    print("\n".join([*review_lines(), *slow_lines(), human_load(waiting)]))
     sampled = run(sys.executable, str(Path(__file__).resolve().parent / "studio.py"), "--dir", str(root()), "trust", "--brief", check=False)
     if sampled.returncode == 0 and sampled.stdout.strip():
         print(sampled.stdout.strip())
@@ -1770,7 +2194,7 @@ def secrets_in(files: list[str]) -> list[str]:
     return found
 
 
-def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+def free_gate(profile: dict[str, Any], files: list[str], lane: str = "") -> tuple[bool, str]:
     """Format, secrets, build, tests, then the smoke test: all local, all free. The tests are the full suite, or with areas
     set the fast loop and the areas the change touches: the checkpoint runs the full suite then."""
     gates = profile.get("gates", {})
@@ -1788,7 +2212,11 @@ def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
     tests = test_commands(profile, files) if every_suite(profile) else [loops(profile)[1]]
-    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd")])
+    # A slow file of a touched area that passed on the lane's own commit does not hold the landing lock again (D-105).
+    slow = slow_files(profile, "HEAD", files, landing=True)
+    again = [slow[name] for name in slow if not lane or name in sum(slow_gaps(lane, slow), [])]
+    HEAVY.update(again)
+    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd"), *again])
 
 
 def changed_paths(paths: list[str]) -> list[str]:
@@ -1851,7 +2279,7 @@ def gate_drift(tip: str) -> list[str]:
 
 
 def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str], grant: dict[str, Any] | None = None,
-            head: str = "", message: str = "", commit: str = "") -> tuple[list[str], str, str]:
+            head: str = "", message: str = "", commit: str = "", state: str = "") -> tuple[list[str], str, str]:
     """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not). `tip` is the
     integration branch's commit on origin; `grant` its live grant; `head` the commit being landed, whose verdicts count,
     empty before there is one. With `commit`, the judged change is that commit against `tip`, the object a push would
@@ -1878,6 +2306,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         facts = {**grant_facts(grant, files, functools.partial(file_at, tip if commit else "HEAD"), after), "head": head,
                  "verdicts": head_verdicts(head), "messages": message}
     cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
+    adds = merge_policy.event_adds(state, files, diff)
+    cleared = {name: cleared[name] | adds[name] for name in cleared}
+    held = [item for item in held if not (adds["intent"] and item.startswith(f"{merge_policy.BEHAVIORS_FILE} stays held"))]
     # Before there is a commit nothing can be proved: the refusal of the commit, which always follows, runs the proof.
     proof = prove_waiting(profile, files, diff, tip, commit) if commit else dict.fromkeys(merge_policy.left_waiting(diff), merge_policy.PROVED)
     change, spine_why = merge_policy.classify(files, diff, rules, cleared, proof)
@@ -1966,7 +2397,8 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
                              f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
-    files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)
+    state = str(project.get("state"))
+    files, change, refused = refusal(profile, integration, tip, paths, grant, message=message, state=state)
     before = git("rev-parse", "HEAD")
     if not files:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
@@ -1979,7 +2411,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             trace(task=message, outcome="failed", **{"class": change})
             return EXIT["hold"]
         grant = origin_grant(integration)  # read again: the gate may have outlasted the grant
-        files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)  # the gate ran commands: judge what it left
+        files, change, refused = refusal(profile, integration, tip, paths, grant, message=message, state=state)  # the gate ran commands: judge what it left
         refused = refused or secrets_reason(profile.get("gates", {}), files)
     if refused:
         print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
@@ -1996,7 +2428,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     git(*NO_HOOKS, "commit", "--no-verify", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
     sha = git("rev-parse", "HEAD")
     # The push publishes everything from origin's commit to this one, so that is what is judged last.
-    landed, _, refused = refusal(profile, integration, tip, paths, grant, message=message, commit=sha)
+    landed, _, refused = refusal(profile, integration, tip, paths, grant, message=message, commit=sha, state=state)
     if landed != files:
         extra = sorted(set(landed) ^ set(files))
         refused = merge_policy.named(f"the commit does not hold exactly the judged files against origin/{integration} "
@@ -2009,7 +2441,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         trace(task=message, outcome="failed", **{"class": change})
         return EXIT["hold"]
     if grant and not refused and not origin_grant(integration):  # the drill takes long too: a grant that ended clears nothing
-        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2]
+        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha, state=state)[2]
     if refused:
         git("reset", "--soft", before)
         print(f"refused: {refused}. Nothing was pushed, and the changes are kept.")
@@ -2020,11 +2452,16 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
     keep_results(sha, profile)
+    waived = refusal(profile, integration, tip, paths, None, message=message, commit=sha, state=state)[2] if grant else ""
+    if waived:  # what would have stopped it with no grant
+        note_cleared(message, waived, sha, landing_diff(tip, paths, sha), integration)
+    note_added(message, merge_policy.event_adds(state, files, landing_diff(tip, paths, sha)), sha)
     slow = slow_loop(profile, loop_seconds(profile))
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
     if slow:
         loop_slice(profile, sha, slow)
+    late_checkpoint(project, integration)
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
@@ -2060,20 +2497,21 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     messages = git("log", "--format=%B", f"{tip}..{head}")
     title = git("log", "-1", "--format=%s", head)
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
-    judge = functools.partial(refusal, profile, integration, tip, head=head, message=messages)
+    state = str(project.get("state"))
+    judge = functools.partial(refusal, profile, integration, tip, head=head, message=messages, state=state)
     files, change, refused = judge(["."], grant)
     if not files:
         print(f"refused: {branch} changes nothing on origin/{integration}. Nothing was pushed.")
         return EXIT["hold"], {}
     if not refused:  # nothing of the branch runs before this
-        refused = waiting_for_person(integration, tip, branch, head)
+        refused = waiting_for_person(integration, tip, branch, head) or old_contract(files, head, tip)
         if refused:
             print(f"refused: {refused}. Nothing was pushed.")
             return EXIT["hold"], {}
         own = setup_command(profile.get("gates", {}))
         passed, note = run_commands([own] if own else installs(files + ["package.json"]))
         if passed:
-            passed, note = free_gate(profile, files)
+            passed, note = free_gate(profile, files, head)
         if not passed:
             print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
             return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
@@ -2116,7 +2554,12 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "Nothing landed: run land.py land again")
     keep_results(sha, profile)
+    waived = judge(files, None, commit=sha)[2] if grant else ""
+    if waived:  # what would have stopped it with no grant
+        note_cleared(title, waived, sha, diff, integration)
+    note_added(title, merge_policy.event_adds(state, files, diff), sha)
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
+    late_checkpoint(project, integration)
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head),
@@ -2278,7 +2721,7 @@ def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) 
             seen.add((head, lens, item.get("summary")))
             added.append({"id": f"FX-{len(known) + len(added) + 1:03d}", "checkpoint": tag, "sha": head, "lens": lens,
                           "severity": item.get("severity"), "summary": item.get("summary"), "path": item.get("path", ""),
-                          "line": item.get("line"), "fix": item.get("fix", ""), "status": "open", "at": stamp})
+                          "line": item.get("line"), "fix": item.get("fix", ""), **({"why": item["why"]} if item.get("why") else {}), "status": "open", "at": stamp})
     if added:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
@@ -2327,12 +2770,12 @@ def owner(item: str) -> str:
     return "taste" if is_screen(item) else item.split(": ", 1)[1].split(":", 1)[0]
 
 
-def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: str) -> list[str]:
+def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: str, state: str = "") -> list[str]:
     """The ids the lenses of this checkpoint confirmed as fixed: each by its own lens with high confidence, a screen only by
     the rule that clears one."""
     names = [name for lens, verdict in verdicts.items() if verdict.get("confidence") == "high" for name in verdict.get("fixed", [])
              if name in items and owner(items[name]) == lens]
-    unclear = any(is_screen(items[name]) for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head))
+    unclear = any(is_screen(items[name]) for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head), state)
     return [name for name in dict.fromkeys(names) if not (unclear and is_screen(items[name]))]
 
 
@@ -2405,7 +2848,7 @@ def screen_hold(project: dict[str, Any], since: str, commit: str, head: str, ver
     added = git("diff", "--name-only", "--diff-filter=AT", "--no-renames", "-z", commit, head, "--").split("\0")
     screens = merge_policy.matching([path for path in added if path], project["profile"].get("merge", {}).get("ui_paths", []))
     basis = taste_basis(head) if screens else {}
-    gap = merge_policy.screen_gap(verdicts, basis) if screens else ""
+    gap = merge_policy.screen_gap(verdicts, basis, str(project.get("state"))) if screens else ""
     if not gap:
         return "", False
     fixable = not merge_policy.basis_gap(basis) and bool(verdicts.get("taste", {}).get("findings"))
@@ -2496,6 +2939,9 @@ def promote_granted(gates: dict[str, Any], release: str, integration: str, tag: 
 LOCK_FILE = ".product-studio/ideation/lock.md"
 LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint report showed
 LOCK_LINES = 20  # of each side
+OLD_GRANT_SAID = "old-grant-said"  # in the store: the end of the grant with no scope that a checkpoint report named
+CLEARED = "cleared.jsonl"  # in the store: each change a delegate grant cleared, until the release branch holds it
+CLEARED_TITLE = "Landed by a delegate grant or as an addition at an event since the last promotion, nobody asked: {count}"
 
 
 def lock_at(commit: str) -> str:
@@ -2554,6 +3000,9 @@ def checkpoint(project: dict[str, Any]) -> int:
     if dirty:
         raise SystemExit(f"error: tracked files have uncommitted changes, so the smoke test would not test {head[:12]}: "
                          f"{', '.join(dirty[:5])}. Land or restore them")
+    untidy = unclean(head) if slow_gaps(head, slow_files(profile, head))[0] else ""
+    if untidy:  # known now, not after a slow file ran for minutes
+        raise SystemExit(f"error: the slow test files of {head[:12]} have not run, and their result needs a clean checkout: {untidy}. Remove or ignore them")
     number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
     reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
@@ -2607,12 +3056,19 @@ def checkpoint(project: dict[str, Any]) -> int:
     if smoked and every_suite(profile):  # what each landing left out; a failure stops the tag, so nothing promotes past it
         smoked, smoke_note = run_tests(head, every_suite(profile), reuse=False)  # a stored pass never stands for a release
         failed = "the full suite"
+    if smoked:  # a stored pass counts here: these files run once per commit
+        code, smoke_note = run_slow(head, slow_files(profile, head))
+        if code == EXIT["wait"]:
+            print(smoke_note)
+            return code
+        smoked, failed = not code, "the slow test files"
     proved = bool(smoked and origin_grant(integration))  # the proof ran, whatever it found
     proof = prove(profile, head, f"origin/{release}") if proved else {}
     added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
+    lines += [*review_lines(), *slow_lines()]
     if smoked and every_suite(profile):
         lines.append(f"Full suite: `{every_suite(profile)[0]}` passed.")
     lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Failed, {failed}: {smoke_note}" if not smoked else
@@ -2631,7 +3087,7 @@ def checkpoint(project: dict[str, Any]) -> int:
         record.parent.mkdir(parents=True, exist_ok=True)
         # The question names what the checkpoints before this one found, whatever range this one reviewed.
         items, unproved, fixed = open_items(release, tag)
-        names = confirmed(items, verdicts, head)
+        names = confirmed(items, verdicts, head, str(project.get("state")))
         fixed += [items.pop(name) for name in names]
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
         if last == head and not proved and record.is_file():  # tried again, and the grant ended before the proof could run
@@ -2645,6 +3101,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         # A grant for the integration branch alone leaves this to the builder, and so does one widened since this checkpoint
         # began: the range was the narrow one, and what an earlier checkpoint found was not reviewed again.
         granted = merge_policy.promotes(grant) and merge_policy.promotes(live)
+        cleared = cleared_lines(release)
+        listed = "\n     ".join([" " + CLEARED_TITLE.format(count=len(cleared)), *cleared]) if cleared else ""
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
         # A grant past its time counts here too: it may have run out while the lenses read.
@@ -2653,7 +3111,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             record.write_text(json.dumps({**kept, "open": [*kept["open"], screen]}) + "\n")
         if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
-            lines += [f"Tagged {tag}.", *promoted]
+            lines += [f"Tagged {tag}.", *promoted, *([listed.strip()] if listed else [])]
         else:
             lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
             if granted and (why or screen or unproven):
@@ -2664,9 +3122,13 @@ def checkpoint(project: dict[str, Any]) -> int:
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
-                asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed))
+                asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed) + listed)
                 if grant and not granted:
                     lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
+    named = store() / OLD_GRANT_SAID
+    old = merge_policy.old_grant(live, str(project.get("state")), release) if live else ""
+    if old and not (named.is_file() and named.read_text() == live["until"]):
+        lines.append(old)
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
@@ -2677,6 +3139,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
     lines += learning(spine[0] if spine else None)
     print("\n".join(lines))
+    if old:
+        named.write_text(live["until"])
     lock_was_read(head)
     return code
 
@@ -2864,8 +3328,9 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "lenses", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
     parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
+    parser.add_argument("--all", action="store_true", help="verify: every slow test file (an area's slow entry) that has no result on this commit")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
@@ -2879,7 +3344,7 @@ def main() -> int:
     args.prs = args.prs + tail
     os.environ.update(SHARD="1", SHARDS="1")  # an area's command may name them for CI; here it runs whole
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # a refs/replace entry would show other content under origin's commit id
-    if args.command in ("auto", "approved", "status") and args.prs:
+    if args.command in ("auto", "approved", "status", "lenses") and args.prs:
         code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
         if code is not None:
             return code
@@ -2908,9 +3373,11 @@ def main() -> int:
     if args.command == "suites":
         return ci_suites(project["profile"], args.prs, str(project.get("state")))
     if args.command == "verify":
-        return verify(project, args.show, args.prs)
+        return verify(project, args.show, args.prs, args.all)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
+    if args.command == "lenses":
+        return lenses(args.prs[0], project)
     if args.command == "auto":
         protection_note(project)  # D-033: once, before deciding; it only reports
     code = 0

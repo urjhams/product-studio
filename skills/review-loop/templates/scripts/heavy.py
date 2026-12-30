@@ -21,6 +21,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -314,6 +315,23 @@ def turn(what: str) -> Iterator[None]:
         os.close(handle)
 
 
+def stored(command: list[str]) -> int | None:
+    """The exit code of this slow test file's stored result on this exact commit (land.py verify, D-105), or None: run it. A single
+    case by name is another command, so it runs."""
+    git = lambda *args: subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()  # noqa: E731
+    with contextlib.suppress(OSError, ValueError, KeyError, AttributeError):
+        if any(not line.endswith((".product-studio/fix-slices.jsonl", ".product-studio/runs.jsonl"))  # land.py writes both itself
+               for line in git("status", "--porcelain", "--untracked-files=all").splitlines()):
+            return None
+        for path in sorted((Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "studio/results" / git("rev-parse", "HEAD")).glob("*.json")):
+            kept = json.loads(path.read_text())
+            if kept.get("file") and (shlex.split(kept["cmd"]) == command or [kept["cmd"]] == command):
+                print(f"{kept['file']} ran on this commit already: {'passed' if kept['passed'] else 'failed'}, {kept['s']} s, {kept['at']}. "
+                      "Not run again: run a single case by its name, or commit the fix")
+                return 0 if kept["passed"] and not kept.get("failures") else 1
+    return None
+
+
 def main(argv: list[str]) -> int:
     if argv == ["--report"]:
         with contextlib.suppress(ValueError):
@@ -325,6 +343,9 @@ def main(argv: list[str]) -> int:
     args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
     if not command:
         parser.error("no command after --")
+    known = stored(command)
+    if known is not None:
+        return known
     what = " ".join(command)
     # land.py takes its own turn, after its landing lock: holding one here first could make two runs wait for each other.
     alone = contextlib.nullcontext() if any("land.py" in item for item in command) else turn(what)

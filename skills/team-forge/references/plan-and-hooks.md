@@ -24,7 +24,7 @@ Slices go in `"slices"`: `{"id", "behaviour" (one sentence), "check", "est_min" 
 | Generated | What it is |
 |---|---|
 | `docs/agent/TEAM.md` | lanes and owners, the file-ownership map, the spike, the mechanism per lane, checkpoints, the time allocation, the task admission rule, the backlog |
-| `docs/agent/CONTRACTS.md` | the interfaces lanes build against, and the decision rules fixed before a result is seen. A model or stack swap stays behind a contract |
+| `docs/agent/CONTRACTS.md` | the interfaces lanes build against, and the decision rules fixed before a result is seen. A model or stack swap stays behind a contract. Each invariant names its test: `references/invariants.md` |
 | `docs/agent/BEHAVIORS.md` | one `BH-###` per state of the hero flow, copied from the completion bar |
 | `docs/agent/handoff/<lane>.md` | what a lane finished, what is next, what blocks it |
 | `.claude/agents/` | `researcher`, plus the review lenses and the fixer from `review-loop` |

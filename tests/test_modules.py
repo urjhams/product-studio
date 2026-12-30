@@ -135,6 +135,22 @@ class InstallTests(ModuleCase):
         for path in installed:
             self.assertNotRegex(path, r"^\.github/", path)
 
+    def test_an_update_takes_the_older_ask_rule_away_and_leaves_one_the_builder_wrote(self):
+        rule = scaffold.RETIRED_ASK[0]
+        for ours in (True, False):
+            with self.subTest(ours=ours):
+                dest = self.project("event")
+                self.install(dest, REVIEW)
+                settings, manifest = dest / ".claude/settings.json", dest / scaffold.MANIFEST
+                now, record = json.loads(settings.read_text()), json.loads(manifest.read_text())
+                now["permissions"]["ask"].append(rule)
+                settings.write_text(json.dumps(now))
+                if ours:
+                    record["modules"]["review-loop"]["settings"]["permissions"]["ask"].append(rule)
+                    manifest.write_text(json.dumps(record))
+                self.assertEqual(self.install(dest, REVIEW)[0], 0)
+                self.assertEqual(rule in json.loads(settings.read_text())["permissions"]["ask"], not ours)
+
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
         for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
             dest = self.project(state)
@@ -149,7 +165,7 @@ class InstallTests(ModuleCase):
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
             ask = settings["permissions"].get("ask", [])
             for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)",
-                         "Bash(scripts/studio/studio.py delegate:*)", "Bash(python3 scripts/studio/studio.py delegate:*)"):
+                         "Bash(scripts/studio/studio.py delegate on:*)", "Bash(python3 scripts/studio/studio.py delegate on:*)"):
                 self.assertIn(rule, ask, state)
                 self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))
@@ -701,10 +717,10 @@ class StudioCopyTests(ModuleCase):
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
                     "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0",
-                    "ff02913": "3.10.0", "0c84e17": "3.11.0"}
-        # 3.12.0 has no commit to name yet: the assert below ties its hash to the bundle's own copy.
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.12.0"], [scaffold.sha(self.BUNDLE)])
+                    "ff02913": "3.10.0", "0c84e17": "3.11.0", "d7e4d09": "3.12.0"}
+        # 3.13.0 has no commit to name yet: the assert below ties its hash to the bundle's own copy.
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.13.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.13.0"], [scaffold.sha(self.BUNDLE)])
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

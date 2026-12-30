@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.12.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.13.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -120,7 +120,7 @@ Every agent definition names a model and an effort. The tier is chosen before th
 task branch -> local gates (format, secrets, build and tests)
             -> pull request into the integration branch
             -> review lenses, each in a fresh context, each recording a verdict for the exact commit
-            -> fixer, 2 rounds by default, at most 3
+            -> fixer, then the lenses that failed, on the fix alone: 2 rounds in production, 1 at an event or in a prototype, at most 3
             -> scripts/studio/land.py auto <pr>
                  merge   every condition holds
                  stack   a doubt: needs-human, the body says why and how to run it, next task
@@ -152,11 +152,17 @@ Other `land.py` commands: `inbox` reads your comments on waiting pull requests a
 
 An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, no weakened check (a skipped or deleted test, a suppression comment, a stub, an empty catch), two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
+**Rounds end** (3.13.0, D-105). Round 1 is every lens on the whole diff; `land.py lenses <pr>` prints what a later round runs. After round 1 a new finding blocks only when it comes with steps, a second lens agent saw it, and it is high or lies in what the fix changed. The rest become fix slices with their reason, and every report counts the open ones. At an event and in a prototype the pull request lands after one fixer round when nothing high is left and `profile.gates.smoke_cmd` passes on that commit; without a smoke test it is held. A change with more product lines than the size limit is split before the first lens.
+
+**Slow browser and simulator tests run once per commit.** Name them in an area of `profile.testing.areas`: `"slow": {"files": ["web/e2e/**"], "cmd": "npx playwright test {file}"}`. `land.py verify` stores the result of each file and every agent reads it. A round runs the files of the areas it touched; `land.py verify --all` runs the rest before the merge. A stored failure is never a pass.
+
+**Invariants have a test.** Each one in `CONTRACTS.md` has an `INV-` id, the name of its test and one planted bug that the test must catch. `team_check.py --invariants` names what is missing: a warning at an event and in a prototype, a failure in production.
+
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 
-## Delegate mode (event and prototype)
+## Delegate mode
 
-You approve one bounded grant, then leave. Production never gets it. By default it covers the integration branch only: work lands and checkpoints run while you are away, and the default branch waits for you.
+You approve one bounded grant, then leave. By default it covers the integration branch only: work lands and checkpoints run while you are away, and the default branch waits for you.
 
 ```sh
 scripts/studio/studio.py delegate on --until 2027-01-10T18:00+01:00 --paid-cap 20 --packages zod,date-fns --domains api.example.com
@@ -168,7 +174,11 @@ scripts/studio/studio.py delegate off
 - **The scope:** `--scope integration` (the default) never moves the default branch. Each checkpoint reviews what landed since the last one, tags it and asks "Promote checkpoint-N?", and the run goes on without an answer. The question names what every checkpoint since your last promotion left open: high findings, uncleared screens, and a failed proof until a later checkpoint passes it. A finding that the same lens later confirms as fixed no longer advises "no"; it is named as confirmed fixed. You promote with `scripts/studio/land.py promote`, which then runs `profile.gates.live_cmd`; when that fails it says how to go back and moves nothing. **At an event, judges see the old version until you do.** `--scope release` lets the checkpoint promote by itself, as below.
 - **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
 - **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**` (your taste board and `reference/` design are in it), `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A change to one of them is held though nothing else doubts it; in the completion bar only a row's Status and Evidence cells are the run's to change. A failing check never merges, and no `needs-human` label is removed.
-- **New screens** are cleared with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
+- **In production** (3.13.0) a grant is off until you give one, ends after 14 days at most, and covers the integration branch only: `--scope release` is refused. It clears only what can be taken back: `CONTRACTS.md` and `BEHAVIORS.md`, an added `BH-` test and npm packages, each under the conditions above. Migrations, stored data, schemas, permissions, an edited or deleted `BH-` test and a new screen wait for you as before. A grant ends with the state it was given in, so production starts without one. It needs no run prompt: `land.py auto <pr>` reads it.
+- **What this cannot stop:** an agent that uses your GitHub login. GitHub sees one person, so with that login an agent can approve, label or merge as you, or push a grant. The hooks and permission rules stop the commands they know, not every way to reach GitHub. Real control is an identity of its own for the agent (a machine user or a GitHub App with no right to approve), and a rule on `dev` and `main` that asks for your review of the paths a grant never clears (CODEOWNERS with "Require review from Code Owners"). The bundle does not set this up.
+- **Nothing it clears is silent:** the promotion question (in production, the promotion pull request) lists every change a grant cleared, one line each. A changed contract is told at once with its old and new lines, the lanes that build on it and the commands that take it back; the next work in those lanes starts from the new contract or does not land.
+- **An agent may ask, not give:** `studio.py delegate request --until <date> --why "..."` opens a pull request that changes only the grant and always waits for you. An agent may run `delegate off` at any time, and `studio.py trust --escaped` ends the grant too.
+- **New screens** (event and prototype) are cleared with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
 - **Tests prove themselves** while the grant is live: the `tests` lens counts, product code lands only when a test fails with it reverted and also fails with each new function stubbed to throw (Python, JS, TS and Swift), one run for each, and a checkpoint runs the suite twice and the planted bugs of `docs/agent/mutants.json`.
 - **A changed `lock.md`** is printed at the next checkpoint with its old and new lines. The run goes on; only you edit the lock.
 - **Promotion** (`--scope release` only): `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
@@ -265,6 +275,31 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.12.0
+
+Version 3.13.0 lets production have a delegate grant, asks each invariant for a test and makes review rounds end (D-105). A 3.12.0 project file loads unchanged. Update the plugin first (`claude plugin update product-studio@urjhams`). Without a grant, production asks you for the same approvals as before.
+
+What is different after step 1:
+
+- **A grant with no scope no longer promotes.** One given before 3.12.0 now covers the integration branch only; the session card and the next report say so once. For the old behaviour, outside production: `delegate on` with `--scope release`.
+- **Later review rounds read only the fix.** Round 1 is still every lens on the whole change. A push that no fixer round started is read whole again.
+- **A change over `merge.max_diff_lines` in product code is split before the first lens.**
+- **At an event and in a prototype** a medium finding left after the last fixer round lands as a fix slice. That needs `profile.gates.smoke_cmd`: without it the pull request is held.
+- **Invariants in `CONTRACTS.md` written as free text are named** by `team_check.py`: a warning, and in production a failure. Give each an `INV-` id, a test and a planted bug, or write `none`.
+- **A locked project keeps its completion bar.** Only a new one is asked for the three new rows.
+
+In each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.12.0 project nobody edited, `git status` then shows `heavy.py`, `land.py`, `merge_policy.py`, `planted_bugs.py`, `studio.py` and `verdict.py` in `scripts/studio`, the hook `guard_merge.py`, the agents `fixer`, `lens-correctness`, `lens-demo-impact` and `lens-taste`, `.claude/settings.json` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand. A project with a team plan runs the team-forge install again too, for `team_check.py`.
+2. **Save the project file once**: `python3 scripts/studio/studio.py set state=<the project's state>`. It writes one fixer round at an event and in a prototype, unless you set the number yourself, and one more line in the done bar of production. Until it is on the integration branch, `delegate on` and `delegate request` refuse and name the keys. `delegate off` always works.
+3. **Land the changed files as one pull request for the builder**, into the integration branch.
+4. **In production, by hand:** add a step that runs `python3 scripts/studio/team_check.py --invariants` to `.github/workflows/studio-gate.yml`. The studio never edits a workflow that exists.
+5. **Optional:** a `slow` entry in an area of `profile.testing.areas`, for browser or simulator test files that take minutes.
+
+**To stay on 3.12.0**, skip all steps.
+
+Checked in scratch folders: an event and a production project made with the 3.12.0 bundle, steps 1 and 2, and a second install that changes nothing. The team-forge install and steps 3 to 5 were not run.
 
 ## Migrating from 3.11.0
 
@@ -369,7 +404,7 @@ Checked once in a scratch folder: a production, an event and a prototype project
 Version 3.8.1 fixes two bugs in the delivery half (D-074, D-075) and adds no field. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.0 project meets:
 
 - **The auto-land rate can fall, with nothing wrong in the project.** A pull request a person approved was counted as a landing by the policy, in `studio.py metrics` and in the trust ramp. Now only the policy's own landings count. An old `runs.jsonl` is read the same way wherever it shows that the pull request was stacked first.
-- **`review.fixer_rounds` is a whole number from 0 to 3**, 2 by default. A saved higher number is read as 3, with one line that says so. A negative number or a word stops the project file from loading, with a message that names the field: correct it by hand in `.product-studio/project.json`.
+- **`review.fixer_rounds` is a whole number from 0 to 3**, 2 by default (since 3.13.0: 1 at an event and in a prototype). A saved higher number is read as 3, with one line that says so. A negative number or a word stops the project file from loading, with a message that names the field: correct it by hand in `.product-studio/project.json`.
 - **`verdict.py round --limit` only lowers the project's limit.** A script of yours that raised it gets the project's number.
 
 Then in each project, from its root:
@@ -576,7 +611,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102, D-104), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0, 3.12.0 and 3.13.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102, D-104, D-106), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -593,7 +628,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 an
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0, 3.12.0 and 3.13.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

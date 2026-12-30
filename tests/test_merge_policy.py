@@ -1122,6 +1122,52 @@ class DelegateGrantTests(unittest.TestCase):
                 self.assertEqual(result["decision"], "stack", result["reasons"])
                 self.assertIn(word, " | ".join(result["notes"]))
 
+    def test_in_production_a_grant_clears_only_what_can_be_taken_back(self):
+        case = DelegateGrantTests()
+        case.GRANT = {**self.GRANT, "state": "production", "scope": "integration", "from": "2027-01-19T00:00:00+00:00"}
+        case.decide = lambda files, text="", **changes: DelegateGrantTests.decide(case, files, text, "production", **changes)
+        self.assert_merges(case.dependency(self.npm()))
+        contract = diff("docs/agent/CONTRACTS.md", "+- Shape: { id, name }\n")
+        decision = diff("docs/agent/DECISIONS.md", "+## D-007 The contract gains a name\n")
+        files = ["docs/agent/CONTRACTS.md", "docs/agent/DECISIONS.md"]
+        self.assert_merges(case.decide(files, contract + decision, messages="a name (D-007)"))
+        added = diff("Tests/ScoreTests.swift", "+// BH-004: a new flow\n+func testNewFlow() {}\n", "--- /dev/null\n+++ b/Tests/ScoreTests.swift\n")
+        self.assert_merges(case.decide(["Tests/ScoreTests.swift"], added))
+        screen = "App/Views/RouteCardView.swift"
+        basis = {"board": "- [ ] the name is readable\n", "readme": "home", "files": [f"{merge_policy.REFERENCE_DIR}/home-{size}.png" for size in ("phone", "desktop")]}
+        edited = diff("Tests/ScoreTests.swift", " // BH-004: a flow\n-    XCTAssertEqual(score, 3)\n+    XCTAssertEqual(score, 4)\n")
+        rows = [(edited, ["Tests/ScoreTests.swift"], "a spine change"), ("", ["db/schema.sql"], "a spine change"),
+                ("", ["db/migrations/001.sql"], "a spine change"), ("", [".product-studio/project.json"], "sensitive paths"),
+                ("", ["CONSTRAINTS.md"], "a spine change"), ("", ["src/auth/login.ts"], "a spine change"),
+                (diff(screen, "+struct RouteCardView {}\n", f"--- /dev/null\n+++ b/{screen}\n"), [screen], "a new screen")]
+        for text, paths, word in rows:
+            with self.subTest(paths):
+                self.assert_held(case.decide(paths, text, taste_basis=basis), word)
+
+    def test_a_contract_change_names_its_lines_and_the_lanes_of_that_contract_only(self):
+        text = diff("docs/agent/CONTRACTS.md", " ## A\n - Consumers: `ui` and export\n-- Shape: 1\n+- Shape: 2\n ## B\n - Consumers: admin\n - Shape: 1\n")
+        self.assertEqual(merge_policy.contract_change(text), (["- Shape: 1"], ["- Shape: 2"], ["ui", "export"]))
+        empty = diff("docs/agent/CONTRACTS.md", " ## A\n - Consumers: <lanes>\n+- Shape: 2\n")
+        self.assertEqual(merge_policy.contract_change(empty)[2], [])
+
+    def test_only_a_change_that_ends_the_grant_and_nothing_else_lands_without_a_person(self):
+        log = "docs/agent/DECISIONS.md"
+        doc = lambda grant, **more: json.dumps({"profile": {"merge_policy": "ask", **({"delegate": grant} if grant else {}), **more}})  # noqa: E731
+        added, edited = diff(log, "+## D-009 Delegate grant off\n"), diff(log, "-- Status: active\n+- Status: superseded\n")
+        longer = {**self.GRANT, "until": "2027-03-01T00:00:00+00:00"}
+        rows = [("ends it", doc(self.GRANT), doc(None), added, [], "merge"), ("a longer one", doc(self.GRANT), doc(longer), added, [], "stack"),
+                ("a new one", doc(None), doc(self.GRANT), added, [], "stack"), ("no grant to end", doc(None), doc(None), added, [], "stack"),
+                ("another key too", doc(self.GRANT), doc(None, merge_policy="never"), added, [], "stack"),
+                ("an old entry edited", doc(self.GRANT), doc(None), edited, [], "stack"), ("another file", doc(self.GRANT), doc(None), added, ["src/a.py"], "stack")]
+        for name, base, head, text, more, decision in rows:
+            for state in ("event", "production"):
+                with self.subTest(name, state=state):
+                    versions = {"base": base, "head": head, "filters_registries": True}
+                    files = [".product-studio/project.json", log, *more]
+                    self.assertEqual(self.decide(files, text, state, project_file=versions, verdicts=[])["decision"], decision)
+        self.assertEqual(self.decide([".product-studio/project.json", log], added, project_file={"base": rows[0][1], "head": rows[0][2]},
+                                     checks="failing")["decision"], "stack", "CI is still asked")
+
     def test_another_ecosystem_and_a_builders_own_pattern_stay_held(self):
         self.assert_held(self.decide([*self.MANIFESTS, "Package.swift"], npm=self.npm(), registry=self.REGISTRY), "Package.swift")
         rules = profile("event")
@@ -1517,7 +1563,7 @@ class GrantScreenTests(unittest.TestCase):
             with self.subTest(name):
                 first = self.decide(taste=self.FAIL, **changes)
                 self.assertEqual(first["decision"], "fix", first["reasons"])
-                self.assertIn("fixer round 1 of 2", first["reasons"][-1])
+                self.assertIn("fixer round 1 of 1", first["reasons"][-1])
                 self.assertNotIn("slices", first)
                 done = self.decide(taste=self.FAIL, fix_rounds=2, **changes)
                 self.assertEqual(done["decision"], "hold", done["reasons"])
@@ -1563,6 +1609,142 @@ class SelfPatchTests(unittest.TestCase):
                     self.assertTrue(any("sensitive paths" in reason for reason in got["doubt"]), f"{policy} {path}: {got['doubt']}")
                     if policy in merge_policy.STACKING:
                         self.assertEqual(got["decision"], "stack", policy)
+
+
+class AfterRoundOneTests(unittest.TestCase):
+    """D-105: what still blocks once every lens has read the whole change."""
+    OLD = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 50, "summary": "the score starts at 1"}
+
+    def decide(self, *findings, lens="correctness", state="production", **changes):
+        verdicts = [item for item in CLEAN_VERDICTS if item["lens"] != lens] + [verdict(lens, "fail", findings=list(findings))]
+        given = {"verdicts": verdicts, "fix_rounds": 1, "fix_lines": {"App/Logic/Score.swift": [[50, 52]]},
+                 "earlier": {"correctness": [self.OLD], "tests": [], "security": [], "scope": []}, **changes}
+        return merge_policy.decide(facts(**given), profile(state))
+
+    def test_a_late_finding_blocks_only_when_it_is_shown_seen_twice_and_high_or_in_the_fix(self):
+        new = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late", "steps": "press twice"}
+        for name, finding, decision, why in (
+                ("still open", {**self.OLD, "open": True}, "fix", ""),
+                ("medium, in code round 1 read", new, "merge", "in code round 1 had read"),
+                ("medium, in the fix", {**new, "line": 51, "second": "fail"}, "fix", ""),
+                ("high, in code round 1 read", {**new, "severity": "high", "second": "fail"}, "fix", ""),
+                ("high, no steps", {**new, "severity": "high", "steps": ""}, "merge", "no input or steps"),
+                ("the second reader did not see it", {**new, "severity": "high", "second": "pass"}, "merge", "did not see it"),
+                ("no second reader yet", {**new, "severity": "high"}, "wait", ""),
+                ("still open, moved by the fix and in other words", {**new, "open": True, "steps": ""}, "fix", ""),
+                ("the same, naming no file", {"severity": "high", "summary": "late", "open": True}, "fix", "")):
+            with self.subTest(name):
+                result = self.decide(finding)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual([item["summary"] for item in result.get("slices", [])], ["late"] if why else [])
+                self.assertIn(why, " ".join(item["why"] for item in result.get("slices", [])))
+                self.assertEqual("no second reader has looked at correctness finding 1 (late)" in " ".join(result["reasons"]), decision == "wait")
+
+    def test_a_medium_open_finding_of_a_lens_that_had_none_is_only_a_claim(self):
+        new = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late", "steps": "press twice", "open": True}
+        self.assertEqual(self.decide(new, earlier={"correctness": []})["decision"], "merge")
+        self.assertEqual(self.decide({**new, "severity": "high", "steps": ""}, earlier={"correctness": []})["decision"], "fix")
+
+    def test_a_high_security_finding_blocks_at_once_in_every_state(self):
+        leak = {"severity": "high", "path": "App/Logic/Score.swift", "line": 200, "summary": "a leak"}
+        for state in ("event", "prototype", "production"):
+            for checks in ("green", "pending"):
+                with self.subTest(state=state, checks=checks):
+                    result = self.decide(leak, lens="security", state=state, checks=checks)
+                    self.assertNotIn(result["decision"], ("merge",) if checks == "pending" else ("merge", "wait"))
+                    self.assertNotIn("slices", result)
+
+    def test_round_one_a_lens_that_had_not_read_and_unknown_facts_block_as_before(self):
+        late = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 200, "summary": "late"}
+        for name, changes in (("round 1", {"earlier": None}), ("no lines", {"fix_lines": None}), ("a new lens", {"earlier": {"tests": []}})):
+            with self.subTest(name):
+                self.assertEqual(self.decide(late, **changes)["decision"], "fix")
+
+    def test_a_second_failure_in_one_place_is_no_third_patch(self):
+        said = lambda finding: "failed twice in one place" in " ".join(self.decide(finding)["reasons"])  # noqa: E731
+        near = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 52, "summary": "now it starts at 2", "steps": "open it", "second": "fail"}
+        self.assertTrue(said({**self.OLD, "open": True}))
+        self.assertTrue(said(near))
+        self.assertFalse(said({**near, "severity": "high", "line": 200}))
+
+
+class LightStateTests(unittest.TestCase):
+    """D-105: at an event and in a prototype one fixer round, then medium findings are fix slices. Production has two."""
+    MEDIUM = {"severity": "medium", "path": "App/Logic/Score.swift", "line": 3, "summary": "a slow path"}
+
+    def decide(self, finding, state="event", rounds=0, **changes):
+        verdicts = [verdict("correctness", "fail", findings=[finding]), *CLEAN_VERDICTS[1:], verdict("demo-impact")]
+        return merge_policy.decide(facts(**{"state": state, "verdicts": verdicts, "fix_rounds": rounds, **changes}), profile(state))
+
+    def test_one_round_then_a_medium_finding_lands_with_a_slice_when_the_smoke_test_passed(self):
+        for state in ("event", "prototype"):
+            with self.subTest(state):
+                self.assertEqual(self.decide(self.MEDIUM, state)["decision"], "fix")
+                for smoke, decision in ((None, "hold"), ("failed: x", "hold"), ("is not set", "hold"), ("passed", "merge")):
+                    result = self.decide(self.MEDIUM, state, 1, smoke=smoke)
+                    self.assertEqual(result["decision"], decision, (smoke, result["reasons"]))
+                    self.assertIn("open after the last fixer round", result["slices"][0]["why"])
+
+    def test_a_high_finding_is_held_by_name_and_production_keeps_two_rounds(self):
+        high = {**self.MEDIUM, "severity": "high", "summary": "it loses the draft"}
+        held = self.decide(high, rounds=1, smoke="passed")
+        self.assertEqual(held["decision"], "hold")
+        self.assertIn("high correctness: it loses the draft", held["reasons"][-1])
+        self.assertEqual([self.decide(self.MEDIUM, "production", rounds)["decision"] for rounds in (0, 1, 2)], ["fix", "fix", "hold"])
+
+    def test_a_contract_change_still_waits_for_the_builder_after_its_round(self):
+        spine = {"files": ["docs/agent/CONTRACTS.md"]}
+        self.assertEqual(self.decide(self.MEDIUM, **spine)["decision"], "fix")
+        after = self.decide(self.MEDIUM, rounds=1, smoke="passed", **spine)
+        self.assertEqual((after["decision"], len(after["slices"])), ("stack", 1), after["reasons"])
+
+    def test_a_missing_test_takes_no_round_unless_it_is_the_hero_flow_or_a_spine_change_in_production(self):
+        absent = {**self.MEDIUM, "summary": "no test for the empty list", "missing_test": True}
+        for state, finding, changes, decision in (
+                ("event", absent, {}, "merge"), ("prototype", absent, {}, "merge"), ("production", absent, {}, "merge"),
+                ("event", {**absent, "hero": True}, {}, "fix"), ("event", {**absent, "summary": "no test for BH-001"}, {}, "fix"),
+                ("event", {**absent, "severity": "high"}, {}, "fix"), ("production", {**absent, "missing_test": False}, {}, "fix"),
+                ("production", absent, {"files": ["docs/agent/CONTRACTS.md"]}, "stack")):
+            with self.subTest(state=state, finding=finding, changes=changes):
+                result = self.decide(finding, state, **changes)
+                self.assertEqual(result["decision"], decision, result["reasons"])
+                self.assertEqual("slices" in result, decision == "merge")
+
+    BEHAVIORS = "docs/agent/BEHAVIORS.md"
+    HEAD = "diff --git a/docs/agent/BEHAVIORS.md b/docs/agent/BEHAVIORS.md\n--- a/docs/agent/BEHAVIORS.md\n+++ b/docs/agent/BEHAVIORS.md\n@@ -1,4 +1,9 @@\n"
+    OLD = " ## BH-002 Empty\n \n - Then: a hint\n"
+
+    def test_an_added_behaviour_or_bh_test_lands_like_a_leaf_at_an_event_only(self):
+        new = "+\n+## BH-040 Late\n+\n+- Then: it says so\n"
+        test = ("diff --git a/Tests/LateTests.swift b/Tests/LateTests.swift\nnew file mode 100644\n--- /dev/null\n+++ b/Tests/LateTests.swift\n"
+                "@@ -0,0 +1,2 @@\n+// BH-040\n+func testLate() {}\n")
+        edited = ("diff --git a/Tests/OldTests.swift b/Tests/OldTests.swift\n--- a/Tests/OldTests.swift\n+++ b/Tests/OldTests.swift\n"
+                  "@@ -1,3 +1,3 @@\n // BH-002\n func testOld() {\n-  check(1)\n+  check(2)\n }\n")
+        third = " \n ## BH-003 Next\n"
+        for name, diff, state, lands in (
+                ("a behaviour at the end", self.HEAD + self.OLD + new, "event", True),
+                ("a behaviour in between", self.HEAD + self.OLD + new + third, "event", True),
+                ("a behaviour and its test", self.HEAD + self.OLD + new + test, "event", True),
+                ("a prototype", self.HEAD + self.OLD + new, "prototype", False),
+                ("production", test, "production", False),
+                ("a line in an old behaviour", self.HEAD + self.OLD + "+- Hero: no\n", "event", False),
+                ("one new id used twice", self.HEAD + self.OLD + new + "+## BH-040 Again\n+\n+- Then: x\n", "event", False),
+                ("a heading that takes an old behaviour's lines", self.HEAD + " ## BH-002 Empty\n+## BH-040 Late\n - Then: a hint\n", "event", False),
+                ("the same id again", self.HEAD + self.OLD + "+## BH-002 Other\n+- Then: nothing\n", "event", False),
+                ("a comment that hides the rest", self.HEAD + self.OLD + "+## BH-040 Late\n+<!--\n" + third, "event", False),
+                ("a removed line", self.HEAD + self.OLD.replace(" - Then", "-- Then") + new, "event", False),
+                ("a rule", self.HEAD + self.OLD + "+## Rules\n+- none\n", "event", False),
+                ("an edited BH- test beside it", self.HEAD + self.OLD + new + edited, "event", False)):
+            with self.subTest(name):
+                files = [item["path"] for item in merge_policy.diff_files(diff)]
+                result = merge_policy.decide(facts(state=state, files=files, diff=diff, verdicts=[*CLEAN_VERDICTS, verdict("demo-impact")]), profile(state))
+                self.assertEqual((result["decision"], result["class"]), ("merge", "leaf") if lands else ("stack", "spine"), result["reasons"])
+                self.assertEqual(result["added"], sorted(files) if lands else [])
+                self.assertEqual(result["cleared"], [])
+
+    def test_a_project_that_set_its_own_rounds_keeps_them(self):
+        self.assertEqual([studio.compile_profile(state)["review"]["fixer_rounds"] for state in ("event", "prototype", "production")], [1, 1, 2])
+        self.assertEqual(studio.compile_profile("event", {"review": {"fixer_rounds": 3}})["review"]["fixer_rounds"], 3)
 
 
 if __name__ == "__main__":

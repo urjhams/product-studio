@@ -366,9 +366,10 @@ class MergeGuardTests(GuardCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             return bool(done.stdout) and json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
-        commands = ["python3 scripts/studio/studio.py delegate off", "scripts/studio/studio.py delegate on --until x",
-                    "cd scripts/studio && ./studio.py --dir ../.. delegate off", "python3 -m studio delegate off",
-                    'bash -c "python3 /x/studio.py delegate off"', "python3 scripts/studio/stud*.py delegate off",
+        commands = ["python3 scripts/studio/studio.py delegate on --until x", "scripts/studio/studio.py delegate on --until x",
+                    "cd scripts/studio && ./studio.py --dir ../.. delegate on", "python3 -m studio delegate off",
+                    'bash -c "python3 /x/studio.py delegate on"', "scripts/studio/studio.py delegate off; scripts/studio/studio.py delegate on --until x",
+                    'scripts/studio/studio.py delegate request --until x --why "$(scripts/studio/studio.py delegate on)"', "python3 scripts/studio/stud*.py delegate off",
                     'S=scripts/studio/studio.py; python3 $S delegate off', 'python3 scripts/studio/studio.py delegate off "']
         for command in commands:
             with self.subTest(command):
@@ -376,10 +377,13 @@ class MergeGuardTests(GuardCase):
         for command in ("D=delegate; python3 scripts/studio/studio.py $D on --until x",
                         "python3 scripts/studio/studio.py $(echo delegate) on", "scripts/studio/studio.py --dir . \"$SUB\" on",
                         "cp scripts/studio/studio.py /tmp/s.py; python3 /tmp/s.py delegate on",
-                        "python3 -c \"import studio; studio.main(['delegate','on'])\""):
+                        "python3 -c \"import studio; studio.main(['delegate','on'])\"",
+                        "python3 -c 'import os; os.system(\"studio.py delegate on\")' studio.py delegate off"):
             with self.subTest(command):
                 self.assertTrue(asks(command))
-        for command in ("python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"',
+        for command in ("python3 scripts/studio/studio.py delegate off", "cd app && scripts/studio/studio.py --dir . delegate off",
+                        'scripts/studio/studio.py delegate request --until x --why "we are on a deadline"',
+                        "python3 scripts/studio/studio.py show", 'git commit -m "studio.py delegate on"',
                         'scripts/studio/studio.py --dir "$ROOT" show', 'grep -rn "delegate on" scripts/studio'):
             with self.subTest(command):
                 self.assertFalse(asks(command))

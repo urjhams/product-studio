@@ -475,10 +475,17 @@ class ProfileTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             self.assertEqual(studio.load(root)["profile"]["testing"], EMPTY_TESTING)
 
+    def test_an_areas_slow_files_need_a_pattern_and_a_command_that_names_the_file(self):
+        area = {"name": "web", "paths": ["web/**"], "cmd": "true"}
+        studio.check_areas([{**area, "slow": {"files": ["web/e2e/**"], "cmd": "node {file}"}}])
+        for slow in ({}, "x", {"files": [], "cmd": "node {file}"}, {"files": ["a"], "cmd": "node"}, {"files": ["a"], "cmd": "{file}", "more": 1}):
+            with self.subTest(slow=slow), self.assertRaises(ValueError):
+                studio.check_areas([{**area, "slow": slow}])
+
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.
         for state in studio.PRESETS:
-            self.assertEqual(studio.compile_profile(state)["review"]["fixer_rounds"], 2)
+            self.assertEqual(studio.compile_profile(state)["review"]["fixer_rounds"], 2 if state == "production" else 1)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             studio.save(root, studio.new_project("Demo", "production", "max"))
@@ -1363,7 +1370,10 @@ class DelegateTests(unittest.TestCase):
         self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").splitlines(),
                          [".product-studio/project.json", "docs/agent/DECISIONS.md"])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/dev"))
-        self.assertEqual(self.doc()["profile"]["delegate"], {"until": self.UNTIL, "paid_cap_usd": 20.0,
+        given = self.doc()["profile"]["delegate"]
+        self.assertEqual(given.pop("state"), "prototype")
+        self.assertLess(abs(dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(given.pop("from"))), dt.timedelta(minutes=5))
+        self.assertEqual(given, {"until": self.UNTIL, "paid_cap_usd": 20.0,
                          "packages": ["zod", "@types/node"], "domains": ["api.example.com"], "scope": "integration"})
         self.assertIn("## D-001", (self.root / "docs/agent/DECISIONS.md").read_text())
         self.assertIn(f"grant is on until {self.UNTIL}", run("card", cwd=self.root).stdout)
@@ -1452,6 +1462,46 @@ class DelegateTests(unittest.TestCase):
         done = run(*self.ON, "--scope", "release", cwd=self.root)
         self.assertEqual(done.returncode, 0, "the old copy does what this scope says: " + done.stdout)
 
+    def old_grant(self, land: str = "", policy: str = "", scope: str = "") -> None:
+        """A grant given before 3.12.0 on a trunk project, and origin's two scripts as given."""
+        self.assertEqual(run("set", "profile.integration.mode=trunk", cwd=self.root).returncode, 0)
+        doc = self.doc()
+        doc["overrides"]["profile"]["delegate"] = {"until": self.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": [],
+                                                   **({"scope": scope} if scope else {})}
+        studio.recompile(doc)
+        studio.save(self.root, doc)
+        templates = ROOT / "skills/review-loop/templates/scripts"
+        (self.root / studio.LAND_SCRIPT).write_text(land or (templates / "land.py").read_text())
+        (self.root / studio.POLICY_SCRIPT).write_text(policy or (templates / "merge_policy.py").read_text())
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "an old grant")
+        self.git("push", "-q", "origin", "dev")
+
+    def test_a_grant_with_no_scope_is_named_once_with_the_command_that_gives_the_wide_one_back(self):
+        self.old_grant()
+        card = run("card", cwd=self.root).stdout
+        self.assertIn("It covers the integration branch only", card)
+        self.assertIn("This grant names no scope", card)
+        self.assertIn(f"delegate on --until {self.UNTIL} --paid-cap 0 --packages '' --domains '' --scope release", card)
+        self.assertNotIn("can still move", card)
+        self.assertNotIn("names no scope", run("card", cwd=self.root).stdout, "once")
+
+    def test_scripts_on_origin_that_would_still_promote_are_the_first_line_of_the_card_and_fail_the_preflight(self):
+        old_policy = 'return bool(grant) and grant.get("scope", "release") == "release"\n'
+        for name, args, moves in (("3.11.0", {"land": "# promotes under every grant\n"}, True), ("3.12.0", {"policy": old_policy}, True),
+                                  ("3.12.0, a scope that says so", {"policy": old_policy, "scope": "integration"}, False),
+                                  ("3.11.0, promotion approved", {"land": "# old\n", "scope": "release"}, False)):
+            with self.subTest(name):
+                self.old_grant(**args)
+                first = run("card", cwd=self.root).stdout.splitlines()[0]
+                self.assertEqual("main`` can still move" in first.replace("`main`", "main``"), moves, first)
+                done = run("preflight", cwd=self.root)
+                self.assertEqual(done.stdout.startswith("FAIL `main` can still move"), moves, done.stdout[:300])
+                if moves:
+                    self.assertIn("studio.py delegate off", first)
+                    self.assertNotIn("covers the integration branch only", run("card", cwd=self.root).stdout, "not true of these scripts")
+                    self.assertNotIn("Paste this as the run prompt", done.stdout)
+
     def test_the_scope_is_what_the_builder_types_for_and_what_the_log_card_and_pin_say(self):
         doc = self.doc()
         studio.set_value(doc, "state", "event")
@@ -1527,6 +1577,122 @@ class DelegateTests(unittest.TestCase):
         (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
         self.assertEqual(studio.load(self.root)["profile"]["gates"]["setup_cmd"], "")
 
+    def to_production(self) -> None:
+        self.assertEqual(run("set", "state=production", cwd=self.root).returncode, 0)
+        shutil.copy(ROOT / "skills/review-loop/templates/scripts/merge_policy.py", self.root / studio.POLICY_SCRIPT)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "production")
+        self.git("push", "-q", "origin", "dev")
+
+    def test_production_takes_a_grant_of_14_days_for_the_integration_branch_only(self):
+        self.to_production()
+        self.assertNotIn("delegate", self.doc()["profile"], "off until it is given")
+        until = lambda days: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat()  # noqa: E731
+        on = lambda days, *more: ("delegate", "on", "--until", until(days), "--paid-cap", "0", "--packages", "zod", "--domains", "", *more)  # noqa: E731
+        self.refused(*on(15), says="more than 14 days")
+        self.refused(*on(5, "--scope", "release"), says="refused in production")
+        done = run(*on(13), cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Everything else waits for the builder, the release branch too.", run("card", cwd=self.root).stdout)
+        self.assertEqual(run("set", "profile.merge.max_diff_lines=300", cwd=self.root).returncode, 0)
+        self.assertEqual(self.doc()["profile"]["delegate"]["state"], "production", "another setting keeps it")
+        self.git("checkout", "-q", "--", ".")
+        (self.root / studio.POLICY_SCRIPT).write_text("# 3.12.0\n")
+        self.git("commit", "-q", "-am", "old scripts")
+        self.git("push", "-q", "origin", "dev")
+        self.refused(*on(13), says="that knows a grant in production")
+
+    def with_gh(self, *args: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        """A studio.py command with a gh that only writes down what it was asked."""
+        bin_, said = Path(self.tmp.name) / "bin", Path(self.tmp.name) / "gh.log"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / "gh").write_text(f'#!/bin/sh\necho "$@" >> {said}\n[ "$1" = pr ] && echo https://github.com/x/y/pull/41\nexit 0\n')
+        (bin_ / "gh").chmod(0o755)
+        done = subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), *args], cwd=self.root, capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+        return done, said.read_text() if said.is_file() else ""
+
+    def branch_doc(self, kind: str) -> tuple[str, dict]:
+        ref = self.git("ls-remote", "origin", f"refs/heads/delegate/{kind}-*").split()
+        self.git("fetch", "-q", "origin", ref[1])
+        return ref[0], json.loads(self.git("show", f"{ref[0]}:.product-studio/project.json"))
+
+    def test_an_agent_asks_for_a_grant_by_pull_request_and_gets_none(self):
+        self.to_production()
+        self.git("switch", "-q", "-c", "work")
+        (self.root / ".product-studio/project.json").write_text("{\"unfinished\": 1}")  # its own branch and tree stay as they are
+        self.git("checkout", "-q", "--", ".")
+        (self.root / "scratch.txt").write_text("mine")
+        before, until = self.git("rev-parse", "origin/dev"), (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=9)).isoformat()
+        done, said = self.with_gh("delegate", "request", "--until", until, "--why", "three contract changes wait each day")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("land.py approved 41", done.stdout)
+        self.assertIn("--label needs-human", said)
+        self.assertEqual((self.git("ls-remote", "origin", "refs/heads/dev").split()[0], self.git("branch", "--show-current")), (before, "work"))
+        head, doc = self.branch_doc("grant")
+        self.assertEqual(self.git("diff", "--name-only", before, head).splitlines(), [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+        self.assertEqual((doc["profile"]["delegate"]["scope"], doc["profile"]["delegate"]["state"]), ("integration", "production"))
+        entry = self.git("show", f"{head}:docs/agent/DECISIONS.md")
+        for word in ("three contract changes wait each day", "It clears contracts and behaviours", f"It ends {doc['profile']['delegate']['until']}"):
+            self.assertIn(word, entry)
+        self.assertIsNone(studio.granted(self.root, self.doc()), "asked for, not given")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+        self.refused("delegate", "request", "--until", self.UNTIL, says="more than 14 days")
+
+    def test_off_works_from_another_branch_and_an_unclean_tree(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.git("switch", "-q", "-c", "work")
+        (self.root / "docs/agent/DECISIONS.md").write_text("mine\n")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual((self.root / "docs/agent/DECISIONS.md").read_text(), "mine\n")
+
+    def test_off_works_on_a_project_file_an_older_studio_compiled(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        path = self.root / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["review"]["fixer_rounds"] = 2  # as 3.12.0 wrote it: this one compiles 1
+        path.write_text(json.dumps(doc))
+        self.git("commit", "-qam", "an older file")
+        self.git("push", "-q", "origin", "HEAD:dev")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual(self.doc()["profile"]["review"]["fixer_rounds"], 2, "nothing else moves")
+
+    def test_a_protected_integration_branch_gets_a_pull_request_that_ends_the_grant(self):
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
+        import merge_policy
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        hook = self.origin / "hooks/update"
+        hook.write_text('#!/bin/sh\n[ "$1" = refs/heads/dev ] && { echo "GH006: Protected branch update failed" >&2; exit 1; }\nexit 0\n')
+        hook.chmod(0o755)
+        before = self.git("rev-parse", "HEAD")
+        done, said = self.with_gh("delegate", "off")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("The grant holds until it lands", done.stdout)
+        self.assertNotIn("needs-human", said)
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (before, ""))
+        head, _ = self.branch_doc("off")
+        shown = lambda ref: self.git("show", f"{ref}:.product-studio/project.json")  # noqa: E731
+        self.assertTrue(merge_policy.ends_grant([".product-studio/project.json", "docs/agent/DECISIONS.md"], self.git("diff", before, head),
+                                                {"project_file": {"base": shown(before), "head": shown(head)}}))
+
+    def test_an_escaped_defect_ends_the_grant(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        done = run("trust", "--escaped", "7", "--type", "ui", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertIn("a defect escaped, traced to #7", self.git("show", "origin/dev:docs/agent/DECISIONS.md"))
+
+    def test_a_grant_ends_with_the_state_it_was_given_in(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.assertIsNotNone(studio.granted(self.root, self.doc()))
+        self.to_production()
+        self.assertNotIn("delegate", self.doc()["profile"])
+        self.assertNotIn("delegate grant is on", run("card", cwd=self.root).stdout)
+
     def test_expired_production_and_checkout_only_grants_are_off(self):
         now = dt.datetime.now(dt.timezone.utc)
         grant = {"until": self.UNTIL, "paid_cap_usd": 5, "packages": [], "domains": []}
@@ -1540,6 +1706,23 @@ class DelegateTests(unittest.TestCase):
             for function in (studio.live_grant, merge_policy.live_grant):
                 with self.subTest((state, found, function.__module__)):
                     self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        day = lambda n: (now + dt.timedelta(days=n)).isoformat()  # noqa: E731
+        good = {**grant, "until": day(9), "from": day(-5), "scope": "integration", "state": "production"}
+        without = lambda key: {name: value for name, value in good.items() if name != key}  # noqa: E731
+        for name, state, found, live in (
+                ("as given", "production", good, True), ("after its end", "production", {**good, "until": day(-1)}, False),
+                ("15 days", "production", {**good, "until": day(10.1)}, False), ("not begun", "production", {**good, "from": day(1)}, False),
+                ("scope release", "production", {**good, "scope": "release"}, False), ("no scope", "production", without("scope"), False),
+                ("no start", "production", without("from"), False), ("no state", "production", without("state"), False),
+                ("an event's", "production", {**good, "state": "event"}, False), ("a prototype's", "event", {**good, "state": "prototype"}, False)):
+            for function in (studio.live_grant, merge_policy.live_grant):
+                with self.subTest(name, module=function.__module__):
+                    self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        for scope, wide in ((None, False), ("integration", False), ("release", True)):
+            given = {**grant, "scope": scope} if scope else grant
+            self.assertEqual((studio.promotes(given), merge_policy.promotes(given)), (wide, wide), scope)
+            for state in ("event", "prototype"):
+                self.assertEqual(studio.old_grant(given, state, "main"), merge_policy.old_grant(given, state, "main"))
         doc = self.doc()
         doc["overrides"] = {"profile": {"delegate": grant}}
         studio.recompile(doc)

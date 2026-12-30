@@ -2279,13 +2279,35 @@ def severe_findings(verdicts: dict[str, dict[str, Any]]) -> list[str]:
             for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
 
 
-def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str, unseen: str = "") -> str:
+def still_open(release: str, but: str = "") -> list[str]:
+    """What the checkpoints the release branch does not hold left open, `but` left out. A later checkpoint reviews a later range, so it
+    says nothing of these: the person promotes them all with one word, and hears of each until then."""
+    found = []
+    for number in range(1, last_checkpoint(recorded=True)[0] + 1):
+        tag = f"{CHECKPOINT}{number}"
+        commit = checkpoint_record(tag)
+        if commit and tag != but and run("git", "merge-base", "--is-ancestor", commit, f"origin/{release}", check=False).returncode != 0:
+            held = json.loads((store() / "checkpoints" / f"{tag}.json").read_text()).get("open", [])
+            found += [f"{tag}: {item}" for item in held]
+    return found
+
+
+def first_three(items: list[str]) -> str:
+    return "; ".join(items[:3]) + (f"; and {len(items) - 3} more" if len(items) > 3 else "")
+
+
+def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any]], smoke: str, unseen: str = "",
+                       earlier: list[str] | None = None, waiting: str = "") -> str:
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
     severe = severe_findings(verdicts)
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
     advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
               f"Recommended: no, not before you have seen it: {unseen}" if unseen else
+              f"Recommended: no, {waiting}" if waiting else
+              f"Recommended: no, not before you have checked that this is fixed: {first_three(earlier)}" if earlier else
               f"Recommended: yes, no finding is high or critical and {checked}")
+    if earlier and (severe or unseen or waiting):
+        advice += f". Open since earlier: {first_three(earlier)}"
     return f"Promote {tag} to {release}? {advice}. To promote: scripts/studio/land.py promote"
 
 
@@ -2498,6 +2520,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         if at or not merge_policy.promotes(origin_grant(integration)):
             print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{release} is at it." if at else
                   f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
+            if not at and still_open(release):
+                print(f"Check first that this is fixed: {first_three(still_open(release))}.")
             return 0
         # The grant is live and the finished work never reached the release branch (a push that failed): try again.
         number, tag = reviewed - 1, f"{CHECKPOINT}{reviewed}"
@@ -2553,13 +2577,17 @@ def checkpoint(project: dict[str, Any]) -> int:
             git("tag", tag, head)
         record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
+        # A range that starts at a checkpoint leaves out what the ones before it found.
+        earlier = still_open(release, tag) if base.startswith(CHECKPOINT) else []
+        record.write_text(json.dumps({"tag": tag, "commit": head, "open": severe_findings(verdicts)}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
         grant = origin_grant(integration)
         granted = merge_policy.promotes(grant)  # a grant for the integration branch alone leaves this to the builder
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
         screen, fixable = screen_hold(project, *since, head, verdicts) if grant and not why else ("", False)
+        if screen:
+            record.write_text(json.dumps({"tag": tag, "commit": head, "open": [*severe_findings(verdicts), screen]}) + "\n")
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
         if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
@@ -2574,7 +2602,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
-                asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven))
+                asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven, earlier, still_waiting(head)))
                 if grant and not granted:
                     lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []

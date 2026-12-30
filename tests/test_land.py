@@ -2306,6 +2306,105 @@ class GrantPromoteTests(LandCase):
         self.slice("Third.swift")
         self.assertIn(says, self.checkpoint().stdout, "the builder hears of it until the promotion")
 
+    HIGH = {"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}
+
+    def ends_during(self, scope: str) -> None:
+        """The next checkpoint's smoke test ends the grant on origin, as a grant whose time is up would."""
+        other = self.repo.parent / "other"
+        sh(self.repo.parent, "git", "clone", "-q", "-b", "dev", str(self.repo.parent / "origin.git"), str(other))
+        end = (f"cd '{other}' && git pull -q && sed -i.bak 's/2999-01-01/2000-01-01/g' .product-studio/project.json && "
+               "git -c user.name=o -c user.email=o@example.com commit -qam ended && git push -q origin dev")
+        self.gates(smoke_cmd=f"test ! -e .git/end || {{ rm .git/end; ({end}); }}")
+        self.grant(scope=scope)
+
+    def test_a_grant_that_ends_during_a_checkpoint_loses_no_uncleared_screen(self):
+        self.ends_during("integration")
+        self.person(lambda doc: None, BASIS)
+        (self.repo / "Views").mkdir()
+        self.slice("Views/CardView.swift", "struct CardView {}\n")
+        (self.repo / ".git/end").touch()
+        done = self.review(confidence="medium")
+        self.assertIn("Recommended: no, not before you have seen it: a new screen since origin/main is not cleared", done.stdout)
+        self.assertIn("a new screen since", (self.repo / ".git/studio/checkpoints/checkpoint-1.json").read_text())
+
+    def test_a_checkpoint_tried_again_without_a_proof_keeps_the_failed_one(self):
+        self.ends_during("release")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.assert_not_promoted(self.checkpoint(), "planted-bugs check did not pass")
+        (self.repo / ".git/end").touch()
+        done = self.script("land.py", "checkpoint")  # nothing landed: the promotion is tried again, and the grant ends
+        self.assertIn("Recommended: no, not before you have seen it: the planted-bugs check did not pass", done.stdout)
+        self.assertIn("did not pass", (self.repo / ".git/studio/checkpoints/checkpoint-1.json").read_text())
+
+    def test_a_release_grant_held_for_another_reason_names_the_earlier_findings_too(self):
+        self.gates(smoke_cmd="")
+        self.slice("Score.swift")
+        self.checkpoint([self.HIGH])
+        self.slice("Other.swift")
+        done = self.checkpoint()
+        self.assertIn("lens security: checkpoint-1.1 the score leaks (high)", self.range)
+        self.assertIn("Recommended: no, not before you have checked that this is fixed: checkpoint-1: security: the score leaks (high)", done.stdout)
+
+    def test_the_question_names_a_failed_proof_beside_a_screen_or_a_finding(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        done = self.screen(confidence="medium")
+        self.assertRegex(done.stdout, r"Recommended: no, not before you have seen it: a new screen .*; the planted-bugs check did not pass")
+        self.slice("Score.swift")
+        self.assertRegex(self.checkpoint([self.HIGH]).stdout, r"Recommended: no, a finding is high or critical: .*the planted-bugs check did not pass")
+
+    def test_a_taste_finding_that_is_no_screen_needs_no_board_to_be_confirmed(self):
+        self.grant(scope="integration")
+        (self.repo / "Views").mkdir()
+        self.slice("Views/CardView.swift", "struct CardView {}\n")
+        self.review("fail", findings=[{"severity": "high", "summary": "label clipped", "path": "Views/CardView.swift", "line": 1}])
+        self.slice("Score.swift")  # no interface file, so taste is not asked for: its id is printed all the same
+        asked = self.script("land.py", "checkpoint").stdout
+        self.assertNotIn("taste", asked.split("by these lenses:")[1].splitlines()[0])
+        self.assertIn("lens taste: checkpoint-1.1 label clipped (high)", asked)
+        self.record("correctness", "security", "tests")
+        self.confirm("taste", "checkpoint-1.1")
+        out = self.script("land.py", "checkpoint").stdout
+        self.assertIn("confirmed fixed by the same lens: checkpoint-1: taste: label clipped (high)", out)
+
+    def test_a_grant_that_ran_out_during_the_review_still_asks_to_look_at_a_new_screen(self):
+        self.grant(scope="integration", until="2000-01-01T00:00:00+00:00")  # past its time, not yet turned off
+        done = self.screen(confidence="medium")
+        self.assertIn("Recommended: no, not before you have seen it: a new screen since origin/main is not cleared", done.stdout)
+        self.assertIn("a new screen since", (self.repo / ".git/studio/checkpoints/checkpoint-1.json").read_text())
+
+    def test_a_retry_names_no_older_failed_proof_that_its_first_try_passed(self):
+        self.ends_during("release")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.assert_not_promoted(self.checkpoint(), "planted-bugs check did not pass")
+        self.slice("Other.swift")
+        self.assert_not_promoted(self.checkpoint(), "planted-bugs check did not pass")
+        path = self.repo / ".git/studio/checkpoints/checkpoint-2.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "proved": True, "unproven": ""}))  # as after a refused push
+        (self.repo / ".git/end").touch()
+        self.assertIn("Recommended: yes", self.script("land.py", "checkpoint").stdout)
+
+    def test_a_failed_proof_is_named_before_the_findings_are_cut_at_three(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.checkpoint([{**self.HIGH, "summary": text} for text in ("one", "two", "three")])
+        self.grant(scope="integration", until="2000-01-01T00:00:00+00:00")
+        done = self.checkpoint()
+        self.assertIn("this is fixed: checkpoint-1: the planted-bugs check did not pass; ", done.stdout)
+        self.assertIn("this is fixed: checkpoint-1: the planted-bugs check did not pass; ", self.script("land.py", "checkpoint").stdout)
+
+    def test_a_verdict_file_that_went_bad_later_stops_no_checkpoint(self):
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.checkpoint()
+        record = json.loads((self.repo / ".git/studio/checkpoints/checkpoint-1.json").read_text())
+        (self.repo / ".git/studio/verdicts" / record["commit"] / "scope.json").write_text("")
+        self.slice("Other.swift")
+        self.assertIn("Recommended: yes", self.checkpoint().stdout)
+
     def test_a_screen_is_confirmed_only_by_the_rule_that_clears_one_and_a_failed_proof_by_no_lens(self):
         self.grant(scope="integration")
         self.person(lambda doc: None, {MUTANTS: "not json"})

@@ -302,6 +302,7 @@ Built on `dev` at 3.11.0 from the builder's order, a delegate grant for the inte
 | 3.12-05 | `v3.12/05-replay-docs` | A night under the narrow grant in `replay event`; the documents | D-103 |
 | 3.12-06 | `v3.12/06-review-fixes` | The findings of the release review | D-103 |
 | 3.12-08 | `v3.12/08-confirmed-fixed` | The lens that found it confirms an earlier finding as fixed | D-103 |
+| 3.12-09 | `v3.12/09-late-review` | The findings of a second look at 3.12-06 and 3.12-08 | D-103 |
 | 3.12-07 | `v3.12/07-release` | Version 3.12.0, README, this plan and the results | D-104 |
 
 ## Conventions (every implementer reads this part, then only its own layer)

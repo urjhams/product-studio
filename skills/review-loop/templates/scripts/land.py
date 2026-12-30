@@ -2312,16 +2312,19 @@ def open_items(release: str, but: str = "") -> tuple[dict[str, str], str, list[s
             record = json.loads((store() / "checkpoints" / f"{tag}.json").read_text())
             done += [items.pop(name) for name in record.get("fixed", []) if name in items]
             # Before 3.12.0 a record named only its commit: the verdicts are still in the store.
-            for index, item in enumerate(record.get("open", severe_findings(verdicts_at(commit))), 1):
+            for index, item in enumerate(record["open"] if "open" in record else severe_findings(verdicts_at(commit)), 1):
                 items[f"{tag}.{index}"] = f"{tag}: {item}"
             failed = f"{tag}: {record['unproven']}" if record.get("unproven") else "" if record.get("proved") else failed
     return items, failed, done
 
 
+def is_screen(item: str) -> bool:
+    return item.split(": ", 1)[1].startswith("a new screen since ")
+
+
 def owner(item: str) -> str:
     """The lens that can say an open item is fixed: the one that found it."""
-    found = item.split(": ", 1)[1]
-    return "taste" if found.startswith("a new screen since ") else found.split(":", 1)[0]
+    return "taste" if is_screen(item) else item.split(": ", 1)[1].split(":", 1)[0]
 
 
 def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: str) -> list[str]:
@@ -2329,8 +2332,8 @@ def confirmed(items: dict[str, str], verdicts: dict[str, dict[str, Any]], head: 
     the rule that clears one."""
     names = [name for lens, verdict in verdicts.items() if verdict.get("confidence") == "high" for name in verdict.get("fixed", [])
              if name in items and owner(items[name]) == lens]
-    unclear = any(owner(items[name]) == "taste" for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head))
-    return [name for name in dict.fromkeys(names) if not (unclear and owner(items[name]) == "taste")]
+    unclear = any(is_screen(items[name]) for name in names) and merge_policy.screen_gap(verdicts, taste_basis(head))
+    return [name for name in dict.fromkeys(names) if not (unclear and is_screen(items[name]))]
 
 
 def first_three(items: list[str]) -> str:
@@ -2342,7 +2345,7 @@ def promotion_question(tag: str, release: str, verdicts: dict[str, dict[str, Any
     """The question the checkpoint asks instead of promoting, with a recommendation the person can check."""
     severe = severe_findings(verdicts)
     checked = "the smoke test passed" if smoke else "no smoke test is set, so only the review vouches for it"
-    advice = (f"Recommended: no, a finding is high or critical: {'; '.join(severe[:3])}" if severe else
+    advice = (f"Recommended: no, a finding is high or critical: {first_three(severe)}{f'; and {unseen}' if unseen else ''}" if severe else
               f"Recommended: no, not before you have seen it: {unseen}" if unseen else
               f"Recommended: no, {waiting}" if waiting else
               f"Recommended: no, not before you have checked that this is fixed: {first_three(earlier)}" if earlier else
@@ -2565,7 +2568,7 @@ def checkpoint(project: dict[str, Any]) -> int:
                   f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
             items, unproved, _ = open_items(release)
             if not at and (items or unproved):
-                print(f"Check first that this is fixed: {first_three([*items.values(), *filter(None, [unproved])])}.")
+                print(f"Check first that this is fixed: {first_three([*filter(None, [unproved]), *items.values()])}.")
             return 0
         # The grant is live and the finished work never reached the release branch (a push that failed): try again.
         number, tag = reviewed - 1, f"{CHECKPOINT}{reviewed}"
@@ -2589,9 +2592,10 @@ def checkpoint(project: dict[str, Any]) -> int:
         print(f"One batch review of the range {base}...{head[:12]} by these lenses: {', '.join(missing)}.")
         print(f"Brief each lens with the base {base} and the head commit {head}, and no pull request number. "
               "Each records its own verdict on this commit. Then run scripts/studio/land.py checkpoint again.")
-        ask = {name: item for name, item in (open_items(release)[0] if base.startswith(CHECKPOINT) else {}).items() if owner(item) in missing}
+        ask = open_items(release)[0]
         if ask:
-            print("Earlier checkpoints left this open. Give each lens its own: it reads the code at the head and names what is fixed "
+            print("Earlier checkpoints left this open. Give each lens its own, and run a lens named here though it is not in the list "
+                  "above: it reads the code at the head and names what is fixed "
                   "with verdict.py record ... --fixed <id>,<id>. What it does not name stays open.")
             print("\n".join(f"- lens {owner(item)}: {name} {item.split(': ', 1)[1].removeprefix(owner(item) + ': ')}" for name, item in ask.items()))
         return EXIT["wait"]
@@ -2625,12 +2629,15 @@ def checkpoint(project: dict[str, Any]) -> int:
             git("tag", tag, head)
         record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
         record.parent.mkdir(parents=True, exist_ok=True)
-        # A range that starts at a checkpoint leaves out what the ones before it found.
-        items, unproved, fixed = open_items(release, tag) if base.startswith(CHECKPOINT) else ({}, "", [])
+        # The question names what the checkpoints before this one found, whatever range this one reviewed.
+        items, unproved, fixed = open_items(release, tag)
         names = confirmed(items, verdicts, head)
         fixed += [items.pop(name) for name in names]
-        earlier = [*items.values()] + ([unproved] if unproved and not proved else [])
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
+        if last == head and not proved and record.is_file():  # tried again, and the grant ended before the proof could run
+            before = json.loads(record.read_text())
+            proved, unproven = bool(before.get("proved")), str(before.get("unproven") or "")
+        earlier = ([unproved] if unproved and not proved else []) + [*items.values()]  # the proof first: the list is cut at three
         kept = {"tag": tag, "commit": head, "open": severe_findings(verdicts), "proved": proved, "unproven": unproven, "fixed": names}
         record.write_text(json.dumps(kept) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
@@ -2640,7 +2647,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         granted = merge_policy.promotes(grant) and merge_policy.promotes(live)
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
-        screen, fixable = screen_hold(project, *since, head, verdicts) if grant else ("", False)
+        # A grant past its time counts here too: it may have run out while the lenses read.
+        screen, fixable = screen_hold(project, *since, head, verdicts) if grant or profile.get("delegate") else ("", False)
         if screen:
             record.write_text(json.dumps({**kept, "open": [*kept["open"], screen]}) + "\n")
         if granted and not why and not screen and not unproven:
@@ -2656,7 +2664,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
-                asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven, earlier, still_waiting(head), fixed))
+                asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed))
                 if grant and not granted:
                     lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []

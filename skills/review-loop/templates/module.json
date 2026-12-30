@@ -291,6 +291,8 @@
             "Bash(python3 scripts/studio/studio.py delegate request:*)",
             "Bash(python3 scripts/studio/verdict.py:*)",
             "Bash(scripts/studio/land.py status:*)",
+            "Bash(scripts/studio/land.py lenses:*)",
+            "Bash(python3 scripts/studio/land.py lenses:*)",
             "Bash(scripts/studio/land.py summary)",
             "Bash(scripts/studio/land.py verify:*)",
             "Bash(python3 scripts/studio/land.py verify:*)",

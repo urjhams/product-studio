@@ -839,6 +839,11 @@ class LandTests(LandCase):
         self.leaf_doubt_goes_to_the_fixer()
         for _ in range(2):
             self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+            sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a fix")
+            self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+            self.pr()
+        self.record("correctness", "tests", "security")
+        self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertIn("park it as a Q-", done.stdout)
@@ -3526,16 +3531,24 @@ class VerdictTests(LandCase):
         self.assertEqual((shown[0]["lens"], shown[0]["sha"]), ("tests", self.head))
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
 
-    def test_fixer_rounds_stop_at_the_limit(self):
-        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
-        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+    def push(self) -> None:
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a fix")
+
+    def test_fixer_rounds_stop_at_the_limit_and_one_head_counts_once(self):
+        for said in ("1 of 2", "2 of 2"):
+            for _ in range(2):  # the session asks, then the fixer, on the same commit
+                self.assertIn(said, self.script("verdict.py", "round", "--pr", "7").stdout)
+            self.push()
         third = self.script("verdict.py", "round", "--pr", "7")
         self.assertEqual(third.returncode, 1)
         self.assertIn("used up", third.stdout)
 
     def rounds(self, pr: str, *args: str) -> int:
         """How many rounds verdict.py allows before it stops, at most 6 asked."""
-        return [self.script("verdict.py", "round", "--pr", pr, *args).returncode for _ in range(6)].index(1)
+        def ask() -> int:
+            self.push()
+            return self.script("verdict.py", "round", "--pr", pr, *args).returncode
+        return [ask() for _ in range(6)].index(1)
 
     def test_the_limit_option_lowers_the_projects_limit_and_never_raises_it(self):
         self.assertEqual(self.rounds("7", "--limit", "5"), 2)
@@ -4211,6 +4224,77 @@ class CiSuitesTests(LandCase):
         self.assertEqual(self.suites("origin/live"), ["full"], "a release runs all")
         self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", "[]"), commit=False)
         self.assertEqual(self.suites("HEAD~1"), [])
+
+
+class LaterRoundTests(LandCase):
+    """D-105: after round 1 only the lenses that failed read again, and only the fix; security reads every fix."""
+    OPEN = [{"severity": "high", "path": "Score.swift", "line": 1, "summary": "the score starts at 1"}]
+
+    def push(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "a push")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr()
+
+    def first_round(self) -> str:
+        self.pr()
+        self.record("tests", "security", "scope")
+        self.record("correctness", verdict="fail", findings=self.OPEN)
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        return self.head
+
+    def lenses(self) -> str:
+        done = self.script("land.py", "lenses", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def decision(self) -> dict:
+        return json.JSONDecoder().raw_decode(self.script("land.py", "status", "7").stdout)[0]
+
+    def test_round_two_is_the_failed_lens_and_security_on_the_fix_alone(self):
+        self.pr()
+        self.assertIn(f"Round 1 of #7 at {self.head[:12]}: correctness, tests, security, scope", self.lenses())
+        start = self.first_round()
+        self.push({"Score.swift": "let score = 0\n"})
+        said = self.lenses()
+        self.assertIn(f"Round 2 of #7 at {self.head[:12]}: correctness, security.", said)
+        self.assertIn(f"git diff {start[:12]}..{self.head[:12]}", said)
+        self.assertIn("- correctness: high Score.swift:1 the score starts at 1", said)
+        self.assertIn("- security: no finding of its own is open", said)
+        self.record("correctness")
+        self.assertIn("no verdict on this commit from: security", self.decision()["reasons"])
+        self.record("security")
+        result = self.decision()
+        self.assertEqual(result["decision"], "merge", result["reasons"])
+        self.assertIn("passes carried over, the fix stays in what these lenses read: scope, tests", " ".join(result["reasons"]))
+
+    def test_a_pass_is_not_carried_past_a_new_file_a_spine_path_or_a_push_no_round_started(self):
+        for name, files, rounds in (("a new file", {"Other.swift": "let other = 1\n"}, True), ("a spine path", {"db/schema.sql": "x\n"}, True),
+                                    ("no round", {"Score.swift": "let score = 9\n"}, False)):
+            with self.subTest(name):
+                self.first_round()
+                if not rounds:
+                    (self.repo / ".git/studio/rounds/7.json").unlink()
+                self.push(files)
+                self.record("correctness", "security")
+                self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
+                (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+
+    def test_a_change_over_the_limit_is_split_before_the_first_lens(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.merge.max_diff_lines", "20"))
+        big = "".join(f"let a{n} = {n}\n" for n in range(25))
+        self.push({"Tests/ScoreTests.swift": big, "package-lock.json": big, "docs/notes.md": big})
+        self.assertIn("Round 1", self.lenses(), "tests, documents and lock files are not product code")
+        self.push({"Score.swift": big})
+        done = self.script("land.py", "lenses", "7")
+        self.assertEqual(done.returncode, 11, done.stdout)
+        self.assertIn("No lens yet: 25 changed lines of product code, over the limit of 20: split it before the first lens", done.stdout)
+        self.assertNotIn("correctness", done.stdout)
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 11)
+        self.assertEqual(self.called("pr", "edit"), [], "it waits for the split, not for a person")
 
 
 class FixRoundTests(LandCase):

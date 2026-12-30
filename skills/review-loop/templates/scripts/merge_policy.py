@@ -154,6 +154,7 @@ SKIP = re.compile(r"XCTSkip|\.disabled\b|@Disabled|@Ignore|\.skip\b|\bx(?:it|tes
 # The same test paths as mutation_check.py TEST_PATH; a test keeps them equal.
 TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
                        r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
+LOCK_PATH = re.compile(r"(?:^|/)(?:package-lock\.json|[^/]*\.lock|[^/]*\.lockb|pnpm-lock\.yaml|Package\.resolved|go\.sum|npm-shrinkwrap\.json)$")
 CODE_PATH = re.compile(r"\.(?:swift|m|mm|h|c|cc|cpp|py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|go|rs|kt|kts|java|rb|php|cs|dart|sh)$")
 # A focused test switches every other one off: in its file (Jest, Vitest) or in the whole run (Playwright, Jasmine).
 FOCUSED = re.compile(r"\b(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only\b|(?<![\w.])(?:fit|fdescribe|fcontext)\s*\(")
@@ -264,6 +265,20 @@ def round_limit(review: dict[str, Any]) -> int:
     here as it is, so a value studio.py would refuse is bounded here too, and so it is in verdict.py project_limit."""
     value = review.get("fixer_rounds")
     return min(value, 3) if type(value) is int and value >= 0 else 2
+
+
+def product_lines(diff_text: str) -> int:
+    """The changed lines a reviewer reads as product: no test, no document, no lock file. What the size stop before the first
+    lens counts (D-105); `decide` still counts every line."""
+    return sum(mark in "+-" for item in diff_files(diff_text)
+               if not (TEST_PATH.search(item["path"]) or is_document(item["path"]) or LOCK_PATH.search(item["path"])) for mark, _ in item["lines"])
+
+
+def split_first(diff_text: str, merge_rules: dict[str, Any]) -> str:
+    """Why no lens reads this change yet, or empty."""
+    size, limit = product_lines(diff_text), int(merge_rules.get("max_diff_lines", 400))
+    return (f"{size} changed lines of product code, over the limit of {limit}: split it before the first lens. Each part is one "
+            "behaviour with its test, and lands on its own") if size > limit else ""
 
 
 def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
@@ -1337,6 +1352,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("merge", ["a person approved it"] + [f"waived: {item}" for item in doubt])
     if NEEDS_HUMAN in labels:
         return answer("hold", ["labelled needs-human: it waits for a person"] + doubt)
+    if not verdicts and not facts.get("fix_rounds") and policy != "auto_on_approve" and product_lines(diff_text) > int(merge.get("max_diff_lines", 400)):
+        return answer("hold", [split_first(diff_text, merge)])
     if policy == "ask":
         # Asking is this script's job, not a permission setting's: nothing lands without a person's go.
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])

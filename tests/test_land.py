@@ -1945,6 +1945,28 @@ class EventLandingTests(LandCase):
             done = self.commit(name, "let a = 1\n")
             self.assertEqual((done.returncode, runs()), (0, count), done.stdout + done.stderr)
         self.assertEqual((self.script("land.py", "verify", "--all").returncode, runs()), (0, 1), "the landing's run is stored for its commit")
+        self.assertEqual(self.commit("web/e2e/new.sh", "exit 1\n").returncode, 11, "a new slow file runs before it lands")
+        (self.repo / "web/e2e/new.sh").unlink()
+        sh(self.repo, "git", "mv", "web/e2e/menu.sh", "web/e2e/first.sh")
+        done = self.script("land.py", "commit", "-m", "rename it", "--", "web/e2e")
+        self.assertEqual((done.returncode, runs()), (0, 3), done.stdout + done.stderr)
+        # The checkpoint: a stray file is said before anything runs, and another agent's run is a wait, not a failure.
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "next")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        (self.repo / "stray.txt").write_text("x\n")
+        done = self.script("land.py", "checkpoint")
+        self.assertIn("their result needs a clean checkout: it holds changes that are not in the commit: stray.txt", done.stderr)
+        self.assertEqual((self.script("heavy.py", "--", "sh web/e2e/first.sh").returncode, runs()), (0, 4), "nor does a stored result answer for it")
+        (self.repo / "stray.txt").unlink()
+        self.record(*re.search(r"by these lenses: (.+)\.", self.script("land.py", "checkpoint").stdout)[1].split(", "))
+        lock = self.repo / ".git/studio/results" / f"{sh(self.repo, 'git', 'rev-parse', 'HEAD')}.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            done = self.script("land.py", "checkpoint")
+        self.assertEqual(done.returncode, 12, done.stdout + done.stderr)
+        self.assertNotIn("Not tagged", done.stdout)
+        self.assertEqual(self.script("land.py", "checkpoint").returncode, 0)
 
     def test_a_late_checkpoint_is_said_at_each_landing_and_in_the_card(self):
         self.assertNotIn("The checkpoint is late", self.commit("Score.swift", "let score = 5\n").stdout)
@@ -4164,6 +4186,22 @@ class StoredResultTests(LandCase):
         self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
         self.assertEqual((self.script("land.py", "auto", "7").returncode, self.slow_runs()), (0, 2))
 
+    def test_a_change_to_the_default_branch_lands_where_there_is_no_integration_branch(self):
+        self.reviewed(baseRefName="main")
+        sh(self.repo, "git", "push", "-q", "origin", "--delete", "dev")
+        done = self.script("land.py", "approved", "7")
+        self.assertNotIn("couldn't find remote ref", done.stdout + done.stderr)
+
+    def test_a_release_waits_for_the_commands_verify_runs(self):
+        self.slow()
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:main")
+        self.change_base_project(lambda doc: doc["profile"]["testing"]["areas"][0]["slow"].update(cmd="sh -e {file}"))
+        self.reviewed(baseRefName="main")
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 12)
+        self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
+        done = self.script("land.py", "approved", "7")
+        self.assertNotIn("slow test files have not run", done.stdout)
+
     def test_a_dirty_checkout_stores_nothing(self):
         for name, text in (("Score.swift", "let score = 2\n"), ("new.txt", "x\n")):
             with self.subTest(name):
@@ -4376,6 +4414,7 @@ class CiSuitesTests(LandCase):
 
 class LaterRoundTests(LandCase):
     """D-105: after round 1 only the lenses that failed read again, and only the fix; security reads every fix."""
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
     OPEN = [{"severity": "high", "path": "Score.swift", "line": 1, "summary": "the score starts at 1"}]
 
     def push(self, files: dict[str, str]) -> None:
@@ -4409,9 +4448,8 @@ class LaterRoundTests(LandCase):
         self.push({"Score.swift": "let score = 0\n"})
         said = self.lenses()
         self.assertIn(f"Round 2 of #7 at {self.head[:12]}: correctness, security.", said)
-        self.assertIn(f"git diff {start[:12]}..{self.head[:12]}", said)
-        self.assertIn("- correctness: high Score.swift:1 the score starts at 1", said)
-        self.assertIn("- security: no finding of its own is open", said)
+        self.assertIn(f"- correctness, git diff {start[:12]}..{self.head[:12]}: high Score.swift:1 the score starts at 1", said)
+        self.assertIn(f"- security, git diff {start[:12]}..{self.head[:12]}: no finding of its own is open", said)
         self.record("correctness")
         self.assertIn("no verdict on this commit from: security", self.decision()["reasons"])
         self.record("security")
@@ -4433,6 +4471,58 @@ class LaterRoundTests(LandCase):
                 self.record("correctness", "security")
                 self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
                 (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+
+    def test_a_push_after_the_rounds_drops_no_finding_and_every_lens_reads_it(self):
+        self.pr()
+        self.record("correctness", "tests", "scope")
+        self.record("security", verdict="fail", findings=self.OPEN)
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = eval(x)\n"})
+        self.record("correctness", verdict="fail", findings=[{**self.OPEN[0], "summary": "eval of input"}])
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 1\n"})  # nobody started a round for this one
+        self.assertIn(f"No fixer round started this push of #7 at {self.head[:12]}: correctness, tests, security, scope", self.lenses())
+        self.record("security")
+        result = self.decision()
+        self.assertIn("no verdict on this commit from: correctness, tests, scope", result["reasons"])
+        # Nobody recorded a verdict on the round's own push, but it was asked about: the next push is not the round's either.
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = 1\n"})
+        self.assertIn("Round 3", self.lenses())
+        self.push({"Score.swift": "let score = 2\n"})
+        self.assertIn("No fixer round started this push", self.lenses())
+
+    def test_a_finding_on_a_push_that_another_push_followed_is_not_lost_in_the_next_round(self):
+        self.first_round()
+        self.push({"Score.swift": "let score = eval(x)\n"})
+        self.record("tests", verdict="fail", findings=[{**self.OPEN[0], "summary": "eval of input"}])
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 1\n"})
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 2\n"})
+        self.record("correctness", "security")
+        self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
+        # The size stop belongs to the first lens of all, not to a later push that every lens reads whole.
+        self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(450))})
+        self.assertIn("No fixer round started this push", self.lenses())
+
+    def test_each_lens_reads_from_the_commit_it_read_last(self):
+        start = self.first_round()
+        self.push({"Score.swift": "let score = 0\n"})
+        self.record("correctness", verdict="fail", findings=self.OPEN)  # security has not reported when the next round starts
+        middle = self.head
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = 3\n"})
+        said = self.lenses()
+        self.assertIn(f"- correctness, git diff {middle[:12]}..{self.head[:12]}: ", said)
+        self.assertIn(f"- security, git diff {start[:12]}..{self.head[:12]}: ", said)
+
+    def test_a_medium_fault_the_fix_made_blocks_whatever_the_file_is_called_and_git_is_set_to(self):
+        sh(self.repo, "git", "config", "diff.noprefix", "true")
+        self.push({"Café.swift": "let a = 1\n"})
+        self.first_round()
+        self.push({"Café.swift": "let a = 2\n"})
+        self.record("security")
+        self.record("correctness", verdict="fail", findings=[{"severity": "medium", "path": "Café.swift", "line": 1, "summary": "a is 2", "steps": "read a"}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 12, "it waits for its second reader")
 
     def test_a_late_finding_waits_for_its_second_reader_and_a_medium_one_becomes_a_slice(self):
         self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(40))})

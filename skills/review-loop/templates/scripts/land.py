@@ -215,12 +215,36 @@ def last_verdicts(heads: list[str]) -> dict[str, dict[str, Any]]:
     return {lens: verdict for head in heads for lens, verdict in verdicts_at(head).items()}
 
 
+def rounds_before(number: Any, head: str) -> list[str]:
+    """The commits the rounds before this head started from, back to the last push no fixer round started (D-105): that one is
+    read whole by every lens, and what was said before it no longer counts. Empty when this head is such a push. A round starts
+    one push: the first head asked about after it, with no verdict on a commit in between."""
+    heads = round_heads(number)
+    heads = heads[:heads.index(head)] if head in heads else heads
+    if not heads:
+        return []
+    path, first = store() / "rounds" / f"{number}.push", {}
+    with contextlib.suppress(OSError, ValueError):
+        first = json.loads(path.read_text())
+    if heads[-1] not in first:
+        first[heads[-1]] = head
+        path.write_text(json.dumps(first))
+    chain: list[str] = []
+    for start, push in zip(reversed(heads), [head, *reversed(heads)]):
+        between = git("rev-list", "--first-parent", f"{start}..{push}", check=False).splitlines()
+        if first.get(start, push) != push or any(verdicts_at(at) for at in between if at != push):
+            break
+        chain.insert(0, start)
+    return chain
+
+
 def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[str, Any]:
     """What merge_policy.after_round_one reads: each lens's blocking findings of the rounds before, the lines the fixes
     changed since round 1, and on each finding of this head its second reader's answer. Empty in round 1."""
-    heads = [item for item in round_heads(number) if item != head]
-    shown = run("git", "diff", "-U0", "--no-renames", "--no-ext-diff", heads[0], head, "--", check=False) if heads else None
-    if shown is None or shown.returncode:
+    heads = rounds_before(number, head)
+    shown, text = as_text("-c", "core.quotepath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                          "--src-prefix=a/", "--dst-prefix=b/", heads[0], head, "--") if heads else (1, "")
+    if shown:
         return {}
     earlier: dict[str, list[dict[str, Any]]] = {}
     for at in heads:
@@ -228,7 +252,7 @@ def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[
             earlier.setdefault(lens, []).extend(item for item in verdict["findings"] if item["severity"] in merge_policy.BLOCKING_SEVERITIES)
     lines: dict[str, list[list[int]]] = {path: [] for path in changed_between(heads[0], head)}
     path = ""
-    for line in shown.stdout.splitlines():
+    for line in text.splitlines():
         if line.startswith("+++ "):
             path = line[6:].rstrip("\t").strip('"')
         hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
@@ -247,7 +271,7 @@ def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[
 def carried(number: Any, files: list[str], head: str, tip: str, rules: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The passes of earlier rounds that still say something of this head (D-105): the fix changed only files that lens had
     read, and nothing sensitive or spine. The security lens reads every fix, so its pass is never carried."""
-    heads = [item for item in round_heads(number) if item != head]
+    heads = rounds_before(number, head)
     found = {}
     for lens, verdict in last_verdicts(heads).items():
         since = verdict["sha"]
@@ -994,14 +1018,17 @@ def cases(output: str) -> dict[str, int]:
     return {key: int(next(filter(None, hits[-1]), 0)) if hits else 0 for key, hits in found.items()} if any(found.values()) else {}
 
 
-def slow_files(profile: dict[str, Any], sha: str, changed: list[str] | None = None) -> dict[str, str]:
+def slow_files(profile: dict[str, Any], sha: str, changed: list[str] | None = None, landing: bool = False) -> dict[str, str]:
     """Each slow test file and its command: the `slow` entry of the areas this change touches, by the same map as their suites.
-    All of them with no `changed`, and when a changed file is in no area."""
+    All of them with no `changed`, and when a changed file is in no area. `landing`: the change is in the working tree and not in
+    `sha` yet, so a file it adds counts and one it removes does not."""
     areas = [area for area in profile.get("testing", {}).get("areas") or [] if area.get("slow")]
     if not areas:
         return {}
     names = {item["name"] for item in suites(profile, changed)} if changed is not None else {"full"}
     held = git("ls-tree", "-r", "-z", "--name-only", sha).split("\0")
+    if landing:
+        held = sorted(path for path in {*held, *(changed or [])} if path and (root() / path).is_file())
     return {path: area["slow"]["cmd"].replace("{file}", shlex.quote(path)) for area in areas if names & {"full", area["name"]}
             for path in merge_policy.matching([item for item in held if item], area["slow"]["files"])}
 
@@ -1028,11 +1055,14 @@ def run_slow(sha: str, files: dict[str, str]) -> tuple[int, str]:
                 return EXIT["wait"], (f"another agent runs the slow test files of {sha[:12]} now. Do not start them again: go on with work that "
                                       "does not need them, then read land.py verify --show")
         for name in slow_gaps(sha, files)[0]:
+            why = unclean(sha)
+            if why:
+                return EXIT["hold"], f"{name} has not run: {why}. Remove or ignore them first"
             HEAVY.add(files[name])
             passed, _ = run_commands([files[name]])
             why = unclean(sha)
             if why:
-                return EXIT["hold"], f"{name} ran and is not stored: {why}"
+                return EXIT["hold"], f"{name} ran and is not stored: {why}. Let git ignore what the test writes"
             store_result(sha, files[name], passed, GATE_TIMES[-1]["s"], file=name, **CASES.get(files[name], {}))
     failed = slow_gaps(sha, files)[1]
     if failed:
@@ -1428,26 +1458,28 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
     rules = {**profile.get("merge", {}), "spine_paths": [*profile.get("merge", {}).get("spine_paths", []), *spine]}
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc)) if base == rules.get("integration_branch", "dev") else None
     required = merge_policy.required_lenses(profile, files, grant)
-    heads = [item for item in round_heads(info["number"]) if item != head]
+    heads = rounds_before(info["number"], head)
     absent = 'A test that is missing: add "missing_test": true, and "hero": true when it is about the hero flow. It becomes a fix slice, not a round.'
+    begun = len([item for item in round_heads(info["number"]) if item != head])
     if not heads:
-        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not verdicts_at(head) else ""
+        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not begun and not verdicts_at(head) else ""
         if large:
             print(f"No lens yet: {large}.")
             return EXIT["hold"]
         todo = [lens for lens in required if lens not in verdicts_at(head)]
-        print(f"Round 1 of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
+        name = "No fixer round started this push" if begun else "Round 1"
+        print(f"{name} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
               f"git diff {tip[:12]}...{head[:12]}.\n{absent}")
         return 0
-    before, start = last_verdicts(heads), heads[-1]
+    before = last_verdicts(heads)
     kept = carried(info["number"], files, head, tip, rules)
     done = verdicts_at(head)
     todo = [lens for lens in required if lens not in done and lens not in kept]
-    print(f"Round {len(heads) + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
+    print(f"Round {begun + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
     if kept:
         print(f"Not again: {', '.join(sorted(kept))}. The fix stays in the files they read, so their pass is carried over.")
     if todo:
-        print(f"Each reads only the fix, git diff {start[:12]}..{head[:12]}, and answers two questions: is each finding below closed, "
+        print("Each reads only the fix, from the commit it read last, and answers two questions: is each finding below closed, "
               "and did the fix break something?")
         print('A finding below that is not closed is recorded again with "open": true. A new one blocks only with "steps", the input or '
               'steps that show it, and after a second lens agent followed them (verdict.py record --second). A high security finding always blocks. ' + absent)
@@ -1456,7 +1488,7 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
             print(f"- {lens}: it has not read this change yet, so it reads all of it: git diff {tip[:12]}...{head[:12]}")
             continue
         open_ = [item for item in before.get(lens, {}).get("findings", []) if item.get("severity") in merge_policy.BLOCKING_SEVERITIES]
-        print(f"- {lens}: " + ("; ".join(f"{item['severity']} {item.get('path', '')}:{item.get('line', '')} {item['summary']}" for item in open_)
+        print(f"- {lens}, git diff {before[lens]['sha'][:12]}..{head[:12]}: " + ("; ".join(f"{item['severity']} {item.get('path', '')}:{item.get('line', '')} {item['summary']}" for item in open_)
                               or "no finding of its own is open, so only the second question"))
     return 0
 
@@ -1598,7 +1630,10 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if behind_contract:
         result = {**result, "decision": "hold", "reasons": [behind_contract]}
     if result["decision"] == "merge":  # the whole set, once, after the last round: CI runs none of these files
-        absent, bad = slow_gaps(facts["head"], slow_files(project["profile"], facts["head"]))
+        integration = project["profile"].get("merge", {}).get("integration_branch", "dev")  # the commands verify --all runs, for a release too
+        other = fetched(integration, missing_ok=True) if facts["base_kind"] == "default" else ""
+        whole = (base_project(other, integration) if other else None) or project
+        absent, bad = slow_gaps(facts["head"], slow_files(whole["profile"], facts["head"]))
         if absent or bad:
             result = {**result, "decision": "hold" if bad else "wait", "reasons": [
                 merge_policy.named("slow test files failed on this commit; the fix is a new commit", bad) if bad else
@@ -2178,7 +2213,7 @@ def free_gate(profile: dict[str, Any], files: list[str], lane: str = "") -> tupl
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
     tests = test_commands(profile, files) if every_suite(profile) else [loops(profile)[1]]
     # A slow file of a touched area that passed on the lane's own commit does not hold the landing lock again (D-105).
-    slow = slow_files(profile, "HEAD", files)
+    slow = slow_files(profile, "HEAD", files, landing=True)
     again = [slow[name] for name in slow if not lane or name in sum(slow_gaps(lane, slow), [])]
     HEAVY.update(again)
     return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd"), *again])
@@ -2965,6 +3000,9 @@ def checkpoint(project: dict[str, Any]) -> int:
     if dirty:
         raise SystemExit(f"error: tracked files have uncommitted changes, so the smoke test would not test {head[:12]}: "
                          f"{', '.join(dirty[:5])}. Land or restore them")
+    untidy = unclean(head) if slow_gaps(head, slow_files(profile, head))[0] else ""
+    if untidy:  # known now, not after a slow file ran for minutes
+        raise SystemExit(f"error: the slow test files of {head[:12]} have not run, and their result needs a clean checkout: {untidy}. Remove or ignore them")
     number, _ = last_checkpoint()  # the next name follows every checkpoint tag, so it never collides with one
     reviewed, last = last_checkpoint(recorded=True)  # the range starts at the last tag a checkpoint made
     tag = f"{CHECKPOINT}{number + 1}"
@@ -3020,6 +3058,9 @@ def checkpoint(project: dict[str, Any]) -> int:
         failed = "the full suite"
     if smoked:  # a stored pass counts here: these files run once per commit
         code, smoke_note = run_slow(head, slow_files(profile, head))
+        if code == EXIT["wait"]:
+            print(smoke_note)
+            return code
         smoked, failed = not code, "the slow test files"
     proved = bool(smoked and origin_grant(integration))  # the proof ran, whatever it found
     proof = prove(profile, head, f"origin/{release}") if proved else {}

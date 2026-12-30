@@ -87,9 +87,9 @@ def gives_nothing(command: str, parsed: list[list[str]] | None) -> bool:
     if not parsed or re.search(r"[$`]|[<>]\(", command):
         return False
     plain = [words for words in parsed if words[0] != "cd"]
-    return bool(plain) and all(
-        "delegate" in words and words[words.index("delegate") + 1:][:1] in (["off"], ["request"])
-        and any(named(word, "studio.py") for word in words[:words.index("delegate")]) for words in plain)
+    runs = [words[1:] if re.fullmatch(r"python[\d.]*", words[0].rsplit("/", 1)[-1]) else words for words in plain]
+    return bool(runs) and all(words and named(words[0], "studio.py") and "delegate" in words
+                              and words[words.index("delegate") + 1:][:1] in (["off"], ["request"]) for words in runs)
 
 
 def names_a_grant(command: str, parsed: list[list[str]] | None) -> bool:

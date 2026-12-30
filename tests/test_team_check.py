@@ -86,7 +86,8 @@ class TeamCheckTests(unittest.TestCase):
         for args in (("init", "-q"), ("add", "-A")):
             subprocess.run(["git", "-C", str(self.root), *args], check=True)
         named = "INV-001: never negative. Test: `test_INV_001_stock`"
-        rows = [(f"- Invariants:\n  - {named}\n- Fixture: x\n  - not one\n", ""), ("- Invariants: none\n", ""), ("- Invariants: <what always holds>\n", ""),
+        wrapped = named.replace("negative. ", "negative,\n    whatever is sold. ")
+        rows = [(f"- Invariants:\n  - {named}\n- Fixture: x\n  - not one\n", ""), (f"- Invariants:\n  - {wrapped}\n", ""), ("- Invariants: none\n", ""), ("- Invariants: none\n  (it only reads)\n", ""), ("- Invariants: <what always holds>\n", ""),
                 ("- Invariants:\n  - INV-001: <what>. Test: `<name>`\n", ""), ("- Invariants: never negative\n", "has no INV- id"),
                 ("- Invariants:\n  - INV-002: never negative\n", "INV-002 (Stock) names no test"),
                 ("- Invariants:\n  - INV-002: never. Test: `test_gone`\n", "no tracked file outside the documents"),

@@ -1648,7 +1648,21 @@ class DelegateTests(unittest.TestCase):
         self.assertIsNone(studio.granted(self.root, self.doc()))
         self.assertEqual((self.root / "docs/agent/DECISIONS.md").read_text(), "mine\n")
 
+    def test_off_works_on_a_project_file_an_older_studio_compiled(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        path = self.root / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["review"]["fixer_rounds"] = 2  # as 3.12.0 wrote it: this one compiles 1
+        path.write_text(json.dumps(doc))
+        self.git("commit", "-qam", "an older file")
+        self.git("push", "-q", "origin", "HEAD:dev")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual(self.doc()["profile"]["review"]["fixer_rounds"], 2, "nothing else moves")
+
     def test_a_protected_integration_branch_gets_a_pull_request_that_ends_the_grant(self):
+        sys.path.insert(0, str(ROOT / "skills/review-loop/templates/scripts"))
         import merge_policy
         self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
         hook = self.origin / "hooks/update"

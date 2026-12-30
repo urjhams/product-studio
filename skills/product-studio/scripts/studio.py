@@ -915,6 +915,13 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
     else:
         raise ValueError("there is no grant to turn off")
     recompile(new)
+    if not grant:  # whatever else a newer script would compile differently, ending a grant is never refused (D-105)
+        off = new["profile"].get("delegate")
+        new = copy.deepcopy(base)
+        new["overrides"]["profile"].pop("delegate")
+        new["profile"].pop("delegate", None)
+        if off is not None:
+            new["profile"]["delegate"] = off
     own = ("overrides.profile.delegate", "profile.delegate", "project.updated_at")
     other = [key for key in differences(base, new) if not any(key == name or key.startswith(name + ".") for name in own)]
     if other:

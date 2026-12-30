@@ -51,7 +51,7 @@ RELEASED_STUDIO = {
     "edf3570291c51c58711305bdead41f1bf210ea71722168a134364ccf2e491fc9": "3.10.0",  # setup_cmd and the preflight checks of the second review, the last change to studio.py before 3.10.0 (D-091)
     "e1da3c986baa2e2ca5548db1702e80bde074696766ad73db034736a1747c8b32": "3.11.0",  # 0c84e17, the last change to studio.py before 3.11.0 (D-102)
     "109f8dfd233dcb266cbb1cc42b7b4e4afea422e5185f0c81d83fc5d7b946f614": "3.12.0",  # the last change to studio.py before 3.12.0 (D-103, D-104)
-    "99abd4e838830977059f4abfb42291f6ceffd06fdfd29222f6f66630dc9d5681": "3.13.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
+    "0d9da0f5f3406d800e76df535d9629c001cecda6322d4f68583f7ff25accec47": "3.13.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.

@@ -1122,6 +1122,28 @@ class DelegateGrantTests(unittest.TestCase):
                 self.assertEqual(result["decision"], "stack", result["reasons"])
                 self.assertIn(word, " | ".join(result["notes"]))
 
+    def test_in_production_a_grant_clears_only_what_can_be_taken_back(self):
+        case = DelegateGrantTests()
+        case.GRANT = {**self.GRANT, "state": "production", "scope": "integration", "from": "2027-01-19T00:00:00+00:00"}
+        case.decide = lambda files, text="", **changes: DelegateGrantTests.decide(case, files, text, "production", **changes)
+        self.assert_merges(case.dependency(self.npm()))
+        contract = diff("docs/agent/CONTRACTS.md", "+- Shape: { id, name }\n")
+        decision = diff("docs/agent/DECISIONS.md", "+## D-007 The contract gains a name\n")
+        files = ["docs/agent/CONTRACTS.md", "docs/agent/DECISIONS.md"]
+        self.assert_merges(case.decide(files, contract + decision, messages="a name (D-007)"))
+        added = diff("Tests/ScoreTests.swift", "+// BH-004: a new flow\n+func testNewFlow() {}\n", "--- /dev/null\n+++ b/Tests/ScoreTests.swift\n")
+        self.assert_merges(case.decide(["Tests/ScoreTests.swift"], added))
+        screen = "App/Views/RouteCardView.swift"
+        basis = {"board": "- [ ] the name is readable\n", "readme": "home", "files": [f"{merge_policy.REFERENCE_DIR}/home-{size}.png" for size in ("phone", "desktop")]}
+        edited = diff("Tests/ScoreTests.swift", " // BH-004: a flow\n-    XCTAssertEqual(score, 3)\n+    XCTAssertEqual(score, 4)\n")
+        rows = [(edited, ["Tests/ScoreTests.swift"], "a spine change"), ("", ["db/schema.sql"], "a spine change"),
+                ("", ["db/migrations/001.sql"], "a spine change"), ("", [".product-studio/project.json"], "sensitive paths"),
+                ("", ["CONSTRAINTS.md"], "a spine change"), ("", ["src/auth/login.ts"], "a spine change"),
+                (diff(screen, "+struct RouteCardView {}\n", f"--- /dev/null\n+++ b/{screen}\n"), [screen], "a new screen")]
+        for text, paths, word in rows:
+            with self.subTest(paths):
+                self.assert_held(case.decide(paths, text, taste_basis=basis), word)
+
     def test_another_ecosystem_and_a_builders_own_pattern_stay_held(self):
         self.assert_held(self.decide([*self.MANIFESTS, "Package.swift"], npm=self.npm(), registry=self.REGISTRY), "Package.swift")
         rules = profile("event")

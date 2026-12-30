@@ -1363,7 +1363,10 @@ class DelegateTests(unittest.TestCase):
         self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").splitlines(),
                          [".product-studio/project.json", "docs/agent/DECISIONS.md"])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/dev"))
-        self.assertEqual(self.doc()["profile"]["delegate"], {"until": self.UNTIL, "paid_cap_usd": 20.0,
+        given = self.doc()["profile"]["delegate"]
+        self.assertEqual(given.pop("state"), "prototype")
+        self.assertLess(abs(dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(given.pop("from"))), dt.timedelta(minutes=5))
+        self.assertEqual(given, {"until": self.UNTIL, "paid_cap_usd": 20.0,
                          "packages": ["zod", "@types/node"], "domains": ["api.example.com"], "scope": "integration"})
         self.assertIn("## D-001", (self.root / "docs/agent/DECISIONS.md").read_text())
         self.assertIn(f"grant is on until {self.UNTIL}", run("card", cwd=self.root).stdout)
@@ -1567,6 +1570,38 @@ class DelegateTests(unittest.TestCase):
         (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
         self.assertEqual(studio.load(self.root)["profile"]["gates"]["setup_cmd"], "")
 
+    def to_production(self) -> None:
+        self.assertEqual(run("set", "state=production", cwd=self.root).returncode, 0)
+        shutil.copy(ROOT / "skills/review-loop/templates/scripts/merge_policy.py", self.root / studio.POLICY_SCRIPT)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "production")
+        self.git("push", "-q", "origin", "dev")
+
+    def test_production_takes_a_grant_of_14_days_for_the_integration_branch_only(self):
+        self.to_production()
+        self.assertNotIn("delegate", self.doc()["profile"], "off until it is given")
+        until = lambda days: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat()  # noqa: E731
+        on = lambda days, *more: ("delegate", "on", "--until", until(days), "--paid-cap", "0", "--packages", "zod", "--domains", "", *more)  # noqa: E731
+        self.refused(*on(15), says="more than 14 days")
+        self.refused(*on(5, "--scope", "release"), says="refused in production")
+        done = run(*on(13), cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Everything else waits for the builder, the release branch too.", run("card", cwd=self.root).stdout)
+        self.assertEqual(run("set", "profile.merge.max_diff_lines=300", cwd=self.root).returncode, 0)
+        self.assertEqual(self.doc()["profile"]["delegate"]["state"], "production", "another setting keeps it")
+        self.git("checkout", "-q", "--", ".")
+        (self.root / studio.POLICY_SCRIPT).write_text("# 3.12.0\n")
+        self.git("commit", "-q", "-am", "old scripts")
+        self.git("push", "-q", "origin", "dev")
+        self.refused(*on(13), says="that knows a grant in production")
+
+    def test_a_grant_ends_with_the_state_it_was_given_in(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.assertIsNotNone(studio.granted(self.root, self.doc()))
+        self.to_production()
+        self.assertNotIn("delegate", self.doc()["profile"])
+        self.assertNotIn("delegate grant is on", run("card", cwd=self.root).stdout)
+
     def test_expired_production_and_checkout_only_grants_are_off(self):
         now = dt.datetime.now(dt.timezone.utc)
         grant = {"until": self.UNTIL, "paid_cap_usd": 5, "packages": [], "domains": []}
@@ -1579,6 +1614,18 @@ class DelegateTests(unittest.TestCase):
         for state, found, live in cases:
             for function in (studio.live_grant, merge_policy.live_grant):
                 with self.subTest((state, found, function.__module__)):
+                    self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        day = lambda n: (now + dt.timedelta(days=n)).isoformat()  # noqa: E731
+        good = {**grant, "until": day(9), "from": day(-5), "scope": "integration", "state": "production"}
+        without = lambda key: {name: value for name, value in good.items() if name != key}  # noqa: E731
+        for name, state, found, live in (
+                ("as given", "production", good, True), ("after its end", "production", {**good, "until": day(-1)}, False),
+                ("15 days", "production", {**good, "until": day(10.1)}, False), ("not begun", "production", {**good, "from": day(1)}, False),
+                ("scope release", "production", {**good, "scope": "release"}, False), ("no scope", "production", without("scope"), False),
+                ("no start", "production", without("from"), False), ("no state", "production", without("state"), False),
+                ("an event's", "production", {**good, "state": "event"}, False), ("a prototype's", "event", {**good, "state": "prototype"}, False)):
+            for function in (studio.live_grant, merge_policy.live_grant):
+                with self.subTest(name, module=function.__module__):
                     self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
         for scope, wide in ((None, False), ("integration", False), ("release", True)):
             given = {**grant, "scope": scope} if scope else grant

@@ -483,6 +483,12 @@ class ProjectGateTest(unittest.TestCase):
             done = subprocess.run(["bash", "-e", "-c", step], env={**os.environ, "FAST": fast, "AREA": area}, capture_output=True)
             self.assertEqual(done.returncode, code, (fast, area))
 
+    def test_a_draft_runs_the_fast_loop_alone_and_never_reports_the_required_check(self):
+        text = TEMPLATE.read_text()
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
+        self.assertIn("name: ${{ github.event.pull_request.draft && 'studio-gate, draft (fast loop only)' || 'studio-gate' }}", text)
+        self.assertLess(text.index('if [ "$DRAFT" = true ]'), text.index("land.py suites"))
+
     def test_a_remembered_pass_is_an_exact_hit_and_is_saved_only_after_the_suite_passed(self):
         area = TEMPLATE.read_text().split("\n  area:\n")[1].split("\n  studio-gate:\n")[0]
         self.assertNotIn("restore-keys", area)

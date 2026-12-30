@@ -141,6 +141,7 @@ TABLE = [
     ("a failing check is stacked, never merged", facts(checks="failing"), profile(), "stack", "check is failing"),
     ("a failing check under auto_on_gates is held", facts(checks="failing"), profile(merge_policy="auto_on_gates"), "hold", "check is failing"),
     ("running checks mean wait", facts(checks="pending"), profile(), "wait", "still running"),
+    ("a person's approval does not go round running checks", facts(checks="pending", approved_by_person=True), profile(), "wait", "still running"),
     ("no CI and no local test run", facts(checks="none"), profile(), "stack", "did not pass on this exact commit"),
     ("no CI but the tests passed on this commit", facts(checks="none", local_verify=True), profile(), "merge", "every condition"),
     # findings

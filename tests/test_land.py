@@ -2247,6 +2247,25 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.script("land.py", "promote").returncode, 0)  # the builder's click
         self.assertEqual(self.remote("main"), self.remote("dev"))
 
+    def test_under_a_narrow_grant_each_checkpoint_reviews_only_what_landed_since_the_last(self):
+        self.grant(scope="integration")
+        for number, path in enumerate(("Score.swift", "Other.swift", "Third.swift")):
+            self.slice(path)
+            done = self.checkpoint()
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn(f"of the range {f'checkpoint-{number}' if number else 'origin/main'}...", self.range)
+        self.grant(scope="release")  # nobody reads this one's report first: everything the promotion moves is read again
+        self.slice("Fourth.swift")
+        self.assertIn("main is at checkpoint-4", self.checkpoint().stdout)
+        self.assertIn("of the range origin/main...", self.range)
+
+    def test_under_a_narrow_grant_a_new_screen_is_judged_at_the_checkpoint_that_saw_it(self):
+        self.grant(scope="integration")
+        done = self.screen(confidence="medium")
+        self.assertIn("Recommended: no, not before you have seen it: a new screen since origin/main is not cleared", done.stdout)
+        self.slice("Score.swift")  # no interface file: no taste lens, and the screen is not judged by an absent verdict
+        self.assertNotIn("a new screen since checkpoint-1", self.checkpoint().stdout)
+
     def test_under_a_narrow_grant_a_failed_proof_is_in_the_question(self):
         self.grant(scope="integration")
         self.person(lambda doc: None, {MUTANTS: "not json"})

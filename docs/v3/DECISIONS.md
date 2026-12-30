@@ -1599,5 +1599,6 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **The default is `integration`** (the builder's choice). A grant given before 3.12.0 names no scope and keeps what was approved: it promotes. A scope nobody knows turns the grant off.
 - **An old `land.py` would promote anyway,** so `delegate on` refuses the narrow scope until origin's copy calls `merge_policy.promotes`.
 - **The question stays, whatever the checks say:** under the narrow scope every tagged checkpoint asks to promote, a failed proof included, and says that the run goes on.
+- **Each checkpoint reviews only what landed since the last one** under the narrow scope. Under `release` nobody reads the report before the promotion, so everything the release branch lacks is reviewed again; with that branch waiting for days, every checkpoint would have read all of it. A new screen is judged at the checkpoint that first saw it.
 - **Against agent-skills 0.6.21, compared before building:** nothing goes against it. Its shipping skill wants a way back before a release, and its git skill wants branches that do not drift for long. The gap between the two branches is the one a project without a grant has today; the card counts it.
 - **Production never gets a grant,** of any scope.

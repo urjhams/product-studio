@@ -599,6 +599,32 @@ The gate on the tree of 3.12-07, on Python 3.12.12: `python3 -m pytest -q`, 1,05
 
 Not verified in 3.12.0: no model has run a night under a grant of either scope, and nothing ran in a real Claude Code session or on real GitHub. The tests use scratch repositories and a fake `gh`, and the word `delegate on` reads was typed through a pseudo-terminal. The live check was a shell command on the checkout, never a public address. The migration from 3.11.0 was tried in scratch folders, its pull request was not. A second look at 3.12-06 and 3.12-08 ran, and its findings are fixed in 3.12-09, as are those of a third look at 3.12-09 itself. The last three fixes had tests and CI, and no further review.
 
+## v3.13.0
+
+A delegate grant in production, invariants with a test, a wider completion bar and review rounds that end, on `dev` at 3.12.0. The decisions are D-105 and D-106. Paid runs: none.
+
+| v3.13 layer | Gate that passed | Tests that prove it |
+|---|---|---|
+| 3.13-01 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_studio, test_land |
+| 3.13-02 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_studio, test_merge_policy, test_land |
+| 3.13-03 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_studio, test_hooks_guards, test_modules |
+| 3.13-04 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land |
+| 3.13-05 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_team_check, test_bundle |
+| 3.13-06 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_ideation, test_studio |
+| 3.13-07 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land: LaterRoundTests, test_merge_policy |
+| 3.13-08 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_merge_policy: AfterRoundOneTests, test_land |
+| 3.13-09 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_merge_policy: LightStateTests, test_land |
+| 3.13-09b | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land: EventLandingTests, test_merge_policy |
+| 3.13-10 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land, `replay production` |
+| 3.13-10b | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land: StoredResultTests, test_studio |
+| 3.13-11 | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | `replay event`, `replay production` |
+| 3.13-11b | the touched test files and the validator; CI ran the whole gate on its pull request; D-105 | test_land, test_merge_policy, test_studio, test_hooks_guards, test_team_check |
+| 3.13-12 | the touched test files and the validator; CI ran the whole gate on its pull request; D-106 | test_release: test_all_three_manifests_say_3_13_0, test_the_readme_lists_what_a_3_12_0_project_must_change |
+
+The gate on the release tree: `validate_bundle.py --report --budget`, `evals/run.py policy`, `replay event`, `replay prototype` and `replay production` pass on Python 3.12.12 and on `/usr/bin/python3` 3.9.6 on a Mac; `lenses --check` and `claude plugin validate . --strict` pass. The whole test suite ran in CI on each pull request (Ubuntu, Python 3.12), not on the Mac, where only the touched test files ran. Two things the wide runs caught after a layer was pushed, both fixed in that layer: tests that counted on two fixer rounds in a prototype (3.13-09), and a report 29 words over its screen (3.13-10).
+
+Not verified in 3.13.0: nothing ran in a real Claude Code session or on real GitHub. `gh` is a stand-in in every test and replay, so a grant that opens or ends through a pull request, a protected branch and a comment on a changed contract have only been played. No model has run a night under a grant, and no lens agent has read a second round or been a second reader. No project has measured whether the rounds now end sooner, or how much time the slow test files save. The two limits in "the first review is too weak", the 10 lines of "the same place" and the 3 hours of a late checkpoint are choices, not measurements. The migration was tried in scratch folders, its pull request was not.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

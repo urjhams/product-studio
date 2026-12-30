@@ -1660,3 +1660,10 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **What it found in the slow files:** a landing chose them from the commit before the change, so a new one landed unrun and a renamed one was refused. A release waited for the commands of the old release branch. A checkpoint with a stray file, or beside another agent's run, was called a failure.
 - **Ending a grant is never refused** because a newer script would compile the project file differently. Giving one still is: save the project file first ("Migrating from 3.12.0").
 - **A second look** at those fixes found four more, fixed there too: a finding on a push that another push followed was lost once a new round started, the size stop met a change that lenses had already read, a repository with no integration branch could not land, and prose under "Invariants: none" was named.
+
+## D-106 Version 3.13.0 (2026-12-30)
+
+- **What is in it:** D-105.
+- **Why a minor version:** new options that are off until used, and new defaults in review rounds. A 3.12.0 project file loads unchanged, and production without a grant asks for the same approvals as before.
+- **What a project meets without doing anything else than the install:** later rounds read only the fix, a change over the size limit is split before the first lens, and at an event or in a prototype a medium finding left after the last round is a fix slice.
+- **Review:** one release review with refuters, and one second look at its fixes.

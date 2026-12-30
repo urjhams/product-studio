@@ -305,6 +305,28 @@ Built on `dev` at 3.11.0 from the builder's order, a delegate grant for the inte
 | 3.12-09 | `v3.12/09-late-review` | The findings of a second look at 3.12-06 and 3.12-08 | D-103 |
 | 3.12-07 | `v3.12/07-release` | Version 3.12.0, README, this plan and the results | D-104 |
 
+## v3.13.0 (2026-12-30)
+
+Built on `dev` at 3.12.0 from the builder's order of four items, and one addition: slow test files run once per commit. One branch each, stacked.
+
+| v3.13 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.13-01 | `v3.13/01-old-grants` | A grant with no scope never moves the release branch; old scripts on origin warn | D-105 |
+| 3.13-02 | `v3.13/02-production-grant` | A grant in production: narrow, 14 days, dead when the state changes | D-105 |
+| 3.13-03 | `v3.13/03-ask-and-end` | An agent may ask for a grant; anyone may end one | D-105 |
+| 3.13-04 | `v3.13/04-nothing-silent` | What a grant cleared is listed; a changed contract is told with the way back | D-105 |
+| 3.13-05 | `v3.13/05-invariants` | Each invariant names its test and a planted bug | D-105 |
+| 3.13-06 | `v3.13/06-completion-bar` | Three more rows in the completion bar, one line in the production done bar | D-105 |
+| 3.13-07 | `v3.13/07-later-rounds` | Later rounds read only the fix; the size stop before the first lens | D-105 |
+| 3.13-08 | `v3.13/08-what-blocks` | What still blocks after round 1; the second reader | D-105 |
+| 3.13-09 | `v3.13/09-event-rounds` | One fixer round at an event and in a prototype, then fix slices | D-105 |
+| 3.13-09b | `v3.13/09b-event-landings` | An event lands what only adds; the late checkpoint | D-105 |
+| 3.13-10 | `v3.13/10-report` | Rounds, findings and open fix slices in the report | D-105 |
+| 3.13-10b | `v3.13/10b-slow-files` | Slow test files run once per commit | D-105 |
+| 3.13-11 | `v3.13/11-replays` | The replays of every case of the order; the README text | D-105 |
+| 3.13-11b | `v3.13/11b-review-fixes` | The findings of the release review | D-105 |
+| 3.13-12 | `v3.13/12-release` | Version 3.13.0, README, this plan and the results | D-106 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

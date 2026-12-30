@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.12.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.13.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -275,6 +275,31 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.12.0
+
+Version 3.13.0 lets production have a delegate grant, asks each invariant for a test and makes review rounds end (D-105). A 3.12.0 project file loads unchanged. Update the plugin first (`claude plugin update product-studio@urjhams`). Without a grant, production asks you for the same approvals as before.
+
+What is different after step 1:
+
+- **A grant with no scope no longer promotes.** One given before 3.12.0 now covers the integration branch only; the session card and the next report say so once. For the old behaviour, outside production: `delegate on` with `--scope release`.
+- **Later review rounds read only the fix.** Round 1 is still every lens on the whole change. A push that no fixer round started is read whole again.
+- **A change over `merge.max_diff_lines` in product code is split before the first lens.**
+- **At an event and in a prototype** a medium finding left after the last fixer round lands as a fix slice. That needs `profile.gates.smoke_cmd`: without it the pull request is held.
+- **Invariants in `CONTRACTS.md` written as free text are named** by `team_check.py`: a warning, and in production a failure. Give each an `INV-` id, a test and a planted bug, or write `none`.
+- **A locked project keeps its completion bar.** Only a new one is asked for the three new rows.
+
+In each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.12.0 project nobody edited, `git status` then shows `heavy.py`, `land.py`, `merge_policy.py`, `planted_bugs.py`, `studio.py` and `verdict.py` in `scripts/studio`, the hook `guard_merge.py`, the agents `fixer`, `lens-correctness`, `lens-demo-impact` and `lens-taste`, `.claude/settings.json` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand. A project with a team plan runs the team-forge install again too, for `team_check.py`.
+2. **Save the project file once**: `python3 scripts/studio/studio.py set state=<the project's state>`. It writes one fixer round at an event and in a prototype, unless you set the number yourself, and one more line in the done bar of production. Until it is on the integration branch, `delegate on` and `delegate request` refuse and name the keys. `delegate off` always works.
+3. **Land the changed files as one pull request for the builder**, into the integration branch.
+4. **In production, by hand:** add a step that runs `python3 scripts/studio/team_check.py --invariants` to `.github/workflows/studio-gate.yml`. The studio never edits a workflow that exists.
+5. **Optional:** a `slow` entry in an area of `profile.testing.areas`, for browser or simulator test files that take minutes.
+
+**To stay on 3.12.0**, skip all steps.
+
+Checked in scratch folders: an event and a production project made with the 3.12.0 bundle, steps 1 and 2, and a second install that changes nothing. The team-forge install and steps 3 to 5 were not run.
 
 ## Migrating from 3.11.0
 
@@ -586,7 +611,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102, D-104), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0, 3.12.0 and 3.13.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102, D-104, D-106), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -603,7 +628,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 an
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0, 3.12.0 and 3.13.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

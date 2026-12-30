@@ -2786,7 +2786,7 @@ def parked_open(root: Path) -> int:
 
 
 def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | None = None) -> dict[str, Any]:
-    """The six numbers of spec 3.4, the one place they are computed. Reads the question queue, the rulings, the run trace,
+    """The six numbers of spec 3.4 and the times of D-093, the one place they are computed. Reads the question queue, the rulings, the run trace,
     the stacking records and the parked questions; writes nothing. A number with no data is None."""
     at = at or dt.datetime.now(dt.timezone.utc)
     lines = _jsonl(root / QUESTIONS)
@@ -2821,7 +2821,32 @@ def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | 
     if overdue:
         below.append(f"{len(overdue)} stacked pull request(s) older than one report cycle")
     result["below_target"] = below
-    return result
+    return {**result, **times(root)}
+
+
+def fast_loop(root: Path) -> str:
+    """The everyday test command: testing.fast_cmd, else gates.test_cmd. Empty when neither is set or there is no project."""
+    try:
+        profile = load(root)["profile"]
+    except (ValueError, OSError):
+        return ""
+    return str(profile["testing"].get("fast_cmd") or profile["gates"].get("test_cmd") or "").strip()
+
+
+def times(root: Path) -> dict[str, Any]:
+    """Where the waiting is, from the trace land.py writes (D-093): median minutes from last commit to landing, the newest
+    passing fast loop against the median of the ten before it, and the slowest command of the last ten measured runs."""
+    found = runs(root)
+    waits = [item["commit_to_landing_s"] / 60 for item in found if isinstance(item.get("commit_to_landing_s"), (int, float))]
+    measured = [[gate for gate in item["gates"] if isinstance(gate, dict) and isinstance(gate.get("s"), (int, float))]
+                for item in found if isinstance(item.get("gates"), list)]
+    command = fast_loop(root)
+    loops = [gate["s"] for gates in measured for gate in gates if command and gate.get("cmd") == command and gate.get("ok")]
+    slow = max((gate for gates in measured[-10:] for gate in gates), key=lambda gate: gate["s"], default=None)
+    return {"median_minutes_to_landing": statistics.median(waits) if waits else None,
+            "fast_loop_s": loops[-1] if loops else None,
+            "fast_loop_median_s": statistics.median(loops[-11:-1]) if len(loops) > 1 else None,
+            "slowest_command": {"cmd": str(slow.get("cmd", "")), "s": slow["s"]} if slow else None}
 
 
 def metrics_text(found: dict[str, Any]) -> str:
@@ -2833,6 +2858,12 @@ def metrics_text(found: dict[str, Any]) -> str:
         f"auto-land rate: {f'{rate}%' if rate is not None else 'n/a'} (target above {LEAF_LAND_TARGET}%)",
         f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: under one report cycle)",
         f"open Q- items: {found['open_questions']}"]) + ".")
+    land, loop, usual, slow = (found[key] for key in ("median_minutes_to_landing", "fast_loop_s", "fast_loop_median_s", "slowest_command"))
+    slowest = f"`{one_line(slow['cmd'], 60)}` {slow['s']:g} s" if slow else "n/a"
+    text += "\nTime: " + "; ".join([
+        f"median from last commit to landing: {_spoken(land) if land is not None else 'n/a'}",
+        f"fast loop: {f'{loop:g} s' if loop is not None else 'n/a'} (median of the last ten: {f'{usual:g} s' if usual is not None else 'n/a'})",
+        f"slowest command: {slowest}"]) + "."
     if found["below_target"]:
         text += f"\nBelow target: {'; '.join(found['below_target'])}. The retro must name why."
     return text
@@ -3127,7 +3158,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("bench", help=f"cost against quality per role and model from the run trace; needs {BENCH_MIN_SLICES} recorded slices")
     p.add_argument("--margin", type=int, default=BENCH_MARGIN, help="two models are tied when their landed counts differ by at most this")
     p.add_argument("--plan", nargs="+", metavar="ROLE=MODEL", help="print the replay plan and token estimate for another mix; replays nothing")
-    p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
+    p = sub.add_parser("metrics", help="the six human-load numbers and where the time goes; below target, the retro must name why")
     p.add_argument("--json", action="store_true")
     p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
     p = sub.add_parser("trust", help="the audit level per task type from the run trace; --escaped records a defect that got through")

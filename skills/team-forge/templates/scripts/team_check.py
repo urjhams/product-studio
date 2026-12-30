@@ -203,7 +203,7 @@ def invariant_gaps(root: Path) -> list[str]:
     gaps, section, inside, seen = [], "", False, set()
     lines: list[str] = []
     for line in text.splitlines():  # a bullet that goes on in the next line is one bullet
-        if lines and re.match(r"\s+[^\s*-]", line) and re.match(r"\s+[-*] |- Invariants:", lines[-1]):
+        if lines and re.match(r"\s+[^\s*-]", line) and re.match(r"\s+[-*] ", lines[-1]):
             lines[-1] += " " + line.strip()
         else:
             lines.append(line)

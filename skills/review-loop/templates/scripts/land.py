@@ -216,9 +216,9 @@ def last_verdicts(heads: list[str]) -> dict[str, dict[str, Any]]:
 
 
 def rounds_before(number: Any, head: str) -> list[str]:
-    """The commits the rounds before this head started from. Empty when no fixer round started this push (D-105): then every
-    lens reads the whole change and every finding blocks as in round 1. A round starts one push: the first head asked about
-    after it, with no verdict on a commit in between."""
+    """The commits the rounds before this head started from, back to the last push no fixer round started (D-105): that one is
+    read whole by every lens, and what was said before it no longer counts. Empty when this head is such a push. A round starts
+    one push: the first head asked about after it, with no verdict on a commit in between."""
     heads = round_heads(number)
     heads = heads[:heads.index(head)] if head in heads else heads
     if not heads:
@@ -229,8 +229,13 @@ def rounds_before(number: Any, head: str) -> list[str]:
     if heads[-1] not in first:
         first[heads[-1]] = head
         path.write_text(json.dumps(first))
-    between = git("rev-list", "--first-parent", f"{heads[-1]}..{head}", check=False).splitlines()
-    return heads if first[heads[-1]] == head and not any(verdicts_at(at) for at in between if at != head) else []
+    chain: list[str] = []
+    for start, push in zip(reversed(heads), [head, *reversed(heads)]):
+        between = git("rev-list", "--first-parent", f"{start}..{push}", check=False).splitlines()
+        if first.get(start, push) != push or any(verdicts_at(at) for at in between if at != push):
+            break
+        chain.insert(0, start)
+    return chain
 
 
 def after_first(number: Any, head: str, verdicts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1455,13 +1460,14 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
     required = merge_policy.required_lenses(profile, files, grant)
     heads = rounds_before(info["number"], head)
     absent = 'A test that is missing: add "missing_test": true, and "hero": true when it is about the hero flow. It becomes a fix slice, not a round.'
+    begun = len([item for item in round_heads(info["number"]) if item != head])
     if not heads:
-        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not verdicts_at(head) else ""
+        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not begun and not verdicts_at(head) else ""
         if large:
             print(f"No lens yet: {large}.")
             return EXIT["hold"]
         todo = [lens for lens in required if lens not in verdicts_at(head)]
-        name = "No fixer round started this push" if [item for item in round_heads(info["number"]) if item != head] else "Round 1"
+        name = "No fixer round started this push" if begun else "Round 1"
         print(f"{name} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
               f"git diff {tip[:12]}...{head[:12]}.\n{absent}")
         return 0
@@ -1469,7 +1475,7 @@ def lenses(pr: str, local: dict[str, Any]) -> int:
     kept = carried(info["number"], files, head, tip, rules)
     done = verdicts_at(head)
     todo = [lens for lens in required if lens not in done and lens not in kept]
-    print(f"Round {len(heads) + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
+    print(f"Round {begun + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
     if kept:
         print(f"Not again: {', '.join(sorted(kept))}. The fix stays in the files they read, so their pass is carried over.")
     if todo:
@@ -1625,7 +1631,8 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         result = {**result, "decision": "hold", "reasons": [behind_contract]}
     if result["decision"] == "merge":  # the whole set, once, after the last round: CI runs none of these files
         integration = project["profile"].get("merge", {}).get("integration_branch", "dev")  # the commands verify --all runs, for a release too
-        whole = (base_project(fetched(integration), integration) if facts["base_kind"] == "default" else None) or project
+        other = fetched(integration, missing_ok=True) if facts["base_kind"] == "default" else ""
+        whole = (base_project(other, integration) if other else None) or project
         absent, bad = slow_gaps(facts["head"], slow_files(whole["profile"], facts["head"]))
         if absent or bad:
             result = {**result, "decision": "hold" if bad else "wait", "reasons": [

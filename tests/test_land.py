@@ -4186,6 +4186,12 @@ class StoredResultTests(LandCase):
         self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
         self.assertEqual((self.script("land.py", "auto", "7").returncode, self.slow_runs()), (0, 2))
 
+    def test_a_change_to_the_default_branch_lands_where_there_is_no_integration_branch(self):
+        self.reviewed(baseRefName="main")
+        sh(self.repo, "git", "push", "-q", "origin", "--delete", "dev")
+        done = self.script("land.py", "approved", "7")
+        self.assertNotIn("couldn't find remote ref", done.stdout + done.stderr)
+
     def test_a_release_waits_for_the_commands_verify_runs(self):
         self.slow()
         sh(self.repo, "git", "push", "-q", "origin", "HEAD:main")
@@ -4483,6 +4489,19 @@ class LaterRoundTests(LandCase):
         self.push({"Score.swift": "let score = 1\n"})
         self.assertIn("Round 3", self.lenses())
         self.push({"Score.swift": "let score = 2\n"})
+        self.assertIn("No fixer round started this push", self.lenses())
+
+    def test_a_finding_on_a_push_that_another_push_followed_is_not_lost_in_the_next_round(self):
+        self.first_round()
+        self.push({"Score.swift": "let score = eval(x)\n"})
+        self.record("tests", verdict="fail", findings=[{**self.OPEN[0], "summary": "eval of input"}])
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 1\n"})
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+        self.push({"Score.swift": "let score = eval(x)\nlet more = 2\n"})
+        self.record("correctness", "security")
+        self.assertIn("no verdict on this commit from: tests, scope", self.decision()["reasons"])
+        # The size stop belongs to the first lens of all, not to a later push that every lens reads whole.
+        self.push({"Score.swift": "".join(f"let a{n} = {n}\n" for n in range(450))})
         self.assertIn("No fixer round started this push", self.lenses())
 
     def test_each_lens_reads_from_the_commit_it_read_last(self):

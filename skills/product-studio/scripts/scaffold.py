@@ -25,6 +25,7 @@ from typing import Any
 PROJECT_FILE = Path(".product-studio/project.json")
 MANIFEST = Path(".product-studio/scaffold.json")
 SETTINGS = Path(".claude/settings.json")
+RETIRED_ASK = tuple(f"Bash({python}scripts/studio/studio.py delegate:*)" for python in ("", "python3 "))  # 3.10.0 to 3.12.0
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*(?::[a-z0-9-]+)?)\}\}")
 LISTS = {"ALLOWED_DOMAINS"}  # placeholders whose value is a JSON list, filled as a list in settings
 STUDIO_COPY = "scripts/studio/studio.py"
@@ -51,7 +52,7 @@ RELEASED_STUDIO = {
     "edf3570291c51c58711305bdead41f1bf210ea71722168a134364ccf2e491fc9": "3.10.0",  # setup_cmd and the preflight checks of the second review, the last change to studio.py before 3.10.0 (D-091)
     "e1da3c986baa2e2ca5548db1702e80bde074696766ad73db034736a1747c8b32": "3.11.0",  # 0c84e17, the last change to studio.py before 3.11.0 (D-102)
     "109f8dfd233dcb266cbb1cc42b7b4e4afea422e5185f0c81d83fc5d7b946f614": "3.12.0",  # the last change to studio.py before 3.12.0 (D-103, D-104)
-    "0d9da0f5f3406d800e76df535d9629c001cecda6322d4f68583f7ff25accec47": "3.13.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
+    "11008b437652a50e53ecd263eb2274a541cd8e6358a2b66e581a422e10a32df7": "3.13.0",  # unreleased: the bundle's own copy, the hash moves with studio.py until the release
 }
 # Releases before 3.0.0 that wrote scripts/studio/studio.py. The install names such a copy and keeps it: going from 2.0.0
 # to 3.x is a major version with no migration section in the README, so it is not replaced unasked.
@@ -444,6 +445,12 @@ def install(dest: Path, module_dir: Path, extra: dict[str, str], *, force: bool 
             # to the allowlist) replaces it. One a person changed stays theirs.
             if key in previous.get("set", {}) and settings.get(key) == previous["set"][key] != value:
                 del settings[key]
+        for rule in RETIRED_ASK:  # an ask rule of an older release that would still ask for what no longer does (D-105)
+            ours, theirs = previous.get("permissions", {}).get("ask", []), settings.get("permissions", {}).get("ask", [])
+            if rule in ours:
+                ours.remove(rule)
+                if rule in theirs:
+                    theirs.remove(rule)
         added = merge_settings(settings, fragment)
         shared = shared_entries(fragment, [entry.get("settings") or {} for other, entry in manifest["modules"].items() if other != spec["name"]])
         for section in ("permissions", "hooks"):

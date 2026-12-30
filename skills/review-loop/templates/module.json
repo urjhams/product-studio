@@ -278,13 +278,17 @@
           "ask": [
             "Bash(scripts/studio/land.py approved:*)",
             "Bash(python3 scripts/studio/land.py approved:*)",
-            "Bash(scripts/studio/studio.py delegate:*)",
-            "Bash(python3 scripts/studio/studio.py delegate:*)"
+            "Bash(scripts/studio/studio.py delegate on:*)",
+            "Bash(python3 scripts/studio/studio.py delegate on:*)"
           ],
           "allow": [
             "Bash(python3 scripts/studio/studio.py show:*)",
             "Bash(python3 scripts/studio/studio.py friction)",
             "Bash(python3 scripts/studio/studio.py audit)",
+            "Bash(scripts/studio/studio.py delegate off)",
+            "Bash(python3 scripts/studio/studio.py delegate off)",
+            "Bash(scripts/studio/studio.py delegate request:*)",
+            "Bash(python3 scripts/studio/studio.py delegate request:*)",
             "Bash(python3 scripts/studio/verdict.py:*)",
             "Bash(scripts/studio/land.py status:*)",
             "Bash(scripts/studio/land.py summary)",

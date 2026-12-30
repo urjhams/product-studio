@@ -1595,6 +1595,76 @@ class DelegateTests(unittest.TestCase):
         self.git("push", "-q", "origin", "dev")
         self.refused(*on(13), says="that knows a grant in production")
 
+    def with_gh(self, *args: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        """A studio.py command with a gh that only writes down what it was asked."""
+        bin_, said = Path(self.tmp.name) / "bin", Path(self.tmp.name) / "gh.log"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / "gh").write_text(f'#!/bin/sh\necho "$@" >> {said}\n[ "$1" = pr ] && echo https://github.com/x/y/pull/41\nexit 0\n')
+        (bin_ / "gh").chmod(0o755)
+        done = subprocess.run([sys.executable, str(SCRIPTS / "studio.py"), *args], cwd=self.root, capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+        return done, said.read_text() if said.is_file() else ""
+
+    def branch_doc(self, kind: str) -> tuple[str, dict]:
+        ref = self.git("ls-remote", "origin", f"refs/heads/delegate/{kind}-*").split()
+        self.git("fetch", "-q", "origin", ref[1])
+        return ref[0], json.loads(self.git("show", f"{ref[0]}:.product-studio/project.json"))
+
+    def test_an_agent_asks_for_a_grant_by_pull_request_and_gets_none(self):
+        self.to_production()
+        self.git("switch", "-q", "-c", "work")
+        (self.root / ".product-studio/project.json").write_text("{\"unfinished\": 1}")  # its own branch and tree stay as they are
+        self.git("checkout", "-q", "--", ".")
+        (self.root / "scratch.txt").write_text("mine")
+        before, until = self.git("rev-parse", "origin/dev"), (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=9)).isoformat()
+        done, said = self.with_gh("delegate", "request", "--until", until, "--why", "three contract changes wait each day")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("land.py approved 41", done.stdout)
+        self.assertIn("--label needs-human", said)
+        self.assertEqual((self.git("ls-remote", "origin", "refs/heads/dev").split()[0], self.git("branch", "--show-current")), (before, "work"))
+        head, doc = self.branch_doc("grant")
+        self.assertEqual(self.git("diff", "--name-only", before, head).splitlines(), [".product-studio/project.json", "docs/agent/DECISIONS.md"])
+        self.assertEqual((doc["profile"]["delegate"]["scope"], doc["profile"]["delegate"]["state"]), ("integration", "production"))
+        entry = self.git("show", f"{head}:docs/agent/DECISIONS.md")
+        for word in ("three contract changes wait each day", "It clears contracts and behaviours", f"It ends {doc['profile']['delegate']['until']}"):
+            self.assertIn(word, entry)
+        self.assertIsNone(studio.granted(self.root, self.doc()), "asked for, not given")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+        self.refused("delegate", "request", "--until", self.UNTIL, says="more than 14 days")
+
+    def test_off_works_from_another_branch_and_an_unclean_tree(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.git("switch", "-q", "-c", "work")
+        (self.root / "docs/agent/DECISIONS.md").write_text("mine\n")
+        done = run("delegate", "off", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertEqual((self.root / "docs/agent/DECISIONS.md").read_text(), "mine\n")
+
+    def test_a_protected_integration_branch_gets_a_pull_request_that_ends_the_grant(self):
+        import merge_policy
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        hook = self.origin / "hooks/update"
+        hook.write_text('#!/bin/sh\n[ "$1" = refs/heads/dev ] && { echo "GH006: Protected branch update failed" >&2; exit 1; }\nexit 0\n')
+        hook.chmod(0o755)
+        before = self.git("rev-parse", "HEAD")
+        done, said = self.with_gh("delegate", "off")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("The grant holds until it lands", done.stdout)
+        self.assertNotIn("needs-human", said)
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (before, ""))
+        head, _ = self.branch_doc("off")
+        shown = lambda ref: self.git("show", f"{ref}:.product-studio/project.json")  # noqa: E731
+        self.assertTrue(merge_policy.ends_grant([".product-studio/project.json", "docs/agent/DECISIONS.md"], self.git("diff", before, head),
+                                                {"project_file": {"base": shown(before), "head": shown(head)}}))
+
+    def test_an_escaped_defect_ends_the_grant(self):
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        done = run("trust", "--escaped", "7", "--type", "ui", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(studio.granted(self.root, self.doc()))
+        self.assertIn("a defect escaped, traced to #7", self.git("show", "origin/dev:docs/agent/DECISIONS.md"))
+
     def test_a_grant_ends_with_the_state_it_was_given_in(self):
         self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
         self.assertIsNotNone(studio.granted(self.root, self.doc()))

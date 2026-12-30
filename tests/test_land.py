@@ -1125,6 +1125,19 @@ class ReportTests(LandCase):
         self.trace(task="d", outcome="landed")  # a line the lead added: no class, not a leaf run
         self.assertIn("auto-land rate: 50%", self.script("land.py", "summary").stdout)
 
+    def test_the_report_says_what_the_reviews_cost_and_when_the_first_one_is_too_weak(self):
+        self.assertNotIn("Reviews of the last", self.script("land.py", "summary").stdout)
+        for pr, found, hours in ((4, [[2, 5]], 0.2), (5, [[1, 3], [0, 1]], 2.0), (6, [[9, 9]], 9.0), (6, [[2, 4], [1, 2], [1, 0]], 5.0)):
+            self.trace(task="a", pr=pr, outcome="landed", review={"found": found, "hours": hours})
+        (self.repo / ".product-studio/fix-slices.jsonl").write_text('{"id": "FX-001", "status": "open"}\n{"id": "FX-002", "status": "done"}\n')
+        said = self.script("land.py", "summary").stdout
+        self.assertIn("Open fix slices: 1.", said)
+        self.assertIn("Reviews of the last 3 pull request(s): median 2 round(s), most 3 (#6). Findings, high and medium: round 1 5 and 12, "
+                      "round 2 1 and 3, round 3 1 and 0. First to last review: median 2 h.", said)
+        self.assertNotIn("too weak", said)
+        self.trace(task="b", pr=7, outcome="landed", review={"found": [[0, 1], [1, 0]], "hours": 1.0})
+        self.assertIn("The first review is too weak: 3 of 8 high findings came after round 1.", self.script("land.py", "summary").stdout)
+
     def test_nothing_waiting_is_a_pass_and_unknown_numbers_say_n_a(self):
         done = self.script("land.py", "summary")
         self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
@@ -4315,6 +4328,9 @@ class LaterRoundTests(LandCase):
         result = self.decision()
         self.assertEqual(result["decision"], "merge", result["reasons"])
         self.assertIn("passes carried over, the fix stays in what these lenses read: scope, tests", " ".join(result["reasons"]))
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        traced = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(traced["review"]["found"], [[1, 0], [0, 0]])
 
     def test_a_pass_is_not_carried_past_a_new_file_a_spine_path_or_a_push_no_round_started(self):
         for name, files, rounds in (("a new file", {"Other.swift": "let other = 1\n"}, True), ("a spine path", {"db/schema.sql": "x\n"}, True),

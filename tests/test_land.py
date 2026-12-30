@@ -43,7 +43,14 @@ with open(os.path.join(home, "calls.jsonl"), "a") as log:
 def fixture(name, default):
     path = os.path.join(home, name)
     return open(path).read() if os.path.exists(path) else json.dumps(default)
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["pr", "ready"]:
+    if os.path.exists(os.path.join(home, "no-drafts")):
+        sys.exit(1)
+    info = {**json.loads(fixture("pr.json", {})), "isDraft": "--undo" in args}
+    open(os.path.join(home, "pr.json"), "w").write(json.dumps(info))
+elif args[:2] == ["pr", "view"] and ".isDraft" in args:
+    print(json.dumps(json.loads(fixture("pr.json", {})).get("isDraft", False)))
+elif args[:2] == ["pr", "view"]:
     print(fixture("pr.json", {}))
 elif args[:2] == ["repo", "view"]:
     print(json.dumps({"defaultBranchRef": {"name": json.loads(fixture("default.json", "main"))}}))
@@ -3829,6 +3836,67 @@ class CiSuitesTests(LandCase):
         self.assertEqual(self.suites("origin/live"), ["full"], "a release runs all")
         self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", "[]"), commit=False)
         self.assertEqual(self.suites("HEAD~1"), [])
+
+
+class FixRoundTests(LandCase):
+    """D-096: while findings are fixed the pull request is a draft and CI runs the fast loop alone; the area suites run once,
+    on the head that may merge."""
+    DRAFTS = "on: {pull_request: {types: [ready_for_review]}}\njobs: {studio-gate: {}}\n"
+    DRAFT_RUN = [{"name": "fast", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                 {"name": "studio-gate, draft (fast loop only)", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    REAL_RUN = DRAFT_RUN + [{"name": "studio-gate", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/studio-gate.yml").write_text(self.DRAFTS)
+        sh(self.repo, "git", "add", "-A")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "fixer"))
+
+    def auto(self) -> int:
+        self.said = self.script("land.py", "auto", "7")
+        return self.said.returncode
+
+    def draft(self) -> bool:
+        return json.loads((self.fake / "pr.json").read_text())["isDraft"]
+
+    def change(self, **fields) -> None:
+        path = self.fake / "pr.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
+
+    def test_a_round_is_a_draft_and_nothing_merges_before_the_suites_ran_on_the_last_head(self):
+        self.pr(statusCheckRollup=[{"name": "fast", "status": "IN_PROGRESS", "conclusion": ""}])
+        self.record("correctness", "tests", "scope")
+        self.record("security", verdict="fail", findings=[{"severity": "high", "path": "Score.swift", "line": 1, "summary": "a leak"}])
+        self.assertEqual(self.auto(), 13, "a finding does not wait for CI")
+        self.assertIn("is a draft while", self.script("verdict.py", "round", "--pr", "7").stdout)
+        self.assertTrue(self.draft())
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        sh(self.repo, "git", "commit", "-q", "-am", "fix the leak")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.change(headRefOid=self.head, statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual((self.auto(), self.draft()), (12, False), self.said.stdout + self.said.stderr)
+        self.assertEqual((self.auto(), self.called("pr", "merge")), (12, []), "only the draft's run has reported")
+        self.change(statusCheckRollup=self.REAL_RUN)
+        self.assertEqual(self.auto(), 0, self.said.stdout)
+
+    def test_a_persons_own_draft_stays_one_and_a_plan_without_drafts_goes_on(self):
+        self.pr(isDraft=True, statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.script("verdict.py", "round", "--pr", "7")
+        self.assertEqual((self.auto(), self.draft()), (11, True))
+        self.pr(statusCheckRollup=self.REAL_RUN)
+        (self.fake / "no-drafts").write_text("")
+        self.assertIn("run on every push", self.script("verdict.py", "round", "--pr", "7").stdout)
+        self.assertEqual(self.auto(), 0, self.said.stdout)
+
+    def test_without_the_new_workflow_a_round_is_as_before(self):
+        sh(self.repo, "git", "rm", "-q", ".github/workflows/studio-gate.yml")
+        self.pr()
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").stdout.strip(), "fixer round 1 of 2")
+        self.assertEqual(self.called("pr", "ready"), [])
 
 
 class RememberedPassTests(LandCase):

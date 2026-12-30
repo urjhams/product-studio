@@ -575,6 +575,17 @@ def prove(profile: dict[str, Any], head: str, release: str) -> dict[str, dict[st
             for name, items in (("suite", suite), ("planted-bugs", planted_gaps(profile, head, release))) if items}
 
 
+def gate_state(info: dict[str, Any], head: str) -> str:
+    """The checks of this pull request. A draft's run of the project gate is not named studio-gate (D-096): until the run that
+    follows the draft reports that name, the area suites have not run on this commit and it waits."""
+    checks = info.get("statusCheckRollup") or []
+    state = checks_state(checks)
+    if state == "green" and not info.get("isDraft") and "ready_for_review" in (file_at(head, ".github/workflows/studio-gate.yml") or "") \
+            and not any(item.get("name") == "studio-gate" for item in checks):
+        return "pending"
+    return state
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -1013,7 +1024,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "files": files, "files_missing": files_missing, "policy_from_base": project is not None,
         "stacked_head": stacked_head(info["number"]),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
-        "checks": checks_state(info.get("statusCheckRollup") or []),
+        "checks": gate_state(info, head),
         "base_kind": base_kind(base, rules, *copies),
         "release_branches": [copy["release_branch"] for copy in (rules, *copies) if copy.get("release_branch")],
         "fix_rounds": fix_rounds(info["number"]),
@@ -1180,7 +1191,17 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     info, facts, notes, project = gather(pr, project)
     if approved:
         facts["approved_by_person"] = True
+    mark = store() / "drafted" / f"{info['number']}.json"
+    ours = bool(facts["draft"]) and mark.is_file() and not approved and not dry_run  # drafted for a fix round, not by a person
+    if ours:
+        facts["draft"] = False
     result = merge_policy.decide(facts, project["profile"])
+    if ours and result["decision"] in ("merge", "stack"):  # the last round is over: the area suites run now, once, on this head
+        run("gh", "pr", "ready", str(info["number"]))
+        mark.unlink()
+        print(f"#{info['number']} is out of draft: CI now runs the suite of each area it touches on {info['headRefOid'][:12]}. "
+              f"Nothing merged; run scripts/studio/land.py auto {info['number']} when it has finished")
+        return EXIT["wait"]
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))
         result = merge_policy.decide(facts, project["profile"])

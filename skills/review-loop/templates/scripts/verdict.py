@@ -53,6 +53,29 @@ def project_limit() -> int:
     return min(value, 3) if type(value) is int and value >= 0 else 2
 
 
+def draft(number: int) -> None:
+    """A fix round is a draft (D-096): CI runs the fast loop alone, and land.py takes the pull request out of draft after the
+    last round, when each touched area's suite runs. Only where the project's workflow knows drafts, and never the person's own."""
+    workflow = Path(git("rev-parse", "--show-toplevel")) / ".github/workflows/studio-gate.yml"
+    if not workflow.is_file() or "ready_for_review" not in workflow.read_text():
+        return
+    gh = lambda *args: subprocess.run(["gh", "pr", *args], capture_output=True, text=True)  # noqa: E731
+    try:
+        seen = gh("view", str(number), "--json", "isDraft", "--jq", ".isDraft")
+        if seen.returncode != 0 or seen.stdout.strip() != "false":
+            return
+        done = gh("ready", str(number), "--undo")
+    except OSError:
+        return
+    if done.returncode != 0:  # a private repository on a free plan has no drafts
+        print("note: GitHub did not make it a draft, so the area suites run on every push of this round")
+        return
+    mark = store() / "drafted" / f"{number}.json"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"pr": number}) + "\n")
+    print(f"#{number} is a draft while its findings are fixed: CI runs the fast loop only. land.py auto takes it out again")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -108,6 +131,7 @@ def main() -> int:
     counter.parent.mkdir(parents=True, exist_ok=True)
     counter.write_text(json.dumps({"used": used + 1}) + "\n")
     print(f"fixer round {used + 1} of {limit}")
+    draft(args.pr)
     return 0
 
 

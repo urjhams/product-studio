@@ -1246,7 +1246,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if policy == "never":
         return answer("hold", ["merge_policy is never: merging is a person's call"])
     if checks == "pending" and not floor:
-        return answer("wait", ["checks are still running"])
+        # Review does not wait for CI (3.11.0): a finding goes to the fixer now. Everything else needs both.
+        early = decide({**facts, "checks": "green"}, profile) if lens_doubt and not unpinned else {}
+        return early if early.get("decision") == "fix" else answer("wait", ["checks are still running"])
     # The label counts only on the commit that was stacked: a later push is a new change to look at.
     label_bound = HUMAN_APPROVED in labels and bool(facts.get("head")) and facts.get("stacked_head") == facts.get("head")
     if HUMAN_APPROVED in labels and not label_bound and not facts.get("approved_by_person"):

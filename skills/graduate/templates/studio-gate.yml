@@ -7,8 +7,11 @@ name: studio-gate
 # of each area they touch, each in a job of its own (D-096). A manual run runs the full suite, UI tests included, and so
 # does a pull request into the release branch when areas are set. For a nightly full run add: schedule: [{cron: "0 3 * * *"}].
 # What the tests need installed goes into both jobs, fast and area. The one required check is studio-gate.
+# A draft runs the fast loop alone: verdict.py makes the pull request one while findings are fixed, and land.py takes it out
+# again after the last round. A draft's last job has another name, so the required check stays open until the real run.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: ["{{INTEGRATION_BRANCH}}"]
   workflow_dispatch:
@@ -47,10 +50,12 @@ jobs:
           BASE: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
           DEFAULT: ${{ github.event.repository.default_branch }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           suites='[]'
           areas=$(python3 scripts/studio/studio.py show profile.testing.areas 2>/dev/null || true)
-          if [ -n "$areas" ] && [ "$areas" != '[]' ]; then
+          if [ "$DRAFT" = true ]; then echo "a draft: the area suites run when it is ready for review"
+          elif [ -n "$areas" ] && [ "$areas" != '[]' ]; then
             git fetch --quiet --no-tags --filter=blob:none --unshallow origin 2>/dev/null || true
             from=$BEFORE
             if [ -n "$BASE" ]; then git fetch --quiet --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"; from="origin/$BASE"; fi
@@ -120,6 +125,7 @@ jobs:
 
   # The one check to make required. It is red unless the fast loop passed and every area passed or none was touched.
   studio-gate:
+    name: ${{ github.event.pull_request.draft && 'studio-gate, draft (fast loop only)' || 'studio-gate' }}
     needs: [fast, area]
     if: always()
     runs-on: ubuntu-latest

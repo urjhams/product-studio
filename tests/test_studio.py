@@ -1702,7 +1702,7 @@ class PreflightTests(unittest.TestCase):
         self.ready()
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
-        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so nothing is promoted until it is", out)
+        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so no promotion is recommended until it is", out)
         self.commit({"docs/agent/mutants.json": "{}"})
         self.assertNotIn("is not on origin/dev yet", self.preflight()[1])
 
@@ -1712,6 +1712,22 @@ class PreflightTests(unittest.TestCase):
         code, out = self.preflight()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL integration.mode is trunk", out)
+
+    def test_a_narrow_grant_leaves_promotion_out_of_the_run_and_out_of_its_goal(self):
+        self.ready()
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertIn("Never run `land.py promote`", prompt)
+        self.assertIn("the app run from the integration branch", prompt)
+        for never in ("and promote with", "After each promotion", "public address"):
+            self.assertNotIn(never, prompt)
+        self.assertNotIn("promoted", goal.split("\n\n")[0], "a goal the run cannot reach never ends")
+        self.assertEqual(run(*DelegateTests.ON, "--scope", "release", cwd=self.root).returncode, 0)
+        prompt, goal = self.preflight()[1].split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertIn("After each promotion", prompt)
+        self.assertNotIn("Never run", prompt)
+        self.assertIn("the integration branch was promoted", goal)
 
     def test_the_run_prompt_says_what_is_exempt_from_test_first(self):
         prompt = studio.run_prompt({"until": DelegateTests.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": []})

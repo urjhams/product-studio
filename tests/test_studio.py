@@ -463,7 +463,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(studio.compile_profile("production", ok)["testing"], ok["testing"])
         for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}, {"areas": {}}, {"areas": [area, area]},
                     {"fast_budget_s": 0}, {"fast_budget_s": "60"}, {"ci_budget_min": True}, {"ci_budget_min": -1},
-                    *({"areas": [{**area, key: value}]} for key, value in (("name", "Web app"), ("paths", []), ("cmd", " "), ("why", "x")))):
+                    *({"areas": [{**area, key: value}]} for key, value in (("name", "Web app"), ("paths", []), ("cmd", " "), ("why", "x"), ("shards", 0), ("shards", True), ("name", "full")))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 studio.compile_profile("production", {"testing": bad})
         self.assertTrue(any("planted bug" in item for item in studio.compile_profile("production")["done_bar"]))

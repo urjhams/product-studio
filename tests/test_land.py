@@ -3831,6 +3831,45 @@ class CiSuitesTests(LandCase):
         self.assertEqual(self.suites("HEAD~1"), [])
 
 
+class RememberedPassTests(LandCase):
+    """D-096: a pass is remembered by what the area rests on, exact hits only, and never in production or for the full suite."""
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web"}]'), ("profile.gates.test_cmd", "full"))
+
+    def key(self, **files) -> str:
+        for name, text in {"web/a.ts": "x\n", **files}.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a change")
+        done = self.script("land.py", "suites", "origin/dev")
+        return {item["name"]: item["key"] for item in json.loads(done.stdout)}.get("web", "no web job")
+
+    def test_the_key_changes_with_what_the_area_rests_on_and_with_nothing_else(self):
+        self.edit_checkout_project(lambda doc: doc.update(state="prototype"), commit=False)
+        sh(self.repo, "git", "rm", "-q", "--cached", ".product-studio/project.json")
+        sh(self.repo, "git", "commit", "-q", "-m", "the project file is not this test's matter")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/dev", "HEAD")
+        (self.repo / ".git/info/exclude").write_text(".product-studio/\n")
+        first = self.key()
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.key(**{"notes.md": "a document\n"}), first)
+        seen = {first}
+        for name in ("web/a.ts", "web/uv.lock", "web/b.ts"):
+            seen.add(self.key(**{name: "changed\n"}))
+        self.assertEqual(len(seen), 4)
+        self.edit_checkout_project(lambda doc: doc.update(state="production"), commit=False)
+        self.assertEqual(self.key(), "", "production really runs it")
+        self.edit_checkout_project(lambda doc: doc.update(state="prototype"), commit=False)
+        self.assertEqual({item["key"] for item in json.loads(self.script("land.py", "suites").stdout)}, {""}, "never the full suite")
+
+    def test_what_every_area_rests_on(self):
+        import land
+        for path in (".nvmrc", "api/go.sum", "package-lock.json", "pnpm-lock.yaml", ".github/workflows/studio-gate.yml", "App/Package.resolved", "requirements-dev.txt"):
+            self.assertTrue(land.RESTS_ON.search(path), path)
+        for path in ("README.md", "src/block.json.ts", "docs/requirements.md"):
+            self.assertFalse(land.RESTS_ON.search(path), path)
+
+
 class AreaTests(LandCase):
     """D-096 in trunk mode: a landing runs its area, the checkpoint runs the full suite before anything is promoted."""
     MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web$SHARD/$SHARDS >> \\"$FAKE_GH/ran\\"", "shards": 3}]'),

@@ -94,6 +94,14 @@
       "fill": false
     },
     {
+      "src": "scripts/heavy.py",
+      "dst": "scripts/studio/heavy.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen in a builder's web project: after browser tests headless Chrome and its node process stayed alive for hours and slowed the machine, although a written rule asked for the opposite, and several full suites at once slowed each other; 2026-12-30; D-098 and D-101",
+      "kind": "convenience"
+    },
+    {
       "src": "scripts/verdict.py",
       "dst": "scripts/studio/verdict.py",
       "exec": true,

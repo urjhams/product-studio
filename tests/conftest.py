@@ -3,3 +3,4 @@ import os
 import tempfile
 
 os.environ["STUDIO_HOME"] = tempfile.mkdtemp(prefix="studio-home-")
+os.environ["STUDIO_HEAVY_DIR"] = tempfile.mkdtemp(prefix="studio-heavy-")  # nor wait for a heavy run of this machine

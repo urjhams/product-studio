@@ -35,7 +35,7 @@ Read the part that applies: the table rows before a release, a retro, a model ch
 | Anti-pattern in a UI test | Instead |
 |---|---|
 | uses data or an order another test left | each test makes its own data and runs alone |
-| a fixed sleep, or one check that a state is there | poll for the condition, with a timeout |
+| a fixed sleep, or one check that a state is there | poll for the condition, with a timeout. This is code inside the test: an agent never polls for a command, it runs it in the foreground or ends its turn |
 | a system prompt (permissions, notifications) checked once | watch for it until the expected state appears |
 | a drag or swipe of fixed points | size it from the screen |
 | "any iPhone", "the first emulator", the default browser | pin the device or browser by its ID or version |

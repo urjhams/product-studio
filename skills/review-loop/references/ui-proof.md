@@ -8,6 +8,12 @@ Spec P1-21. Failure it answers: the taste lens passing a screen it never saw. An
 - The test that produced it, named in the pull request body ("UI proof" section) or in the commit message.
 - Needed for a `BH-` id on a UI flow when `profile.review.ui_proof` is `on`, or `hero` and the behavior is marked `- Hero: yes` in BEHAVIORS.md. BH-001 is hero by rule: `- Hero: no` on it is a doubt, and `land.py commit` refuses a UI change.
 
+## Run it through the wrapper
+
+`python3 scripts/studio/studio.py heavy -- <command>` for every Playwright and XCUITest run. It waits for its turn on this machine, has a time limit (`--timeout`, an hour when not given), and ends the browser, the server and the node or test process it started, also after a failure or a timeout. Failure it answers: headless Chrome left on for hours, because a helper ended it only at the test's last line. Name the simulator by its id (`-destination 'id=<UDID>'`): the wrapper shuts down that one if the run turned it on, and leaves one that was on before. A container ends with the run when it carries `--label studio.run=$STUDIO_RUN`.
+
+A computer-use run is no command, so the agent ends what it turned on itself: `xcrun simctl shutdown <UDID>`, one device, never `all`.
+
 ## Apple app: XCUITest attachment pattern
 
 Tag the test with the id, drive the flow, attach the screenshot, keep it:
@@ -25,7 +31,7 @@ func testBH012EmptyState() throws {
 }
 ```
 
-Run it with `xcodebuild test -resultBundlePath Proof.xcresult`, export the attachment (`xcrun xcresulttool export attachments --path Proof.xcresult --output-path docs/agent/proof/BH-012`), and commit the file. A short recording works the same way with `xcrun simctl io booted recordVideo`.
+Run it with `python3 scripts/studio/studio.py heavy -- xcodebuild test -destination 'id=<UDID>' -resultBundlePath Proof.xcresult`, export the attachment (`xcrun xcresulttool export attachments --path Proof.xcresult --output-path docs/agent/proof/BH-012`), and commit the file. A short recording works the same way with `xcrun simctl io booted recordVideo`.
 
 ## Web app: Playwright pattern
 
@@ -43,7 +49,7 @@ test('BH-012 empty state', async ({ page }) => {
 });
 ```
 
-Run it with `npx --no-install playwright test`, and let `webServer` in `playwright.config.ts` start the app. Commit the file. A layout that changes on a phone needs a second shot at that width (`page.setViewportSize`). Use test data only: the screenshot is committed, so no real person's data and no key may be on the page.
+Run it with `python3 scripts/studio/studio.py heavy -- npx --no-install playwright test`, and let `webServer` in `playwright.config.ts` start the app. Commit the file. A layout that changes on a phone needs a second shot at that width (`page.setViewportSize`). Use test data only: the screenshot is committed, so no real person's data and no key may be on the page.
 
 ## BH-001, the first value
 

@@ -830,19 +830,49 @@ def typed_confirmation(text: str) -> None:
         raise ValueError("not confirmed: the grant is unchanged")
 
 
+def _grant_pull_request(root: Path, integration: str, title: str, reason: str, held: bool, no_hooks: tuple[str, ...]) -> str:
+    """The commit in `root` as a pull request: what an agent may do instead of giving a grant, and the way in when the
+    integration branch refuses a push. One that gives a grant is labelled for the builder; one that ends it waits for CI."""
+    branch = f"delegate/{'grant' if held else 'off'}-{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}"
+    ok, note = _git(root, *no_hooks, "push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+    if not ok:
+        raise ValueError(f"git push of {branch} failed, the grant is unchanged: {note}")
+    label = ()
+    if held:
+        _call(root, "gh", "label", "create", "needs-human", "--color", "B60205", "--force",
+              "--description", "Waits for a person: the merge policy would not land it")
+        label = ("--label", "needs-human")
+    body = f"{reason}.\n\n" + ("This pull request changes only the delegate grant. It waits for the builder, whatever grant is live: "
+                               "their approval of it is the approval of the grant." if held else
+                               "This pull request only ends the delegate grant, so it lands once CI is green, with nobody asked.")
+    ok, note = _call(root, "gh", "pr", "create", "--base", integration, "--head", branch, "--title", title, "--body", body, *label)
+    if not ok:
+        raise ValueError(f"{branch} is pushed and has no pull request, so the grant is unchanged: {note}")
+    link = note.splitlines()[-1] if note else branch
+    number = link.rsplit("/", 1)[-1]
+    return (f"{title}.\nOpened {link}. It waits for the builder: they read it, then `scripts/studio/land.py approved {number}`"
+            if held else f"{title}.\nOpened {link}: {integration} takes no direct push. **The grant holds until it lands**: run "
+                         f"`scripts/studio/land.py auto {number}` when CI is green")
+
+
 def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
-             confirm: Callable[[str], None] | None = None) -> str:
+             confirm: Callable[[str], None] | None = None, *, asks: bool = False, why: str = "") -> str:
     """Turn the grant on (or off, with None), as one commit of the project file and the decision log, pushed to the
-    integration branch. Running this is the builder's approval: the settings and guard_merge.py ask for it, and the
-    command line passes `confirm`. Both files are built from origin's copy, never from the checkout: `git status` does
+    integration branch. Running `on` is the builder's approval: the settings and guard_merge.py ask for it, and the
+    command line passes `confirm`. `off` takes authority away, so anyone may run it, from any branch. With `asks` (an
+    agent's `delegate request`) nothing lands: the same commit goes to a pull request that waits for the builder (D-105). Both files are built from origin's copy, never from the checkout: `git status` does
     not show a file marked assume-unchanged, so an edit the builder never saw would go out with the grant."""
     integration = doc["profile"]["merge"]["integration_branch"]
-    if _git(root, "symbolic-ref", "--short", "HEAD")[1] != integration:
+    turns_on = bool(grant) and not asks
+    here = _git(root, "symbolic-ref", "--short", "HEAD")[1] == integration
+    if turns_on and not here:
         raise ValueError(f"delegate runs only on the integration branch {integration}, never on the default branch")
-    if _git(root, "status", "--porcelain", "--untracked-files=no") != (True, ""):
+    clean = _git(root, "status", "--porcelain", "--untracked-files=no") == (True, "")
+    if turns_on and not clean:
         raise ValueError("delegate needs a clean tree: commit or set aside the tracked changes first")
     tip = _tip(root, integration)
-    if _git(root, "rev-parse", "HEAD")[1] != tip:
+    level = _git(root, "rev-parse", "HEAD")[1] == tip
+    if turns_on and not level:
         raise ValueError(f"delegate needs HEAD at origin/{integration}: pull or push first")
     ok, text = _git(root, "show", f"{tip}:{STATE.as_posix()}")
     if not ok:
@@ -885,13 +915,37 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
         raise ValueError(f"delegate changes only the grant, and compiling origin's project file changes more: "
                          f"{', '.join(other[:8])}. Compile it with any studio.py set (such as the value you mean to keep), "
                          "land that, then run this again")
-    if grant and confirm:
+    if turns_on and confirm:
         confirm(text + notice)
+    reason = why or "the builder ran studio.py delegate"
+    if asks:
+        text = text.replace("Delegate grant", "Delegate grant asked for", 1)
+        reason = (f"An agent asks: {one_line(why).rstrip('.') or 'it gave no reason'}.{grant_note(base['profile'], grant)} "
+                  f"It ends {grant['until']}, or earlier with `studio.py delegate off`")
+    no_hooks = ("-c", "core.hooksPath=/dev/null")  # a hook could add to the commit what nobody approved
+    folder, checkout = None, root
+    if asks or not (here and clean and level):  # from another branch or an unclean tree: a worktree of origin's commit
+        folder = tempfile.TemporaryDirectory(prefix="studio-grant-")
+        root = Path(folder.name) / "tree"
+        ok, note = _git(checkout, *no_hooks, "worktree", "add", "--quiet", "--detach", str(root), tip)
+        if not ok:
+            folder.cleanup()
+            raise ValueError(f"git worktree add failed, the grant is unchanged: {note}")
     paths = [STATE.as_posix(), DECISIONS.as_posix()]
     before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
     log = subprocess.run(["git", "show", f"{tip}:{DECISIONS.as_posix()}"], cwd=root, capture_output=True,
                          env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
-    no_hooks = ("-c", "core.hooksPath=/dev/null")  # a hook could add to the commit what nobody approved
+
+    def restore() -> None:
+        if _git(root, "rev-parse", "HEAD")[1] != tip:
+            _git(root, "reset", "--quiet", "--soft", tip)
+        _git(root, "reset", "--quiet", "--", *paths)
+        for path, data in before.items():
+            if data is None:
+                (root / path).unlink(missing_ok=True)
+            else:
+                (root / path).write_bytes(data)
+
     try:
         for path in paths:
             _git(root, "update-index", "--no-assume-unchanged", "--no-skip-worktree", "--", path)
@@ -901,7 +955,7 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
         else:
             (root / DECISIONS).unlink(missing_ok=True)
         save(root, new)
-        new_id = decide(root, text, "the builder ran studio.py delegate")
+        new_id = decide(root, text, reason)
         for args in (("add", "--", *paths), (*no_hooks, "commit", "--no-verify", "--quiet", "-m", f"{new_id}: {text}", "--", *paths)):
             ok, note = _git(root, *args)
             if not ok:
@@ -909,22 +963,23 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
         landed = _git(root, "diff", "--name-only", "--no-renames", tip, "HEAD")[1].splitlines()
         if sorted(landed) != sorted(paths) or json.loads(_git(root, "show", f"HEAD:{STATE.as_posix()}")[1]) != new:
             raise ValueError("the commit does not hold exactly the grant: nothing was pushed")
-        ok, note = _git(root, *no_hooks, "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")
-        if not ok:
+        ok, note = (False, "") if asks else _git(root, *no_hooks, "push", "--quiet", "origin", f"HEAD:refs/heads/{integration}")
+        done = f"{new_id}: {text}. Committed and pushed to {integration}"
+        if asks or (not ok and re.search(r"GH006|GH013|protected branch", note, re.IGNORECASE)):
+            done = _grant_pull_request(root, integration, f"{new_id}: {text}", reason, bool(grant), no_hooks)
+            restore()  # the integration branch of this checkout stays where origin has it
+        elif not ok:
             raise ValueError(f"git push failed, the grant is unchanged: {note}")
     except ValueError:
-        if _git(root, "rev-parse", "HEAD")[1] != tip:
-            _git(root, "reset", "--quiet", "--soft", tip)
-        _git(root, "reset", "--quiet", "--", *paths)
-        for path, data in before.items():
-            if data is None:
-                (root / path).unlink(missing_ok=True)
-            else:
-                (root / path).write_bytes(data)
+        restore()
         raise
-    if grant:  # a new grant starts land.py's count of failed live checks again
-        Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")[1], "studio/live-failures").unlink(missing_ok=True)
-    return f"{new_id}: {text}. Committed and pushed to {integration}"
+    finally:
+        if folder:
+            _git(checkout, "worktree", "remove", "--force", str(root))
+            folder.cleanup()
+    if turns_on:  # a new grant starts land.py's count of failed live checks again
+        Path(_git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")[1], "studio/live-failures").unlink(missing_ok=True)
+    return done
 
 
 def grant_note(profile: dict[str, Any], grant: dict[str, Any]) -> str:
@@ -3353,7 +3408,14 @@ def main(argv: list[str] | None = None) -> int:
     on.add_argument("--domains", required=True, help="comma-separated")
     on.add_argument("--scope", choices=GRANT_SCOPES, default="integration",
                     help="integration (default): the release branch waits for you; release: the checkpoint promotes too")
-    switch.add_parser("off")
+    ask = switch.add_parser("request", help="for an agent: open the pull request that asks for a grant; it always waits for the builder")
+    ask.add_argument("--until", required=True, help="ISO 8601 with an offset or Z")
+    ask.add_argument("--why", default="", help="one sentence for the builder")
+    ask.add_argument("--paid-cap", type=float, default=0, help="US dollars")
+    ask.add_argument("--packages", default="", help="comma-separated npm names")
+    ask.add_argument("--domains", default="", help="comma-separated")
+    ask.set_defaults(scope="integration")
+    switch.add_parser("off", help="end the grant: anyone may, at any time, from any branch")
     sub.add_parser("preflight", help="before a delegate run: check what only the builder can fix, then print the run prompt and the /goal line")
     p = sub.add_parser("phase", help="record the current phase and the next one")
     p.add_argument("current")
@@ -3571,6 +3633,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "trust":
             if args.escaped is not None:
                 print(escaped_defect(root, args.escaped, args.task_type or ""))
+                if (root / STATE).is_file() and granted(root, load(root)):  # what it cleared is in doubt too (D-105)
+                    print(delegate(root, load(root), None, why=f"a defect escaped, traced to #{args.escaped.strip().lstrip('#')}"))
             else:
                 text = trust_text(trust(root), brief=args.brief)
                 if text:
@@ -3599,8 +3663,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         doc = load(root)
         if args.command == "delegate":
-            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains, args.scope, doc["state"]) if args.action == "on" else None
-            print(delegate(root, doc, grant, typed_confirmation))
+            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains, args.scope, doc["state"]) if args.action != "off" else None
+            print(delegate(root, doc, grant, typed_confirmation, asks=args.action == "request", why=getattr(args, "why", "")))
             return 0
         if args.command == "preflight":
             checks, grant = preflight(root, doc)

@@ -1096,6 +1096,24 @@ def project_change(base: Any, head: Any, filters_registries: bool = False) -> tu
     return (False, "; ".join(reasons)) if reasons else (True, "")
 
 
+def ends_grant(files: list[str], diff_text: str, facts: dict[str, Any]) -> bool:
+    """D-105: the change only takes the delegate grant away. The project file loses the grant and changes nothing else but
+    routine state, and the decision log only gains lines. It gives nobody anything, so it waits for CI and for no person."""
+    if PROJECT_FILE not in files or not set(files) <= {PROJECT_FILE, DECISIONS_FILE} or facts.get("files_missing") or facts.get("diff_missing"):
+        return False
+    versions = facts.get("project_file") if isinstance(facts.get("project_file"), dict) else {}
+    try:
+        base, head = json.loads(versions.get("base")), json.loads(versions.get("head"))
+    except (TypeError, ValueError, RecursionError):
+        return False
+    places = [("profile",), ("overrides", "profile")]
+    if any(value_at(head, (*place, "delegate")) is not _MISSING for place in places):
+        return False
+    had = [value_at(base, place).pop("delegate") for place in places if value_at(base, (*place, "delegate")) is not _MISSING]
+    return bool(had) and project_change(json.dumps(base), json.dumps(head))[0] and not any(
+        mark == "-" for item in diff_files(diff_text) if item["path"] == DECISIONS_FILE for mark, _ in item["lines"])
+
+
 def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     policy = profile.get("merge_policy", "never")
     merge = profile.get("merge", {})
@@ -1301,6 +1319,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
     if not doubt:
         return answer("merge", ["every condition holds"])
+    if facts.get("base_kind", "integration") == "integration" and facts.get("policy_from_base", True) and facts.get("gates_intact", True) \
+            and ends_grant(files, diff_text, facts):
+        return answer("merge", ["it only ends the delegate grant, so it waits for CI and for no person"])
     # A taste finding is never cleared, and under a grant it waits for no person: the fixer, then a fix slice. A spine
     # change the grant did not clear, another kind of doubt, or a finding only a person rules on still stacks.
     only_taste = set(failed) <= {"taste"} and all(lens == "taste" for lens, _ in findings)

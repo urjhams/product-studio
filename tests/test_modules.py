@@ -135,6 +135,22 @@ class InstallTests(ModuleCase):
         for path in installed:
             self.assertNotRegex(path, r"^\.github/", path)
 
+    def test_an_update_takes_the_older_ask_rule_away_and_leaves_one_the_builder_wrote(self):
+        rule = scaffold.RETIRED_ASK[0]
+        for ours in (True, False):
+            with self.subTest(ours=ours):
+                dest = self.project("event")
+                self.install(dest, REVIEW)
+                settings, manifest = dest / ".claude/settings.json", dest / scaffold.MANIFEST
+                now, record = json.loads(settings.read_text()), json.loads(manifest.read_text())
+                now["permissions"]["ask"].append(rule)
+                settings.write_text(json.dumps(now))
+                if ours:
+                    record["modules"]["review-loop"]["settings"]["permissions"]["ask"].append(rule)
+                    manifest.write_text(json.dumps(record))
+                self.assertEqual(self.install(dest, REVIEW)[0], 0)
+                self.assertEqual(rule in json.loads(settings.read_text())["permissions"]["ask"], not ours)
+
     def test_the_landing_script_is_pre_approved_only_where_the_policy_merges_on_its_own(self):
         for state, policy, expected in (("event", "", True), ("prototype", "", True), ("production", "", True), ("production", "ask", False)):
             dest = self.project(state)
@@ -149,7 +165,7 @@ class InstallTests(ModuleCase):
             self.assertNotIn("Bash(scripts/studio/land.py approved:*)", allow, "a person's approval is never pre-approved")
             ask = settings["permissions"].get("ask", [])
             for rule in ("Bash(scripts/studio/land.py approved:*)", "Bash(python3 scripts/studio/land.py approved:*)",
-                         "Bash(scripts/studio/studio.py delegate:*)", "Bash(python3 scripts/studio/studio.py delegate:*)"):
+                         "Bash(scripts/studio/studio.py delegate on:*)", "Bash(python3 scripts/studio/studio.py delegate on:*)"):
                 self.assertIn(rule, ask, state)
                 self.assertNotIn(rule, allow, state)
             self.assertFalse(any("land.py:*" in rule or rule.endswith("land.py *)") for rule in allow))

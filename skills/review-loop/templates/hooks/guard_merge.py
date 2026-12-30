@@ -81,6 +81,17 @@ def delegates(words: list[str]) -> bool:
                                        or re.search(r"studio/.*[*?\[]", word) for word in words)
 
 
+def gives_nothing(command: str, parsed: list[list[str]] | None) -> bool:
+    """A line of only `studio.py delegate off`, which takes authority away, or `delegate request`, which opens a pull request
+    that waits for the builder (D-105). Written plainly: anything the shell has yet to expand is asked."""
+    if not parsed or re.search(r"[$`]|[<>]\(", command):
+        return False
+    plain = [words for words in parsed if words[0] != "cd"]
+    return bool(plain) and all(
+        "delegate" in words and words[words.index("delegate") + 1:][:1] in (["off"], ["request"])
+        and any(named(word, "studio.py") for word in words[:words.index("delegate")]) for words in plain)
+
+
 def names_a_grant(command: str, parsed: list[list[str]] | None) -> bool:
     """The command as text, for what the words do not show: `delegate` beside on or off and python or studio (a variable, a
     substitution, a copy of the script, `python3 -c`), or a subcommand of studio.py the shell has yet to expand. A line
@@ -146,8 +157,9 @@ def main() -> None:
     root = project_root(data)
     parsed = segments(command)
     # A person decides this one, whatever else the guard is set to.
-    granting = names_a_grant(command, parsed) or (any(delegates(words) for words in parsed) if parsed is not None
-                                                  else re.search(r"studio\.py\b.*\bdelegate\b", command) is not None)
+    granting = not gives_nothing(command, parsed) and (
+        names_a_grant(command, parsed) or (any(delegates(words) for words in parsed) if parsed is not None
+                                           else re.search(r"studio\.py\b.*\bdelegate\b", command) is not None))
     if profile(root).get("gates", {}).get("merge_guard") is False:
         if granting:
             ask(GRANT)

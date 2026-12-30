@@ -1144,6 +1144,24 @@ class DelegateGrantTests(unittest.TestCase):
             with self.subTest(paths):
                 self.assert_held(case.decide(paths, text, taste_basis=basis), word)
 
+    def test_only_a_change_that_ends_the_grant_and_nothing_else_lands_without_a_person(self):
+        log = "docs/agent/DECISIONS.md"
+        doc = lambda grant, **more: json.dumps({"profile": {"merge_policy": "ask", **({"delegate": grant} if grant else {}), **more}})  # noqa: E731
+        added, edited = diff(log, "+## D-009 Delegate grant off\n"), diff(log, "-- Status: active\n+- Status: superseded\n")
+        longer = {**self.GRANT, "until": "2027-03-01T00:00:00+00:00"}
+        rows = [("ends it", doc(self.GRANT), doc(None), added, [], "merge"), ("a longer one", doc(self.GRANT), doc(longer), added, [], "stack"),
+                ("a new one", doc(None), doc(self.GRANT), added, [], "stack"), ("no grant to end", doc(None), doc(None), added, [], "stack"),
+                ("another key too", doc(self.GRANT), doc(None, merge_policy="never"), added, [], "stack"),
+                ("an old entry edited", doc(self.GRANT), doc(None), edited, [], "stack"), ("another file", doc(self.GRANT), doc(None), added, ["src/a.py"], "stack")]
+        for name, base, head, text, more, decision in rows:
+            for state in ("event", "production"):
+                with self.subTest(name, state=state):
+                    versions = {"base": base, "head": head, "filters_registries": True}
+                    files = [".product-studio/project.json", log, *more]
+                    self.assertEqual(self.decide(files, text, state, project_file=versions, verdicts=[])["decision"], decision)
+        self.assertEqual(self.decide([".product-studio/project.json", log], added, project_file={"base": rows[0][1], "head": rows[0][2]},
+                                     checks="failing")["decision"], "stack", "CI is still asked")
+
     def test_another_ecosystem_and_a_builders_own_pattern_stay_held(self):
         self.assert_held(self.decide([*self.MANIFESTS, "Package.swift"], npm=self.npm(), registry=self.REGISTRY), "Package.swift")
         rules = profile("event")

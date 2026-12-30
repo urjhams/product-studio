@@ -2232,6 +2232,17 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), self.remote("dev"))
         self.assertEqual(self.called("pr", "create"), [])
 
+    def test_the_promotion_question_lists_what_the_grant_cleared(self):
+        self.grant(scope="integration")
+        for name, text in npm_files("left-pad").items():
+            (self.repo / name).write_text(text)
+        done = self.script("land.py", "commit", "-m", "Add left-pad", "--", *npm_files("left-pad"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("the delegate grant cleared this", done.stdout)
+        done = self.checkpoint()
+        self.assertIn("Promote checkpoint-1 to main?", done.stdout)
+        self.assertRegex(done.stdout, r"nobody asked: 1\n +- [0-9a-f]{7} Add left-pad: sensitive paths: package-lock.json, package.json")
+
     def test_a_grant_for_the_integration_branch_never_moves_the_release_branch(self):
         self.grant(scope="integration")
         main = self.remote("main")
@@ -2861,6 +2872,27 @@ class LandBranchTests(LandCase):
                          [("slice one", "landed"), ("slice three", "landed"), ("slice two", "failed")])
         self.assertIn("nothing to land", self.land("one")[1])
 
+    def test_a_lane_that_builds_on_a_contract_a_grant_changed_lands_only_from_the_new_one(self):
+        contract = GrantPullRequestTests.CONTRACT
+        self.on_dev({"docs/agent/CONTRACTS.md": contract, "docs/agent/DECISIONS.md": "# Decisions\n", "front/a.txt": "a\n", "core/a.txt": "a\n",
+                     ".product-studio/team.json": json.dumps({"lanes": [{"name": "ui", "paths": ["front/**"]}, {"name": "core", "paths": ["core/**"]}]})},
+                    delegate=GRANT)
+        ui, _ = self.lane("ui-slice", {"front/a.txt": "b\n"}), self.lane("core-slice", {"core/a.txt": "b\n"})
+        tree = self.lane("contract", {"docs/agent/CONTRACTS.md": contract.replace("{ id }", "{ id, name }"),
+                                      "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 · 2027-01-10 · a name\n"}, "Add the name (D-001)")
+        self.verdict(tree, "correctness")
+        code, out = self.land("contract")
+        self.assertEqual(code, 0, out)
+        for part in ("the delegate grant cleared this", "+- Shape: { id, name }", "Lanes that build on it: ui, export"):
+            self.assertIn(part, out)
+        code, out = self.land("ui-slice")
+        self.assertEqual(code, 11, out)
+        self.assertIn("the ui lane builds on a contract that changed in", out)
+        self.assertEqual(self.land("core-slice")[0], 0, "a lane that does not build on it goes on")
+        sh(ui, "git", "merge", "-q", "--no-edit", "origin/dev")
+        code, out = self.land("ui-slice")
+        self.assertEqual(code, 0, out)
+
     def test_land_and_commit_store_their_own_run(self):
         self.lane("one", {"One.swift": "let one = 1\n"})
         self.assertEqual(self.land("one")[0], 0)
@@ -3150,6 +3182,52 @@ class GrantPullRequestTests(LandCase):
         result = json.JSONDecoder().raw_decode(done.stdout)[0]
         self.assertEqual(result["decision"], "merge", done.stdout + done.stderr)
         self.assertIn("the delegate grant clears", " ".join(result["notes"]))
+
+    CONTRACT = "# Contracts\n\n## Score\n\n- Owner lane: core\n- Consumers: ui, export\n- Shape: { id }\n"
+
+    def test_a_cleared_contract_is_told_at_once_listed_at_the_promotion_and_can_be_taken_back(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for path, text in (("docs/agent/CONTRACTS.md", self.CONTRACT), ("docs/agent/DECISIONS.md", "# Decisions\n")):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "contracts")
+        sh(self.repo, "git", "push", "-q", "origin", "dev", "dev:main")
+        sh(self.repo, "git", "switch", "-q", "task")
+        sh(self.repo, "git", "rebase", "-q", "dev")
+        self.change({"docs/agent/CONTRACTS.md": self.CONTRACT.replace("{ id }", "{ id, name }"),
+                     "docs/agent/DECISIONS.md": "# Decisions\n\n## D-001 · 2027-01-10 · a name\n"}, message="Add the name (D-001)")
+        tree = sh(self.repo, "git", "rev-parse", "task^{tree}")
+        landed = sh(self.repo, "git", "commit-tree", tree, "-p", "dev", "-p", "task", "-m", "Merge #7")  # what GitHub makes
+        info = json.loads((self.fake / "pr.json").read_text())
+        (self.fake / "pr.json").write_text(json.dumps({**info, "mergeCommit": {"oid": landed}}))
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        comment = self.called("pr", "comment")[0]["args"][-1]
+        for part in ("-- Shape: { id }", "+- Shape: { id, name }", "Lanes that build on it: ui, export", f"git revert -n -m 1 {landed}"):
+            self.assertIn(part, comment)
+        sh(self.repo, "git", "push", "-q", "origin", f"{landed}:refs/heads/dev")
+        line = "- #7 Add scoring: docs/agent/CONTRACTS.md; lanes that build on it: ui, export"
+        self.assertIn(line, self.script("land.py", "promote").stdout)
+        create = self.called("pr", "create")[0]["args"]
+        self.assertIn(line, create[create.index("--body") + 1])
+        block = comment.split("```sh\n")[1].split("\n```")[0]
+        sh(self.repo, "sh", "-ec", block)  # the way back works as written, and the decision log keeps its entry
+        self.assertEqual((self.repo / "docs/agent/CONTRACTS.md").read_text(), self.CONTRACT)
+        self.assertIn("## D-001", (self.repo / "docs/agent/DECISIONS.md").read_text())
+        sh(self.repo, "git", "push", "-q", "origin", f"{landed}:refs/heads/main")
+        self.assertNotIn(line, self.script("land.py", "promote").stdout, "the release branch holds it now")
+
+    def test_an_open_promotion_gets_what_was_cleared_since(self):
+        store = self.repo / ".git/studio/cleared.jsonl"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(json.dumps({"commit": self.head, "pr": 7, "title": "Add zod", "why": "package.json", "lanes": []}) + "\n")
+        (self.fake / "below.json").write_text(json.dumps([{"number": 9, "url": "https://example.test/pr/9"}]))
+        self.pr(body="Promotes `dev` into `main`.\n\nThe builder's own note.")
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        body = self.called("pr", "edit")[0]["args"][-1]
+        self.assertIn("The builder's own note.", body)
+        self.assertIn("nobody asked: 1\n\n- #7 Add zod: package.json", body)
 
     def test_auto_reads_the_grant_again_after_the_tests_it_ran_itself(self):
         until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=15)).isoformat()

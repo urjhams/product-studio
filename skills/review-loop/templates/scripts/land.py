@@ -1211,6 +1211,71 @@ def merge(info: dict[str, Any], rules: dict[str, Any], releases: list[str]) -> N
         print(f"could not delete branch {branch}: {done.stderr.strip()}. The merge is done: delete it by hand with: git push origin --delete {branch}")
 
 
+# --- what a grant cleared (D-105) ---------------------------------------------------
+# Answers: a change that needed no person must still reach one. Each is kept until the release branch holds it, the
+# promotion question lists them all, and a changed contract is told at once, with the way back.
+
+def cleared_rows() -> list[dict[str, Any]]:
+    path = store() / CLEARED
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+def holds(commit: str, branch: str) -> bool:
+    return run("git", "merge-base", "--is-ancestor", commit, branch, check=False).returncode == 0
+
+
+def cleared_lines(release: str) -> list[str]:
+    """Every change a grant cleared that the release branch does not hold yet, one line each."""
+    return [f"- {'#' + str(row['pr']) if row.get('pr') else row['commit'][:7]} {row['title']}: {row['why']}"
+            + (f"; lanes that build on it: {', '.join(row['lanes'])}" if row.get("lanes") else "")
+            for row in cleared_rows() if not holds(row["commit"], f"origin/{release}")]
+
+
+def note_cleared(title: str, why: str, commit: str, diff: str, integration: str, pr: Any = None, commits: int = 1) -> None:
+    """Keep one cleared change. A changed contract is told at once: on its pull request, or here where there is none."""
+    old, new, lanes = merge_policy.contract_change(diff)
+    path = store() / CLEARED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"commit": commit, "pr": pr, "title": one_line(title, 100), "why": one_line(why, 160), "lanes": lanes}) + "\n")
+    print(f"the delegate grant cleared this: {one_line(why, 160)}. The next promotion question lists it.")
+    if not old and not new:
+        return
+    parents = len(git("rev-list", "--parents", "-n", "1", commit, check=False).split()) - 1
+    what = f"-m 1 {commit}" if parents > 1 else f"{commit}~{commits}..{commit}" if commits > 1 else commit
+    # The decision log is written once, so the way back leaves it as it stands.
+    text = "\n".join([
+        f"**A contract changed under the delegate grant**, in {commit[:12]}. Nobody was asked.", "", "```diff",
+        *[f"-{line}" for line in old], *[f"+{line}" for line in new], "```", "",
+        f"Lanes that build on it: {', '.join(lanes)}. Their next slice starts from the new contract, or it does not land." if lanes else
+        "Lanes that build on it: none is named. Fill the `Consumers:` line of the contract, so the next change can tell them.", "",
+        "To take it back:", "", "```sh", f"git fetch origin && git switch -c take-back-{commit[:7]} origin/{integration}", f"git revert -n {what}",
+        f"git checkout HEAD -- {merge_policy.DECISIONS_FILE}", f'git commit -m "Take back {commit[:7]}"', "```", "",
+        "Then record why with `scripts/studio/studio.py decide` and open the pull request."])
+    if pr:
+        done = run("gh", "pr", "comment", str(pr), "--body", text, check=False)
+        if done.returncode == 0:
+            print(f"told on #{pr}: the old and new lines of the contract, the lanes, and how to take it back")
+            return
+        print(f"error: could not comment on #{pr}: {one_line(done.stderr or done.stdout, 160)}. It says:")
+    print(text)
+
+
+def old_contract(files: list[str], head: str, tip: str) -> str:
+    """Why this work may not land yet, or empty: it is in a lane that builds on a contract a grant changed, and its branch
+    does not hold that change. The lanes and their paths are the integration branch's."""
+    try:
+        lanes = {lane["name"]: lane["paths"] for lane in json.loads(file_at(tip, TEAM_FILE) or "{}").get("lanes", [])}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    for row in cleared_rows():
+        mine = [name for name in row.get("lanes") or [] if merge_policy.matching(files, lanes.get(name, []))]
+        if mine and holds(row["commit"], tip) and not holds(row["commit"], head):
+            return (f"the {mine[0]} lane builds on a contract that changed in {row['commit'][:12]} ({row['title']}), and this branch "
+                    "started before it: merge the integration branch into it, follow the new contract, and land it again")
+    return ""
+
+
 def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> int:
     info, facts, notes, project = gather(pr, project)
     if approved:
@@ -1235,7 +1300,13 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if facts.get("grant") and not origin_grant(info["baseRefName"]):
         del facts["grant"]
         result = merge_policy.decide(facts, project["profile"])
+    tip = f"origin/{info['baseRefName']}"
+    behind_contract = old_contract(facts["files"], facts["head"], tip) if result["decision"] == "merge" and not approved else ""
+    if behind_contract:
+        result = {**result, "decision": "hold", "reasons": [behind_contract]}
     doubts = [one_line(reason, 160) for reason in result["reasons"]]
+    if facts["base_kind"] == "default":
+        notes += [f"cleared by a delegate grant, and nobody was asked: {line[2:]}" for line in cleared_lines(info["baseRefName"])]
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
@@ -1254,7 +1325,14 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         print(f"next: {len(added)} new fix slice(s) in {FIX_SLICES}; take the next task")
     if result["decision"] == "merge":
         with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
+            commits = int(git("rev-list", "--count", f"{tip}..{facts['head']}", check=False) or 1)
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
+        if result["cleared"] and not approved:
+            landed = (gh_json("pr", "view", str(info["number"]), "--json", "mergeCommit") or {}).get("mergeCommit") or {}
+            fetched(info["baseRefName"])
+            squashed = project["profile"].get("merge", {}).get("method") == "squash"
+            note_cleared(info["title"], ", ".join(result["cleared"]), landed.get("oid") or facts["head"], facts["diff"] or "",
+                         info["baseRefName"], info["number"], 1 if squashed else commits)
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     cost = review_round(info["headRefOid"], info.get("statusCheckRollup") or []) if facts["fix_rounds"] and facts["checks"] != "pending" else {}
@@ -1313,14 +1391,22 @@ def promote(project: dict[str, Any]) -> int:
         print(f"{release} has everything {integration} has: nothing to promote.")
         return 0
     found = gh_json("pr", "list", "--base", release, "--head", integration, "--state", "open", "--json", "number,url")
+    cleared = cleared_lines(release)
+    listed = "\n".join(["", "", CLEARED_TITLE.format(count=len(cleared)), "", *cleared]) if cleared else ""
     if found:
         number, url = found[0]["number"], found[0]["url"]
+        said = str((gh_json("pr", "view", str(number), "--json", "body") or {}).get("body") or "")
+        if listed and listed.strip() not in said:  # more was cleared since it was opened
+            kept = said.split("\n\n" + CLEARED_TITLE.split("{")[0])[0]
+            run("gh", "pr", "edit", str(number), "--body", kept.rstrip() + listed)
     else:
         body = (f"Promotes `{integration}` into `{release}`: {count} commit(s), each already landed through the merge policy.\n\n"
-                f"`{release}` moves only when a person approves.")
+                f"`{release}` moves only when a person approves.") + listed
         url = run("gh", "pr", "create", "--base", release, "--head", integration,
                   "--title", f"Promote {integration} to {release}", "--body", body).stdout.strip()
         number = url.rstrip("/").rsplit("/", 1)[-1]
+    if listed:
+        print(listed.strip())
     print(f"{release} is {count} commit(s) behind {integration}. Pull request #{number} promotes it: {url}")
     print(f"It lands when a person approves: scripts/studio/land.py approved {number}")
     return 0
@@ -2020,6 +2106,9 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
     keep_results(sha, profile)
+    waived = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2] if grant else ""
+    if waived:  # what would have stopped it with no grant
+        note_cleared(message, waived, sha, landing_diff(tip, paths, sha), integration)
     slow = slow_loop(profile, loop_seconds(profile))
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
@@ -2066,7 +2155,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         print(f"refused: {branch} changes nothing on origin/{integration}. Nothing was pushed.")
         return EXIT["hold"], {}
     if not refused:  # nothing of the branch runs before this
-        refused = waiting_for_person(integration, tip, branch, head)
+        refused = waiting_for_person(integration, tip, branch, head) or old_contract(files, head, tip)
         if refused:
             print(f"refused: {refused}. Nothing was pushed.")
             return EXIT["hold"], {}
@@ -2116,6 +2205,9 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "Nothing landed: run land.py land again")
     keep_results(sha, profile)
+    waived = judge(files, None, commit=sha)[2] if grant else ""
+    if waived:  # what would have stopped it with no grant
+        note_cleared(title, waived, sha, diff, integration)
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
@@ -2497,6 +2589,8 @@ LOCK_FILE = ".product-studio/ideation/lock.md"
 LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint report showed
 LOCK_LINES = 20  # of each side
 OLD_GRANT_SAID = "old-grant-said"  # in the store: the end of the grant with no scope that a checkpoint report named
+CLEARED = "cleared.jsonl"  # in the store: each change a delegate grant cleared, until the release branch holds it
+CLEARED_TITLE = "Cleared by a delegate grant since the last promotion, nobody asked: {count}"
 
 
 def lock_at(commit: str) -> str:
@@ -2646,6 +2740,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         # A grant for the integration branch alone leaves this to the builder, and so does one widened since this checkpoint
         # began: the range was the narrow one, and what an earlier checkpoint found was not reviewed again.
         granted = merge_policy.promotes(grant) and merge_policy.promotes(live)
+        cleared = cleared_lines(release)
+        listed = "\n     ".join([" " + CLEARED_TITLE.format(count=len(cleared)), *cleared]) if cleared else ""
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
         # A grant past its time counts here too: it may have run out while the lenses read.
@@ -2654,7 +2750,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             record.write_text(json.dumps({**kept, "open": [*kept["open"], screen]}) + "\n")
         if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
-            lines += [f"Tagged {tag}.", *promoted]
+            lines += [f"Tagged {tag}.", *promoted, *([listed.strip()] if listed else [])]
         else:
             lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
             if granted and (why or screen or unproven):
@@ -2665,7 +2761,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
-                asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed))
+                asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed) + listed)
                 if grant and not granted:
                     lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
     named = store() / OLD_GRANT_SAID

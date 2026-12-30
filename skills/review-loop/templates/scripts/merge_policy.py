@@ -283,6 +283,10 @@ def looks_only(item: dict[str, Any], ui_paths: list[str]) -> bool:
     return not item["binary"] and kept(" -") == kept(" +")
 
 
+def is_document(path: str) -> bool:
+    return path.endswith(".md") or (path.startswith("docs/") and not CODE_PATH.search(path))
+
+
 def drill_files(files: list[str], diff_text: str, ui_paths: list[str]) -> list[str]:
     """The product code this change holds, which a test must pin while a delegate grant is live. A file the diff does not
     show counts."""
@@ -907,8 +911,7 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
 
     changes = {item["path"]: found for item in parsed for found in [tagged_changes(item)] if found}
     if changes:
-        code = [path for path in every if not (TEST_PATH.search(path) or path.endswith(".md")
-                                               or (path.startswith("docs/") and not CODE_PATH.search(path)))]
+        code = [path for path in every if not (TEST_PATH.search(path) or is_document(path))]
         focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
                       for item in parsed for mark, text in item["lines"])
         only_added = not focused and all(adds for found in changes.values() for adds, _ in found)

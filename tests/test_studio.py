@@ -452,12 +452,14 @@ class ProfileTests(unittest.TestCase):
     def test_the_two_test_loops_default_empty_and_reject_bad_values(self):
         # D-070: empty fast_cmd falls back to gates.test_cmd, an empty trigger to merge.ui_paths, so no state changes.
         for state in studio.PRESETS:
-            self.assertEqual(studio.compile_profile(state)["testing"], {"fast_cmd": "", "e2e_trigger": []})
+            self.assertEqual(studio.compile_profile(state)["testing"], {"fast_cmd": "", "e2e_trigger": [], "areas": []})
         old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
         self.assertEqual(studio.compile_profile("production", old)["testing"]["fast_cmd"], "")
-        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"]}}
+        area = {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}
+        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"], "areas": [area]}}
         self.assertEqual(studio.compile_profile("production", ok)["testing"], ok["testing"])
-        for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}):
+        for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}, {"areas": {}}, {"areas": [area, area]},
+                    *({"areas": [{**area, key: value}]} for key, value in (("name", "Web app"), ("paths", []), ("cmd", " "), ("why", "x")))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 studio.compile_profile("production", {"testing": bad})
         self.assertTrue(any("planted bug" in item for item in studio.compile_profile("production")["done_bar"]))
@@ -467,7 +469,7 @@ class ProfileTests(unittest.TestCase):
             del doc["profile"]["testing"]
             (root / ".product-studio").mkdir()
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
-            self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": []})
+            self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": [], "areas": []})
 
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.

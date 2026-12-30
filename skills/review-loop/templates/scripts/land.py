@@ -584,17 +584,37 @@ def checks_state(rollup: list[dict[str, Any]]) -> str:
     return "green"
 
 
-def test_commands(profile: dict[str, Any], files: list[str]) -> list[str]:
-    """The fast loop (D-070), and the full suite too when the diff matches the trigger. Empty fields fall back."""
-    gates, testing = profile.get("gates", {}), profile.get("testing", {})
-    full, fast = gates.get("test_cmd") or "", testing.get("fast_cmd") or ""
-    trigger = testing.get("e2e_trigger") or profile.get("merge", {}).get("ui_paths", [])
-    if not fast or fast == full:
+def suites(profile: dict[str, Any], files: list[str]) -> list[dict[str, str]]:
+    """The slow suites this change needs, as {name, cmd} (D-096): the areas it touches; the full suite when a file no area
+    covers changed, documents and the loop's own logs aside. Without areas: the full suite when the diff matches the trigger."""
+    testing, full = profile.get("testing", {}), {"name": "full", "cmd": loops(profile)[1]}
+    areas = testing.get("areas") or []
+    if not areas:
+        trigger = testing.get("e2e_trigger") or profile.get("merge", {}).get("ui_paths", [])
+        return [full] if full["cmd"] and merge_policy.matching(files, trigger) else []
+    covered = {path for area in areas for path in merge_policy.matching(files, area["paths"])}
+    if any(not merge_policy.is_document(path) and path not in merge_policy.LOOP_FILES for path in set(files) - covered):
         return [full]
-    return [fast, full] if full and merge_policy.matching(files, trigger) else [fast]
+    return [{"name": area["name"], "cmd": area["cmd"]} for area in areas if merge_policy.matching(files, area["paths"])]
 
 
-def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+def test_commands(profile: dict[str, Any], files: list[str], everything: bool = False) -> list[str]:
+    """The fast loop (D-070), then the slow suites the change needs; `everything` before a release, where areas are set.
+    Empty fields fall back to the full suite."""
+    fast, full = loops(profile)
+    if fast == full and not profile.get("testing", {}).get("areas"):
+        return [full]
+    slow = [full] if everything and profile["testing"].get("areas") else [item["cmd"] for item in suites(profile, files)]
+    own = [fast] if fast != full else []
+    return list(dict.fromkeys(own + slow)) or [full]
+
+
+def every_suite(profile: dict[str, Any]) -> list[str]:
+    """With areas set, a landing ran only the suites it touched: what a checkpoint adds before anything is promoted."""
+    return [loops(profile)[1]] if profile.get("testing", {}).get("areas") else []
+
+
+def local_verify(head: str, profile: dict[str, Any], files: list[str], everything: bool = False) -> tuple[bool, str]:
     """With no CI, the tests run here, on the exact commit, before anything merges."""
     gates = profile.get("gates", {})
     if git("rev-parse", "HEAD") != head:
@@ -604,7 +624,7 @@ def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[
     if dirty:
         return False, ("tracked files have uncommitted changes, so the tests would not test the commit: "
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
-    tests = test_commands(profile, files)
+    tests = test_commands(profile, files, everything)
     if not any(tests):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
     passed, note = run_commands([citation_command(gates), gates.get("build_cmd")])
@@ -672,7 +692,7 @@ def keep_results(sha: str, profile: dict[str, Any]) -> None:
     if set(left) - {FIX_SLICES, RUNS_FILE}:
         return
     for item in GATE_TIMES:
-        if item["cmd"] in loops(profile):
+        if item["cmd"] in (*loops(profile), *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])):
             store_result(sha, item["cmd"], item["ok"], item["s"])
 
 
@@ -896,7 +916,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
                                               profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
-        facts["local_verify"], note = local_verify(head, profile, files)
+        facts["local_verify"], note = local_verify(head, profile, files, facts["base_kind"] == "default")
         if note:
             notes.append(note)
     folder = store() / "verdicts" / head
@@ -1553,8 +1573,10 @@ def secrets_in(files: list[str]) -> list[str]:
     return found
 
 
-def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
-    """Format, secrets, build, tests, then the smoke test: all local, all free."""
+def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+    """Format, secrets, build, tests, then the smoke test: all local, all free. The tests are the full suite, or with areas
+    set the fast loop and the areas the change touches: the checkpoint runs the full suite then."""
+    gates = profile.get("gates", {})
     if gates.get("format") and str(gates.get("format_cmd") or "").strip():
         for name in files:
             if (root() / name).is_file():
@@ -1568,7 +1590,8 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
             return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
+    tests = test_commands(profile, files) if every_suite(profile) else [gates["test_cmd"]]
+    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd")])
 
 
 def changed_paths(paths: list[str]) -> list[str]:
@@ -1753,7 +1776,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     if not refused:
         passed, note = run_commands(installs(files))
         if passed:
-            passed, note = free_gate(profile.get("gates", {}), files)
+            passed, note = free_gate(profile, files)
         if not passed:
             print(f"refused: the free gate failed: {note}\nNothing was committed.")
             trace(task=message, outcome="failed", **{"class": change})
@@ -1850,7 +1873,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         own = setup_command(profile.get("gates", {}))
         passed, note = run_commands([own] if own else installs(files + ["package.json"]))
         if passed:
-            passed, note = free_gate(profile.get("gates", {}), files)
+            passed, note = free_gate(profile, files)
         if not passed:
             print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
             return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
@@ -2299,20 +2322,26 @@ def checkpoint(project: dict[str, Any]) -> int:
     added = record_fix_slices(tag, head, verdicts)
     gates = profile.get("gates", {})
     smoke = str(gates.get("smoke_cmd") or "").strip()
+    failed = "the smoke test"
     smoked, smoke_note = run_commands([smoke])
+    if smoked and every_suite(profile):  # what each landing left out; a failure stops the tag, so nothing promotes past it
+        smoked, smoke_note = run_tests(head, every_suite(profile), reuse=False)  # a stored pass never stands for a release
+        failed = "the full suite"
     proof = prove(profile, head, f"origin/{release}") if smoked and origin_grant(integration) else {}
     added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
-    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Smoke test: {smoke_note}" if smoke else
+    if smoked and every_suite(profile):
+        lines.append(f"Full suite: `{every_suite(profile)[0]}` passed.")
+    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Failed, {failed}: {smoke_note}" if not smoked else
                  "No smoke test is set: studio.py set profile.gates.smoke_cmd=<command> (the demo path, or the hero flow).")
     asks: list[str] = []
     code = 0
     trace(task=tag, verdicts={lens: str(item.get("verdict")) for lens, item in verdicts.items()},
           outcome="landed" if smoked else "failed", commit=head[:12])
     if not smoked:
-        lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
+        lines.append(f"Not tagged: {failed} failed. Fix it, land the fix, run the checkpoint again.")
         code = EXIT["hold"]
     else:
         if last != head:  # a promotion tried again keeps its tag

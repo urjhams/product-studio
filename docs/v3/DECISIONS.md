@@ -1518,3 +1518,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Before a release:** `promote`, a promotion under a grant and `approved` on a pull request into the release branch refuse while the list holds an id, in every state. No approval waives it. `summary` names the ids.
 - **The step:** `team-forge` step 4 opens the contract pull request, with a pytest and a Vitest reader of the list to paste (`references/contract-pr.md`). Other runners get the rule in words.
 - **Limit:** the proof uses the fast loop. A BH- test that only the full suite runs is not proved by it, so its removal is spine.
+
+## D-096 3.11.0 item 3: the full suite by area (2026-12-30)
+
+- **Seen in a project:** in a builder's web project one E2E suite ran for every pull request, whatever it changed, and CI went from 4 minutes to between 58 and 77.
+- **Built:** `profile.testing.areas`, a list of a name, path globs and a command. A change runs the fast loop and the suites of the areas it touches. A changed file no area covers runs the full suite, so a forgotten path costs time and hides nothing; documents and the loop's own logs need no suite. An empty list is 3.10.0.
+- **Before a release:** the checkpoint runs the full suite when areas are set, and tags nothing when it fails, so `promote` only moves to a commit that passed it. A pull request into the release branch runs it too.
+- **Against agent-skills 0.6.21, shown and approved with the plan:** its build skill runs the full suite for each task. Its CI skill recommends path filters over ten minutes. The full suite still runs before anything is released.
+- **Limit:** the areas are the builder's claim about what a file can break. A break across two areas shows at the checkpoint or the promotion, not at the landing.

@@ -188,6 +188,9 @@ EMPTY_CATCH = re.compile(r"\bcatch\b[^{}]*\{\s*\}|^\s*except\b.*:\s*pass\s*$")
 CATCH_OPEN, EXCEPT_OPEN = re.compile(r"\bcatch\b[^{}]*\{\s*$"), re.compile(r"^\s*except\b.*:\s*$")
 
 
+GRANT_SCOPES = ("integration", "release")
+
+
 def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
     """The delegate grant while it holds, else None. studio.py has the same function; a test keeps them equal."""
     grant = profile.get("delegate") if isinstance(profile, dict) else None
@@ -201,7 +204,14 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
         return None
     lists = (grant.get("packages"), grant.get("domains"))
+    if grant.get("scope", "release") not in GRANT_SCOPES:  # a grant from before 3.12.0 names none: it promoted, and still does
+        return None
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
+
+
+def promotes(grant: dict[str, Any] | None) -> bool:
+    """Whether the checkpoint may move the release branch under this grant: only when its scope says so (3.12.0)."""
+    return bool(grant) and grant.get("scope", "release") == "release"
 
 
 def glob_match(path: str, pattern: str) -> bool:

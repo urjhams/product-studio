@@ -1591,3 +1591,13 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **What a project meets without asking for it:** a slow fast loop is a doubt in production, where `fast_cmd` is set; a fix round is a draft where the new workflow is in place; the default effort of the lead is `medium`. Areas, the contract pull request and the new workflow are turned on by hand. A project that does not run the install again stays on its 3.10.0 copies.
 - **Reviews:** a security review of the waiting list (D-095) reported two ways round it, and one release review of the whole range reported seven faults, none high or critical. All nine are fixed, each with a test. No review of the fixes of the release review ran.
 - **What still gets past:** the limits named in each decision. No real session, no Actions run and no real simulator has shown any of it yet (`results.md`).
+
+## D-103 3.12.0: a delegate grant for the integration branch only (2026-12-30)
+
+- **Order:** the builder, 2026-12-30: "yes, plan the integration-branch-only grant as 3.12.0", then "Start the plan" to the written plan, its three choices included. The D-067 freeze is lifted for exactly this. No project has asked for it from use: it answers the question the 3.11.0 order left open.
+- **Built:** `delegate on --scope integration|release`, kept in the grant. Under `integration` slices land and checkpoints tag, and the release branch waits for `land.py promote`. Under `release` the checkpoint promotes as in 3.10.0. The typed confirmation, the `D-` entry, the session card and the pin say which.
+- **The default is `integration`** (the builder's choice). A grant given before 3.12.0 names no scope and keeps what was approved: it promotes. A scope nobody knows turns the grant off.
+- **An old `land.py` would promote anyway,** so `delegate on` refuses the narrow scope until origin's copy calls `merge_policy.promotes`.
+- **The question stays, whatever the checks say:** under the narrow scope every tagged checkpoint asks to promote, a failed proof included, and says that the run goes on.
+- **Against agent-skills 0.6.21, compared before building:** nothing goes against it. Its shipping skill wants a way back before a release, and its git skill wants branches that do not drift for long. The gap between the two branches is the one a project without a grant has today; the card counts it.
+- **Production never gets a grant,** of any scope.

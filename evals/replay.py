@@ -231,7 +231,7 @@ def grant() -> int:
         project.write_text(json.dumps(doc))
         push("an npm project, its contract, its suite, the lock and the reference design")
         on = run_in_terminal([sys.executable, "scripts/studio/studio.py", "delegate", "on", "--until", "2999-01-01T00:00:00+00:00",
-                              "--paid-cap", "0", "--packages", "left-pad", "--domains", ""], repo, env)  # the builder types it
+                              "--paid-cap", "0", "--packages", "left-pad", "--domains", "", "--scope", "release"], repo, env)  # the builder types it
         check(on.returncode == 0, "the builder turns the grant on", on.stdout + on.stderr)
 
         package = {"dependencies": {"left-pad": "1.3.0"}}

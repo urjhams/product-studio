@@ -2232,6 +2232,29 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), self.remote("dev"))
         self.assertEqual(self.called("pr", "create"), [])
 
+    def test_a_grant_for_the_integration_branch_never_moves_the_release_branch(self):
+        self.grant(scope="integration")
+        main = self.remote("main")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Tagged checkpoint-1. main has not moved", done.stdout)
+        self.assertIn("Promote checkpoint-1 to main? Recommended: yes", done.stdout)
+        self.assertIn("The run goes on: only the builder promotes", done.stdout)
+        self.assertNotIn("Live check", done.stdout)
+        self.assertIn("main is not at it: the builder promotes it", self.script("land.py", "checkpoint").stdout, "nothing new, nothing tried")
+        self.assertEqual(self.remote("main"), main)
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)  # the builder's click
+        self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_under_a_narrow_grant_a_failed_proof_is_in_the_question(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertIn("Recommended: no, not before you have seen it: the planted-bugs check did not pass", done.stdout)
+        self.assertIn('"lens": "planted-bugs"', (self.repo / ".product-studio/fix-slices.jsonl").read_text())
+
     def test_without_a_smoke_test_a_live_grant_or_an_intact_gate_the_report_asks_and_nothing_moves(self):
         extra = self.repo / "scripts/studio/extra.py"  # a gate file of this checkout only, written after the slice
         cases = (("no smoke test is set", lambda: self.gates(smoke_cmd=""), None),
@@ -2377,7 +2400,7 @@ class GrantPromoteTests(LandCase):
         sh(self.repo, "git", "add", "-A")  # the run trace and the fix slices are not tracked here
         sh(self.repo, "git", "reset", "-q")
         done = run_in_terminal([sys.executable, str(self.repo / "scripts/studio/studio.py"), "delegate", "on", "--until",
-                                "2999-01-01T00:00:00Z", "--paid-cap", "0", "--packages", "left-pad", "--domains", ""], self.repo, self.env)
+                                "2999-01-01T00:00:00Z", "--paid-cap", "0", "--packages", "left-pad", "--domains", "", "--scope", "release"], self.repo, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.count(), "0")
         self.assertIn("main is at checkpoint-", self.checkpoint().stdout)

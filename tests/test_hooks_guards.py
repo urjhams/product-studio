@@ -184,6 +184,9 @@ class MergeGuardTests(GuardCase):
             ("cd .git/studio", 2),
             ("echo '{}' > .git/studio/stacked/7.json", 2),
             ("rm -rf .git/studio/stacked", 2),
+            ("echo '{}' > $GIT_COMMON/studio/results/abc/x.json", 2),
+            ("rm -rf $GIT_COMMON/studio/mutation", 2),
+            ("cat scripts/studio/mutation_check.py", 0),
             ("ls scripts/studio", 0),
         ])
         for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
@@ -286,6 +289,7 @@ class MergeGuardTests(GuardCase):
             ("S=$(git rev-parse --git-common-dir)/studio; echo {} > $S/verdicts/x.json", 2),
             ("D=$(git rev-parse --git-dir); rm -rf $D/stu*/rounds", 2),
             ("cd $(git rev-parse --absolute-git-dir)/studio/stacked", 2),
+            ("D=$(git rev-parse --git-common-dir); echo {} > $D/stu*/results/x.json", 2),
             ("git rev-parse --git-common-dir", 0),
             ("git rev-parse --git-dir", 0),
             ("python3 scripts/studio/verdict.py show", 0),

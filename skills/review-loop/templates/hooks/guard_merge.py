@@ -7,12 +7,12 @@ request, every write through `gh api` (an agent reads through it), and changing 
 labels that carry a person's decision (`needs-human` and `human-approved`). `studio.py delegate` is asked, never blocked;
 matching command text cannot see every way to run it, so `delegate on` also reads a word from the terminal.
 
-The policy reads review verdicts, so those are guarded too: only a lens agent
+The policy reads review verdicts and the lenses read stored test results (D-094), so those are guarded too: only a lens agent
 (`agent_type` starting with `lens-`) may run `verdict.py record`, and nothing
 touches the verdict store directly, not even by asking git where its directory is or by working from inside it. A session that could record its own pass
 would be reviewing its own work.
 
-It also refuses `land.py auto`, `approved`, `status`, `land` and `checkpoint` while the checkout's `scripts/studio` differs
+It also refuses `land.py auto`, `approved`, `status`, `land`, `checkpoint` and `verify` while the checkout's `scripts/studio` differs
 from `origin/<integration>` (D-005): `land.py` hands a pull request's decision to the base branch's copy, which an edited one may not, and `land`
 and `checkpoint` (which promotes under a delegate grant) decide with the checkout's own.
 """
@@ -27,16 +27,16 @@ from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, 
 
 HUMAN_LABELS = ("needs-human", "human-approved")
 READERS = ("git", "grep", "rg", "cat", "ls", "head", "tail", "wc", "diff", "cd")  # they run no script named in their words
-STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked)\b")
+STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked|results|mutation)\b")
 GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
-STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked)(?![\w.-])")
+STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked|results|mutation)(?![\w.-])")
 WRITING_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
 READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET with no fields) and changes "
              "pull requests only through gh pr commands and scripts/studio/land.py")
 LENS_ONLY = ("Blocked by the merge guard: only a review lens records a verdict, for the commit it reviewed. "
              "Spawn the lens agent (lens-<name>) and let it record its own.")
 ADVICE = "Run `scripts/studio/land.py auto <pr>`: it merges when the policy allows and stacks the pull request when it does not."
-DECIDES = {"auto", "approved", "status", "land", "checkpoint"}
+DECIDES = {"auto", "approved", "status", "land", "checkpoint", "verify"}
 
 
 def drifted(root: Path, words: list[str]) -> str:
@@ -140,7 +140,7 @@ def main() -> None:
     inside = tool in WRITING_TOOLS and git(hook_cwd(data), "rev-parse", "--is-inside-git-dir") == "true"
     hidden = "sh" in command and reads_stdin_shell(command)
     if not (inside or hidden) and not any(key in (command + target).lower()
-                                          for key in ("gh", "verd", "studio", "merge", "rounds", "stacked", "delegate")):
+                                          for key in ("gh", "verd", "studio", "merge", "rounds", "stacked", "results", "mutation", "delegate")):
         return
     root = project_root(data)
     parsed = segments(command)
@@ -158,7 +158,7 @@ def main() -> None:
         block(f"Blocked by the merge guard: {STDIN_SHELL_REASON}.", root=root, tool=tool, key=command_key(command))
     if STORE.search(command) or STORE.search(target) or (GIT_DIR_ASKED.search(command) and STORE_PART.search(command)):
         block("Blocked by the merge guard: the verdict store is written only by scripts/studio/verdict.py. "
-              "Read it with `python3 scripts/studio/verdict.py show`.", root=root, tool=tool, key="verdict store")
+              "Read it with `python3 scripts/studio/verdict.py show` or `python3 scripts/studio/land.py verify --show`.", root=root, tool=tool, key="verdict store")
     # A plugin agent reports `plugin:name`; the name is what counts.
     is_lens = str(data.get("agent_type") or "").rsplit(":", 1)[-1].startswith("lens-")
     if parsed is None:

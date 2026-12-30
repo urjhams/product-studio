@@ -10,7 +10,7 @@ the test reached its last line; and several full suites at once slowed each othe
 turn() is the lock: an flock, which the kernel drops when the process ends, however it ends. session() notes what runs before,
 watches what this process starts, and ends it on the way out: after a pass, a failure, a timeout, Ctrl-C, SIGTERM and SIGHUP.
 It knows a process by its id and its start time, never by its name, and never ends one that ran before. A hard kill cannot be
-caught, so what it saw is on disk, in runs/<id>.json, until it has ended.
+caught, so what it saw is on disk, in runs/<id>.json: leftovers() ends it at the next heavy run and at the next session's start.
 """
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ import contextlib
 import fcntl
 import json
 import os
+import platform
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -35,13 +38,19 @@ GRACE = 3  # seconds between the polite signal and the hard one
 HELD = "STUDIO_HEAVY"  # set while a turn is held, so that a run inside a run does not wait for itself
 RUN_MARK = "STUDIO_RUN"  # each run's id, in the environment of all it starts
 
+DEVICES = re.compile(r"simctl|xcodebuild|xcodemake|fastlane|emulator|\badb\b|gradle|docker|compose|detox|maestro|flutter|appium|podman")
+
 Table = "dict[int, dict[str, Any]]"
 
 
+def places() -> list[Path]:
+    """This user's folders for the lock and the lists. A sandbox may close the home folder: then the temporary one."""
+    own = os.environ.get("STUDIO_HEAVY_DIR")
+    return [Path(own)] if own else [Path.home() / ".product-studio", Path(tempfile.gettempdir()) / f"product-studio-{os.getuid()}"]
+
+
 def place() -> Path:
-    """This user's folder for the lock and the lists. A sandbox may close the home folder: then the temporary one."""
-    for folder in (Path(os.environ["STUDIO_HEAVY_DIR"]),) if os.environ.get("STUDIO_HEAVY_DIR") else (
-            Path.home() / ".product-studio", Path(tempfile.gettempdir()) / f"product-studio-{os.getuid()}"):
+    for folder in places():
         try:
             (folder / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
             if os.access(folder / "runs", os.W_OK) and folder.stat().st_uid == os.getuid():
@@ -101,6 +110,96 @@ def end(seen: Table) -> list[str]:
     return [seen[pid]["command"] for pid in ended]
 
 
+def asked(*command: str) -> str:
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def devices() -> dict[str, dict[str, str]]:
+    """The simulators, emulators and containers that are on: id -> its kind, its name, and the run a container's label names."""
+    found = {}
+    if shutil.which("xcrun"):
+        with contextlib.suppress(ValueError, AttributeError):
+            for group in json.loads(asked("xcrun", "simctl", "list", "devices", "booted", "-j") or "{}").get("devices", {}).values():
+                found.update({item["udid"]: {"kind": "simulator", "name": item["name"], "run": ""} for item in group})
+    if shutil.which("adb") and any("fork-server" in item["command"] for item in processes().values()):  # else asking would start adb's server
+        found.update({name: {"kind": "emulator", "name": name, "run": ""} for name in re.findall(r"^(emulator-\d+)\t", asked("adb", "devices"), re.M)})
+    if shutil.which("docker"):
+        for line in asked("docker", "ps", "--format", '{{.ID}}\t{{.Names}}\t{{.Label "studio.run"}}').splitlines():
+            number, name, run = (line.split("\t") + ["", ""])[:3]
+            found[number] = {"kind": "container", "name": name, "run": run}
+    return found
+
+
+def end_devices(before: dict[str, Any], what: str, run: str) -> list[str]:
+    """Shut down what this run turned on, one by its id, never all. They are shared services, so being new is no proof: the
+    command must name the device, or the container carry the run's label (--label studio.run=$STUDIO_RUN). The rest is said."""
+    said = []
+    for name, item in devices().items():
+        if name in before:
+            continue
+        label = f"{item['kind']} {item['name']} ({name})"
+        if item["run"] == run or (item["kind"] != "container" and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", what)):
+            asked(*{"simulator": ("xcrun", "simctl", "shutdown", name), "emulator": ("adb", "-s", name, "emu", "kill"),
+                    "container": ("docker", "stop", name)}[item["kind"]])
+            said.append(f"ended the {label}")
+        else:
+            said.append(f"still on, not ended because nothing shows it is this run's: {label}")
+    return said
+
+
+def leftovers(stop: bool = True) -> list[str]:
+    """What runs that were killed hard left behind, from their lists: ended here, or only said. A process is still ours when
+    its id, start time and command are those that were written down, when its parent is ours, or when it carries the run's mark."""
+    said = []
+    for path in [path for folder in places() for path in sorted((folder / "runs").glob("*.json"))]:
+        now = processes()
+        try:
+            kept = json.loads(path.read_text())
+            listed = {int(pid): item for pid, item in kept["processes"].items()}
+            owner, run = now.get(kept["pid"]), str(kept["run"])
+            if not now or path.stat().st_uid != os.getuid() or kept["host"] != platform.node() or (owner and kept["start"] in ("", owner["start"])):
+                continue  # still running, or not ours to judge
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        same = {pid for pid, item in listed.items() if pid in now and all(now[pid][key] == item.get(key) for key in ("start", "command"))}
+        same |= marked(run) & set(now)
+        while True:
+            more = {pid for pid in set(now) - same if now[pid]["parent"] in same}
+            if not more:
+                break
+            same |= more
+        above, pid = set(), os.getpid()
+        while pid in now and pid not in above:  # never what this very run lives in
+            above.add(pid)
+            pid = now[pid]["parent"]
+        same -= above
+        unsure = [pid for pid in set(listed) - same if pid in now and now[pid]["start"] == listed[pid].get("start")]
+        names = [now[pid]["command"][:80] for pid in same]
+        if stop:
+            end({pid: now[pid] for pid in same})
+            for name in asked("docker", "ps", "-q", "--filter", f"label=studio.run={run}").split() if kept.get("devices") else []:
+                asked("docker", "stop", name)
+                names.append(f"container {name}")
+            with contextlib.suppress(OSError):
+                path.unlink()
+        if names:
+            said.append(f"{'ended ' if stop else ''}{len(names)} leftover(s) of `{kept['what'][:60]}`, which was killed: {'; '.join(names[:3])}")
+        if unsure:
+            said.append(f"not ended, its command has changed since: process {', '.join(map(str, unsure[:5]))} of `{kept['what'][:60]}`")
+    return said
+
+
+def report(data: dict[str, Any]) -> None:
+    """The SubagentStop hook: tell the agent once what is left, and end nothing."""
+    found = [] if data.get("stop_hook_active") else leftovers(stop=False)
+    if found:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStop", "additionalContext":
+              f"Still running from a run that was killed: {'; '.join(found)}. If it was yours, `python3 scripts/studio/studio.py heavy -- true` ends it. Then finish."}}))
+
+
 class Watch(threading.Thread):
     """Keeps the list of what this process started, on disk too, while a run goes on."""
 
@@ -109,7 +208,7 @@ class Watch(threading.Thread):
         self.run_id, self.over, self.seen = uuid.uuid4().hex[:16], threading.Event(), {}
         self.before, self.group = processes(), 0  # the caller sets the group of the command it started
         own = self.before.get(os.getpid(), {})
-        self.record = {"run": self.run_id, "what": what[:300], "cwd": os.getcwd(), "at": time.time(), "pid": os.getpid(), "start": own.get("start", "")}
+        self.record = {"run": self.run_id, "what": what[:300], "host": platform.node(), "at": time.time(), "pid": os.getpid(), "start": own.get("start", "")}
         self.path = place() / "runs" / f"{self.run_id}.json"
 
     def look(self, by_mark: bool = False) -> None:
@@ -140,7 +239,7 @@ class Watch(threading.Thread):
 
 
 @contextlib.contextmanager
-def session(what: str) -> Iterator[Watch]:
+def session(what: str, by_hand: bool = False) -> Iterator[Watch]:
     """What this process starts inside the block has ended when the block is left, whatever ended the block."""
     def stop(number: int, _: Any) -> None:
         raise SystemExit(128 + number)
@@ -149,6 +248,8 @@ def session(what: str) -> Iterator[Watch]:
     if threading.current_thread() is threading.main_thread():
         handlers = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
     outer, watch = os.environ.get(RUN_MARK), Watch(what)
+    before = devices() if by_hand or DEVICES.search(what) else None  # asking takes about a second: not for each gate command
+    watch.record["devices"] = before is not None
     os.environ[RUN_MARK] = watch.run_id
     watch.look()
     watch.start()
@@ -166,6 +267,8 @@ def session(what: str) -> Iterator[Watch]:
                 os.killpg(watch.group, signal.SIGKILL)
         if ended:
             print(f"ended {len(ended)} process(es) this run left behind: {'; '.join(item[:80] for item in ended[:3])}", file=sys.stderr)
+        for line in end_devices(before, what, watch.run_id) if before is not None else []:
+            print(line, file=sys.stderr)
         with contextlib.suppress(OSError):
             watch.path.unlink()
         os.environ.pop(RUN_MARK, None)
@@ -198,6 +301,8 @@ def turn(what: str) -> Iterator[None]:
                     print(f"note: no turn after {WAIT_LIMIT} s, so it runs beside the other one", file=sys.stderr)
                     break
                 time.sleep(0.2)
+        for line in leftovers():
+            print(line, file=sys.stderr)
         os.environ[HELD] = "1"
         try:
             yield
@@ -208,6 +313,10 @@ def turn(what: str) -> Iterator[None]:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--report"]:
+        with contextlib.suppress(ValueError):
+            report(json.load(sys.stdin))
+        return 0
     parser = argparse.ArgumentParser(prog="studio.py heavy", description="Run one heavy command alone on this machine and end all it started.")
     parser.add_argument("--timeout", type=float, default=LIMIT, help=f"seconds, {LIMIT} when not given")
     cut = argv.index("--") if "--" in argv else len(argv)
@@ -217,7 +326,7 @@ def main(argv: list[str]) -> int:
     what = " ".join(command)
     # land.py takes its own turn, after its landing lock: holding one here first could make two runs wait for each other.
     alone = contextlib.nullcontext() if any(item.endswith("land.py") for item in command) else turn(what)
-    with alone, session(what) as watch:
+    with alone, session(what, by_hand=True) as watch:
         try:
             process = subprocess.Popen(command[0] if len(command) == 1 else command, shell=len(command) == 1, start_new_session=True)
             watch.group = process.pid

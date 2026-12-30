@@ -455,7 +455,7 @@ def check_module(path: Path, problems: list[str], known: dict[str, set[str]]) ->
         for groups in part["add"].get("hooks", {}).values():
             for group in groups:
                 for hook in group["hooks"]:
-                    script = hook["command"].split('"$CLAUDE_PROJECT_DIR"/', 1)[-1]
+                    script = hook["command"].split('"$CLAUDE_PROJECT_DIR"/', 1)[-1].split(" ")[0]
                     if script not in reachable:
                         problems.append(f"{label}: wires {script}, which neither it nor a module it builds on installs")
         for rule in part["add"].get("permissions", {}).get("allow", []):

@@ -343,6 +343,17 @@
               ]
             }
           ],
+          "SubagentStop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/studio/heavy.py --report",
+                  "timeout": 30
+                }
+              ]
+            }
+          ],
           "PermissionDenied": [
             {
               "hooks": [

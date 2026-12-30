@@ -22,6 +22,8 @@ The roles, each with its model tier and effort, are in `references/roles.md`, se
 
 Then fill what a script cannot: the tables in `TEAM.md` (lanes, parallelism, checkpoints as clock times, time allocation), the contracts with their fixtures, and the behaviors from the completion bar. Run `python3 scripts/studio/team_check.py` again: it also checks that `TEAM.md` lists the same lanes as the plan.
 
+**One approval for a phase.** Before a lane builds, open one pull request with the behaviors, the contracts and the `BH-` tests of the whole phase, and list the ids that are not built yet: `references/contract-pr.md`, read before writing the first `BH-` test.
+
 The hooks and settings to generate are in `references/plan-and-hooks.md`, section "Hooks and settings".
 
 The generated agents, hooks and settings reach the integration branch through a pull request the builder approves, as in `../review-loop/SKILL.md` ("Install, once per project").

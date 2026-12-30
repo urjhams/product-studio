@@ -2407,19 +2407,23 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
                 check(True, loop_line(root, profile))
         planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
         check(True, f"{MUTANTS} is on origin/{integration}" if planted else
-              f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
+              f"note: {MUTANTS} is not on origin/{integration} yet, so {'nothing is promoted' if promotes(grant) else 'no promotion is recommended'} until it is there with one "
               "planted bug for each core flow")
     live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
     check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
-          "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
+          ("the promotion question then rests on the review alone" if grant and not promotes(grant) else
+           "without it the checkpoint never promotes") + ": `studio.py set profile.gates.smoke_cmd=...`")
     return checks + session_checks(root, profile), grant
 
 
 def run_prompt(grant: dict[str, Any]) -> str:
+    moves = promotes(grant)
     return "\n".join([
         f"Build this project until every state in {COMPLETION_BAR} is verified and the live demo "
-        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and promote "
-        "with `land.py checkpoint`.",
+        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and "
+        + ("promote with `land.py checkpoint`." if moves else
+           "run `land.py checkpoint`. The release branch waits for the builder. Never run `land.py promote`: a checkpoint's "
+           "question is theirs, so go on with the next slice."),
         f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
         f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
         "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
@@ -2447,7 +2451,8 @@ def run_prompt(grant: dict[str, Any]) -> str:
         "new lines. If it changed, write a D- entry with the old line and the new line, drop or rewrite the slices that no "
         "longer fit, keep the rest and go on without asking. Remove merged work only when the new lock contradicts it. Only "
         "the builder edits lock.md.",
-        "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
+        f"- After each {'promotion' if moves else 'checkpoint'}, a stranger agent that sees only "
+        f"{'the public address' if moves else 'the app run from the integration branch'} and live-demo.md walks every demo step, on "
         "desktop and at 380 px. Turn what it finds into fix slices.",
         "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "
         "list it in the report. Interrupt only for money above the cap, a secret, a login, or something published under the "
@@ -2460,7 +2465,9 @@ def goal_condition(root: Path, doc: dict[str, Any], grant: dict[str, Any]) -> st
     path = root / COMPLETION_BAR
     rows = [row for row in table_cells(path.read_text() if path.is_file() else "")
             if len(row) >= 5 and re.fullmatch(r"BH-\d{3}", row[0]) and "not applicable" not in " ".join(row).lower()]
-    start = "/goal All of this holds: " + "; ".join(doc["profile"]["done_bar"]) + "."
+    # A run whose grant leaves the release branch to the builder cannot promote, so its goal does not ask for it.
+    start = "/goal All of this holds: " + "; ".join(
+        item for item in doc["profile"]["done_bar"] if promotes(grant) or "was promoted" not in item) + "."
     start += f" Every applicable state in {COMPLETION_BAR} is verified, with a screenshot path or a test name as evidence"
     end = f". Past the grant end this goal is over: stop and report, done or not. Grant end: {grant['until']}"
     states = "".join(f"; {row[0]} {row[1]}: {row[4]}" for row in rows)

@@ -2274,6 +2274,22 @@ class GrantPromoteTests(LandCase):
         self.slice("Fourth.swift")
         self.assertIn("Promote checkpoint-4 to main? Recommended: yes", self.checkpoint().stdout, "the builder saw it and promoted")
 
+    def test_the_builders_own_promotion_runs_the_live_check_and_a_failure_moves_nothing_back(self):
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.checkpoint()
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"Live check: `{self.LIVE}` passed.", done.stdout)
+        good = self.remote("main")
+        self.slice("broken.txt")
+        self.checkpoint()
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("Live check failed", done.stdout)
+        self.assertIn(f"main stays at checkpoint-2. The version before was {good[:12]}", done.stdout)
+        self.assertEqual((self.remote("main"), self.count()), (self.remote("dev"), "0"), "nothing moves back without the builder")
+
     def test_under_a_narrow_grant_an_unbuilt_behaviour_is_in_the_question_because_promote_would_refuse(self):
         self.grant(scope="integration")
         self.person(lambda doc: None, {"docs/agent/waiting-tests.txt": "BH-009\n"})

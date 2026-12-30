@@ -2244,12 +2244,23 @@ def promote_checkpoint(project: dict[str, Any]) -> int:
         print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
               f"Run scripts/studio/land.py checkpoint: {release} moves only to a tag the checkpoint made and pushed.")
         return EXIT["hold"]
+    previous = fetched(release)
     problem = still_waiting(sha) or fast_forward(release, sha)
     if problem:
         print(f"Not promoted: {problem}.")
         return EXIT["hold"]
     print(f"{release} is at {CHECKPOINT}{number} ({sha[:12]}).")
-    return 0
+    live = str(project["profile"].get("gates", {}).get("live_cmd") or "").strip()
+    if not live:
+        return 0
+    passed, note = run_commands([live])
+    if passed:
+        print(f"Live check: `{live}` passed.")
+        return 0
+    # Going back would move the release branch, and that is the builder's (D-103): say how, do nothing.
+    print(f"Live check failed: {note}\n{release} stays at {tag}. The version before was {previous[:12]}. To go back: revert what "
+          f"broke it on a lane branch, land it, run the checkpoint and promote again.")
+    return EXIT["hold"]
 
 
 def record_fix_slices(tag: str, head: str, verdicts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

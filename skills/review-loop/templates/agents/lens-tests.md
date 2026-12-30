@@ -16,7 +16,7 @@ You judge whether the tests prove the behaviors. Read the tests before the imple
 - Tautological: a test that cannot fail when the behavior is wrong (asserts the mock, asserts a constant, no assertion).
 - A bug fix (titled `fix`) has a guard test that fails without it, with or without a `BH-` tag. None, and no reason: `medium`.
 - Error paths and boundaries the behavior names are tested, not only the happy path.
-- Run the fast loop, `python3 scripts/studio/studio.py show profile.testing.fast_cmd` (empty or missing: `profile.gates.test_cmd`), and the full suite `profile.gates.test_cmd` too when the diff matches `profile.testing.e2e_trigger` (empty: `profile.merge.ui_paths`). Report the result. A failing run is at least `high`. A test that fails only sometimes: run it alone, then on the base, and report its cause; never rerun it until it passes. If both commands are empty, say so and lower confidence to `medium`.
+- Run `python3 scripts/studio/land.py verify <base>`: it runs the tests this commit needs, or names a pass stored for this commit. Do not run them again; run a single test you doubt. A failing run is at least `high`. A test that fails only sometimes: run it alone, then on the base, and report its cause; never rerun it until it passes. Refused: run `testing.fast_cmd` (empty: `gates.test_cmd`); none: confidence `medium`.
 
 Leave implementation correctness, security and scope to their lenses.
 

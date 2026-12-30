@@ -16,7 +16,7 @@ Read the tests before the implementation.
 - Orphan: a test that names no behavior and guards no fix.
 - Tautological: a test that cannot fail when the behavior is wrong (asserts the mock or a constant, or nothing).
 - Error paths and boundaries the behavior names are tested.
-- Run `python3 scripts/studio/studio.py show profile.testing.fast_cmd` (empty or missing: `gates.test_cmd`), plus `gates.test_cmd` if the diff matches `testing.e2e_trigger` (empty: `merge.ui_paths`). Failing: at least `high`. Flaky: seek its cause (alone, on base); never rerun. None: confidence `medium`.
+- Run `python3 scripts/studio/land.py verify <base>`: this commit's tests, run once, stored; rerun only one you doubt. Failing: at least `high`. Flaky: seek its cause (alone, on base); never rerun. Refused: `gates.test_cmd`; none: confidence `medium`.
 
 ## Lens 2: correctness
 - Judge against `BH-###` entries in BEHAVIORS and the named contracts in CONTRACTS. Cite the id.

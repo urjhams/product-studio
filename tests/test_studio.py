@@ -1452,6 +1452,46 @@ class DelegateTests(unittest.TestCase):
         done = run(*self.ON, "--scope", "release", cwd=self.root)
         self.assertEqual(done.returncode, 0, "the old copy does what this scope says: " + done.stdout)
 
+    def old_grant(self, land: str = "", policy: str = "", scope: str = "") -> None:
+        """A grant given before 3.12.0 on a trunk project, and origin's two scripts as given."""
+        self.assertEqual(run("set", "profile.integration.mode=trunk", cwd=self.root).returncode, 0)
+        doc = self.doc()
+        doc["overrides"]["profile"]["delegate"] = {"until": self.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": [],
+                                                   **({"scope": scope} if scope else {})}
+        studio.recompile(doc)
+        studio.save(self.root, doc)
+        templates = ROOT / "skills/review-loop/templates/scripts"
+        (self.root / studio.LAND_SCRIPT).write_text(land or (templates / "land.py").read_text())
+        (self.root / studio.POLICY_SCRIPT).write_text(policy or (templates / "merge_policy.py").read_text())
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "an old grant")
+        self.git("push", "-q", "origin", "dev")
+
+    def test_a_grant_with_no_scope_is_named_once_with_the_command_that_gives_the_wide_one_back(self):
+        self.old_grant()
+        card = run("card", cwd=self.root).stdout
+        self.assertIn("It covers the integration branch only", card)
+        self.assertIn("This grant names no scope", card)
+        self.assertIn(f"delegate on --until {self.UNTIL} --paid-cap 0 --packages '' --domains '' --scope release", card)
+        self.assertNotIn("can still move", card)
+        self.assertNotIn("names no scope", run("card", cwd=self.root).stdout, "once")
+
+    def test_scripts_on_origin_that_would_still_promote_are_the_first_line_of_the_card_and_fail_the_preflight(self):
+        old_policy = 'return bool(grant) and grant.get("scope", "release") == "release"\n'
+        for name, args, moves in (("3.11.0", {"land": "# promotes under every grant\n"}, True), ("3.12.0", {"policy": old_policy}, True),
+                                  ("3.12.0, a scope that says so", {"policy": old_policy, "scope": "integration"}, False),
+                                  ("3.11.0, promotion approved", {"land": "# old\n", "scope": "release"}, False)):
+            with self.subTest(name):
+                self.old_grant(**args)
+                first = run("card", cwd=self.root).stdout.splitlines()[0]
+                self.assertEqual("main`` can still move" in first.replace("`main`", "main``"), moves, first)
+                done = run("preflight", cwd=self.root)
+                self.assertEqual(done.stdout.startswith("FAIL `main` can still move"), moves, done.stdout[:300])
+                if moves:
+                    self.assertIn("studio.py delegate off", first)
+                    self.assertNotIn("covers the integration branch only", run("card", cwd=self.root).stdout, "not true of these scripts")
+                    self.assertNotIn("Paste this as the run prompt", done.stdout)
+
     def test_the_scope_is_what_the_builder_types_for_and_what_the_log_card_and_pin_say(self):
         doc = self.doc()
         studio.set_value(doc, "state", "event")
@@ -1540,6 +1580,11 @@ class DelegateTests(unittest.TestCase):
             for function in (studio.live_grant, merge_policy.live_grant):
                 with self.subTest((state, found, function.__module__)):
                     self.assertEqual(function(state, {"delegate": found}, now) is not None, live)
+        for scope, wide in ((None, False), ("integration", False), ("release", True)):
+            given = {**grant, "scope": scope} if scope else grant
+            self.assertEqual((studio.promotes(given), merge_policy.promotes(given)), (wide, wide), scope)
+            for state in ("event", "prototype"):
+                self.assertEqual(studio.old_grant(given, state, "main"), merge_policy.old_grant(given, state, "main"))
         doc = self.doc()
         doc["overrides"] = {"profile": {"delegate": grant}}
         studio.recompile(doc)

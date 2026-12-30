@@ -75,6 +75,12 @@ class MergeGuardTests(GuardCase):
             ("/opt/homebrew/bin/gh pr merge 5", 2),
             ("/usr/bin/env FOO=1 /usr/local/bin/gh pr merge 5", 2),
             ('/bin/bash -c "/usr/bin/gh pr merge 5"', 2),
+            ("python3 scripts/studio/studio.py heavy -- gh pr merge 5", 2),
+            ("scripts/studio/heavy.py --timeout 60 -- 'npm test && gh pr merge 5'", 2),
+            ("python3 scripts/studio/studio.py heavy -- npm run e2e", 0),
+            ("python3 scripts/studio/studio.py heavy -- scripts/studio/land.py approved 7", 2),
+            ("scripts/studio/heavy.py -- 'scripts/studio/land.py promote'", 2),
+            ("python3 scripts/studio/land.py approved 7", 0),  # its ask rule prompts
             ("gh pr -R o/r merge 5", 2),
             ("gh -R o/r pr merge 5", 2),
             ("gh --repo o/r pr merge 5", 2),
@@ -184,6 +190,9 @@ class MergeGuardTests(GuardCase):
             ("cd .git/studio", 2),
             ("echo '{}' > .git/studio/stacked/7.json", 2),
             ("rm -rf .git/studio/stacked", 2),
+            ("echo '{}' > $GIT_COMMON/studio/results/abc/x.json", 2),
+            ("rm -rf $GIT_COMMON/studio/mutation", 2),
+            ("cat scripts/studio/mutation_check.py", 0),
             ("ls scripts/studio", 0),
         ])
         for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
@@ -286,6 +295,7 @@ class MergeGuardTests(GuardCase):
             ("S=$(git rev-parse --git-common-dir)/studio; echo {} > $S/verdicts/x.json", 2),
             ("D=$(git rev-parse --git-dir); rm -rf $D/stu*/rounds", 2),
             ("cd $(git rev-parse --absolute-git-dir)/studio/stacked", 2),
+            ("D=$(git rev-parse --git-common-dir); echo {} > $D/stu*/results/x.json", 2),
             ("git rev-parse --git-common-dir", 0),
             ("git rev-parse --git-dir", 0),
             ("python3 scripts/studio/verdict.py show", 0),

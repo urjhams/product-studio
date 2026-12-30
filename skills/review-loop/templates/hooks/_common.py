@@ -70,13 +70,15 @@ def matches_any(path: str, patterns: list[str]) -> bool:
     return any(glob_match(path, pattern) for pattern in patterns)
 
 
-def log_friction(root: Path, event: str, tool: str, key: str, reason: str) -> None:
+def log_friction(root: Path, event: str, tool: str, key: str, reason: str, call: str = "") -> None:
     """Append one line. A repeated block is a rule that is missing, and `studio.py friction` finds it."""
     try:
         path = root / FRICTION_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         entry = {"ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "event": event,
                  "tool": tool, "key": " ".join(key.split())[:80], "reason": " ".join(reason.split())[:300]}
+        if call:
+            entry["call"] = call
         with path.open("a") as handle:
             handle.write(json.dumps(entry) + "\n")
     except OSError:
@@ -314,6 +316,9 @@ def scan(command: str) -> tuple[list[tuple[list[str], bool]], bool] | None:
 def inner_texts(simple: list[str]) -> list[str]:
     """Text that runs inside a simple command: a string handed to a shell, or a command substitution in a word."""
     texts: list[str] = []
+    after = simple.index("--") + 1 if "--" in simple else 0
+    if after and any(os.path.basename(word) in ("heavy", "heavy.py") for word in simple[:after]):  # studio.py heavy -- <command>
+        texts.append(simple[after] if len(simple) == after + 1 else shlex.join(simple[after:]))
     for word in simple[1:]:
         texts.extend([word] if os.path.basename(simple[0]) in SHELLS and " " in word else re.findall(r"\$\(([^()]*)\)", word))
     return texts

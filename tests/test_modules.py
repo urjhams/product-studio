@@ -103,9 +103,9 @@ class InstallTests(ModuleCase):
         self.assertGreaterEqual(len(commands), 8)
         for command in commands:
             with self.subTest(command):
-                script = Path(command.replace('python3 "$CLAUDE_PROJECT_DIR"', str(dest)))
+                script = Path(command.replace('python3 "$CLAUDE_PROJECT_DIR"', str(dest)).split(" --")[0])
                 self.assertTrue(script.is_file(), command)
-                done = subprocess.run([sys.executable, str(script)], input=json.dumps({"cwd": str(dest), "tool_name": "Bash",
+                done = subprocess.run([sys.executable, str(script), *command.split(" ")[2:]], input=json.dumps({"cwd": str(dest), "tool_name": "Bash",
                                       "tool_input": {"command": "ls"}}), capture_output=True, text=True)
                 self.assertEqual(done.returncode, 0, done.stderr)
         blocked = subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/guard_merge.py")], capture_output=True, text=True,
@@ -185,12 +185,14 @@ class InstallTests(ModuleCase):
         for state, expected in (("event", "sonnet"), ("prototype", "sonnet"), ("production", None)):
             dest = self.project(state)
             self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(studio.SUBAGENT_EFFORT), expected and "medium", state)
             self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(key), expected, state)
         dest = self.project()
         (dest / ".claude").mkdir()
-        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku"}}))
+        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku", studio.SUBAGENT_EFFORT: "low"}}))
         for _ in range(2):
             self.assertEqual(self.install(dest, REVIEW)[0], 0)
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][studio.SUBAGENT_EFFORT], "low")
         self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
         with redirect_stdout(io.StringIO()):
             scaffold.uninstall(dest, "review-loop")
@@ -698,10 +700,11 @@ class StudioCopyTests(ModuleCase):
         self.assertIn(scaffold.sha(self.BUNDLE), scaffold.RELEASED_STUDIO, "record the sha of studio.py in RELEASED_STUDIO")
         releases = {"e843b4e": "3.0.0", "d6bc6b8": "3.0.0", "e13b747": "3.1.0", "b82e07c": "3.1.0", "230ae22": "3.2.0",
                     "4f502b9": "3.3.0", "10b1f8d": "3.4.0", "8c8d24b": "3.4.1", "e15f03b": "3.5.0",
-                    "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0"}
-        # 3.10.0 has no commit to name yet: the assert below ties its hash to the bundle's own copy.
-        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
-        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.10.0"], [scaffold.sha(self.BUNDLE)])
+                    "25b4011": "3.6.0", "b73f222": "3.7.0", "f3933d9": "3.8.0", "ebc1f11": "3.8.1", "32d6b02": "3.9.0",
+                    "ff02913": "3.10.0"}
+        # 3.11.0 has no commit to name yet: the assert below ties its hash to the bundle's own copy.
+        self.assertEqual(sorted(set(scaffold.RELEASED_STUDIO.values())), ["3.0.0", "3.1.0", "3.10.0", "3.11.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.8.1", "3.9.0"])
+        self.assertEqual([s for s, v in scaffold.RELEASED_STUDIO.items() if v == "3.11.0"], [scaffold.sha(self.BUNDLE)])
         # 2.0.0 also wrote scripts/studio/studio.py; it is recognised and kept, never replaced.
         self.assertEqual(scaffold.OLDER_STUDIO, {"070d0f0215b546dc9271b5f14459ef4340dd99324873659d58f370b713dc1964": "2.0.0"})
         self.assertFalse(set(scaffold.OLDER_STUDIO) & set(scaffold.RELEASED_STUDIO))

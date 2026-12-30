@@ -49,6 +49,10 @@ TEST_PATH = re.compile(r"(?:^|/)(?:[Tt]ests?|__tests__|[Ss]pecs?|[^/]*Tests)/"
                        r"|(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.\w+|[^/]*Tests?\.(?:swift|kt|java)|[^/]*\.(?:test|spec|cy)\.\w+)$")
 
 
+# The list of BH- tests whose code is not written yet (D-095). Reverted, it would excuse the very test that pins the change.
+WAITING_FILE = "docs/agent/waiting-tests.txt"
+
+
 # --- stubbing the functions a change adds -------------------------------------------
 STUB_BUDGET = 25 * 60  # seconds after the drill starts; a new function not stubbed by then is not read as pinned
 PYTHON, SWIFT, SCRIPT = (".py",), (".swift",), (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
@@ -626,7 +630,8 @@ def drill(base: str, head: str, test_cmd: str, *, only: list[str] | None = None,
     listed = git("diff", "--name-only", "-z", "--no-renames", f"{base}...{head}", "--")
     if listed.returncode != 0:
         return {**record, "status": "skipped", "reason": f"git could not diff {base}...{head}"}
-    non_test = sorted(path for path in listed.stdout.split("\0") if path and not is_test(path) and (not only or path in only))
+    non_test = sorted(path for path in listed.stdout.split("\0") if path and not is_test(path) and path != WAITING_FILE
+                      and (not only or path in only))
     record["reverted"] = non_test
     if not test_cmd.strip() or not non_test:
         reason = "no test command is set" if not test_cmd.strip() else "the change has no part outside the tests"
@@ -706,4 +711,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        import heavy
+    except ImportError:  # land.py runs this file alone, from a temporary folder, inside its own turn and session
+        sys.exit(main())
+    with heavy.turn("revert-and-rerun"), heavy.session("revert-and-rerun"):
+        sys.exit(main())

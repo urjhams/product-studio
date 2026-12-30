@@ -54,7 +54,7 @@ ALWAYS_FROZEN_CHARS = 5982
 # number to come down when its brief shrinks, and for a brief that reaches 90% to be listed here at its count.
 FROZEN_BRIEFS = {"skills/review-loop/templates/agents/lens-correctness-tests.md": 388,  # D-082
                  "skills/review-loop/templates/agents/lens-correctness.md": 363,  # D-082
-                 "skills/review-loop/templates/agents/lens-tests.md": 382,  # D-082
+                 "skills/review-loop/templates/agents/lens-tests.md": 379,  # D-101
                  "skills/ideation-lab/agents/idea-critic.md": 377, "skills/review-loop/templates/agents/lens-taste.md": 372,
                  "skills/review-loop/templates/agents/lens-security-scope.md": 365}
 STATES = ("event", "prototype", "production")
@@ -455,7 +455,7 @@ def check_module(path: Path, problems: list[str], known: dict[str, set[str]]) ->
         for groups in part["add"].get("hooks", {}).values():
             for group in groups:
                 for hook in group["hooks"]:
-                    script = hook["command"].split('"$CLAUDE_PROJECT_DIR"/', 1)[-1]
+                    script = hook["command"].split('"$CLAUDE_PROJECT_DIR"/', 1)[-1].split(" ")[0]
                     if script not in reachable:
                         problems.append(f"{label}: wires {script}, which neither it nor a module it builds on installs")
         for rule in part["add"].get("permissions", {}).get("allow", []):

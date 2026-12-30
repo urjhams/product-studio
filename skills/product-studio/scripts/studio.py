@@ -24,6 +24,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -174,9 +175,12 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # The two test loops (D-070): fast_cmd is the everyday loop, headless, under about a minute; empty means
         # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
-        "testing": {"fast_cmd": "", "e2e_trigger": []},
+        # areas (D-096): [{"name", "paths", "cmd"}]. With a list, a change runs the suites of the areas it touches in place of
+        # the full suite; a file no area covers runs the full suite, and so do a checkpoint and a promotion. Empty: as before.
+        # fast_budget_s and ci_budget_min (D-097): what the fast loop and a pull request's CI may take before the loop says so.
+        "testing": {"fast_cmd": "", "e2e_trigger": [], "areas": [], "fast_budget_s": 60, "ci_budget_min": 10},
         # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
-        "lead": {"model": "fable", "effort": "high", "ultracode": True},
+        "lead": {"model": "fable", "effort": "medium", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
         # address after a promotion under a delegate grant (land.py checkpoint); it waits for the deploy itself.
         # setup_cmd: what a fresh worktree needs before the tests run (land.py land and the drill); empty: npm ci.
@@ -337,6 +341,21 @@ def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     return base
 
 
+def check_areas(areas: Any) -> None:
+    """Refuse a list of test areas a landing or a CI job could not run: a bad one would test nothing and say so nowhere."""
+    text = lambda value: isinstance(value, str) and value.strip()  # noqa: E731
+    if not isinstance(areas, list) or not all(
+            isinstance(item, dict) and set(item) - {"shards"} == {"name", "paths", "cmd"} and text(item["cmd"])
+            and type(item.get("shards", 1)) is int and 1 <= item.get("shards", 1) <= 20 and item["name"] != "full"
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(item["name"])) and isinstance(item["paths"], list) and item["paths"]
+            and all(text(path) for path in item["paths"]) for item in areas):
+        raise ValueError('invalid testing.areas (expected a list of {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}; '
+                         "a name is lower-case letters, digits and hyphens, and not full; an optional \"shards\", 1 to 20, splits it over that many CI jobs)")
+    names = [item["name"] for item in areas]
+    if len(set(names)) != len(names):
+        raise ValueError("invalid testing.areas: two areas have the same name")
+
+
 def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     name = STATE_ALIASES.get(name, name)
     if name not in PRESETS:
@@ -395,6 +414,11 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     trigger = testing.get("e2e_trigger")
     if not isinstance(trigger, list) or not all(isinstance(p, str) and p for p in trigger):
         raise ValueError(f"invalid testing.e2e_trigger: {trigger!r} (expected a list of path globs)")
+    check_areas(testing.get("areas"))
+    for key in ("fast_budget_s", "ci_budget_min"):
+        value = testing.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 100_000:
+            raise ValueError(f"invalid testing.{key}: {value!r} (expected a number above 0)")
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -576,7 +600,7 @@ def load(root: Path) -> dict[str, Any]:
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
-          or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
+          or {"areas", "fast_budget_s", "ci_budget_min"} - set(doc["profile"].get("testing", {}))  # D-070, D-096, D-097: an older file gets the defaults
           or {"live_cmd", "setup_cmd"} - set(doc["profile"].get("gates", {}))  # a 3.9.0 file gets them empty
           or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
@@ -852,6 +876,39 @@ def grant_note(profile: dict[str, Any]) -> str:
             " `land.py checkpoint` promotes.")
 
 
+def _leftovers() -> list[str]:
+    """What a heavy run that was killed left behind, ended now (D-101). The wrapper beside this script or the bundle's own,
+    never one from the folder the session opens in: this runs at the start of every session."""
+    import importlib.util
+
+    here = Path(__file__).resolve().parent
+    for path in (here / "heavy.py", here.parents[1] / "review-loop/templates/scripts/heavy.py"):
+        if path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("studio_heavy", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return module.leftovers()
+            except Exception:  # noqa: BLE001  the card is said whatever this finds
+                return []
+    return []
+
+
+def _long_chain(root: Path, repeats: list[dict[str, Any]]) -> list[str]:
+    """The longest chain of one block that ended since the last session said one, when it went on for over ten minutes."""
+    found = _retro_state(root)
+    new = [item for item in repeats if item["minutes"] > CHAIN_LONG and item["ended"] > str(found.get("chain_said", ""))]
+    if not new:
+        return []
+    try:
+        _retro_write(root, {**found, "chain_said": max(item["ended"] for item in new)})
+    except OSError:
+        pass
+    worst = max(new, key=lambda item: item["minutes"])
+    return [f"An agent asked for the same thing {worst['count']} times, for {worst['minutes']:.0f} minutes: {one_line(worst['tool'], 20)} "
+            f"`{one_line(worst['key'], 80)}`. Say how to wait in its brief (`docs/agent/TEAM.md`, How to wait)."]
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -869,9 +926,11 @@ def card(root: Path) -> str:
     grant = granted(root, doc)
     if grant:
         lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"]))
+    lines += [one_line(item, 300) + "." for item in _leftovers()]
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
+        lines += _long_chain(root, repeats)
     if doc["state"] == "event" and judges_missing(root):
         # D-077: a lock written before the judges line existed. The builder is asked once, now, not at submission.
         lines.append("The lock predates D-077: `live-demo.md` does not say how judges see the demo. Before other work, ask the "
@@ -1303,7 +1362,7 @@ def failure_count(root: Path, failure: str) -> int:
         return 0
     total = 0
     for name in (FRICTION, RUNS):
-        path = root / name
+        path = runs_file(root) if name == RUNS else root / name
         total += sum(all(word in line.lower() for word in needle) for line in (path.read_text().splitlines() if path.is_file() else []))
     return total
 
@@ -1993,11 +2052,68 @@ def _keep_lock(root: Path, integration: str) -> None:
 LOOP_TIMEOUT = 30 * 60  # as land.py stops a gate command
 
 
+def _run_loop(command: str, cwd: Path, limit: float) -> tuple[int, float, str]:
+    """(exit code, seconds, output) of one test command, killed with all it started after `limit` seconds."""
+    import signal
+
+    started = time.monotonic()
+    with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
+        process = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
+        try:
+            code = process.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            code = -signal.SIGKILL
+        seconds = round(time.monotonic() - started, 1)
+        try:  # what the loop left running ends with it
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        process.wait()
+        out.seek(0)
+        return code, seconds, out.read().decode(errors="replace")
+
+
+def _record_loop(root: Path, command: str, seconds: float, passed: bool) -> None:
+    path = runs_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"time": now(), "task": "measure the fast loop", "gates": [{"cmd": command, "s": seconds, "ok": passed}]}) + "\n")
+
+
+MEASURE_LIMIT = 300  # seconds: the first measurement stops here; five minutes is over any fast loop
+
+
+def loop_line(root: Path, profile: dict[str, Any]) -> str:
+    """The newest passing fast loop against its budget, from the trace; empty without one."""
+    seconds, budget = times(root)["fast_loop_s"], profile["testing"]["fast_budget_s"]
+    if seconds is None:
+        return ""
+    return f"the fast loop takes {seconds:g} s, " + (
+        f"within its budget of {budget:g} s" if seconds <= budget else
+        f"over its budget of {budget:g} s: make it faster, set a faster profile.testing.fast_cmd, or raise profile.testing.fast_budget_s")
+
+
+def measure(root: Path, profile: dict[str, Any], once: bool) -> str:
+    """Run the fast loop here and say its seconds (D-097). With `once`, empty when there is no loop or the trace has a run
+    of it. Seen in a builder's web project: the loop grew for weeks and nobody had a number to compare it with."""
+    command = fast_loop(root)
+    if not command:
+        return "" if once else "no fast loop: set profile.testing.fast_cmd or profile.gates.test_cmd"
+    if once and any(gate.get("cmd") == command for item in runs(root) if isinstance(item.get("gates"), list)
+                    for gate in item["gates"] if isinstance(gate, dict)):
+        return ""
+    code, seconds, said = _run_loop(command, root, MEASURE_LIMIT)
+    _record_loop(root, command, seconds, not code)
+    if code:
+        why = f"was stopped after {MEASURE_LIMIT} s" if seconds >= MEASURE_LIMIT else f"failed after {seconds:g} s: {one_line(said[-300:], 200)}"
+        return f"the fast loop `{one_line(command, 80)}` {why}"
+    return loop_line(root, profile)
+
+
 def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
     """Why the fast loop does not pass in a fresh worktree of origin/<integration>, set up as land.py and the drill set
     one up; empty when it does. A loop that only passes in this checkout lands nothing."""
-    import signal
-
     ref = f"refs/remotes/origin/{integration}"
     gates = profile["gates"]
     setup = str(gates.get("setup_cmd", "")).strip()
@@ -2011,17 +2127,11 @@ def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
             return f"no worktree could be made: {one_line(said)}"
         try:
             for command in filter(None, (setup, loop)):
-                with tempfile.TemporaryFile("w+b") as out:  # not a pipe: a child that lives on would hold it open
-                    process = subprocess.Popen(command, shell=True, cwd=tree, stdout=out, stderr=out, stdin=subprocess.DEVNULL,
-                                               env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, start_new_session=True)
-                    try:
-                        code = process.wait(timeout=LOOP_TIMEOUT)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        code = process.wait()
-                    out.seek(0)
-                    if code:
-                        return f"`{command}` failed: {one_line(out.read().decode(errors='replace')[-300:], 200)}"
+                code, seconds, said = _run_loop(command, tree, LOOP_TIMEOUT)
+                if command == loop:
+                    _record_loop(root, loop, seconds, not code)
+                if code:
+                    return f"`{command}` failed: {one_line(said[-300:], 200)}"
         finally:
             _git(root, "worktree", "remove", "--force", str(tree))
     return ""
@@ -2029,6 +2139,7 @@ def fresh_loop(root: Path, integration: str, profile: dict[str, Any]) -> str:
 
 # The session of a run that nobody watches: Claude Code's version, its automatic continue and its permission rules.
 MIN_CLAUDE = (2, 1, 284)  # from here Ultracode is set apart from the effort level
+SUBAGENT_EFFORT, MIN_EFFORT = "CLAUDE_CODE_SUBAGENT_EFFORT", (2, 1, 315)  # an older version ignores it without a word (D-099)
 MANAGED_DIR = Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")
 # What Claude Code runs with no rule in any mode (code.claude.com/docs/en/permissions, "Read-only commands").
 READ_ONLY = ("cat", "cd", "diff", "du", "echo", "find", "grep", "head", "ls", "pwd", "stat", "tail", "wc", "which")
@@ -2038,11 +2149,11 @@ UNSEEN = ("hooks; auto mode's classifier (it can refuse a step, and prompts afte
           "path; sandbox prompts; any command not in this list or worded differently")
 
 
-def claude_version(root: Path) -> tuple[bool, str]:
+def claude_version(root: Path, least: tuple[int, int, int] = MIN_CLAUDE) -> tuple[bool, str]:
     found, text = _call(root, "claude", "--version")
     number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.split()[0]) if found and text.split() else None
-    wanted = ".".join(map(str, MIN_CLAUDE))
-    passed = bool(number) and tuple(map(int, number.groups())) >= MIN_CLAUDE
+    wanted = ".".join(map(str, least))
+    passed = bool(number) and tuple(map(int, number.groups())) >= least
     return passed, f"Claude Code is {wanted} or newer" + ("" if passed else
                     f": `claude --version` said {one_line(text, 60) or 'nothing'!r}; run `claude update`")
 
@@ -2116,7 +2227,7 @@ def slice_commands(profile: dict[str, Any]) -> list[str]:
     """The Bash commands a slice runs: the project's own, then the bundle's, as the skills word them."""
     gates = profile["gates"]
     own = [str(gates.get("format_cmd", "")).replace("{file}", "file"), gates.get("build_cmd", ""), gates.get("test_cmd", ""),
-           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", "")]
+           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", ""), *(area["cmd"] for area in profile["testing"].get("areas", []))]
     land = (["scripts/studio/land.py land branch", "scripts/studio/land.py commit -m message -- file",
              "scripts/studio/land.py checkpoint"] if profile["integration"]["mode"] == "trunk" else
             ["git switch -c branch", "git push -u origin branch", "gh pr create --fill", "scripts/studio/land.py auto 1"])
@@ -2162,8 +2273,9 @@ def permission_problems(layers: list[tuple[str, Path, dict[str, Any]]], commands
 
 
 def session_checks(root: Path, profile: dict[str, Any]) -> list[tuple[bool, str]]:
-    checks = [claude_version(root)]
     layers, broken = claude_settings(root)
+    relies = any(isinstance(data.get("env"), dict) and data["env"].get(SUBAGENT_EFFORT) for _, _, data in layers)
+    checks = [claude_version(root, max(MIN_CLAUDE, MIN_EFFORT) if relies else MIN_CLAUDE)]
     checks += [(False, f"{path} can be read as a settings file") for path in broken]
     off = auto_continue_off(layers)
     checks.append((not off, "Claude Code continues by itself after a usage limit" + (
@@ -2272,6 +2384,8 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
             why = fresh_loop(root, integration, profile)
             check(not why, f"the fast loop passes in a fresh worktree of origin/{integration}" + (f": {why}" if why else ""),
                   "name what a fresh worktree needs in profile.gates.setup_cmd, or add one passing test")
+            if not why:
+                check(True, loop_line(root, profile))
         planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
         check(True, f"{MUTANTS} is on origin/{integration}" if planted else
               f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
@@ -2576,11 +2690,26 @@ def registries(root: Path) -> list[str]:
 
 # --- friction ---------------------------------------------------------------------
 
+CHAIN_GAP = 120  # seconds: the same block again within this is the same chain
+CHAIN_LONG = 10  # minutes: a chain over this is said at the start of the next session (D-098)
+
+
+def chain_minutes(at: list[dt.datetime]) -> tuple[float, str]:
+    """(minutes, end) of the longest run of these times with no gap over CHAIN_GAP."""
+    longest, start = (0.0, ""), None
+    for before, now_ in zip([None, *sorted(at)], sorted(at)):
+        if before is None or (now_ - before).total_seconds() > CHAIN_GAP:
+            start = now_
+        longest = max(longest, (round((now_ - start).total_seconds() / 60, 1), now_.isoformat()))
+    return longest
+
+
 def friction(root: Path) -> list[dict[str, Any]]:
-    """Blocks that happened more than once, each with the kind of fix it deserves."""
+    """Blocks that happened more than once, each with how long its longest chain went on and the kind of fix it deserves."""
     path = root / FRICTION
     counts: collections.Counter[tuple[str, str]] = collections.Counter()
     reasons: dict[tuple[str, str], str] = {}
+    when: dict[tuple[str, str], list[dt.datetime]] = collections.defaultdict(list)
     for line in path.read_text().splitlines() if path.is_file() else []:
         try:
             item = json.loads(line)
@@ -2589,6 +2718,11 @@ def friction(root: Path) -> list[dict[str, Any]]:
         key = (str(item.get("tool", "?")), str(item.get("key", ""))[:80])
         counts[key] += 1
         reasons[key] = str(item.get("reason", ""))[:200]
+        try:
+            at = dt.datetime.fromisoformat(str(item.get("ts")))
+            when[key].append(at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc))
+        except ValueError:
+            pass
     report = []
     for (tool, key), count in counts.most_common():
         if count < 2:
@@ -2596,11 +2730,19 @@ def friction(root: Path) -> list[dict[str, Any]]:
         safe = tool == "Bash" and any(key == prefix or key.startswith(prefix + " ") for prefix in SAFE_PREFIXES)
         fix = (f"allow rule candidate: Bash({key}:*)" if safe
                else "decide once: fix the cause, add a rule or a hook, or keep being asked")
-        report.append({"tool": tool, "key": key, "count": count, "last_reason": reasons[(tool, key)], "fix": fix})
+        minutes, ended = chain_minutes(when[(tool, key)])
+        report.append({"tool": tool, "key": key, "count": count, "minutes": minutes, "ended": ended, "last_reason": reasons[(tool, key)], "fix": fix})
     return report
 
 
 # --- run trace --------------------------------------------------------------------
+
+def runs_file(root: Path) -> Path:
+    """The trace of the clone's main checkout, whichever worktree asks: land.py writes there, so a lane's lines outlive it."""
+    listed, text = _git(root, "worktree", "list", "--porcelain")
+    main = Path(text.splitlines()[0].split(" ", 1)[1]) if listed and text else root
+    return (main if (main / STATE).is_file() else root) / RUNS
+
 
 def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str], tokens: int | None,
                duration: float | None, outcome: str | None) -> dict[str, Any]:
@@ -2618,7 +2760,7 @@ def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str]
     entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "task": task.strip(), "slice": slice_id,
              "models": roles, "tokens": tokens, "duration_s": duration, "outcome": outcome}
     entry = {key: value for key, value in entry.items() if value not in (None, "", {})}
-    path = root / RUNS
+    path = runs_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -2626,7 +2768,7 @@ def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str]
 
 
 def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
-    path = root / RUNS
+    path = runs_file(root)
     found = []
     for line in path.read_text().splitlines() if path.is_file() else []:
         try:
@@ -2779,7 +2921,7 @@ def parked_open(root: Path) -> int:
 
 
 def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | None = None) -> dict[str, Any]:
-    """The six numbers of spec 3.4, the one place they are computed. Reads the question queue, the rulings, the run trace,
+    """The six numbers of spec 3.4 and the times of D-093, the one place they are computed. Reads the question queue, the rulings, the run trace,
     the stacking records and the parked questions; writes nothing. A number with no data is None."""
     at = at or dt.datetime.now(dt.timezone.utc)
     lines = _jsonl(root / QUESTIONS)
@@ -2814,18 +2956,56 @@ def metrics(root: Path, *, open_prs: list[str] | None = None, at: dt.datetime | 
     if overdue:
         below.append(f"{len(overdue)} stacked pull request(s) older than one report cycle")
     result["below_target"] = below
-    return result
+    return {**result, **times(root)}
+
+
+def fast_loop(root: Path) -> str:
+    """The everyday test command: testing.fast_cmd, else gates.test_cmd. Empty when neither is set or there is no project."""
+    try:
+        profile = load(root)["profile"]
+    except (ValueError, OSError):
+        return ""
+    return str(profile["testing"].get("fast_cmd") or profile["gates"].get("test_cmd") or "").strip()
+
+
+def times(root: Path) -> dict[str, Any]:
+    """Where the waiting is, from the trace land.py writes (D-093): median minutes from last commit to landing, the minutes
+    one review round costs (from a fix to the point where the next review or the merge can go on), the newest passing fast loop against the median of the ten before it, and the slowest command of the last ten measured runs."""
+    found = runs(root)
+    waits = [item["commit_to_landing_s"] / 60 for item in found if isinstance(item.get("commit_to_landing_s"), (int, float))]
+    measured = [[gate for gate in item["gates"] if isinstance(gate, dict) and isinstance(gate.get("s"), (int, float))]
+                for item in found if isinstance(item.get("gates"), list)]
+    command = fast_loop(root)
+    loops = [gate["s"] for gates in measured for gate in gates if command and gate.get("cmd") == command and gate.get("ok")]
+    slow = max((gate for gates in measured[-10:] for gate in gates), key=lambda gate: gate["s"], default=None)
+    rounds = list({(item.get("pr"), item.get("commit")): item for item in found if isinstance(item.get("round_s"), (int, float))}.values())
+    longest = max((item["round_cmd"] for item in rounds[-10:] if isinstance(item.get("round_cmd"), dict) and isinstance(item["round_cmd"].get("s"), (int, float))),
+                  key=lambda gate: gate["s"], default=None)
+    return {"median_minutes_to_landing": statistics.median(waits) if waits else None,
+            "median_minutes_per_round": statistics.median(item["round_s"] / 60 for item in rounds) if rounds else None,
+            "round_command": {"cmd": str(longest.get("cmd", "")), "s": longest["s"]} if longest else None,
+            "fast_loop_s": loops[-1] if loops else None,
+            "fast_loop_median_s": statistics.median(loops[-11:-1]) if len(loops) > 1 else None,
+            "slowest_command": {"cmd": str(slow.get("cmd", "")), "s": slow["s"]} if slow else None}
 
 
 def metrics_text(found: dict[str, Any]) -> str:
     wait, age, rate = found["median_minutes_to_ruling"], found["oldest_stacked_minutes"], found["auto_land_rate"]
     text = ("Human load: " + "; ".join([
-        f"interrupts since the last report: {found['interrupts_since_report']}",
+        f"interrupts since last report: {found['interrupts_since_report']}",
         f"questions asked: {found['questions_asked']}",
         f"median time to a ruling: {_spoken(wait) if wait is not None else 'n/a'}",
         f"auto-land rate: {f'{rate}%' if rate is not None else 'n/a'} (target above {LEAF_LAND_TARGET}%)",
-        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: under one report cycle)",
+        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: one report cycle)",
         f"open Q- items: {found['open_questions']}"]) + ".")
+    land, loop, usual, slow = (found[key] for key in ("median_minutes_to_landing", "fast_loop_s", "fast_loop_median_s", "slowest_command"))
+    lap, long = found["median_minutes_per_round"], found["round_command"]
+    slowest = f"`{one_line(slow['cmd'], 60)}` {slow['s']:g} s" if slow else "n/a"
+    text += "\nTime (median): " + "; ".join([
+        f"commit to landing {_spoken(land) if land is not None else 'n/a'}",
+        f"review round {_spoken(lap) if lap is not None else 'n/a'}" + (f" (mostly `{one_line(long['cmd'], 60)}`)" if long else ""),
+        f"fast loop {f'{loop:g} s' if loop is not None else 'n/a'} (last ten {f'{usual:g} s' if usual is not None else 'n/a'})",
+        f"slowest command {slowest}"]) + "."
     if found["below_target"]:
         text += f"\nBelow target: {'; '.join(found['below_target'])}. The retro must name why."
     return text
@@ -2868,7 +3048,7 @@ def escaped_defect(root: Path, pr: str, kind: str) -> str:
     if not number.isdigit() or not kind:
         raise ValueError("--escaped needs a pull request number and --type needs a task type")
     entry = {"time": now(), "task": f"escaped defect traced to #{number}", "pr": number, "type": kind, "escaped": True}
-    path = root / RUNS
+    path = runs_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -2951,7 +3131,11 @@ def ci_gate(root: Path, doc: dict[str, Any], template: Path) -> str:
         return (f"ci-gate: {seen}. Nothing written and nothing edited: .github is a sensitive path.\n"
                 f"Add these steps as the first steps of a job, indented under its `steps:`, in a workflow that runs on pull_request and on a push to {branch}. "
                 f"The first step is the checkout: skip it if the job already checks out the pull request, with credentials kept so that git fetch works. "
-                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n" + text.split("    steps:\n", 1)[1])
+                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n"
+                + ("profile.testing.areas is set: the steps below only pick the suites. Copy the job `area` and the job `studio-gate` "
+                   f"from {template} too, with the outputs of the job `fast`, or no area's suite runs in CI.\n"
+                   if doc["profile"]["testing"].get("areas") else "")
+                + text.split("    steps:\n", 1)[1].split("\n\n  ", 1)[0] + "\n")
     try:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "studio-gate.yml").write_text(text)
@@ -3041,7 +3225,19 @@ def prepare_event(root: Path, partners: list[str], *, plan: str = "pro") -> list
 
 # --- command line -----------------------------------------------------------------
 
+def heavy(argv: list[str]) -> int:
+    """`studio.py heavy [--timeout s] -- <command>`: the review-loop's wrapper, one heavy run at a time, nothing left behind."""
+    script = Path(__file__).resolve().parent / "heavy.py"
+    if not script.is_file():
+        print("error: heavy.py is not beside this script: run the review-loop install again", file=sys.stderr)
+        return 2
+    os.execv(sys.executable, [sys.executable, str(script), *argv])
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["heavy"]:  # its command follows --, which argparse would read as this script's own
+        return heavy(argv[1:])
     parser = argparse.ArgumentParser(description="Product Studio project state.")
     parser.add_argument("--dir", type=Path, default=Path.cwd(), help="project root (default: current directory)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -3120,7 +3316,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("bench", help=f"cost against quality per role and model from the run trace; needs {BENCH_MIN_SLICES} recorded slices")
     p.add_argument("--margin", type=int, default=BENCH_MARGIN, help="two models are tied when their landed counts differ by at most this")
     p.add_argument("--plan", nargs="+", metavar="ROLE=MODEL", help="print the replay plan and token estimate for another mix; replays nothing")
-    p = sub.add_parser("metrics", help="the six human-load numbers; below target, the retro must name why")
+    p = sub.add_parser("metrics", help="the six human-load numbers and where the time goes; below target, the retro must name why")
     p.add_argument("--json", action="store_true")
     p.add_argument("--open", help="comma-separated numbers of the open stacked pull requests (land.py passes them)")
     p = sub.add_parser("trust", help="the audit level per task type from the run trace; --escaped records a defect that got through")
@@ -3140,6 +3336,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("usd", type=float)
     p.add_argument("what")
     sub.add_parser("private-check", help="production: fail when a test file names a path in profile.merge.private_paths")
+    sub.add_parser("heavy", help="[--timeout s] -- <command>: run a browser, simulator or full test run alone on this machine, and end all it started")
+    p = sub.add_parser("measure", help="run the fast loop once and say its seconds against profile.testing.fast_budget_s")
+    p.add_argument("--once", action="store_true", help="only when the trace holds no run of it: what the scaffold calls")
     p = sub.add_parser("ci-gate", help="production with no CI: write .github/workflows/studio-gate.yml from the template; with a workflow, print the steps to add")
     p.add_argument("--template", type=Path, required=True, help="graduate's templates/studio-gate.yml")
     sub.add_parser("licences", help="check docs/ATTRIBUTION.md for NC, research-only and copyleft assets; blocks in production")
@@ -3318,7 +3517,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"preflight: {failed} check(s) failed", file=sys.stderr)
                 return 1
             print(f"\nStart an interactive session in this folder, signed in with a claude.ai subscription:\n\n"
-                  f"{start_lines(doc['profile']['lead'])}\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
+                  f"{start_lines(doc['profile']['lead'])}\n\nFor the plan and the contract pull request type `/effort high` first, and "
+                  f"`/effort {doc['profile']['lead']['effort']}` after.\n\nPaste this as the run prompt:\n\n{run_prompt(grant)}\n\n"
                   f"Then paste this:\n\n{goal_condition(root, doc, grant)}\n\n"
                   "Claude Code waits for a usage limit to reset and goes on by itself, at most three times in a row and never for "
                   "a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped")
@@ -3377,6 +3577,9 @@ def main(argv: list[str] | None = None) -> int:
             if hits:
                 print("a test reads from a private data path; use a fixture:\n" + "\n".join(hits), file=sys.stderr)
             return 1 if hits else 0
+        if args.command == "measure":
+            print(measure(root, doc["profile"], args.once))
+            return 0
         if args.command == "ci-gate":
             print(ci_gate(root, doc, args.template))
             return 0

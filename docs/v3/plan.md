@@ -257,6 +257,38 @@ Built on `dev` at 3.9.0: delegate mode for `event` and `prototype`, from the bui
 | 3.10-15 | `v3.10/15-lead-model` | The lead model, effort and Ultracode from the profile; `preflight` checks the session; no second wait for a usage limit | D-090 |
 | 3.10-16 | `v3.10/16-stub-drill` | Revert-and-rerun also stubs each new function, so a test that only checks it exists does not pin it | D-090 |
 
+## v3.11.0 (2026-12-30)
+
+Built on `dev` at 3.10.0 from the builder's written order, "less waiting", and its additions of the same day: nine items, one branch for each part, stacked. The layer's id is the item of the order.
+
+| v3.11 layer | Branch | Change | Ruling |
+|---|---|---|---|
+| 3.11-01 | `v3.11/01-timings` | `land.py` measures its commands, the drill and the time to landing | D-093 |
+| 3.11-01b | `v3.11/01b-metrics` | `studio.py metrics` says where the time goes | D-093 |
+| 3.11-04a | `v3.11/04a-stored-result` | `land.py verify`, one stored test result per commit | D-094 |
+| 3.11-04b | `v3.11/04b-lenses-read-it` | The tests lens reads the stored result | D-094 |
+| 3.11-07a | `v3.11/07a-waiting-rule` | Taking a proved id off the waiting list is not spine | D-095 |
+| 3.11-07b | `v3.11/07b-put-back` | The proof by putting the id back; nothing promoted while one waits | D-095 |
+| 3.11-07c | `v3.11/07c-contract-pr` | The contract pull request, readers for pytest and Vitest | D-095 |
+| 3.11-03a | `v3.11/03a-areas` | `profile.testing.areas`; the full suite before a release | D-096 |
+| 3.11-03b | `v3.11/03b-ci-template` | A CI job for each touched area | D-096 |
+| 3.11-02a | `v3.11/02a-budgets` | The two budgets and a first measurement | D-097 |
+| 3.11-02b | `v3.11/02b-over-budget` | What a landing says over budget | D-097 |
+| 3.11-01c | `v3.11/01c-round-cost` | What a review round costs | D-093 |
+| 3.11-03c | `v3.11/03c-ci-economy` | Cancelled older runs, skipped areas named, shards | D-096 |
+| 3.11-03d | `v3.11/03d-remembered-pass` | A remembered pass, never in production | D-096 |
+| 3.11-03e | `v3.11/03e-fix-rounds` | Review beside CI; a fix round is a draft | D-096 |
+| 3.11-09a | `v3.11/09a-heavy` | `heavy.py`: one heavy run, and it ends what it starts | D-101 |
+| 3.11-09b | `v3.11/09b-landings-use-it` | `land.py`, the drill and the planted bugs use it | D-101 |
+| 3.11-09c | `v3.11/09c-leftovers` | Leftovers of a killed run | D-101 |
+| 3.11-09d | `v3.11/09d-briefs` | The briefs name the wrapper and say how to wait | D-101 |
+| 3.11-07d | `v3.11/07d-waiting-full-suite` | Waiting tests run in the full suite only | D-095 |
+| 3.11-05a | `v3.11/05a-same-failure` | Advice at the third equal failure; chains with minutes | D-098 |
+| 3.11-06 | `v3.11/06-effort` | Effort `medium` unless named | D-099 |
+| 3.11-08 | `v3.11/08-stale-plan` | A stale team plan warns | D-100 |
+| 3.11-10 | `v3.11/10-review-fixes` | The seven findings of the release review | D-095, D-096, D-098, D-101 |
+| 3.11-11 | `v3.11/11-release` | Version 3.11.0, README, this plan and the results | D-102 |
+
 ## Conventions (every implementer reads this part, then only its own layer)
 
 - **Read only** this part, your layer's entry, your spec slice and the files your entry points at. Do not open `docs/v3/spec.md`.

@@ -28,7 +28,7 @@ Effort: `low` for lookups, `medium` by default, `high` for judges.
 
 - The per-role table is `show capabilities.budget.roles`. Generated agent files get their `model` and `effort` from it.
 - Every spawn names a model and an effort, including one-off subagents. If the role is not in the table, pick the lowest tier that fits and say why in one line.
-- In `event` and `prototype` the install sets `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`: an agent with no named model runs on it, not on the session's model. A value the project's settings already have stays. The strong tier stays `opus`, also when the session runs on a stronger model.
+- In `event` and `prototype` the install sets `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`: an agent with no named model runs on it, not on the session's model. It sets `CLAUDE_CODE_SUBAGENT_EFFORT=medium` beside it, for an agent with no named effort (Claude Code 2.1.315 or newer; `preflight` fails below it). It does not reach forks, forked skills and teammates: name their effort. A value the project's settings already have stays. Never set `CLAUDE_CODE_EFFORT_LEVEL`: it would also override the security lens. The strong tier stays `opus`, also when the session runs on a stronger model.
 - To map the strong tier to another model: `studio.py set budget.models.strong=<alias>`. One place, every role follows.
 - Subagent frontmatter has no `temperature` field and ignores unknown fields without an error. Variety comes from structure: different lenses, fresh contexts, a separate critic.
 
@@ -50,7 +50,7 @@ The guard is `advisory`: watch the usage window and stop fanning out at the perc
 
 The workflow's own concurrency limit applies, not `concurrency`. Count writers separately: at most as many as there are lanes with their own files.
 
-The lead session of a delegate run is `profile.lead`: `model` (`fable` or `opus`), `effort` and `ultracode`, set with `studio.py set` and printed by `studio.py preflight`.
+The lead session of a delegate run is `profile.lead`: `model` (`fable` or `opus`), `effort` and `ultracode`, set with `studio.py set` and printed by `studio.py preflight`. The effort is `medium`; the plan and the contract pull request get `high`, typed as `/effort high` before them.
 
 ## Plan profile and agents
 

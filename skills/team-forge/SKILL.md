@@ -55,6 +55,7 @@ The full text is in `references/protocols.md`. The short form:
 | `references/mechanisms.md` | before choosing a mechanism |
 | `references/roles.md` | the role table (step 4), a team of people (step 2), slicing, spawning an agent, or an agent that is stuck |
 | `references/plan-and-hooks.md` | writing `team.json` (step 2), and what step 4 generates, with the hooks and settings |
+| `references/contract-pr.md` | before the first `BH-` test of a phase (step 4): one approval for its behaviours, contracts and tests |
 | `references/protocols.md` | writing the checkpoints, and whenever a decision or a contract changes |
 | `references/decision-map.md` | large unclear work, before any code. In production, also fill `docs/agent/FACTORY.md`: all five answers for each task |
 | `../product-studio/references/plan-profile.md` | before spawning anything |

@@ -543,6 +543,42 @@ The gate on the tree of 3.10-17, on Python 3.12.12: `python3 evals/run.py units`
 
 Not verified in 3.10.0: no model has run under a grant, and no full loop ran. No session was started with the printed lines, and no usage limit, workflow launch or permission prompt was observed. No real GitHub repository, npm registry lookup, deploy, public address or sandbox was used; the tests use scratch repositories, a fake `gh`, a fake `npm` and patched registry answers. The `delegate` ask rule and the changed `guard_merge` never ran in a real Claude Code session. That `worktree.baseRef: "head"` and `CLAUDE_CODE_SUBAGENT_MODEL` act as D-090 says is read from the documentation. One review of 70a697e reported the 14 faults that D-091 lists, fixed in 3.10-09; no review of the fixes ran then. A second review, ordered by the builder on 2026-12-23, read the tree of 3.10-16 and reported 12 faults (D-091): 11 are fixed in 3.10-17, one, the narrow "looks only" exemption, waits for the builder; no review of these fixes ran. The confirmation `delegate on` reads from the terminal was exercised through a pseudo-terminal in the tests, not by a person.
 
+## v3.11.0
+
+Less waiting, on `dev` at 3.10.0. The decisions are D-093 to D-102. Paid runs: none. Each layer is one commit on the branch the plan names.
+
+| v3.11 layer | Gate that passed | Tests that prove it |
+|---|---|---|
+| 3.11-01 | the touched test files and the validator, then the gate below; D-093 | test_land, test_modules |
+| 3.11-01b | the touched test files and the validator, then the gate below; D-093 | test_studio |
+| 3.11-04a | the touched test files and the validator, then the gate below; D-094 | test_hooks_guards, test_land |
+| 3.11-04b | the touched test files and the validator, then the gate below; D-094 | text only: test_bundle, test_lenses_eval |
+| 3.11-07a | the touched test files and the validator, then the gate below; D-095 | test_merge_policy |
+| 3.11-07b | the touched test files and the validator, then the gate below; D-095 | test_land, test_merge_policy, test_studio |
+| 3.11-07c | the touched test files and the validator, then the gate below; D-095 | test_waiting_reader |
+| 3.11-03a | the touched test files and the validator, then the gate below; D-096 | test_land, test_studio |
+| 3.11-03b | the touched test files and the validator, then the gate below; D-096 | test_land, test_release |
+| 3.11-02a | the touched test files and the validator, then the gate below; D-097 | test_studio |
+| 3.11-02b | the touched test files and the validator, then the gate below; D-097 | test_land |
+| 3.11-01c | the touched test files and the validator, then the gate below; D-093 | test_land, test_studio |
+| 3.11-03c | the touched test files and the validator, then the gate below; D-096 | test_land, test_release |
+| 3.11-03d | the touched test files and the validator, then the gate below; D-096 | test_land, test_release, test_studio |
+| 3.11-03e | the touched test files and the validator, then the gate below; D-096 | test_land, test_merge_policy, test_release |
+| 3.11-09a | the touched test files and the validator, then the gate below; D-101 | conftest, test_heavy, test_hooks_guards |
+| 3.11-09b | the touched test files and the validator, then the gate below; D-101 | test_land |
+| 3.11-09c | the touched test files and the validator, then the gate below; D-101 | test_heavy, test_modules |
+| 3.11-09d | the touched test files and the validator, then the gate below; D-101 | text only: test_bundle, test_lenses_eval |
+| 3.11-07d | the touched test files and the validator, then the gate below; D-095 | test_land, test_waiting_reader |
+| 3.11-05a | the touched test files and the validator, then the gate below; D-098 | test_hooks_gates, test_studio |
+| 3.11-06 | the touched test files and the validator, then the gate below; D-099 | test_modules, test_studio |
+| 3.11-08 | the touched test files and the validator, then the gate below; D-100 | test_team_check |
+| 3.11-10 | the gate below; D-095, D-096, D-098, D-101 | test_heavy, test_hooks_guards, test_hooks_gates, test_merge_policy, test_land |
+| 3.11-11 | the gate below; D-102 | test_release: test_all_three_manifests_say_3_11_0, test_the_readme_lists_what_a_3_10_0_project_must_change |
+
+The gate on the release tree, on Python 3.12.12: `python3 -m pytest -q`, 1,043 passed and 2,228 subtests passed in 37 min 57 s. `validate_bundle.py --report --budget`, `evals/run.py policy`, `replay event` (with its grant scenario), `replay prototype` and `replay production` exit 0 on Python 3.12.12 and on `/usr/bin/python3` 3.9.6; `lenses --check` and `claude plugin validate . --strict` pass. After it came a test that failed when two cases ran within one second, a fix in `land.py` for a cancelled run that a newer one replaced (D-096), and this file; CI ran the whole gate on that code (#112 and #113, 2026-12-30). Always loaded is unchanged (5,982 characters). Two earlier runs of the gate, on the layers up to 3.11-01c and up to 3.11-08, failed two tests each; the causes (a gate command given as a list, a test that read another test's numbers, a test setup without `heavy.py`) are fixed in the layers they came from.
+
+Not verified in 3.11.0: nothing ran in a real Claude Code session or on real GitHub. The workflow template was read and checked as text and its picks were run, but no Actions run has shown its drafts, its cancelled runs, its machines side by side or its cache. The wrapper ended real processes in the tests; simulators, emulators and containers were stand-ins. The `SubagentStop` hook, the advice text of `friction_log.py` and `CLAUDE_CODE_SUBAGENT_EFFORT` act as the documentation of Claude Code says, not as seen. The Vitest reader of the waiting list was run by hand once, on Vitest 4.1.12. No project has measured yet how much waiting this saves.
+
 ## Layers the orchestrator sent back after reading the diff
 
 The gate was green each time. The diff showed a claim the tests did not cover.

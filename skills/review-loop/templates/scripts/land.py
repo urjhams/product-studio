@@ -38,6 +38,11 @@
                                failure, puts the previous version back on the integration and release branches. Under a
                                grant the tests lens reviews too, and it promotes only when the suite passes twice and
                                every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
+  land.py verify [<base>] [--show]
+                               run the tests this commit needs, once, on a clean checkout, and store the result for the
+                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing
+  land.py suites [<base>]      CI: the suites of the areas HEAD touches since that commit, as JSON; no base, one that is not
+                               there, or the release branch: the full suite. "[]" when no areas are set
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -58,19 +63,23 @@ Exit codes: 0 merged, landed or reported, 10 stacked, 11 held or refused, 12 wai
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import datetime as dt
 import fcntl
 import functools
+import hashlib
 import io
 import json
 import os
 import re
 import shlex
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -78,6 +87,7 @@ from typing import Any, Callable
 
 sys.dont_write_bytecode = True  # a __pycache__ beside this script would make the tree look dirty
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import heavy  # noqa: E402
 import merge_policy  # noqa: E402
 
 GATE_PATHS = ("scripts/studio", ".claude/hooks/studio", ".claude/settings.json", ".product-studio/project.json")
@@ -189,14 +199,39 @@ def fix_rounds(number: Any) -> int:
         return 0
 
 
+GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
+DRILL_TIMES: list[float] = []  # seconds of each revert-and-rerun drill this run made
+
+
+def main_checkout() -> Path:
+    """The checkout every worktree of this clone shares: a trace written in a lane's worktree goes when the lane does."""
+    first = git("worktree", "list", "--porcelain", check=False).splitlines()[:1]
+    path = Path(first[0].split(" ", 1)[1]) if first else root()
+    return path if (path / PROJECT_FILE).is_file() else root()
+
+
+def since_commit(head: str) -> int | None:
+    """Seconds from this commit to now; None when git cannot say or a clock is wrong."""
+    at = git("show", "-s", "--format=%ct", head, "--", check=False)
+    waited = round(dt.datetime.now(dt.timezone.utc).timestamp()) - int(at) if at.isdigit() else -1
+    return waited if waited >= 0 else None
+
+
 def trace(**fields: Any) -> None:
-    """Append one line to the run trace with what this script knows. A field it does not know is left out, never guessed."""
+    """Append one line to the run trace with what this script knows, the seconds it measured included. A field it does not
+    know is left out, never guessed."""
+    fields = {**fields, "gates": GATE_TIMES, "drill_s": round(sum(DRILL_TIMES), 1) if DRILL_TIMES else None}
     entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-             **{key: value for key, value in fields.items() if value not in (None, "", {})}}
-    path = root() / RUNS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
-        handle.write(json.dumps(entry) + "\n")
+             **{key: value for key, value in fields.items() if value not in (None, "", {}, [])}}
+    for home in dict.fromkeys((main_checkout(), root())):
+        path = home / RUNS_FILE
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a") as handle:
+                handle.write(json.dumps(entry) + "\n")
+            return
+        except OSError:  # a sandbox may keep a lane out of the main checkout
+            continue
 
 
 def approval(number: Any, head: str) -> dict[str, Any]:
@@ -317,16 +352,21 @@ def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | No
             "no_check": [r["detail"] for r in rows if r["status"] == "no_check"]}
 
 
-def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:
-    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit. Off the spine: skipped."""
+@heavy.turn("revert-and-rerun")
+def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any], waited: bool = False) -> str:
+    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit, and once per commit that takes
+    an id off the waiting list. Off the spine: skipped."""
     head = info["headRefOid"]
-    if result.get("class") != "spine":
+    if result.get("class") != "spine" and not waited:
         return "skipped"
     script = Path(__file__).resolve().parent / "mutation_check.py"
     if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
         print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
-        run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
-            "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
+        started = time.monotonic()
+        with heavy.session("revert-and-rerun"):
+            run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
+                "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
+        DRILL_TIMES.append(time.monotonic() - started)
     return mutation_status(head)
 
 
@@ -363,12 +403,17 @@ def setup_command(gates: dict[str, Any]) -> str:
     return str(gates.get("setup_cmd") or "").strip()
 
 
+HEAVY: set[str] = set()  # the full suite and the areas' suites: one at a time on this machine (D-098). The fast loop waits for nothing
+
+
 def loops(profile: dict[str, Any]) -> tuple[str, str]:
     """(the fast test loop, the whole suite), each falling back to the other."""
     full = str(profile.get("gates", {}).get("test_cmd") or "").strip()
+    HEAVY.update({full, *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])})
     return str(profile.get("testing", {}).get("fast_cmd") or "").strip() or full, full
 
 
+@heavy.turn("revert-and-rerun")
 def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -> tuple[str, str]:
     """Revert-and-rerun for the product code this change holds: (status, reason), ("", "") when it holds none. The answer
     is this run's own output, never the store's record, which any session can write. Only "pinned" lands, and its reason
@@ -376,9 +421,11 @@ def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -
     diff = diff_text(f"{base}...{head}", "--") or ""
     code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
     if not code:
-        return "", ""
+        return ("no_drill", "an id left the waiting list and no product code changed") if merge_policy.left_waiting(diff) else ("", "")
+    started = time.monotonic()
     done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
                                                   *fresh_setups(profile, head, files), *(f"--only={path}" for path in code)])
+    DRILL_TIMES.append(time.monotonic() - started)
     if done is None:
         return "no_drill", "origin has no scripts/studio/mutation_check.py: run the review-loop install again and land it"
     try:
@@ -405,6 +452,75 @@ def unpinned(profile: dict[str, Any], files: list[str], base: str, head: str) ->
     return "" if status in ("", "pinned") else f"{merge_policy.DRILL.format(status=status)}. {reason}"
 
 
+# --- the waiting list (D-095) -------------------------------------------------------
+# Answers: every BH- test of a phase waited for its own ruling (seen in a builder's web project). A person approves the
+# phase once; an id then leaves the list with the code that builds it, and this run says whether that is so.
+
+def waiting_ids(commit: str) -> list[str]:
+    return (file_at(commit, merge_policy.WAITING_FILE) or "").split()
+
+
+def names_test(commit: str, item: str) -> bool:
+    found = run("git", "grep", "-lE", f"BH[-_]?{item[3:]}([^0-9]|$)", commit, "--", check=False).stdout.splitlines()
+    return any(merge_policy.TEST_PATH.search(line.partition(":")[2]) for line in found)
+
+
+@functools.lru_cache(maxsize=None)
+@heavy.turn("the waiting list")
+def put_back(command: str, setups: tuple[str, ...], gone: tuple[str, ...], fork: str, head: str) -> dict[str, str]:
+    """In a temporary worktree at this commit, with the tests as they were before the change: the loop passes, and with one
+    id back on the list it fails and names it. The change's own tests stay out, because any of them, a dummy one included,
+    could stand in for the code. One id at a time, so that another test's failure does not speak for it."""
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="studio-waiting-") as folder:
+        tree = Path(folder).resolve() / "tree"
+        git(*NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(tree), head)
+        try:
+            def here(line: str) -> subprocess.CompletedProcess[str]:
+                return timed(["sh", "-c", f"cd {shlex.quote(str(tree))} || exit 1\nexport STUDIO_PROOF=1\n{line}"])  # a listed test runs, whatever the loop skips
+            for path in git("diff", "--name-only", "--no-renames", "-z", fork, head).split("\0"):
+                if path and path != merge_policy.WAITING_FILE and (merge_policy.TEST_PATH.search(path) or merge_policy.TEST_SETUP.search(path)):
+                    if run("git", "-C", str(tree), "--literal-pathspecs", "checkout", "--quiet", fork, "--", path, check=False).returncode != 0:
+                        (tree / path).unlink()  # the change adds it
+            failed = next((line for line in (*setups, command) if here(line).returncode != 0), "")
+            if failed:
+                return dict.fromkeys(gone, f"`{failed}` fails in a fresh worktree at {head[:12]} with the tests as they were approved")
+            listed, proof = tree / merge_policy.WAITING_FILE, {}
+            before = listed.read_text()
+            for item in gone:
+                listed.write_text(f"{before.rstrip()}\n{item}\n".lstrip())
+                done = here(command)
+                proof[item] = (f"`{command}` still passes with {item} back on the list" if done.returncode == 0 else
+                               merge_policy.PROVED if item[3:] in merge_policy.BH_TAG.findall(done.stdout + done.stderr) else
+                               f"`{command}` fails with {item} back on the list and does not name it")
+            return proof
+        finally:
+            git("worktree", "remove", "--force", str(tree), check=False)
+            DRILL_TIMES.append(time.monotonic() - started)
+
+
+def prove_waiting(profile: dict[str, Any], files: list[str], diff: str, base: str, head: str) -> dict[str, str]:
+    """For each id this commit takes off the waiting list: `proved`, or why it is not. Read from the two commits, never
+    from the working tree. Nothing runs for a change to the list that is spine whatever the run would say."""
+    gone = merge_policy.left_waiting(diff)
+    if not gone or merge_policy.waiting_change(files, diff, dict.fromkeys(gone, merge_policy.PROVED)):
+        return {}
+    absent = [item for item in gone if not (names_test(base, item) and names_test(head, item))]
+    if absent:
+        return dict.fromkeys(gone, f"no test names {', '.join(absent)} on both sides of the change")
+    command = loops(profile)[0]
+    if not command:
+        return dict.fromkeys(gone, "no test command is set")
+    return put_back(command, tuple(item.partition("=")[2] for item in fresh_setups(profile, head, files)), tuple(gone),
+                    git("merge-base", base, head), head)
+
+
+def still_waiting(commit: str) -> str:
+    """Why nothing is promoted while an id waits: no test is skipped before a release. Empty when none does."""
+    left = waiting_ids(commit)
+    return merge_policy.named(f"{len(left)} approved behaviour(s) are not built yet ({merge_policy.WAITING_FILE})", left) if left else ""
+
+
 def send_back(head: str, why: str) -> None:
     """A change no test pins is the test agent's next fix slice, never the builder's question."""
     record_fix_slices("drill", head, {"tests": {"findings": [{"severity": "medium", "summary": why}]}})
@@ -413,6 +529,7 @@ def send_back(head: str, why: str) -> None:
 MUTANTS = "docs/agent/mutants.json"
 
 
+@heavy.turn("the planted bugs")
 def planted_gaps(profile: dict[str, Any], head: str, release: str) -> list[str]:
     """Every planted bug the fast loop does not fail on, or why none could be tried. A mutant the release branch holds
     still runs while the line it breaks is there, so deleting a survivor hides nothing."""
@@ -469,6 +586,32 @@ def prove(profile: dict[str, Any], head: str, release: str) -> dict[str, dict[st
             for name, items in (("suite", suite), ("planted-bugs", planted_gaps(profile, head, release))) if items}
 
 
+def gate_state(info: dict[str, Any], head: str) -> str:
+    """The checks of this pull request. A draft's run of the project gate is not named studio-gate (D-096): until the run that
+    follows the draft reports that name, the area suites have not run on this commit and it waits."""
+    checks = info.get("statusCheckRollup") or []
+    state = checks_state(checks)
+    if state == "green" and not info.get("isDraft") and "ready_for_review" in (file_at(head, ".github/workflows/studio-gate.yml") or "") \
+            and not any(item.get("name") == "studio-gate" for item in checks):
+        return "pending"
+    return state
+
+
+def current(rollup: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Without the cancelled checks of a workflow run that a newer run of the same workflow replaced on this commit: a push or a
+    pull request taken out of draft cancels the older run (D-096). A cancelled newest run stays, and counts as failing."""
+    def run_id(item: dict[str, Any]) -> int:
+        found = re.search(r"/actions/runs/(\d+)", str(item.get("detailsUrl") or ""))
+        return int(found.group(1)) if found else 0
+
+    newest: dict[str, int] = {}
+    for item in rollup:
+        name = str(item.get("workflowName") or "")
+        newest[name] = max(newest.get(name, 0), run_id(item))
+    return [item for item in rollup if str(item.get("conclusion") or "").upper() != "CANCELLED" or not run_id(item)
+            or run_id(item) == newest[str(item.get("workflowName") or "")]]
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -481,17 +624,171 @@ def checks_state(rollup: list[dict[str, Any]]) -> str:
     return "green"
 
 
-def test_commands(profile: dict[str, Any], files: list[str]) -> list[str]:
-    """The fast loop (D-070), and the full suite too when the diff matches the trigger. Empty fields fall back."""
-    gates, testing = profile.get("gates", {}), profile.get("testing", {})
-    full, fast = gates.get("test_cmd") or "", testing.get("fast_cmd") or ""
-    trigger = testing.get("e2e_trigger") or profile.get("merge", {}).get("ui_paths", [])
-    if not fast or fast == full:
+def suites(profile: dict[str, Any], files: list[str]) -> list[dict[str, str]]:
+    """The slow suites this change needs, as {name, cmd} (D-096): the areas it touches; the full suite when a file no area
+    covers changed, documents and the loop's own logs aside. Without areas: the full suite when the diff matches the trigger."""
+    testing, full = profile.get("testing", {}), {"name": "full", "cmd": loops(profile)[1]}
+    areas = testing.get("areas") or []
+    if not areas:
+        trigger = testing.get("e2e_trigger") or profile.get("merge", {}).get("ui_paths", [])
+        return [full] if full["cmd"] and merge_policy.matching(files, trigger) else []
+    covered = {path for area in areas for path in merge_policy.matching(files, area["paths"])}
+    if any(not merge_policy.is_document(path) and path not in merge_policy.LOOP_FILES for path in set(files) - covered):
         return [full]
-    return [fast, full] if full and merge_policy.matching(files, trigger) else [fast]
+    return [{"name": area["name"], "cmd": area["cmd"]} for area in areas if merge_policy.matching(files, area["paths"])]
 
 
-def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+# --- the fast loop and CI against their time budget (D-097) -------------------------
+# Answers: CI went from 4 minutes to between 58 and 77 and the loop to 25 before anyone looked (a builder's web project).
+
+SLOWEST: dict[str, str] = {}  # what each command's own output says about its slowest test files
+FASTER = ("To make it faster, in this order: do not run what the change cannot affect (profile.testing.areas); profile the code under test "
+          "once; split the slowest files so that every core works; move the wide grid of cases to the full suite; more machines last")
+TWICE_FROM = 10  # seconds: below this, twice the median is noise
+FILE_TIME = re.compile(
+    r"^\s*(?P<s1>[\d.]+)(?P<u1>s) (?:call|setup|teardown)\s+(?P<f1>[^\s:]+)::"  # pytest --durations
+    r"|^\s*\S\s+(?P<f2>\S+\.\w+)\s+\(\d+ tests?[^)]*\)\s+(?P<s2>[\d.]+)\s*(?P<u2>ms|s)\b"  # Vitest
+    r"|^(?:PASS|FAIL)\s+(?P<f3>\S+)\s+\((?P<s3>[\d.]+)\s*(?P<u3>ms|s)\)"  # Jest
+    r"|^(?:ok|FAIL)\s+(?P<f4>\S+)\s+(?P<s4>[\d.]+)(?P<u4>s)\b", re.MULTILINE)  # Go
+
+
+def slowest_files(output: str) -> str:
+    """The three slowest test files, when the runner prints them; empty otherwise."""
+    spent: dict[str, float] = {}
+    for found in FILE_TIME.finditer(re.sub(r"\x1b\[[\d;]*m", "", output)):
+        name, seconds, unit = next((found[f"f{n}"], found[f"s{n}"], found[f"u{n}"]) for n in "1234" if found[f"f{n}"])
+        try:
+            spent[name] = spent.get(name, 0) + float(seconds) / (1000 if unit == "ms" else 1)
+        except ValueError:
+            continue
+    return ", ".join(f"{name} {spent[name]:.1f} s" for name in sorted(spent, key=lambda name: -spent[name])[:3])
+
+
+def slow_loop(profile: dict[str, Any], seconds: Any) -> str:
+    """Why this run of the fast loop is too slow: over its budget, or over twice the median of the ten runs before it.
+    Empty when it is not, or when nothing measured it."""
+    command = loops(profile)[0]
+    if not command or not isinstance(seconds, (int, float)):
+        return ""
+    budget = profile.get("testing", {}).get("fast_budget_s", 60)
+    earlier = [gate["s"] for item in read_jsonl(str(main_checkout() / RUNS_FILE)) for gate in (item["gates"] if isinstance(item.get("gates"), list) else [])
+               if isinstance(gate, dict) and gate.get("cmd") == command and gate.get("ok") and isinstance(gate.get("s"), (int, float))][-10:]
+    usual = statistics.median(earlier) if len(earlier) >= 3 else None
+    if seconds > budget:
+        why = f"over its budget of {budget:g} s (profile.testing.fast_budget_s)"
+    elif usual is not None and seconds >= TWICE_FROM and seconds > 2 * usual:
+        why = f"more than twice its usual {usual:g} s"
+    else:
+        return ""
+    slow = SLOWEST.get(command) or "the test command does not print them"
+    return f"the fast loop `{one_line(command, 60)}` took {seconds:g} s, {why}. Slowest test files: {slow}. {FASTER}"
+
+
+def loop_seconds(profile: dict[str, Any]) -> Any:
+    """The seconds of the passing fast loop this process ran."""
+    return next((item["s"] for item in reversed(GATE_TIMES) if item["cmd"] == loops(profile)[0] and item["ok"]), None)
+
+
+def loop_slice(profile: dict[str, Any], head: str, why: str) -> None:
+    """Outside production a slow loop is a note and one fix slice, open until it is done: never a stop."""
+    print(f"note: {why}.")
+    if not any(item.get("lens") == "fast-loop" and item.get("status") == "open" for item in read_jsonl(FIX_SLICES)):
+        record_fix_slices("fast-loop", head, {"fast-loop": {"findings": [{"severity": "medium", "summary": why}]}})
+        print(f"It is a fix slice in {FIX_SLICES}.")
+
+
+def check_times(rollup: list[dict[str, Any]]) -> list[tuple[float, float, str]]:
+    """(start, end, name) of each finished check, by GitHub's own clock."""
+    found = []
+    for item in rollup:
+        try:
+            start, end = (dt.datetime.fromisoformat(str(item[key]).replace("Z", "+00:00")).timestamp() for key in ("startedAt", "completedAt"))
+        except (KeyError, ValueError):
+            continue
+        if end >= start > 0:  # a check that has not run carries the year 1
+            found.append((start, end, one_line(str(item.get("name") or item.get("context") or "CI"), 60)))
+    return found
+
+
+def review_round(head: str, rollup: list[dict[str, Any]]) -> dict[str, Any]:
+    """What this fix round cost: seconds from the fix's commit to the end of its last check, or of the tests run here when
+    there is no CI, and what took most of them. The commit's time stands for the push, which GitHub does not report."""
+    times = check_times(rollup)
+    at = git("show", "-s", "--format=%ct", head, "--", check=False)
+    ran = [(item["s"], one_line(str(item["cmd"]), 60)) for item in GATE_TIMES] if not times else [(end - start, name) for start, end, name in times]
+    if not ran or not at.isdigit():
+        return {}
+    spent = round((max(end for _, end, _ in times) if times else time.time()) - int(at))
+    return {"round_s": spent, "round_cmd": {"cmd": max(ran)[1], "s": round(max(ran)[0], 1)}} if spent >= 0 else {}
+
+
+def slow_ci(profile: dict[str, Any], rollup: list[dict[str, Any]]) -> str:
+    """A note when this pull request's checks took longer than profile.testing.ci_budget_min, by GitHub's own times. Never a
+    doubt, in any state: a project whose CI is slow must still land the change that makes it faster (the builder, 2026-12-30)."""
+    times = check_times(rollup)
+    minutes = (max(end for _, end, _ in times) - min(start for start, _, _ in times)) / 60 if times else 0
+    budget = profile.get("testing", {}).get("ci_budget_min", 10)
+    return (f"CI took {minutes:.0f} minutes, over its budget of {budget:g} (profile.testing.ci_budget_min): this holds nothing. "
+            f"{FASTER}") if minutes > budget else ""
+
+
+def test_commands(profile: dict[str, Any], files: list[str], everything: bool = False) -> list[str]:
+    """The fast loop (D-070), then the slow suites the change needs; `everything` before a release, where areas are set.
+    Empty fields fall back to the full suite."""
+    fast, full = loops(profile)
+    if fast == full and not profile.get("testing", {}).get("areas"):
+        return [full]
+    slow = [full] if everything and profile["testing"].get("areas") else [item["cmd"] for item in suites(profile, files)]
+    own = [fast] if fast != full else []
+    return list(dict.fromkeys(own + slow)) or [full]
+
+
+# What an area's tests rest on beside its own files: locks, the versions of the tools, and the workflow. The runner's image,
+# which holds the tools themselves, is added to the key by the workflow.
+RESTS_ON = re.compile(r"(?:^|/)(?:[^/]*\.lock|[^/]*lock\.(?:json|yaml)|bun\.lockb|go\.sum|Package\.resolved|requirements[^/]*\.txt|\.tool-versions"
+                      r"|\.(?:nvmrc|node-version|python-version|ruby-version|xcode-version)|rust-toolchain(?:\.toml)?)$|^\.github/workflows/")
+
+
+def pass_key(profile: dict[str, Any], area: dict[str, Any], shard: str) -> str:
+    """The name of a remembered pass (D-096): the same area files, locks, tool versions, workflow and commands. One byte of any
+    of them is another name."""
+    held = [line.partition("\t")[::2] for line in git("ls-tree", "-r", "-z", "HEAD").split("\0") if line]
+    mine = set(merge_policy.matching([path for _, path in held], area["paths"]))
+    rests = [f"{entry} {path}" for entry, path in held if path in mine or RESTS_ON.search(path)]
+    return hashlib.sha256("\0".join([area["cmd"], str(profile.get("gates", {}).get("build_cmd")), shard, *rests]).encode()).hexdigest()
+
+
+def ci_suites(profile: dict[str, Any], names: list[str], state: str) -> int:
+    """What the CI template's area jobs run beside the fast loop. A range it cannot read runs the full suite. An area gets the
+    key of a remembered pass only outside production, and never the full suite, which is what a release and a promotion run."""
+    base, full = names[0] if names else "", {"name": "full", "cmd": loops(profile)[1]}
+    release = profile.get("merge", {}).get("release_branch")
+    found = run("git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", check=False) if base else None
+    if not every_suite(profile):
+        picked = []
+    elif found is None or found.returncode != 0 or (release and base == f"origin/{release}"):
+        picked = [full]
+    else:
+        picked = suites(profile, [path for path in found.stdout.split("\0") if path])
+    if every_suite(profile):
+        names = [item["name"] for item in picked]
+        for area in profile["testing"]["areas"]:  # a wrong path list shows here; stdout is the job matrix alone
+            why = "in the full suite" if names == ["full"] else "runs" if area["name"] in names else "skipped, no changed file is in"
+            print(f"area {area['name']}: {why} ({', '.join(area['paths'])})", file=sys.stderr)
+    shards = {area["name"]: area.get("shards", 1) for area in profile.get("testing", {}).get("areas") or []}
+    areas = {area["name"]: area for area in profile.get("testing", {}).get("areas") or []} if state in ("event", "prototype") else {}
+    print(json.dumps([{**item, "name": item["name"] + (f" {part}/{total}" if total > 1 else ""), "shard": part, "shards": total,
+                       "key": pass_key(profile, areas[item["name"]], f"{part}/{total}") if item["name"] in areas else ""}
+                      for item in picked for total in [shards.get(item["name"], 1)] for part in range(1, total + 1)]))
+    return 0
+
+
+def every_suite(profile: dict[str, Any]) -> list[str]:
+    """With areas set, a landing ran only the suites it touched: what a checkpoint adds before anything is promoted."""
+    return [loops(profile)[1]] if profile.get("testing", {}).get("areas") else []
+
+
+def local_verify(head: str, profile: dict[str, Any], files: list[str], everything: bool = False) -> tuple[bool, str]:
     """With no CI, the tests run here, on the exact commit, before anything merges."""
     gates = profile.get("gates", {})
     if git("rev-parse", "HEAD") != head:
@@ -501,10 +798,108 @@ def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[
     if dirty:
         return False, ("tracked files have uncommitted changes, so the tests would not test the commit: "
                        + ", ".join(dirty[:5]) + (" and more" if len(dirty) > 5 else "") + ". Commit or restore them.")
-    tests = test_commands(profile, files)
+    tests = test_commands(profile, files, everything)
     if not any(tests):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests])
+    passed, note = run_commands([citation_command(gates), gates.get("build_cmd")])
+    # Where CI is required (production) a merge never rests on a stored result: the tests run again here.
+    return run_tests(head, tests, reuse=not gates.get("ci_required", True)) if passed else (passed, note)
+
+
+# --- one test result per commit (D-094) ---------------------------------------------
+# Answers: for one commit the builder agent, a lens, land.py and CI each ran the same loop (seen in a builder's web project).
+
+def result_file(sha: str, command: str) -> Path:
+    return store() / "results" / sha / f"{hashlib.sha256(command.encode()).hexdigest()[:16]}.json"
+
+
+def stored_result(sha: str, command: str) -> dict[str, Any]:
+    """What this command said on this commit, or empty. The record names both, so a file under another name says nothing."""
+    try:
+        record = json.loads(result_file(sha, command).read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) and (record.get("sha"), record.get("cmd")) == (sha, command) else {}
+
+
+def unclean(sha: str) -> str:
+    """Why this checkout is not exactly that commit; empty when it is. Git-ignored files (installed packages) are allowed."""
+    if git("rev-parse", "HEAD") != sha:
+        return "this checkout is on another commit"
+    changed = [line[3:] for line in run("git", "status", "--porcelain", "--untracked-files=all").stdout.splitlines()]
+    changed = [path for path in changed if path not in (FIX_SLICES, RUNS_FILE)]  # this script writes both itself
+    return f"it holds changes that are not in the commit: {', '.join(changed[:5])}" if changed else ""
+
+
+def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
+    """The caller has checked that the tests saw exactly this commit. A failure stays on the record of its commit, so a
+    test that passes on a second try shows as flaky."""
+    before = stored_result(sha, command)
+    path = result_file(sha, command)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"sha": sha, "cmd": command, "passed": passed, "s": seconds,
+                                "failures": int(before.get("failures", 0)) + (not passed),
+                                "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
+
+
+def run_tests(sha: str, commands: list[str], reuse: bool) -> tuple[bool, str]:
+    """The test commands on this commit, each result stored when the checkout is exactly it, before and after the run.
+    With `reuse`, a pass stored for this commit and command, with no failure beside it, stands."""
+    notes = []
+    for command in filter(None, commands):
+        known = stored_result(sha, command)
+        if reuse and known.get("passed") is True and not known.get("failures"):
+            notes.append(f"`{command}` passed on this commit already ({known.get('s')} s, {known.get('at')}): not run again")
+            continue
+        exact = not unclean(sha)
+        passed, note = run_commands([command])
+        if exact and not unclean(sha):
+            store_result(sha, command, passed, GATE_TIMES[-1]["s"])
+        if not passed:
+            return False, note
+    return True, "; ".join(notes)
+
+
+def keep_results(sha: str, profile: dict[str, Any]) -> None:
+    """After `commit` or `land`: the gate's own test runs, stored for the commit they made when the working tree is that commit."""
+    left = [*git("diff", "--name-only", sha).splitlines(), *git("ls-files", "--others", "--exclude-standard").splitlines()]
+    if set(left) - {FIX_SLICES, RUNS_FILE}:
+        return
+    for item in GATE_TIMES:
+        if item["cmd"] in (*loops(profile), *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])):
+            store_result(sha, item["cmd"], item["ok"], item["s"])
+
+
+def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
+    """The tests this commit needs, once: run on a clean checkout and stored for the lenses. --show prints what is stored.
+    The change is what the commit adds to `names` (a branch or a checkpoint tag), by default the integration branch."""
+    sha = git("rev-parse", "HEAD")
+    if show:
+        folder = store() / "results" / sha
+        print(json.dumps([json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else [], indent=2))
+        return 0
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    tip = fetched(integration)
+    profile = (base_project(tip, integration) or project)["profile"]  # the commands a landing uses, not this branch's
+    why = unclean(sha)
+    if why:
+        print(f"refused: {why}. Commit first: a result belongs to one exact commit.")
+        return EXIT["hold"]
+    base = next((name for name in ([f"origin/{names[0]}", names[0]] if names else [tip])
+                 if run("git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}", check=False).returncode == 0), "")
+    if not base:
+        raise SystemExit(f"error: there is no commit named {names[0]}")
+    commands = test_commands(profile, [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path])
+    if not any(commands):
+        print("refused: no test command is set (studio.py set profile.gates.test_cmd=...)")
+        return EXIT["hold"]
+    passed, note = run_tests(sha, commands, reuse=True)
+    if GATE_TIMES:
+        trace(task="verify", commit=sha[:12])
+    left = unclean(sha)
+    print(f"{'passed' if passed else 'failed'} on {sha[:12]}: {', '.join(f'`{command}`' for command in commands)}"
+          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else ""))
+    return 0 if passed else EXIT["hold"]
 
 
 def citation_command(gates: dict[str, Any]) -> str:
@@ -512,36 +907,36 @@ def citation_command(gates: dict[str, Any]) -> str:
     script = Path(__file__).resolve().parent / "citation_check.py"
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} --root {shlex.quote(str(root()))}" if gates.get("citations") == "all" and script.is_file() else ""
 
-
 def timed(command: str | list[str]) -> subprocess.CompletedProcess[str]:
-    """One gate command in the project root, in its own process group: after GATE_TIMEOUT it dies with everything in that
-    group (exit 124). A string runs in the shell. The output goes to files, not pipes: a child in a session of its own
-    survives the kill, and reading its end of a pipe would hold the landing lock as long as it lives."""
+    """One gate command in the project root, in its own process group. After GATE_TIMEOUT it is stopped (exit 124), and whatever
+    ended it, all it started ends with it (D-101). A string runs in the shell. The output goes to files, not pipes: reading a
+    pipe's end would hold the landing lock as long as anything holds the other one."""
     with tempfile.TemporaryFile("a+b") as out, tempfile.TemporaryFile("a+b") as err:
         def read(handle: Any) -> str:
             handle.seek(0)
             return handle.read().decode(errors="replace")
 
-        process = subprocess.Popen(command, shell=isinstance(command, str), stdout=out, stderr=err, cwd=root(), start_new_session=True)
-        try:
-            process.wait(timeout=GATE_TIMEOUT)
-            return subprocess.CompletedProcess(command, process.returncode, read(out), read(err))
-        except BaseException as stopped:  # an interrupt too: its own group does not get the terminal's signal
+        late = ""
+        with heavy.session(command if isinstance(command, str) else shlex.join(command)) as watch:
+            process = subprocess.Popen(command, shell=isinstance(command, str), stdout=out, stderr=err, cwd=root(), start_new_session=True)
+            watch.group = process.pid
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            if not isinstance(stopped, subprocess.TimeoutExpired):
-                raise
-            process.wait()
-            return subprocess.CompletedProcess(command, 124, read(out), f"{read(err)}\ntimed out after {GATE_TIMEOUT} seconds")
+                process.wait(timeout=GATE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                late = f"\ntimed out after {GATE_TIMEOUT} seconds"
+        code = 124 if late else process.wait()
+        return subprocess.CompletedProcess(command, code, read(out), read(err) + late)
 
 
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
-    """Each set command in the project root; the first failure ends it, with the tail of its output."""
+    """Each set command in the project root, timed for the trace; the first failure ends it, with the tail of its output."""
     for command in commands:
         if command:
-            done = timed(command)
+            with heavy.turn(command) if str(command) in HEAVY else contextlib.nullcontext():  # its wait is in no number
+                started = time.monotonic()
+                done = timed(command)
+            GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
+            SLOWEST[str(command)] = slowest_files(done.stdout)  # a command can be a list
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -635,6 +1030,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
                    "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
     if info.get("state") != "OPEN":
         raise SystemExit(f"error: pull request {pr} is {str(info.get('state')).lower()}, not open")
+    info["statusCheckRollup"] = current(info.get("statusCheckRollup") or [])
     head, base = info["headRefOid"], info["baseRefName"]
     tip = fetched(base)  # this commit, not the ref: local_verify below runs the branch's own tests, which may move it
     project = base_project(tip, base)
@@ -652,7 +1048,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         "files": files, "files_missing": files_missing, "policy_from_base": project is not None,
         "stacked_head": stacked_head(info["number"]),
         "additions": info.get("additions", 0), "deletions": info.get("deletions", 0),
-        "checks": checks_state(info.get("statusCheckRollup") or []),
+        "checks": gate_state(info, head),
         "base_kind": base_kind(base, rules, *copies),
         "release_branches": [copy["release_branch"] for copy in (rules, *copies) if copy.get("release_branch")],
         "fix_rounds": fix_rounds(info["number"]),
@@ -679,6 +1075,10 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
                 facts["drill_reason"] = reason
             if reason:
                 notes.append(f"revert-and-rerun: {reason}")
+    if not facts["diff_missing"] and facts["checks"] != "pending":
+        facts["waiting"] = prove_waiting(profile, files, facts["diff"], tip, head)
+    if facts["base_kind"] == "default" and base != integration:
+        facts["still_waiting"] = still_waiting(head)
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
@@ -689,9 +1089,18 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
     facts["ui_proof"] = merge_policy.ui_flows(files, facts["diff"] or "", info.get("body") or "", behaviors,
                                               profile.get("review", {}).get("ui_proof", "off"), profile.get("merge", {}).get("ui_paths", []))
     if facts["checks"] == "none":
-        facts["local_verify"], note = local_verify(head, profile, files)
+        facts["local_verify"], note = local_verify(head, profile, files, facts["base_kind"] == "default")
         if note:
             notes.append(note)
+    late = slow_ci(profile, info.get("statusCheckRollup") or [])
+    if late:
+        notes.append(late)
+    known = stored_result(head, loops(profile)[0])
+    slow = slow_loop(profile, loop_seconds(profile) or (known.get("s") if known.get("passed") else None))
+    if slow and merge_policy.fixer_route(profile.get("review", {})) and profile.get("testing", {}).get("fast_cmd"):
+        facts["slow_loop"] = slow  # production: a doubt. A project with no fast loop of its own is told, never held
+    elif slow:
+        notes.append(slow)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
@@ -806,9 +1215,21 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     info, facts, notes, project = gather(pr, project)
     if approved:
         facts["approved_by_person"] = True
+    mark = store() / "drafted" / f"{info['number']}.json"
+    ours = bool(facts["draft"]) and mark.is_file() and not dry_run  # drafted for a fix round, not by a person
+    if not facts["draft"] and not dry_run:
+        mark.unlink(missing_ok=True)  # taken out by hand: the next draft is the person's own
+    if ours:
+        facts["draft"] = False
     result = merge_policy.decide(facts, project["profile"])
+    if ours and (approved or result["decision"] in ("merge", "stack", "hold")):  # the last round is over: the area suites run once, on this head
+        run("gh", "pr", "ready", str(info["number"]))
+        mark.unlink()
+        print(f"#{info['number']} is out of draft: CI now runs the suite of each area it touches on {info['headRefOid'][:12]}. "
+              f"Nothing merged; run scripts/studio/land.py {'approved' if approved else 'auto'} {info['number']} when it has finished")
+        return EXIT["wait"]
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
-        facts["mutation"] = mutation_drill(info, result, project["profile"])
+        facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))
         result = merge_policy.decide(facts, project["profile"])
     # The tests above take long: a grant that ended or was turned off meanwhile clears nothing.
     if facts.get("grant") and not origin_grant(info["baseRefName"]):
@@ -836,11 +1257,15 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
+    cost = review_round(info["headRefOid"], info.get("statusCheckRollup") or []) if facts["fix_rounds"] and facts["checks"] != "pending" else {}
+    if result["decision"] == "fix" and cost:
+        trace(task="round", pr=info["number"], commit=info["headRefOid"][:12], **cost)
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
         by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
         why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
-              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")}, **why)
+              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12],
+              commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why, **cost)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
@@ -879,6 +1304,9 @@ def promote(project: dict[str, Any]) -> int:
     landed = (base_project(tip, integration) if tip else None) or project
     if trunk(landed):  # the mode on origin decides, as for commit and checkpoint
         return promote_checkpoint(trunk_project(project, "promote")[0])
+    if tip and still_waiting(tip):
+        print(f"Not promoted: {still_waiting(tip)}.")
+        return EXIT["hold"]
     release, _ = branches(landed, on_origin=True)  # and so does the release branch there
     count = behind(release, integration)
     if not count:
@@ -1147,6 +1575,8 @@ def summary(project: dict[str, Any]) -> int:
         step = "checkpoint" if trunk(project) else "promote"
         print(f"{release} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
+    if still_waiting(f"origin/{integration}"):
+        print(merge_policy.named("Approved, not built", waiting_ids(f"origin/{integration}")) + ".")
     if not waiting:
         print("Nothing is waiting for a person.")
     else:
@@ -1340,8 +1770,10 @@ def secrets_in(files: list[str]) -> list[str]:
     return found
 
 
-def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
-    """Format, secrets, build, tests, then the smoke test: all local, all free."""
+def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+    """Format, secrets, build, tests, then the smoke test: all local, all free. The tests are the full suite, or with areas
+    set the fast loop and the areas the change touches: the checkpoint runs the full suite then."""
+    gates = profile.get("gates", {})
     if gates.get("format") and str(gates.get("format_cmd") or "").strip():
         for name in files:
             if (root() / name).is_file():
@@ -1355,7 +1787,8 @@ def free_gate(gates: dict[str, Any], files: list[str]) -> tuple[bool, str]:
             return False, "; ".join(found) + ". Keep the secret in a git-ignored file and read it from there"
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([citation_command(gates), gates.get("build_cmd"), gates.get("test_cmd"), gates.get("smoke_cmd")])
+    tests = test_commands(profile, files) if every_suite(profile) else [loops(profile)[1]]
+    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd")])
 
 
 def changed_paths(paths: list[str]) -> list[str]:
@@ -1445,7 +1878,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         facts = {**grant_facts(grant, files, functools.partial(file_at, tip if commit else "HEAD"), after), "head": head,
                  "verdicts": head_verdicts(head), "messages": message}
     cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
-    change, spine_why = merge_policy.classify(files, diff, rules, cleared)
+    # Before there is a commit nothing can be proved: the refusal of the commit, which always follows, runs the proof.
+    proof = prove_waiting(profile, files, diff, tip, commit) if commit else dict.fromkeys(merge_policy.left_waiting(diff), merge_policy.PROVED)
+    change, spine_why = merge_policy.classify(files, diff, rules, cleared, proof)
     reasons = []
     drift = gate_drift(tip)
     if commit:
@@ -1538,7 +1973,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     if not refused:
         passed, note = run_commands(installs(files))
         if passed:
-            passed, note = free_gate(profile.get("gates", {}), files)
+            passed, note = free_gate(profile, files)
         if not passed:
             print(f"refused: the free gate failed: {note}\nNothing was committed.")
             trace(task=message, outcome="failed", **{"class": change})
@@ -1584,8 +2019,12 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         git("reset", "--soft", before)
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
+    keep_results(sha, profile)
+    slow = slow_loop(profile, loop_seconds(profile))
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    if slow:
+        loop_slice(profile, sha, slow)
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
@@ -1634,7 +2073,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         own = setup_command(profile.get("gates", {}))
         passed, note = run_commands([own] if own else installs(files + ["package.json"]))
         if passed:
-            passed, note = free_gate(profile.get("gates", {}), files)
+            passed, note = free_gate(profile, files)
         if not passed:
             print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
             return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
@@ -1676,10 +2115,12 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     if pushed.returncode != 0:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "Nothing landed: run land.py land again")
+    keep_results(sha, profile)
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
-    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change}
+    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head),
+               "slow": slow_loop(profile, loop_seconds(profile))}
 
 
 def waiting_for_person(integration: str, tip: str, branch: str, head: str) -> str:
@@ -1737,7 +2178,9 @@ def land(project: dict[str, Any], names: list[str]) -> int:
         finally:
             os.chdir(main_checkout)
             git("worktree", "remove", "--force", str(tree), check=False)
-    why = entry.pop("unpinned", "")
+    why, slow = entry.pop("unpinned", ""), entry.pop("slow", "")
+    if slow:  # in the main checkout: the temporary worktree is gone
+        loop_slice(project["profile"], head, slow)
     if why:
         send_back(head, why)  # in the main checkout: the temporary worktree is gone
     if entry:
@@ -1801,7 +2244,7 @@ def promote_checkpoint(project: dict[str, Any]) -> int:
         print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
               f"Run scripts/studio/land.py checkpoint: {release} moves only to a tag the checkpoint made and pushed.")
         return EXIT["hold"]
-    problem = fast_forward(release, sha)
+    problem = still_waiting(sha) or fast_forward(release, sha)
     if problem:
         print(f"Not promoted: {problem}.")
         return EXIT["hold"]
@@ -1883,6 +2326,8 @@ def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
         return merge_policy.named(f"gate files differ from origin/{integration}", drift)
     if tag_on_origin(tag) != head:
         return f"origin does not hold {tag} at this commit"
+    if still_waiting(head):
+        return still_waiting(head)
     return "the release gate is not met" if release_gate(project) is not None else ""
 
 
@@ -2080,20 +2525,26 @@ def checkpoint(project: dict[str, Any]) -> int:
     added = record_fix_slices(tag, head, verdicts)
     gates = profile.get("gates", {})
     smoke = str(gates.get("smoke_cmd") or "").strip()
+    failed = "the smoke test"
     smoked, smoke_note = run_commands([smoke])
+    if smoked and every_suite(profile):  # what each landing left out; a failure stops the tag, so nothing promotes past it
+        smoked, smoke_note = run_tests(head, every_suite(profile), reuse=False)  # a stored pass never stands for a release
+        failed = "the full suite"
     proof = prove(profile, head, f"origin/{release}") if smoked and origin_grant(integration) else {}
     added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
-    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Smoke test: {smoke_note}" if smoke else
+    if smoked and every_suite(profile):
+        lines.append(f"Full suite: `{every_suite(profile)[0]}` passed.")
+    lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Failed, {failed}: {smoke_note}" if not smoked else
                  "No smoke test is set: studio.py set profile.gates.smoke_cmd=<command> (the demo path, or the hero flow).")
     asks: list[str] = []
     code = 0
     trace(task=tag, verdicts={lens: str(item.get("verdict")) for lens, item in verdicts.items()},
           outcome="landed" if smoked else "failed", commit=head[:12])
     if not smoked:
-        lines.append("Not tagged: the smoke test failed. Fix it, land the fix, run the checkpoint again.")
+        lines.append(f"Not tagged: {failed} failed. Fix it, land the fix, run the checkpoint again.")
         code = EXIT["hold"]
     else:
         if last != head:  # a promotion tried again keeps its tag
@@ -2317,7 +2768,8 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
+    parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
@@ -2329,6 +2781,7 @@ def main() -> int:
     tail = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     args.prs = args.prs + tail
+    os.environ.update(SHARD="1", SHARDS="1")  # an area's command may name them for CI; here it runs whole
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # a refs/replace entry would show other content under origin's commit id
     if args.command in ("auto", "approved", "status") and args.prs:
         code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
@@ -2356,6 +2809,10 @@ def main() -> int:
             return land(project, args.prs) if args.command == "land" else checkpoint(project)
     if args.command == "protection":
         return protection(project)
+    if args.command == "suites":
+        return ci_suites(project["profile"], args.prs, str(project.get("state")))
+    if args.command == "verify":
+        return verify(project, args.show, args.prs)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
     if args.command == "auto":

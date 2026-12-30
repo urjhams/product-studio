@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "evals"))
 import studio  # noqa: E402
 from terminal import run_in_terminal  # noqa: E402
 
+EMPTY_TESTING = {"fast_cmd": "", "e2e_trigger": [], "areas": [], "fast_budget_s": 60, "ci_budget_min": 10}
+
 
 def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args]
@@ -452,12 +454,16 @@ class ProfileTests(unittest.TestCase):
     def test_the_two_test_loops_default_empty_and_reject_bad_values(self):
         # D-070: empty fast_cmd falls back to gates.test_cmd, an empty trigger to merge.ui_paths, so no state changes.
         for state in studio.PRESETS:
-            self.assertEqual(studio.compile_profile(state)["testing"], {"fast_cmd": "", "e2e_trigger": []})
+            self.assertEqual(studio.compile_profile(state)["testing"], EMPTY_TESTING)
         old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
         self.assertEqual(studio.compile_profile("production", old)["testing"]["fast_cmd"], "")
-        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"]}}
+        area = {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}
+        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"], "areas": [area], "fast_budget_s": 45.5,
+                          "ci_budget_min": 90}}
         self.assertEqual(studio.compile_profile("production", ok)["testing"], ok["testing"])
-        for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}):
+        for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}, {"areas": {}}, {"areas": [area, area]},
+                    {"fast_budget_s": 0}, {"fast_budget_s": "60"}, {"ci_budget_min": True}, {"ci_budget_min": -1},
+                    *({"areas": [{**area, key: value}]} for key, value in (("name", "Web app"), ("paths", []), ("cmd", " "), ("why", "x"), ("shards", 0), ("shards", True), ("name", "full")))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 studio.compile_profile("production", {"testing": bad})
         self.assertTrue(any("planted bug" in item for item in studio.compile_profile("production")["done_bar"]))
@@ -467,7 +473,7 @@ class ProfileTests(unittest.TestCase):
             del doc["profile"]["testing"]
             (root / ".product-studio").mkdir()
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
-            self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": []})
+            self.assertEqual(studio.load(root)["profile"]["testing"], EMPTY_TESTING)
 
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.
@@ -1574,7 +1580,7 @@ class PreflightTests(unittest.TestCase):
         bar.write_text(self.BAR)
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
-        self.assertIn("\n\nclaude --model fable --effort high\n/effort ultracode\n\n", out)
+        self.assertIn("\n\nclaude --model fable --effort medium\n/effort ultracode\n\nFor the plan and the contract pull request type `/effort high` first", out)
         self.assertNotIn("--effort ultracode", out)
         self.assertIn("keep the computer awake, and write any line if automatic continue has stopped", out)
         prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
@@ -1712,6 +1718,10 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL Claude Code is 2.1.284 or newer: `claude --version` said '2.1.100'", out)
         self.assertNotIn("claude --model", out, "nothing to paste")
+        self.settings(self.root / ".claude/settings.json", env={studio.SUBAGENT_EFFORT: "medium"})
+        for says, passes in (("2.1.314", False), ("2.1.315", True)):
+            (Path(self.tmp.name) / "bin/claude").write_text(f"#!/bin/sh\necho {says}\n")
+            self.assertEqual("ok Claude Code is 2.1.315 or newer" in self.session(), passes, "only where the project relies on it")
         self.prepare("claude")
         self.assertFalse(studio.claude_version(self.root)[0])
 
@@ -1800,7 +1810,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_the_start_lines_name_the_lead_from_the_profile(self):
         doc = self.doc()
-        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "high", "ultracode": True})
+        self.assertEqual(doc["profile"]["lead"], {"model": "fable", "effort": "medium", "ultracode": True})
         del doc["profile"]["lead"]
         (self.root / ".product-studio/project.json").write_text(json.dumps(doc))
         self.assertEqual(studio.load(self.root)["profile"]["lead"]["model"], "fable", "an old file gets the defaults")
@@ -1908,6 +1918,48 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual((found["auto_land_rate"], found["median_minutes_to_ruling"], found["oldest_stacked_minutes"]), (None, None, None))
         self.assertEqual((found["questions_asked"], found["open_questions"], found["below_target"]), (0, 0, []))
         self.assertNotIn("retro", studio.metrics_text(found))
+
+    def test_the_times_are_n_a_without_data_and_for_a_trace_written_before_they_were_measured(self):
+        self.lines("runs.jsonl", {"task": "old", "class": "leaf", "outcome": "landed"})
+        text = studio.metrics_text(studio.metrics(self.root, at=self.now))
+        self.assertIn("Time (median): commit to landing n/a; review round n/a; fast loop n/a (last ten n/a); slowest command n/a.", text)
+
+    def test_measure_runs_the_fast_loop_once_and_says_the_number_against_its_budget(self):
+        doc = studio.new_project("Demo", "production", "max")
+        self.assertEqual(studio.measure(self.root, doc["profile"], once=True), "", "no loop is set")
+        studio.set_value(doc, "profile.testing.fast_cmd", "echo run >> ran")
+        studio.save(self.root, doc)
+        self.assertIn("within its budget of 60 s", studio.measure(self.root, doc["profile"], once=True))
+        self.assertEqual(studio.measure(self.root, doc["profile"], once=True), "", "the trace has it")
+        self.assertIn("within", studio.measure(self.root, doc["profile"], once=False))
+        self.assertEqual((self.root / "ran").read_text(), "run\n" * 2)
+        self.lines("runs.jsonl", {"gates": [{"cmd": "echo run >> ran", "s": 75, "ok": True}]})
+        self.assertIn("takes 75 s, over its budget of 60 s", studio.loop_line(self.root, doc["profile"]))
+        studio.set_value(doc, "profile.testing.fast_cmd", "exit 3")
+        studio.save(self.root, doc)
+        self.assertIn("failed after", studio.measure(self.root, doc["profile"], once=True))
+
+    def test_the_times_come_from_the_trace(self):
+        # Seen in a builder's web project: CI went from 4 minutes to between 58 and 77 and no number said so (D-093).
+        doc = studio.new_project("Demo", "event", "max")
+        studio.set_value(doc, "profile.testing.fast_cmd", "npm run fast")
+        studio.save(self.root, doc)
+        loop = lambda s, ok=True: {"cmd": "npm run fast", "s": s, "ok": ok}  # noqa: E731
+        self.lines("runs.jsonl", *[{"task": "t", "gates": [loop(s)]} for s in (900, 900, *[10] * 10)],
+                   {"task": "a", "outcome": "landed", "commit_to_landing_s": 600, "gates": [{"cmd": "npm test", "s": 130.5, "ok": True}]},
+                   {"task": "b", "outcome": "landed", "commit_to_landing_s": 1800, "gates": [loop(25), loop(1, ok=False)]})
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["median_minutes_to_landing"], found["fast_loop_s"], found["fast_loop_median_s"]), (20, 25, 10))
+        self.assertEqual(found["slowest_command"], {"cmd": "npm test", "s": 130.5}, "the 900 s runs are older than the last ten")
+        self.assertIn("fast loop 25 s (last ten 10 s); slowest command `npm test` 130.5 s.", studio.metrics_text(found))
+
+    def test_what_one_review_round_costs(self):
+        # One CI step of a builder's web project took 4,502 s, so every fix cost over an hour and no number said so (D-093).
+        lap = lambda pr, commit, s, cmd, took: {"task": "round", "pr": pr, "commit": commit, "round_s": s, "round_cmd": {"cmd": cmd, "s": took}}  # noqa: E731
+        self.lines("runs.jsonl", lap(7, "a", 60, "fast", 50), lap(7, "a", 4800, "studio-gate", 4502), lap(7, "b", 600, "fast", 500), lap(8, "a", 1200, "fast", 900))
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["median_minutes_per_round"], found["round_command"]), (20, {"cmd": "studio-gate", "s": 4502}), "one line per commit, the newest")
+        self.assertIn("review round 20 min (mostly `studio-gate`)", studio.metrics_text(found))
 
     def test_questions_rulings_and_the_last_report_marker(self):
         self.lines("questions.jsonl",
@@ -2481,6 +2533,20 @@ class RetroAndMemoryTests(unittest.TestCase):
         done = run("retro", "--due", cwd=root)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.startswith("Retro due")
+
+    def test_a_long_chain_is_one_row_with_its_minutes_and_is_said_once_at_the_next_session(self):
+        for state in studio.PRESETS:
+            with self.subTest(state), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                studio.save(root, studio.new_project("Demo", state, "max"))
+                start = dt.datetime(2026, 12, 27, 1, 0, tzinfo=dt.timezone.utc)
+                lines = [{"ts": (start + dt.timedelta(seconds=10 * n)).isoformat(), "event": "PostToolUseFailure", "tool": "Read", "key": "out/a.json", "reason": "x"}
+                         for n in range(738)] + [{"ts": (start + dt.timedelta(hours=9)).isoformat(), "tool": "Read", "key": "out/a.json", "reason": "x"}]
+                (root / ".product-studio/friction.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+                (row,) = studio.friction(root)
+                self.assertEqual((row["count"], row["minutes"]), (739, 122.8))
+                self.assertIn("for 123 minutes: Read `out/a.json`", studio.card(root))
+                self.assertNotIn("minutes: Read", studio.card(root))
 
     def test_one_session_in_five_without_friction(self):
         root = self.project()

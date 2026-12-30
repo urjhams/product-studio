@@ -1,7 +1,8 @@
-"""Version 3.10.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.11.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -45,12 +46,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_10_0(self):
+    def test_all_three_manifests_say_3_11_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.10.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.11.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -103,7 +104,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.10.0)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.11.0)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -141,6 +142,16 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_10_0_project_must_change(self):
+        # D-102: what 3.11.0 changes by itself, what is turned on by hand, and how a running project stays on 3.10.0.
+        readme = read("README.md")
+        self.assertLess(readme.index("## Migrating from 3.10.0"), readme.index("## Migrating from 3.9.0"))
+        section = readme[readme.index("## Migrating from 3.10.0"):readme.index("## Migrating from 3.9.0")]
+        for words in ("claude plugin update product-studio@urjhams", "A slow fast loop is a doubt in `production`", "set profile.lead.effort=high",
+                      "CLAUDE_CODE_SUBAGENT_EFFORT", "2.1.315", "`heavy.py` is new", "Run the review-loop install again", "studio-gate.yml",
+                      "as one pull request for the builder", "To stay on 3.10.0", "A project without the review-loop install"):
+            self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_9_0_project_must_change(self):
         # D-091: what 3.10.0 changes in a project with no grant (D-090), before the 3.8.1 section.
@@ -437,10 +448,12 @@ class ProjectGateTest(unittest.TestCase):
         self.assertEqual(self.studio(root, "set", f"profile.gates.test_cmd={checkout_test_cmd}").returncode, 0)
         self.assertEqual(self.studio(root, "set", "profile.licences=silent").returncode, 0)
         text = (root / WRITTEN).read_text()
-        steps = {s.split("\n", 1)[0]: textwrap.dedent(s.split("run: |\n", 1)[1]) for s in text.split("- name: ")[1:] if "run: |\n" in s}
-        for name in ("Fetch the integration branch", "The project gate"):
+        first = text.split("\n\n  area:")[0]  # the job `fast`
+        steps = {s.split("\n", 1)[0]: textwrap.dedent(s.split("run: |\n", 1)[1]) for s in first.split("- name: ")[1:] if "run: |\n" in s}
+        for name in ("Fetch the integration branch", "Pick the suites", "The project gate"):
             step = next(v for k, v in steps.items() if k.startswith(name))
-            done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True)
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True,
+                                  env={**os.environ, "GITHUB_OUTPUT": str(root / "output"), "BASE": "dev", "DEFAULT": "main", "BEFORE": ""})
             if name == "Fetch the integration branch" and done.returncode == 0:
                 # licences reads the same file: the checkout's silent is gone, the branch's own value is back.
                 self.assertNotEqual(self.studio(root, "show", "profile.licences").stdout.strip(), "silent")
@@ -466,6 +479,34 @@ class ProjectGateTest(unittest.TestCase):
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("show profile.testing.fast_cmd 2>/dev/null || true", text)
         self.assertIn('then bash -ec "$tests"; else bash -ec "${fast:-$tests}"; fi', text)
+
+    def test_each_touched_area_has_its_own_job_and_studio_gate_is_red_unless_all_passed(self):
+        text = TEMPLATE.read_text()
+        self.assertEqual(re.findall(r"^  ([a-z-]+):$", text.split("\njobs:\n")[1], re.M), ["fast", "area", "studio-gate"])
+        self.assertLess(text.index("id: pick"), text.index('bash -ec "$build"'), "picked before the pull request's code runs")
+        self.assertIn("needs: [fast, area]\n    if: always()", text)
+        self.assertIn("group: studio-gate-${{ github.event.pull_request.number || github.run_id }}\n  cancel-in-progress: true", text, "a branch's run is never cancelled")
+        self.assertIn("SHARDS: ${{ matrix.suite.shards }}", text)
+        step = textwrap.dedent(text.rsplit("run: |\n", 1)[1])
+        for fast, area, code in (("success", "success", 0), ("success", "skipped", 0), ("success", "failure", 1), ("failure", "skipped", 1),
+                                 ("success", "cancelled", 1), ("cancelled", "skipped", 1)):
+            done = subprocess.run(["bash", "-e", "-c", step], env={**os.environ, "FAST": fast, "AREA": area}, capture_output=True)
+            self.assertEqual(done.returncode, code, (fast, area))
+
+    def test_a_draft_runs_the_fast_loop_alone_and_never_reports_the_required_check(self):
+        text = TEMPLATE.read_text()
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
+        self.assertIn("name: ${{ github.event.pull_request.draft && 'studio-gate, draft (fast loop only)' || 'studio-gate' }}", text)
+        self.assertLess(text.index('if [ "$DRAFT" = true ]'), text.index("land.py suites"))
+
+    def test_a_remembered_pass_is_an_exact_hit_and_is_saved_only_after_the_suite_passed(self):
+        area = TEMPLATE.read_text().split("\n  area:\n")[1].split("\n  studio-gate:\n")[0]
+        self.assertNotIn("restore-keys", area)
+        self.assertEqual(area.count("key: studio-pass-${{ matrix.suite.key }}-${{ steps.image.outputs.name }}"), 2)
+        suite, save = area.index('bash -ec "$SUITE"'), area.index("actions/cache/save@")
+        self.assertTrue(area.index("actions/cache/restore@") < suite < area.index("> .studio-pass") < save)
+        self.assertNotRegex(area, r"always\(\)|failure\(\)|continue-on-error", "a failed suite ends the job before the save")
+        self.assertEqual(area.count("steps.passed.outputs.cache-hit != 'true'"), 2)
 
     def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
         root = self.project()

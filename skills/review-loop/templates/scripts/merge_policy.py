@@ -28,6 +28,9 @@ Revert-and-rerun (spec P1-6): `facts["mutation"]` comes from mutation_check.py. 
 asks the builder in the stack message; when `review.mutation` is `required`, a spine change the drill could not test
 (`no_drill`, `skipped`) says so in its reasons.
 
+The waiting list (D-095): `docs/agent/waiting-tests.txt` names the `BH-` tests whose code is not written yet. Adding an id
+is spine. Taking one off is not when `facts["waiting"]` says land.py proved it; `waiting_change` names every other case.
+
 Weakened checks (D-083): `weakened` reads the diff for a skipped or deleted test, a suppression comment, a stub and an empty
 catch. Each is a doubt, so a person can waive it; `auto_on_approve` leaves it to the review.
 
@@ -45,6 +48,7 @@ import datetime as dt
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter
 from typing import Any
 
@@ -126,6 +130,17 @@ MIN_AGE_DAYS = 14
 # A behaviour tag: `BH-012` in a comment above a test or in its description, `BH012` or `BH_012` in its name.
 BH_TAG = re.compile(r"(?<![A-Z])BH[-_]?(\d{3})(?!\d)")
 # The first line of a test, per stack: Swift Testing, JUnit and Kotlin; XCTest and Go; Python; Rust; JavaScript.
+# The waiting list (D-095): the BH- ids of a phase whose tests are written and whose code is not. A listed test runs and
+# must fail. The change that builds one takes its id off; that alone is not spine when land.py proved it (`waiting`).
+WAITING_FILE = "docs/agent/waiting-tests.txt"
+WAITING_NAME = "waiting-tests"
+WAITING_ID = re.compile(r"BH-\d{3}")
+# What decides how every test runs, outside or beside the test folders. With an id off the list, a change here is a person's:
+# a fixture or a plugin can stand in for the code that is not there (the security review of 3.11.0).
+TEST_SETUP = re.compile(r"(?:^|/)(?:conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|[^/]*\.(?:config|setup)\.[^/]+"
+                        r"|[^/]*(?:set-?up[-_.]?tests?|tests?[-_.]?set-?up)[^/]*|(?:fixtures|testdata|__mocks__)/.+)$", re.IGNORECASE)
+PROVED = "proved"
+WAITING_UNPINNED = "{ids} left the waiting list, and revert-and-rerun does not say pinned ({status}): a test must fail without the code"
 TEST_START = re.compile(r"\s*(?:@(?:Parameterized)?Test\b|(?:[\w@]+\s+)*func\s+[Tt]est\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\("
                         r"|#\[(?:\w+::)?test\]|(?:it|test|specify|xit|xtest|fit)(?:\.\w+)*\s*\()")
 HEADER = ("//", "#", "/*", "*", "@", "--")  # a comment or an attribute above a test belongs to that test
@@ -266,6 +281,10 @@ def looks_only(item: dict[str, Any], ui_paths: list[str]) -> bool:
             found.append(text.rstrip())
         return found
     return not item["binary"] and kept(" -") == kept(" +")
+
+
+def is_document(path: str) -> bool:
+    return path.endswith(".md") or (path.startswith("docs/") and not CODE_PATH.search(path))
 
 
 def drill_files(files: list[str], diff_text: str, ui_paths: list[str]) -> list[str]:
@@ -416,7 +435,7 @@ def tagged_changes(item: dict[str, Any]) -> list[tuple[bool, str]]:
     tagged test. A tag that no recognised test owns (on a group such as `describe('BH-012 ...')` or `@Suite("BH-012")`,
     or above a test this check cannot parse) makes any changed line in the file count: the precision stops where it is
     unsure. In a new file everything is an addition."""
-    if item["path"].endswith(".md"):
+    if item["path"].endswith(".md") or item["path"] == WAITING_FILE:  # waiting_change judges the list
         return []
     lines = item["lines"]
     blocks = test_blocks(lines)
@@ -457,10 +476,49 @@ def tagged_test_change(item: dict[str, Any]) -> str:
     return next((why for _, why in tagged_changes(item)), "")
 
 
+def left_waiting(diff_text: str) -> list[str]:
+    """The ids this change takes off the waiting list."""
+    return sorted({text for item in diff_files(diff_text) if item["path"] == WAITING_FILE
+                   for mark, text in item["lines"] if mark == "-" and WAITING_ID.fullmatch(text)})
+
+
+def waiting_change(files: list[str], diff_text: str, proof: dict[str, str]) -> list[str]:
+    """Why a change around the waiting list is spine; empty when it touches none of it, or only takes ids off and each is
+    proved. The list only gets shorter without a person: an added id, or a test that stops running, would hide a failure."""
+    parsed = diff_files(diff_text)
+    reasons = []
+    readers = [item["path"] for item in parsed if item["path"] not in (WAITING_FILE, *LOOP_FILES) and not item["path"].endswith(".md")
+               and any(WAITING_NAME in text for _, text in item["lines"])]
+    if readers:
+        reasons.append(named("a file that reads the waiting list changes", readers))
+    folded = lambda path: unicodedata.normalize("NFD", path).casefold()  # noqa: E731
+    twins = [path for path in sorted({*files, *(item["path"] for item in parsed)}) if path != WAITING_FILE and folded(path) == folded(WAITING_FILE)]
+    if twins:  # on a disk that ignores case it is checked out over the list
+        reasons.append(named("a file has the waiting list's name but for its case", twins))
+    if WAITING_FILE not in files and all(item["path"] != WAITING_FILE for item in parsed):
+        return reasons
+    found = [item for item in parsed if item["path"] == WAITING_FILE]
+    lines = [line for item in found for line in item["lines"] if line[0] != "@"]
+    changed = [(mark, text) for mark, text in lines if mark in "+-"]
+    if len(found) != 1 or found[0]["binary"] or found[0]["added"] or found[0]["deleted"] or not changed:
+        return reasons + ["the waiting list is added, deleted or not readable in the diff"]
+    if any(mark == "+" or not WAITING_ID.fullmatch(text) for mark, text in changed):
+        return reasons + ["the waiting list changes in another way than losing whole ids"]
+    gone, left = left_waiting(diff_text), "\n".join(text for mark, text in lines if mark == " ")
+    reasons += [f"{item} is still on the waiting list" for item in gone if item in left]
+    helpers = [item["path"] for item in parsed if TEST_SETUP.search(item["path"])
+               or (TEST_PATH.search(item["path"]) and not test_blocks(item["lines"]))]
+    if helpers:
+        reasons.append(named("an id leaves the waiting list together with test setup or a test file that holds no test", helpers))
+    reasons += [f"{item} left the waiting list and that is not proved: {proof.get(item) or 'nothing ran'}" for item in gone if proof.get(item) != PROVED]
+    return reasons
+
+
 def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any],
-             cleared: dict[str, set[str]] | None = None) -> tuple[str, list[str]]:
+             cleared: dict[str, set[str]] | None = None, proof: dict[str, str] | None = None) -> tuple[str, list[str]]:
     """`spine`, `taste` or `leaf`, with the reasons. Pure: from the file list, the diff and `profile.merge` (with the
-    team's spine paths added). Nothing an agent labels changes it. `cleared` is what `delegated` took out."""
+    team's spine paths added). Nothing an agent labels changes it. `cleared` is what `delegated` took out, `proof` what
+    land.py's put-back run says of each id that left the waiting list."""
     cleared = cleared or {}
     parsed = diff_files(diff_text)
     files = sorted(set(files) | {item["path"] for item in parsed})
@@ -469,6 +527,7 @@ def classify(files: list[str], diff_text: str, merge_rules: dict[str, Any],
     if intent:
         reasons.append(named("intent files touched", intent))
     reasons += [found for found in (tagged_test_change(item) for item in parsed if item["path"] not in cleared.get("tagged", ())) if found][:5]
+    reasons += waiting_change(files, diff_text, proof or {})
     touched = [path for path in matching(files, list(merge_rules.get("spine_paths", []))) if path not in cleared.get("paths", ())]
     if touched:
         reasons.append(named("spine paths touched", touched))
@@ -852,8 +911,7 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
 
     changes = {item["path"]: found for item in parsed for found in [tagged_changes(item)] if found}
     if changes:
-        code = [path for path in every if not (TEST_PATH.search(path) or path.endswith(".md")
-                                               or (path.startswith("docs/") and not CODE_PATH.search(path)))]
+        code = [path for path in every if not (TEST_PATH.search(path) or is_document(path))]
         focused = any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text)
                       for item in parsed for mark, text in item["lines"])
         only_added = not focused and all(adds for found in changes.values() for adds, _ in found)
@@ -1012,9 +1070,10 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     diff_text = str(facts.get("diff") or "")
     # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
     rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
-    change, why = classify(files, diff_text, rules)
+    proof = dict(facts.get("waiting") or {})
+    change, why = classify(files, diff_text, rules, proof=proof)
     cleared, held = delegated(files, diff_text, rules, facts, profile)
-    kind, open_why = classify(files, diff_text, rules, cleared)  # the same, less what a live grant clears
+    kind, open_why = classify(files, diff_text, rules, cleared, proof)  # the same, less what a live grant clears
     taste = "taste" in (change, kind)  # a spine change the grant cleared is still judged by its screens
     mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
     labels = set(facts.get("labels", []))
@@ -1030,6 +1089,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         floor.append("a check is failing")
     elif checks == "none" and not facts.get("local_verify"):
         floor.append("no CI check exists and the tests did not pass on this exact commit")
+
+    if facts.get("still_waiting"):  # a release skips no test, whoever approves it
+        floor.append(str(facts["still_waiting"]))
 
     notes: list[str] = []
     constraints = facts.get("constraints") if profile.get("constraints", "none") != "none" else None
@@ -1090,6 +1152,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if facts.get("grant") and TEAM_FILE in files:
         doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
     never = never_covered(files, diff_text) if facts.get("grant") else []
+    if facts.get("slow_loop"):  # production (D-097): a slow loop makes every later change wait, so a person says it may
+        doubt.append(str(facts["slow_loop"]))
     if never:
         doubt.append(named("never delegated, so the grant does not cover it", never))
     if change == "spine":
@@ -1102,6 +1166,12 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 doubt.append(UNPINNED)
             elif mutation in NOT_DRILLED and review.get("mutation", "off") == "required":
                 doubt.append(NOT_DRILLED[mutation])
+    waited = left_waiting(diff_text)
+    if waited and change != "spine":  # a spine change asks a person already
+        notes.append(named("built and off the waiting list, each proved by putting it back", waited))
+        status = str(facts.get("drill") or "not run") if granted else mutation
+        if (granted or review.get("mutation", "off") == "required") and status != "pinned" and not unpinned:
+            doubt.append(WAITING_UNPINNED.format(ids=", ".join(waited), status=status))
     # A taste change the taste lens fails, or a new screen, is the builder's taste to judge: never the fixer's.
     taste_doubt = taste and ("taste" in failed or any(lens == "taste" for lens, _ in findings))
     screens = matching(new_files(diff_text), merge.get("ui_paths", [])) if taste else []
@@ -1176,7 +1246,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if policy == "never":
         return answer("hold", ["merge_policy is never: merging is a person's call"])
     if checks == "pending" and not floor:
-        return answer("wait", ["checks are still running"])
+        # Review does not wait for CI (3.11.0): a finding goes to the fixer now. Everything else needs both.
+        early = decide({**facts, "checks": "green"}, profile) if lens_doubt and not unpinned else {}
+        return early if early.get("decision") == "fix" else answer("wait", ["checks are still running"])
     # The label counts only on the commit that was stacked: a later push is a new change to look at.
     label_bound = HUMAN_APPROVED in labels and bool(facts.get("head")) and facts.get("stacked_head") == facts.get("head")
     if HUMAN_APPROVED in labels and not label_bound and not facts.get("approved_by_person"):

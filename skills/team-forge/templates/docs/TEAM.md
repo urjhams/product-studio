@@ -33,12 +33,14 @@ Start with 1 or 2 agents on the riskiest spike. Fan out only after the spike pas
 
 - Concurrency cap: {{CONCURRENCY}} (plan profile `{{PLAN_PROFILE}}`).
 - Budget guard at {{GUARD_PCT}}%: stop fanning out, finish the work inline, report to the builder. Claude Code waits for a usage limit's reset by itself: build no wait.
+- How to wait: a command of under ten minutes runs in the foreground with its timeout set. A longer one is started in the background by the lead, who goes on or ends the turn until it reports. Never ask again and again whether it has finished or its file is there.
+- A full suite and a browser, simulator or emulator run go through `python3 scripts/studio/studio.py heavy -- <command>`: one at a time on this machine, and what it starts ends with it.
 
 ## Checkpoints
 
 | Time | What must run | Who integrates | What is broadcast |
 |---|---|---|---|
-| <clock time> | <what must work by then> | <lead or person> | <superseding decisions, affected lanes> |
+| <date and clock time, as 2026-12-30 14:00> | <what must work by then> | <lead or person> | <superseding decisions, affected lanes> |
 
 ## Time allocation
 

@@ -2,6 +2,7 @@
 
 | Installed | What it is |
 |---|---|
+| `scripts/studio/heavy.py` (`studio.py heavy -- <command>`) | one heavy run at a time on this machine; what a run starts ends with it |
 | `scripts/studio/land.py`, `merge_policy.py`, `verdict.py` | the one way to merge, the decision as a pure function, and the verdict record |
 | `scripts/studio/mutation_check.py`, `planted_bugs.py` | revert-and-rerun and planted bugs: in production, and in event and prototype for a delegate grant |
 | `.claude/hooks/studio/` | `guard_git`, `guard_merge`, `guard_secrets`, `friction_log` |

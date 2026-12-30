@@ -94,6 +94,14 @@
       "fill": false
     },
     {
+      "src": "scripts/heavy.py",
+      "dst": "scripts/studio/heavy.py",
+      "exec": true,
+      "fill": false,
+      "answers": "seen in a builder's web project: after browser tests headless Chrome and its node process stayed alive for hours and slowed the machine, although a written rule asked for the opposite, and several full suites at once slowed each other; 2026-12-30; D-098 and D-101",
+      "kind": "convenience"
+    },
+    {
       "src": "scripts/verdict.py",
       "dst": "scripts/studio/verdict.py",
       "exec": true,
@@ -280,6 +288,8 @@
             "Bash(python3 scripts/studio/verdict.py:*)",
             "Bash(scripts/studio/land.py status:*)",
             "Bash(scripts/studio/land.py summary)",
+            "Bash(scripts/studio/land.py verify:*)",
+            "Bash(python3 scripts/studio/land.py verify:*)",
             "Bash(python3 scripts/studio/land.py status:*)",
             "Bash(python3 scripts/studio/land.py summary)"
           ]
@@ -329,6 +339,17 @@
                   "type": "command",
                   "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/studio/friction_log.py",
                   "timeout": 10
+                }
+              ]
+            }
+          ],
+          "SubagentStop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/studio/heavy.py --report",
+                  "timeout": 30
                 }
               ]
             }
@@ -548,8 +569,8 @@
       }
     },
     {
-      "name": "subagents default to sonnet",
-      "answers": "seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; code.claude.com/docs/en/sub-agents",
+      "name": "subagents default to sonnet, medium effort",
+      "answers": "seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; seen in a builder's web project: small agents ran at the lead's high effort because none was named, 2026-12-30, D-099; code.claude.com/docs/en/sub-agents",
       "kind": "convenience",
       "when": {
         "field": "state",
@@ -560,7 +581,8 @@
       },
       "add": {
         "env": {
-          "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
+          "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+          "CLAUDE_CODE_SUBAGENT_EFFORT": "medium"
         }
       }
     },

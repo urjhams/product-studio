@@ -43,7 +43,14 @@ with open(os.path.join(home, "calls.jsonl"), "a") as log:
 def fixture(name, default):
     path = os.path.join(home, name)
     return open(path).read() if os.path.exists(path) else json.dumps(default)
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["pr", "ready"]:
+    if os.path.exists(os.path.join(home, "no-drafts")):
+        sys.exit(1)
+    info = {**json.loads(fixture("pr.json", {})), "isDraft": "--undo" in args}
+    open(os.path.join(home, "pr.json"), "w").write(json.dumps(info))
+elif args[:2] == ["pr", "view"] and ".isDraft" in args:
+    print(json.dumps(json.loads(fixture("pr.json", {})).get("isDraft", False)))
+elif args[:2] == ["pr", "view"]:
     print(fixture("pr.json", {}))
 elif args[:2] == ["repo", "view"]:
     print(json.dumps({"defaultBranchRef": {"name": json.loads(fixture("default.json", "main"))}}))
@@ -126,7 +133,7 @@ class LandCase(unittest.TestCase):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
         (self.repo / "scripts/studio").mkdir(parents=True)
-        for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py", "planted_bugs.py"):
+        for name in ("land.py", "heavy.py", "merge_policy.py", "verdict.py", "mutation_check.py", "planted_bugs.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
         (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())  # land.py summary asks it for the numbers
         (self.repo / ".claude/hooks/studio").mkdir(parents=True)
@@ -1069,6 +1076,8 @@ class MutationTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
         self.assertEqual(self.status_of(done), "pinned")
+        trace = json.loads((self.repo / ".product-studio/runs.jsonl").read_text())
+        self.assertGreater(trace["drill_s"], 0)
         self.assertNotIn("A question for you", self.called("pr", "edit")[0]["body"])
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no"), "", "the drill never touches the working tree")
         self.assertTrue((self.repo / "db/schema.sql").is_file())
@@ -1151,7 +1160,7 @@ class ReportTests(LandCase):
         self.studio("rule", "Drop the table?", "no", "--approval")  # a plain no is a ruling
         done = self.script("land.py", "summary")
         self.assertEqual(done.stdout.splitlines()[0], "PASS", done.stdout)
-        self.assertIn("interrupts since the last report: 0", done.stdout, "the first report marked the interrupt as reported")
+        self.assertIn("interrupts since last report: 0", done.stdout, "the first report marked the interrupt as reported")
 
     def test_a_waiting_pull_request_quotes_its_proof(self):
         self.pr(files=[{"path": "Score.swift"}])
@@ -1221,7 +1230,7 @@ class ReportTests(LandCase):
         self.assertEqual(interrupts, 3)
         self.assertEqual(refused, 5)
         done = self.script("land.py", "summary")
-        self.assertIn("interrupts since the last report: 3", done.stdout)
+        self.assertIn("interrupts since last report: 3", done.stdout)
         self.assertIn("questions asked: 30", done.stdout)
         self.assertIn("auto-land rate: 90%", done.stdout)
 
@@ -2557,6 +2566,16 @@ class LandBranchTests(LandCase):
                          [("slice one", "landed"), ("slice three", "landed"), ("slice two", "failed")])
         self.assertIn("nothing to land", self.land("one")[1])
 
+    def test_land_and_commit_store_their_own_run(self):
+        self.lane("one", {"One.swift": "let one = 1\n"})
+        self.assertEqual(self.land("one")[0], 0)
+        shown = lambda: json.loads(self.script("land.py", "verify", "--show").stdout)  # noqa: E731
+        self.assertEqual([(item["cmd"], item["passed"]) for item in shown()], [("true", True)])
+        (self.repo / "Two.swift").write_text("let two = 2\n")
+        (self.repo / "half.txt").write_text("another agent's file\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "two", "--", "Two.swift").returncode, 0)
+        self.assertEqual(shown(), [], "the checkout held a file the commit does not")
+
     def test_a_conflict_is_refused_with_the_file_and_leaves_no_worktree(self):
         self.lane("one", {"Same.swift": "let x = 1\n"})
         self.lane("two", {"Same.swift": "let x = 2\n"})
@@ -2802,8 +2821,9 @@ class ReviewFixTests(LandCase):
         started = time.monotonic()
         with mock.patch.object(land, "GATE_TIMEOUT", 5), mock.patch.object(land, "root", return_value=self.repo):
             passed, note = land.run_commands([[sys.executable, "-c", code]])
-        self.addCleanup(os.kill, int(pid.read_text()), 9)
         self.assertLess(time.monotonic() - started, 25)
+        with self.assertRaises(ProcessLookupError, msg="what left the group ends too (D-101)"):
+            os.kill(int(pid.read_text()), 0)
         self.assertFalse(passed)
         self.assertIn("timed out after 5 seconds", note)
 
@@ -3000,6 +3020,44 @@ class TraceTests(LandCase):
         self.assertEqual(entry["verdicts"]["tests"], "pass")
         self.assertNotIn("tokens", entry, "a field land.py does not know is absent")
         self.assertNotIn("models", entry)
+
+    def test_a_landing_carries_the_seconds_of_each_gate_command_and_since_its_last_commit(self):
+        # Seen in a builder's web project: 98 trace lines, none with a duration (D-093).
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.gates.build_cmd", "true"),
+                                              studio.set_value(doc, "profile.gates.test_cmd", "sleep 0.3")))
+        sh(self.repo, "git", "commit", "-q", "--amend", "--no-edit", "--date", "2026-01-01T00:00:00Z")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(statusCheckRollup=[])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        entry = self.lines()[0]
+        self.assertEqual([(item["cmd"], item["ok"]) for item in entry["gates"]], [("true", True), ("sleep 0.3", True)])
+        self.assertGreaterEqual(entry["gates"][1]["s"], 0.3)
+        self.assertLess(entry["commit_to_landing_s"], 600, "from the committer date, not the author's")
+        self.assertNotIn("drill_s", entry, "no drill ran")
+
+    def test_a_stack_has_no_landing_time_and_a_failed_gate_is_marked(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "false"))
+        self.pr(statusCheckRollup=[])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        entry = self.lines()[0]
+        self.assertEqual([(item["cmd"], item["ok"]) for item in entry["gates"]], [("false", False)])
+        self.assertNotIn("commit_to_landing_s", entry)
+
+    def test_a_lane_worktree_writes_the_trace_of_the_main_checkout_and_reads_it(self):
+        lane = self.repo.parent / "lane"
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "worktree", "add", "-q", str(lane), "task")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        for lens in ("correctness", "tests", "security", "scope"):
+            sh(lane, sys.executable, str(lane / "scripts/studio/verdict.py"), "record", "--lens", lens, "--verdict", "pass", "--confidence", "high")
+        done = subprocess.run([sys.executable, str(lane / "scripts/studio/land.py"), "auto", "7"], cwd=lane, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertFalse((lane / ".product-studio/runs.jsonl").exists())
+        self.assertEqual(len(studio.runs(lane)), 1)
 
     def test_a_stack_is_traced_as_stacked_and_a_dry_run_or_a_wait_writes_nothing(self):
         self.pr(files=[{"path": ".github/workflows/ci.yml"}])
@@ -3440,6 +3498,192 @@ class ProtectionTests(LandCase):
         self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
 
 
+# A test runner with the strict reader of the waiting list: a listed test must fail, any other must pass.
+WAITING_RUNNER = """for t in tests/t_*.sh; do
+  id=$(sed -n 's/^# \\(BH-[0-9]*\\).*/\\1/p' "$t")
+  if [ "$STUDIO_WAITING" = skip ] && [ -z "$STUDIO_PROOF" ] && grep -qx "${id:-none}" docs/agent/waiting-tests.txt; then continue; fi
+  if grep -qx "${id:-none}" docs/agent/waiting-tests.txt; then ! sh "$t" || { echo "$id passes and is listed"; exit 1; }
+  else sh "$t" || { echo "$t fails"; exit 1; }; fi
+done
+"""
+
+
+class WaitingListTests(LandCase):
+    """D-095: an id leaves the waiting list with its code, and land.py proves it by putting the id back."""
+    LIST = "docs/agent/waiting-tests.txt"
+    PHASE = {LIST: "BH-001\nBH-002\n", "tests/run.sh": WAITING_RUNNER, "tests/t_one.sh": "# BH-001 one\ntest -f one.txt\n",
+             "tests/t_two.sh": "# BH-002 two\ngrep -q 2 two.txt 2>/dev/null\n", "tests/t_free.sh": "true\n"}
+    BUILT = {LIST: "BH-001\n", "two.txt": "2\n"}
+
+    def write(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+
+    def phase(self, **files) -> None:
+        """The contract pull request of a phase has landed on dev."""
+        sh(self.repo, "git", "switch", "-q", "dev")
+        self.write({**self.PHASE, **files})
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        studio.set_value(doc, "profile.gates.test_cmd", "STUDIO_WAITING=skip sh tests/run.sh")  # the proof runs a listed test all the same
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "the contract of the phase")  # two cases can share a base
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def auto(self, files: dict[str, str]) -> tuple[int, dict]:
+        sh(self.repo, "git", "switch", "-q", "-C", "task", "dev")
+        self.write(files)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "build two")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": name} for name in files])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        return done.returncode, json.loads(done.stdout[done.stdout.index("{"):done.stdout.index("\n}") + 2])
+
+    def test_a_built_id_leaves_the_list_and_lands_without_a_person(self):
+        self.phase()
+        code, result = self.auto(self.BUILT)
+        self.assertEqual((code, result["class"]), (0, "leaf"), result)
+        self.assertEqual(sh(self.repo, "git", "worktree", "list").count("\n"), 0, "no worktree is left")
+
+    def test_what_the_put_back_run_does_not_prove_is_a_spine_change(self):
+        cases = [("a hollow reader", {"tests/run.sh": "# waiting-tests\ntrue\n"}, self.BUILT, "still passes with BH-002 back"),
+                 ("a runner that names no test", {"tests/run.sh": WAITING_RUNNER.replace("$id passes", "one passes")}, self.BUILT, "does not name it"),
+                 ("no test on the base", {"tests/t_two.sh": "true\n"}, self.BUILT, "no test names BH-002"),
+                 ("not built", {}, {self.LIST: "BH-001\n", "two.txt": "3\n"}, "fails in a fresh worktree"),
+                 ("a new test fakes the code", {}, {self.LIST: "BH-001\n", "tests/t_a.sh": "echo 2 > two.txt\n: <<X\ndef test_a():\nX\n"}, "as they were approved")]
+        for name, base, change, word in cases:
+            with self.subTest(name):
+                self.phase(**base)
+                code, result = self.auto(change)
+                self.assertEqual((code, result["class"]), (10, "spine"), result)
+                self.assertIn(word, " ".join(result["reasons"]))
+
+    def test_where_the_drill_is_required_the_list_is_not_reverted_with_the_code(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.mutation", "required"))
+        self.phase()
+        code, result = self.auto(self.BUILT)
+        self.assertEqual((code, result["class"], result["mutation"]), (0, "leaf", "pinned"), result)
+
+    def test_the_release_branch_does_not_move_while_an_id_waits(self):
+        self.phase()
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("2 approved behaviour(s) are not built yet", done.stdout)
+        self.assertIn("Approved, not built: BH-001, BH-002.", self.script("land.py", "summary").stdout)
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(baseRefName="main", headRefName="dev")
+        self.assertNotEqual(self.script("land.py", "approved", "7").returncode, 0)
+        self.assertEqual(self.called("pr", "merge"), [], "a person's approval does not waive it")
+
+
+class WaitingListTrunkTests(WaitingListTests):
+    """The same in trunk mode, where the change lands with `commit`."""
+    MODE = ()
+    test_where_the_drill_is_required_the_list_is_not_reverted_with_the_code = None
+
+    def auto(self, files: dict[str, str]) -> tuple[int, dict]:
+        self.write(files)
+        done = self.script("land.py", "commit", "-m", "build two", "--", *files)
+        sh(self.repo, "git", "reset", "-q", "--hard")
+        sh(self.repo, "git", "clean", "-fdq")  # a refused change must not be in the next case's base
+        return {0: 0, 11: 10}[done.returncode], {"class": "leaf" if done.returncode == 0 else "spine", "reasons": [done.stdout.replace("the free gate failed", "fails in a fresh worktree")]}
+
+    def test_the_release_branch_does_not_move_while_an_id_waits(self):
+        self.phase()
+        self.record("correctness", "security")
+        report = self.script("land.py", "checkpoint").stdout
+        self.assertIn("Tagged", report)
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout)
+        self.assertIn("are not built yet", done.stdout)
+
+
+class StoredResultTests(LandCase):
+    """D-094: one test result per commit and command, stored only for a clean checkout of exactly that commit."""
+    COUNT = 'echo run >> "$FAKE_GH/runs" && true'
+    MODE = LandCase.MODE + (("profile.gates.test_cmd", COUNT),)
+
+    def runs(self) -> int:
+        path = self.fake / "runs"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def stored(self) -> list[dict]:
+        return json.loads(self.script("land.py", "verify", "--show").stdout)
+
+    def reviewed(self, **changes) -> None:
+        self.pr(**changes)
+        self.record("correctness", "tests", "security", "scope")
+
+    def test_verify_runs_once_and_the_landing_and_the_lenses_read_it(self):
+        self.assertEqual(self.stored(), [])
+        for _ in range(2):
+            done = self.script("land.py", "verify")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("not run again", done.stdout)
+        (item,) = self.stored()
+        self.assertEqual((item["sha"], item["cmd"], item["passed"], item["failures"]), (self.head, self.COUNT, True, 0))
+        self.reviewed(statusCheckRollup=[])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_dirty_checkout_stores_nothing(self):
+        for name, text in (("Score.swift", "let score = 2\n"), ("new.txt", "x\n")):
+            with self.subTest(name):
+                (self.repo / name).write_text(text)
+                done = self.script("land.py", "verify")
+                self.assertEqual(done.returncode, 11, done.stdout)
+                self.assertIn(name, done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+        self.assertEqual((self.stored(), self.runs()), ([], 0))
+
+    def test_a_run_that_changes_the_checkout_is_not_stored(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "touch left.txt"))
+        self.assertIn("Not stored", self.script("land.py", "verify").stdout)
+        self.assertEqual(self.stored(), [])
+
+    def test_another_commit_or_another_command_has_no_result(self):
+        self.script("land.py", "verify")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", self.COUNT + " "))
+        self.assertEqual(self.stored(), [], "a new commit starts empty")
+        self.script("land.py", "verify")
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_failure_stays_on_the_record_and_a_later_pass_is_run_again(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", 'test -e "$FAKE_GH/ok"'))
+        self.assertEqual(self.script("land.py", "verify").returncode, 11)
+        (self.fake / "ok").touch()
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.assertEqual((self.stored()[0]["passed"], self.stored()[0]["failures"]), (True, 1))
+        self.assertNotIn("not run again", self.script("land.py", "verify").stdout)
+
+    def test_a_stored_pass_never_lands_a_change_whose_ci_is_red_or_missing_in_production(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.ci_required", "true"))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.reviewed(statusCheckRollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.reviewed(statusCheckRollup=[])
+        self.script("land.py", "status", "7")
+        self.assertEqual(self.runs(), 2, "with no CI the tests ran again, whatever is stored")
+
+    def test_a_base_names_the_change_that_is_tested(self):
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.testing.fast_cmd", "true"),
+                                              studio.set_value(doc, "profile.testing.e2e_trigger", '["Score.swift"]')))
+        self.script("land.py", "verify", "task")
+        self.assertEqual([item["cmd"] for item in self.stored()], ["true"], "nothing changed since task")
+        self.script("land.py", "verify", "dev")
+        self.assertEqual(sorted(item["cmd"] for item in self.stored()), sorted(["true", self.COUNT]))
+        self.assertEqual(self.script("land.py", "verify", "nowhere").returncode, 1)
+
+    def test_the_landing_command_is_the_base_branchs_not_this_branchs(self):
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "true"), commit=True)
+        self.script("land.py", "verify")
+        self.assertEqual([item["cmd"] for item in self.stored()], [self.COUNT])
+
+
 class TestLoopTests(unittest.TestCase):
     """The fast loop on every landing, the full suite only when the diff matches the trigger (D-070)."""
 
@@ -3453,6 +3697,304 @@ class TestLoopTests(unittest.TestCase):
         self.assertEqual(land.test_commands(ui, ["app/page.tsx"]), ["fast", "full"], "an empty trigger is merge.ui_paths")
         self.assertEqual(land.test_commands({"gates": {"test_cmd": "full"}}, ["a.py"]), ["full"], "a 3.6.0 profile")
         self.assertEqual(land.test_commands({"gates": {"test_cmd": ""}}, ["a.py"]), [""])
+
+    def test_with_areas_a_change_runs_the_suites_it_touches_and_an_uncovered_file_runs_them_all(self):
+        """D-096. Seen in a builder's web project: the E2E suite ran for every pull request, whatever it changed."""
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: E402
+        areas = [{"name": "web", "paths": ["web/**"], "cmd": "web"}, {"name": "api", "paths": ["api/**", "shared/**"], "cmd": "api"},
+                 {"name": "both", "paths": ["shared/**"], "cmd": "both"}]
+        rules = {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", "e2e_trigger": ["**/*.tsx"], "areas": areas}}
+        for files, expected in ((["web/a.tsx"], ["fast", "web"]), (["shared/a.ts", "README.md"], ["fast", "api", "both"]),
+                                (["web/a.ts", "tools/x.py"], ["fast", "full"]), (["package.json"], ["fast", "full"]),
+                                (["docs/agent/BEHAVIORS.md", ".product-studio/runs.jsonl"], ["fast"]), (["docs/build.py"], ["fast", "full"])):
+            with self.subTest(files):
+                self.assertEqual(land.test_commands(rules, files), expected)
+        self.assertEqual(land.test_commands(rules, ["web/a.ts"], everything=True), ["fast", "full"])
+        rules["testing"]["fast_cmd"] = ""
+        self.assertEqual(land.test_commands(rules, ["web/a.ts"]), ["web"])
+        self.assertEqual(land.test_commands(rules, ["README.md"]), ["full"], "no fast loop: never nothing at all")
+
+
+class OverBudgetTests(LandCase):
+    """D-097: a slow fast loop is a note and one fix slice, and in production a doubt; slow CI is a note everywhere."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(SCRIPTS))
+        import land
+        self.land = land
+        self.addCleanup(land.SLOWEST.clear)
+
+    def rules(self, **testing) -> dict:
+        return {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", **testing}}
+
+    def test_the_slowest_files_of_four_runners(self):
+        for text, expected in (("  3.20s call     tests/test_a.py::test_x\n0.50s setup tests/test_a.py::test_x\n1.00s call tests/test_b.py::T::y\n",
+                                "tests/test_a.py 3.7 s, tests/test_b.py 1.0 s"),
+                               (" \x1b[32m✓\x1b[39m src/a.test.ts (2 tests) 1500ms\n ❯ src/b.test.ts (2 tests | 1 failed) 2s\n", "src/b.test.ts 2.0 s, src/a.test.ts 1.5 s"),
+                               ("PASS src/a.test.js (5.2 s)\nPASS src/b.test.js\n", "src/a.test.js 5.2 s"),
+                               ("ok  \texample.com/a\t1.234s\nok  \texample.com/b\t(cached)\n", "example.com/a 1.2 s"), ("Ran 3 tests\n", "")):
+            self.assertEqual(self.land.slowest_files(text), expected)
+
+    def test_both_sides_of_the_budget_and_of_twice_the_median(self):
+        for seconds, earlier, word in ((60, [], ""), (60.1, [], "over its budget"), (31, [15, 15, 15], "twice its usual 15 s"),
+                                       (30, [15, 15, 15], ""), (31, [15, 15], ""), (9, [1, 1, 1], ""), (None, [], "")):
+            trace = [{"gates": [{"cmd": "fast", "s": item, "ok": True}, {"cmd": "full", "s": 900, "ok": True}]} for item in earlier]
+            with self.subTest(seconds), mock.patch.object(self.land, "read_jsonl", lambda _: trace):
+                found = self.land.slow_loop(self.rules(), seconds)
+                self.assertTrue(word in found if word else found == "", found)
+
+    def checks(self, minutes: int) -> list[dict]:
+        return [{"status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-30T10:00:00Z", "completedAt": f"2026-12-30T{10 + minutes // 60}:{minutes % 60:02d}:00Z"}]
+
+    def test_ci_over_its_budget_is_a_note_and_a_production_pull_request_still_lands(self):
+        self.assertEqual(self.land.slow_ci({}, self.checks(10)), "")
+        self.assertEqual(self.land.slow_ci({}, [{"conclusion": "SUCCESS"}]), "", "no times, no claim")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "fixer"))
+        self.pr(statusCheckRollup=self.checks(77))
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("CI took 77 minutes, over its budget of 10", done.stdout)
+        self.assertIn("more machines last", done.stdout)
+
+    def test_a_fix_round_says_what_it_cost_and_a_first_review_does_not(self):
+        at = int(sh(self.repo, "git", "show", "-s", "--format=%ct", self.head))
+        stamp = lambda s: self.land.dt.datetime.fromtimestamp(at + s, self.land.dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        rollup = [{"name": name, "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": stamp(start), "completedAt": stamp(end)}
+                  for name, start, end in (("fast", 10, 40), ("area (web)", 10, 4512))]
+        with mock.patch.object(self.land, "root", return_value=self.repo), mock.patch.object(self.land, "git", lambda *a, **k: str(at)), \
+                mock.patch.object(self.land, "GATE_TIMES", []):
+            self.assertEqual(self.land.review_round(self.head, rollup), {"round_s": 4512, "round_cmd": {"cmd": "area (web)", "s": 4502.0}})
+            self.assertEqual(self.land.review_round(self.head, []), {}, "nothing ran, no number")
+        for rounds in (0, 1):
+            with self.subTest(rounds):
+                self.pr(statusCheckRollup=rollup)
+                self.record("correctness", "tests", "security", "scope")
+                if rounds:
+                    self.script("verdict.py", "round", "--pr", "7")
+                self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+                entry = json.loads((self.repo / ".product-studio/runs.jsonl").read_text().splitlines()[-1])
+                self.assertEqual(entry.get("round_s"), 4512 if rounds else None)
+
+    def test_in_production_a_slow_fast_loop_is_a_doubt_and_without_one_a_note(self):
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.review.leaf_doubt", "fixer"), studio.set_value(doc, "profile.testing.fast_budget_s", "0.001"),
+                                              studio.set_value(doc, "profile.testing.fast_cmd", "sleep 0.2")))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout)
+        self.assertIn("over its budget of 0.001 s", done.stdout)
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 0, "a person can waive it")
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.testing.fast_cmd", ""), studio.set_value(doc, "profile.gates.test_cmd", "sleep 0.2")))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("over its budget", done.stdout)
+
+
+class OverBudgetTrunkTests(LandCase):
+    MODE = (("profile.testing.fast_budget_s", "0.001"), ("profile.gates.test_cmd", "sleep 0.1"))
+
+    def test_a_slow_loop_lands_with_a_note_and_one_open_fix_slice(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for name in ("A.swift", "B.swift"):
+            (self.repo / name).write_text("let a = 1\n")
+            done = self.script("land.py", "commit", "-m", "a slice", "--", name)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("note: the fast loop", done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([item["lens"] for item in slices], ["fast-loop"])
+
+
+class CiSuitesTests(LandCase):
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web"}]'), ("profile.gates.test_cmd", "full"))
+
+    def suites(self, *args: str) -> list[str]:
+        done = self.script("land.py", "suites", *args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [item["name"] for item in json.loads(done.stdout)]
+
+    def test_ci_picks_the_touched_areas_and_the_full_suite_when_it_cannot_tell(self):
+        self.assertEqual(self.suites("origin/dev"), ["full"], "Score.swift is in no area")
+        (self.repo / "web").mkdir()
+        (self.repo / "web/a.ts").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "web")
+        self.assertEqual(self.suites("HEAD~1"), ["web"])
+        self.assertEqual(self.suites("HEAD"), [])
+        self.assertEqual((self.suites(), self.suites("0" * 40)), (["full"], ["full"]))
+        said = self.script("land.py", "suites", "HEAD").stderr
+        self.assertIn("area web: skipped, no changed file is in (web/**)", said, "a wrong path list can be seen")
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web", "shards": 2}]'), commit=False)
+        self.assertEqual(self.suites("HEAD~1"), ["web 1/2", "web 2/2"])
+        self.assertIn('"shard": 2, "shards": 2', self.script("land.py", "suites", "HEAD~1").stdout)
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.merge.release_branch", "live"), commit=False)
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/live", "HEAD~1")
+        self.assertEqual(self.suites("origin/live"), ["full"], "a release runs all")
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", "[]"), commit=False)
+        self.assertEqual(self.suites("HEAD~1"), [])
+
+
+class FixRoundTests(LandCase):
+    """D-096: while findings are fixed the pull request is a draft and CI runs the fast loop alone; the area suites run once,
+    on the head that may merge."""
+    DRAFTS = "on: {pull_request: {types: [ready_for_review]}}\njobs: {studio-gate: {}}\n"
+    DRAFT_RUN = [{"name": "fast", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                 {"name": "studio-gate, draft (fast loop only)", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    REAL_RUN = DRAFT_RUN + [{"name": "studio-gate", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/studio-gate.yml").write_text(self.DRAFTS)
+        sh(self.repo, "git", "add", "-A")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "fixer"))
+
+    def auto(self) -> int:
+        self.said = self.script("land.py", "auto", "7")
+        return self.said.returncode
+
+    def draft(self) -> bool:
+        return json.loads((self.fake / "pr.json").read_text())["isDraft"]
+
+    def change(self, **fields) -> None:
+        path = self.fake / "pr.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
+
+    def test_a_round_is_a_draft_and_nothing_merges_before_the_suites_ran_on_the_last_head(self):
+        self.pr(statusCheckRollup=[{"name": "fast", "status": "IN_PROGRESS", "conclusion": ""}])
+        self.record("correctness", "tests", "scope")
+        self.record("security", verdict="fail", findings=[{"severity": "high", "path": "Score.swift", "line": 1, "summary": "a leak"}])
+        self.assertEqual(self.auto(), 13, "a finding does not wait for CI")
+        self.assertIn("is a draft while", self.script("verdict.py", "round", "--pr", "7").stdout)
+        self.assertTrue(self.draft())
+        (self.repo / "Score.swift").write_text("let score = 2\n")
+        sh(self.repo, "git", "commit", "-q", "-am", "fix the leak")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.change(headRefOid=self.head, statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual((self.auto(), self.draft()), (12, False), self.said.stdout + self.said.stderr)
+        self.assertEqual((self.auto(), self.called("pr", "merge")), (12, []), "only the draft's run has reported")
+        self.change(statusCheckRollup=self.REAL_RUN)
+        self.assertEqual(self.auto(), 0, self.said.stdout)
+
+    def test_a_run_that_a_newer_one_replaced_does_not_count_and_a_cancelled_newest_one_does(self):
+        # Seen on the pull requests of 3.11.0 itself: two runs for one head, the older one cancelled.
+        self.record("correctness", "tests", "security", "scope")
+        run = lambda number, result, name: {"name": name, "status": "COMPLETED", "conclusion": result, "workflowName": "studio-gate",  # noqa: E731
+                                            "detailsUrl": f"https://github.com/o/r/actions/runs/{number}/job/1"}
+        draft = "studio-gate, draft (fast loop only)"
+        for name, checks, code in (("the newest was cancelled", [run(8, "SUCCESS", "studio-gate"), run(9, "CANCELLED", "studio-gate")], 10),
+                                   ("the older one failed", [run(8, "FAILURE", draft), run(9, "SUCCESS", "studio-gate")], 10),
+                                   ("only the cancelled one named the gate", [run(8, "CANCELLED", "studio-gate"), run(9, "SUCCESS", draft)], 12),
+                                   ("the draft's run was replaced", [run(8, "CANCELLED", draft), run(9, "SUCCESS", "studio-gate")], 0)):
+            with self.subTest(name):
+                self.pr(statusCheckRollup=checks)
+                self.assertEqual(self.auto(), code, self.said.stdout + self.said.stderr)
+
+    def test_a_loop_draft_does_not_stick_when_a_person_decides(self):
+        self.pr(statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.script("verdict.py", "round", "--pr", "7")
+        self.assertTrue(self.draft())
+        done = self.script("land.py", "approved", "7")
+        self.assertEqual((done.returncode, self.draft(), self.called("pr", "merge")), (12, False, []), done.stdout + done.stderr)
+        self.assertIn("land.py approved 7", done.stdout)
+        self.script("verdict.py", "round", "--pr", "7")
+        self.change(isDraft=False, statusCheckRollup=self.DRAFT_RUN)  # the person takes it out by hand, and later makes it a draft again
+        self.auto()
+        self.change(isDraft=True)
+        self.assertEqual((self.auto(), self.draft()), (11, True), "that draft is the person's")
+
+    def test_a_persons_own_draft_stays_one_and_a_plan_without_drafts_goes_on(self):
+        self.pr(isDraft=True, statusCheckRollup=self.DRAFT_RUN)
+        self.record("correctness", "tests", "security", "scope")
+        self.script("verdict.py", "round", "--pr", "7")
+        self.assertEqual((self.auto(), self.draft()), (11, True))
+        self.pr(statusCheckRollup=self.REAL_RUN)
+        (self.fake / "no-drafts").write_text("")
+        self.assertIn("run on every push", self.script("verdict.py", "round", "--pr", "7").stdout)
+        self.assertEqual(self.auto(), 0, self.said.stdout)
+
+    def test_without_the_new_workflow_a_round_is_as_before(self):
+        sh(self.repo, "git", "rm", "-q", ".github/workflows/studio-gate.yml")
+        self.pr()
+        self.assertEqual(self.script("verdict.py", "round", "--pr", "7").stdout.strip(), "fixer round 1 of 2")
+        self.assertEqual(self.called("pr", "ready"), [])
+
+
+class RememberedPassTests(LandCase):
+    """D-096: a pass is remembered by what the area rests on, exact hits only, and never in production or for the full suite."""
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web"}]'), ("profile.gates.test_cmd", "full"))
+
+    def key(self, **files) -> str:
+        for name, text in {"web/a.ts": "x\n", **files}.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "a change")
+        done = self.script("land.py", "suites", "origin/dev")
+        return {item["name"]: item["key"] for item in json.loads(done.stdout)}.get("web", "no web job")
+
+    def test_the_key_changes_with_what_the_area_rests_on_and_with_nothing_else(self):
+        self.edit_checkout_project(lambda doc: doc.update(state="prototype"), commit=False)
+        sh(self.repo, "git", "rm", "-q", "--cached", ".product-studio/project.json")
+        sh(self.repo, "git", "commit", "-q", "-m", "the project file is not this test's matter")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/dev", "HEAD")
+        (self.repo / ".git/info/exclude").write_text(".product-studio/\n")
+        first = self.key()
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.key(**{"notes.md": "a document\n"}), first)
+        seen = {first}
+        for name in ("web/a.ts", "web/uv.lock", "web/b.ts"):
+            seen.add(self.key(**{name: "changed\n"}))
+        self.assertEqual(len(seen), 4)
+        self.edit_checkout_project(lambda doc: doc.update(state="production"), commit=False)
+        self.assertEqual(self.key(), "", "production really runs it")
+        self.edit_checkout_project(lambda doc: doc.update(state="prototype"), commit=False)
+        self.assertEqual({item["key"] for item in json.loads(self.script("land.py", "suites").stdout)}, {""}, "never the full suite")
+
+    def test_what_every_area_rests_on(self):
+        import land
+        for path in (".nvmrc", "api/go.sum", "package-lock.json", "pnpm-lock.yaml", ".github/workflows/studio-gate.yml", "App/Package.resolved", "requirements-dev.txt"):
+            self.assertTrue(land.RESTS_ON.search(path), path)
+        for path in ("README.md", "src/block.json.ts", "docs/requirements.md"):
+            self.assertFalse(land.RESTS_ON.search(path), path)
+
+
+class AreaTests(LandCase):
+    """D-096 in trunk mode: a landing runs its area, the checkpoint runs the full suite before anything is promoted."""
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web$SHARD/$SHARDS >> \\"$FAKE_GH/ran\\"", "shards": 3}]'),
+            ("profile.testing.fast_cmd", 'echo fast >> "$FAKE_GH/ran"'), ("profile.gates.test_cmd", 'echo full >> "$FAKE_GH/ran"; test ! -e broken'))
+
+    def ran(self) -> list[str]:
+        path = self.fake / "ran"
+        lines = path.read_text().split() if path.exists() else []
+        path.write_text("")
+        return lines
+
+    def test_a_landing_runs_its_area_and_the_checkpoint_the_full_suite(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / "web").mkdir()
+        for path, expected in (("other.ts", ["fast", "full"]), ("web/a.ts", ["fast", "web1/1"])):
+            (self.repo / path).write_text("x\n")
+            done = self.script("land.py", "commit", "-m", "a slice", "--", path)
+            self.assertEqual((done.returncode, self.ran()), (0, expected), done.stdout + done.stderr)
+        self.record("correctness", "tests", "security", "scope")
+        (self.repo / "broken").write_text("")  # untracked: only the suite sees it
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual((done.returncode, self.ran()), (11, ["full"]), done.stdout + done.stderr)
+        self.assertIn("Not tagged", done.stdout)
+        (self.repo / "broken").unlink()
+        done = self.script("land.py", "checkpoint")
+        self.assertIn("Tagged checkpoint-1", done.stdout + done.stderr)
+        self.assertEqual(self.ran(), ["full"])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.10.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.11.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -172,7 +172,7 @@ scripts/studio/studio.py delegate off
 - **A changed `lock.md`** is printed at the next checkpoint with its old and new lines. The run goes on; only you edit the lock.
 - **Promotion:** `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
 - **The run:** `preflight` checks `gh`, the branches, the grant, the names in `env.example`, a test browser for a web project, the domains, the packages, the paid cap, `smoke_cmd`, that the integration mode is `trunk`, that `test_cmd` is set and the fast loop passes in a fresh worktree of the integration branch (name what such a worktree needs in `profile.gates.setup_cmd`: empty means `npm ci`, so pnpm, yarn or a Python `.venv` need it), and, for a project with interface files, a filled taste board on the integration branch. It also checks the session: Claude Code 2.1.284 or newer, automatic continue at a usage limit not turned off, and no step of a slice that the starting permission mode or a deny or ask rule would stop. That last one reads your settings files and runs nothing, so it does not see hooks, auto mode's classifier, server policy or a command an agent words differently. On success it prints how to start the session, then two things to paste: a run prompt and a `/goal` condition that ends with the grant. You type them yourself.
-- **The lead:** `profile.lead` holds its model (`fable`, or `opus`), its effort (`high`) and Ultracode (on). The printed start is `claude --model fable --effort high`, then `/effort ultracode`. The prompt asks for one workflow per lane or per check, not one for the run.
+- **The lead:** `profile.lead` holds its model (`fable`, or `opus`), its effort (`medium`) and Ultracode (on). The printed start is `claude --model fable --effort medium`, then `/effort ultracode`; for the plan and the contract pull request type `/effort high`. The prompt asks for one workflow per lane or per check, not one for the run.
 - **Several days:** Claude Code waits for a usage limit to reset and goes on by itself, so the bundle builds no wait. It does this in an interactive session on a claude.ai subscription, at most three times in a row and never for a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped.
 
 Three parts of the run are text in that prompt, held by nothing: the attempts at a failing gate, the stranger agent that walks the demo after a promotion, and the default an agent takes on a question.
@@ -228,7 +228,7 @@ A rule lives in the cheapest layer that can hold it. Every hook, agent, lint rul
 | rule auto-land allow rules (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: auto mode refused to merge a pull request no person had approved, so merges go through land.py, the one pre-approved command; 2026-11; friction.md, Blocks already known |
 | rule trunk-mode land rules (review-loop) | safety | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 landed a migration through land.py commit with an edited local project file and moved the default branch through a hand-made checkpoint tag; 2026-11-30; commit 035ef54 (independent review of P0) F1, F5 |
 | rule agent worktrees start at HEAD (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: Claude Code makes an agent's worktree from the default branch unless worktree.baseRef is head, and in trunk mode that branch is behind the integration branch; 2026-12-22; code.claude.com/docs/en/worktrees |
-| rule subagents default to sonnet (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; code.claude.com/docs/en/sub-agents |
+| rule subagents default to sonnet, medium effort (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen elsewhere: an agent with no named model runs on the session's model, the dearest one when the session leads on it; CLAUDE_CODE_SUBAGENT_MODEL sets the default, and a definition's or a spawn's model still wins; 2026-12-22; seen in a builder's web project: small agents ran at the lead's high effort because none was named, 2026-12-30, D-099; code.claude.com/docs/en/sub-agents |
 | rule promote allow rule outside trunk (review-loop) | convenience | settings rule (permission, sandbox, flag) | seen in the bundle: the independent review of P0 moved the default branch through auto_on_approve; 2026-11-30; commit 035ef54 (independent review of P0) F4 |
 | agent researcher.md (team) | convenience | agent (model review) | seen in the bundle: pages refused a fetch (403, a login wall, JavaScript-built content); 2026-11; friction.md, Blocks already known |
 | hook task_admission.py (team) | convenience | hook (deterministic check) | seen in the bundle: a blocked lane was admitted with no team file, and a Blocks line naming BH-001 did not stop a task citing BH-001; 2026-11-30; commit 035ef54 (independent review of P0) F8 |
@@ -242,7 +242,7 @@ Convenience mechanisms with no observed use are reviewed for removal at the revi
 - lint swiftlint.standard.yml (guardrails-swift)
 - lint swiftlint.ratchet (guardrails-swift)
 - rule agent worktrees start at HEAD (review-loop)
-- rule subagents default to sonnet (review-loop)
+- rule subagents default to sonnet, medium effort (review-loop)
 <!-- ledger:end -->
 
 ## Repository layout
@@ -264,6 +264,38 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.10.0
+
+Version 3.11.0 is about waiting less (D-093 to D-102). A 3.10.0 project file loads unchanged and keeps every value it sets. Update the plugin first (`claude plugin update product-studio@urjhams`).
+
+What works at once, after step 1:
+
+- **Time is measured** (D-093). Each landing records the seconds of its commands, and `studio.py metrics` shows the time from last commit to landing, the price of one review round and the slowest command.
+- **The test loops have a budget** (D-097): 60 seconds for the fast loop, 10 minutes for CI (`profile.testing.fast_budget_s`, `ci_budget_min`). Slow CI is a note in every state and holds nothing. **A slow fast loop is a doubt in `production`**: waive it, make the loop faster or set a higher number. A project with no `profile.testing.fast_cmd` gets a note only.
+- **One stored test result for each commit** (D-094): `land.py verify` runs what a commit needs once, and the tests lens reads it. A production merge still rests on CI.
+- **Review does not wait for CI** (D-096). `verdict.py round` turns the pull request into a draft while it is being fixed; `land.py auto` takes it out after the last round, so a pull request with a finding needs one more `auto`.
+- **What a run starts, it ends** (D-101). One heavy run at a time on a machine, for all your projects: a full suite, an area suite, the drill, the planted bugs. Run browser and simulator tests as `studio.py heavy -- <command>`. Leftovers of a killed run are ended by the next one; nothing is ended by its name.
+- **An agent that asks for the same thing three times** is told how to wait instead (D-098).
+- **A stale team plan says so** (D-100): `team_check.py` warns about folders no lane owns and checkpoints that have all passed.
+- **Effort is `medium` unless named** (D-099). In `event` and `prototype` the install sets `CLAUDE_CODE_SUBAGENT_EFFORT=medium`; a value already in the project's settings is kept. It needs Claude Code 2.1.315. The default of `profile.lead.effort` is `medium` now: to keep the old one, run `python3 scripts/studio/studio.py set profile.lead.effort=high`.
+
+What you turn on when you want it:
+
+- **Suites by area** (`profile.testing.areas`, D-096): only the suites a change touches run on it, and all of them before a release. Example: `python3 scripts/studio/studio.py set 'profile.testing.areas=[{"name":"web","paths":["web/**"],"cmd":"npm test --prefix web"}]'`. A changed file that no area names runs the full suite.
+- **One approval for a phase** (D-095): a contract pull request with the behaviours and their failing tests, listed in `docs/agent/waiting-tests.txt`. See [contract-pr.md](skills/team-forge/references/contract-pr.md). Nothing is promoted while the list holds an id.
+- **The new CI template**: `studio-gate.yml` in the graduate skill's `templates` folder. It runs the areas side by side, cancels a pull request's own older run and runs only the fast loop on a draft. No script edits a workflow you have. Copy it by hand; with your old one, every push runs what it ran before.
+
+In each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.10.0 project nobody edited, `git status` then shows seven scripts in `scripts/studio` (`heavy.py` is new), the hooks `_common.py`, `friction_log.py` and `guard_merge.py`, the agents `fixer`, `lens-tests` and `lens-correctness-tests`, `.claude/settings.json` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand. Then run `python3 scripts/studio/studio.py set profile.testing.ci_budget_min=10`, which writes the new defaults into `project.json`.
+2. **Land the changed files as one pull request for the builder**, into the integration branch: `scripts/studio/**` and `.claude/**` are sensitive paths. A new workflow file belongs in the same one.
+
+**To stay on 3.10.0**, skip both steps. A project runs its own copies in `scripts/studio` and `.claude`, and no update of the plugin touches them. The skills' text is then newer than those copies and names commands they do not have (`land.py verify`, `studio.py heavy`). To keep the text at 3.10.0 too, do not update the plugin, or start that project's sessions with `claude --plugin-dir <a checkout of the tag v3.10.0>`.
+
+**A project without the review-loop install**: `cp <the product-studio skill's directory>/scripts/studio.py scripts/studio/studio.py`. It gets `metrics` and `measure`; the rest needs the install.
+
+Checked in scratch folders: an event and a production project made with the 3.10.0 bundle and its review-loop install, then step 1 and a second install that changes nothing; and the new session card on a project left at 3.10.0. Step 2, the workflow and `--plugin-dir` were not run on a real repository.
 
 ## Migrating from 3.9.0
 
@@ -521,7 +553,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0 and 3.11.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -538,7 +570,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0 were ma
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0 and 3.10.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0 and 3.11.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

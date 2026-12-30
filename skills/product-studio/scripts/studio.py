@@ -894,6 +894,21 @@ def _leftovers() -> list[str]:
     return []
 
 
+def _long_chain(root: Path, repeats: list[dict[str, Any]]) -> list[str]:
+    """The longest chain of one block that ended since the last session said one, when it went on for over ten minutes."""
+    found = _retro_state(root)
+    new = [item for item in repeats if item["minutes"] > CHAIN_LONG and item["ended"] > str(found.get("chain_said", ""))]
+    if not new:
+        return []
+    try:
+        _retro_write(root, {**found, "chain_said": max(item["ended"] for item in new)})
+    except OSError:
+        pass
+    worst = max(new, key=lambda item: item["minutes"])
+    return [f"An agent asked for the same thing {worst['count']} times, for {worst['minutes']:.0f} minutes: {one_line(worst['tool'], 20)} "
+            f"`{one_line(worst['key'], 80)}`. Say how to wait in its brief (`docs/agent/TEAM.md`, How to wait)."]
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -915,6 +930,7 @@ def card(root: Path) -> str:
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")
+        lines += _long_chain(root, repeats)
     if doc["state"] == "event" and judges_missing(root):
         # D-077: a lock written before the judges line existed. The builder is asked once, now, not at submission.
         lines.append("The lock predates D-077: `live-demo.md` does not say how judges see the demo. Before other work, ask the "
@@ -2672,11 +2688,26 @@ def registries(root: Path) -> list[str]:
 
 # --- friction ---------------------------------------------------------------------
 
+CHAIN_GAP = 120  # seconds: the same block again within this is the same chain
+CHAIN_LONG = 10  # minutes: a chain over this is said at the start of the next session (D-098)
+
+
+def chain_minutes(at: list[dt.datetime]) -> tuple[float, str]:
+    """(minutes, end) of the longest run of these times with no gap over CHAIN_GAP."""
+    longest, start = (0.0, ""), None
+    for before, now_ in zip([None, *sorted(at)], sorted(at)):
+        if before is None or (now_ - before).total_seconds() > CHAIN_GAP:
+            start = now_
+        longest = max(longest, (round((now_ - start).total_seconds() / 60, 1), now_.isoformat()))
+    return longest
+
+
 def friction(root: Path) -> list[dict[str, Any]]:
-    """Blocks that happened more than once, each with the kind of fix it deserves."""
+    """Blocks that happened more than once, each with how long its longest chain went on and the kind of fix it deserves."""
     path = root / FRICTION
     counts: collections.Counter[tuple[str, str]] = collections.Counter()
     reasons: dict[tuple[str, str], str] = {}
+    when: dict[tuple[str, str], list[dt.datetime]] = collections.defaultdict(list)
     for line in path.read_text().splitlines() if path.is_file() else []:
         try:
             item = json.loads(line)
@@ -2685,6 +2716,11 @@ def friction(root: Path) -> list[dict[str, Any]]:
         key = (str(item.get("tool", "?")), str(item.get("key", ""))[:80])
         counts[key] += 1
         reasons[key] = str(item.get("reason", ""))[:200]
+        try:
+            at = dt.datetime.fromisoformat(str(item.get("ts")))
+            when[key].append(at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc))
+        except ValueError:
+            pass
     report = []
     for (tool, key), count in counts.most_common():
         if count < 2:
@@ -2692,7 +2728,8 @@ def friction(root: Path) -> list[dict[str, Any]]:
         safe = tool == "Bash" and any(key == prefix or key.startswith(prefix + " ") for prefix in SAFE_PREFIXES)
         fix = (f"allow rule candidate: Bash({key}:*)" if safe
                else "decide once: fix the cause, add a rule or a hook, or keep being asked")
-        report.append({"tool": tool, "key": key, "count": count, "last_reason": reasons[(tool, key)], "fix": fix})
+        minutes, ended = chain_minutes(when[(tool, key)])
+        report.append({"tool": tool, "key": key, "count": count, "minutes": minutes, "ended": ended, "last_reason": reasons[(tool, key)], "fix": fix})
     return report
 
 

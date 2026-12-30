@@ -84,6 +84,30 @@ class FrictionLogTests(unittest.TestCase):
         self.assertTrue(entry["reason"].startswith("PostToolUseFailure: boom bad"))
         self.assertLessEqual(len(entry["reason"]), 300)
 
+    def test_the_third_equal_failure_in_two_minutes_says_how_to_wait_and_never_blocks(self):
+        # An agent of a builder's web project read the same missing file 738 times in 123 minutes (D-098).
+        project(self.repo, {"friction_log": True})
+
+        def fail(path: str, tool: str = "Read", error: str = "File does not exist.") -> str:
+            done = run_hook(hook("friction_log.py"), {"hook_event_name": "PostToolUseFailure", "tool_name": tool,
+                            "tool_input": {"file_path": str(self.repo / path)}, "error": error}, self.repo)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout else ""
+
+        self.assertEqual([fail("out/result.json"), fail("out/result.json")], ["", ""])
+        self.assertEqual((fail("other.json"), fail("out/result.json", error="Is a directory.")), ("", ""), "another path or failure starts again")
+        said = fail("out/result.json")
+        self.assertIn("failed 3 times", said)
+        self.assertIn("foreground", said)
+        self.assertIn("failed 4 times", fail("out/result.json"))
+        self.assertEqual(friction(self.repo)[0]["key"], "out/result.json")
+        fail("a/" * 60 + "the-name.json")
+        self.assertTrue(friction(self.repo)[-1]["key"].endswith("the-name.json"))
+        log = self.repo / ".product-studio/friction.jsonl"
+        old = [json.dumps({**json.loads(line), "ts": "2026-01-01T00:00:00+00:00"}) for line in log.read_text().splitlines()]
+        log.write_text("\n".join(old) + "\n")
+        self.assertEqual(fail("out/result.json"), "", "only what happened within two minutes counts")
+
     def test_gate_off_is_a_noop(self):
         project(self.repo, {"friction_log": False})
         run_hook(hook("friction_log.py"), {"hook_event_name": "PermissionDenied", "tool_name": "Bash",

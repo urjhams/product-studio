@@ -120,7 +120,7 @@ Every agent definition names a model and an effort. The tier is chosen before th
 task branch -> local gates (format, secrets, build and tests)
             -> pull request into the integration branch
             -> review lenses, each in a fresh context, each recording a verdict for the exact commit
-            -> fixer, 2 rounds by default, at most 3
+            -> fixer, then the lenses that failed, on the fix alone: 2 rounds in production, 1 at an event or in a prototype, at most 3
             -> scripts/studio/land.py auto <pr>
                  merge   every condition holds
                  stack   a doubt: needs-human, the body says why and how to run it, next task
@@ -152,6 +152,12 @@ Other `land.py` commands: `inbox` reads your comments on waiting pull requests a
 
 An automatic merge needs all of these: green checks (or tests that passed on the exact commit), every lens passed, no open finding of medium severity or higher, a diff under the size limit, no sensitive path and no spine change, no weakened check (a skipped or deleted test, a suppression comment, a stub, an empty catch), two lenses with high confidence, the taste lens on a UI change, and the integration branch as base.
 
+**Rounds end** (3.13.0, D-105). Round 1 is every lens on the whole diff; `land.py lenses <pr>` prints what a later round runs. After round 1 a new finding blocks only when it comes with steps, a second lens agent saw it, and it is high or lies in what the fix changed. The rest become fix slices with their reason, and every report counts the open ones. At an event and in a prototype the pull request lands after one fixer round when nothing high is left and `profile.gates.smoke_cmd` passes on that commit; without a smoke test it is held. A change with more product lines than the size limit is split before the first lens.
+
+**Slow browser and simulator tests run once per commit.** Name them in an area of `profile.testing.areas`: `"slow": {"files": ["web/e2e/**"], "cmd": "npx playwright test {file}"}`. `land.py verify` stores the result of each file and every agent reads it. A round runs the files of the areas it touched; `land.py verify --all` runs the rest before the merge. A stored failure is never a pass.
+
+**Invariants have a test.** Each one in `CONTRACTS.md` has an `INV-` id, the name of its test and one planted bug that the test must catch. `team_check.py --invariants` names what is missing: a warning at an event and in a prototype, a failure in production.
+
 Never, in any state: a force push to a shared branch, work on the default branch, a merge with a failing check, a merge of anything labelled `needs-human` without you, a verdict recorded by the session that wrote the code, or a hook edited to get a merge through.
 
 ## Delegate mode
@@ -169,6 +175,7 @@ scripts/studio/studio.py delegate off
 - **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
 - **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**` (your taste board and `reference/` design are in it), `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A change to one of them is held though nothing else doubts it; in the completion bar only a row's Status and Evidence cells are the run's to change. A failing check never merges, and no `needs-human` label is removed.
 - **In production** (3.13.0) a grant is off until you give one, ends after 14 days at most, and covers the integration branch only: `--scope release` is refused. It clears only what can be taken back: `CONTRACTS.md` and `BEHAVIORS.md`, an added `BH-` test and npm packages, each under the conditions above. Migrations, stored data, schemas, permissions, an edited or deleted `BH-` test and a new screen wait for you as before. A grant ends with the state it was given in, so production starts without one. It needs no run prompt: `land.py auto <pr>` reads it.
+- **What this cannot stop:** an agent that uses your GitHub login. GitHub sees one person, so with that login an agent can approve, label or merge as you, or push a grant. The hooks and permission rules stop the commands they know, not every way to reach GitHub. Real control is an identity of its own for the agent (a machine user or a GitHub App with no right to approve), and a rule on `dev` and `main` that asks for your review of the paths a grant never clears (CODEOWNERS with "Require review from Code Owners"). The bundle does not set this up.
 - **Nothing it clears is silent:** the promotion question (in production, the promotion pull request) lists every change a grant cleared, one line each. A changed contract is told at once with its old and new lines, the lanes that build on it and the commands that take it back; the next work in those lanes starts from the new contract or does not land.
 - **An agent may ask, not give:** `studio.py delegate request --until <date> --why "..."` opens a pull request that changes only the grant and always waits for you. An agent may run `delegate off` at any time, and `studio.py trust --escaped` ends the grant too.
 - **New screens** (event and prototype) are cleared with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
@@ -372,7 +379,7 @@ Checked once in a scratch folder: a production, an event and a prototype project
 Version 3.8.1 fixes two bugs in the delivery half (D-074, D-075) and adds no field. Update the plugin first (`claude plugin update product-studio@urjhams`). What a 3.8.0 project meets:
 
 - **The auto-land rate can fall, with nothing wrong in the project.** A pull request a person approved was counted as a landing by the policy, in `studio.py metrics` and in the trust ramp. Now only the policy's own landings count. An old `runs.jsonl` is read the same way wherever it shows that the pull request was stacked first.
-- **`review.fixer_rounds` is a whole number from 0 to 3**, 2 by default. A saved higher number is read as 3, with one line that says so. A negative number or a word stops the project file from loading, with a message that names the field: correct it by hand in `.product-studio/project.json`.
+- **`review.fixer_rounds` is a whole number from 0 to 3**, 2 by default (since 3.13.0: 1 at an event and in a prototype). A saved higher number is read as 3, with one line that says so. A negative number or a word stops the project file from loading, with a message that names the field: correct it by hand in `.product-studio/project.json`.
 - **`verdict.py round --limit` only lowers the project's limit.** A script of yours that raised it gets the project's number.
 
 Then in each project, from its root:

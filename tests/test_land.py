@@ -821,7 +821,7 @@ class LandTests(LandCase):
 
     def leaf_doubt_goes_to_the_fixer(self) -> None:
         """Production's setting on the base branch, where the policy is read."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
+        self.change_base_project(lambda doc: (doc.update(state="production"), doc["profile"]["review"].update(leaf_doubt="fixer", fixer_rounds=2)))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
@@ -867,6 +867,8 @@ class LandTests(LandCase):
     def test_a_spine_change_posts_a_low_finding_and_one_outside_the_diff(self):
         """D-004: on a spine change no filter applies; every finding reaches the builder, one per message."""
         self.pr(files=[{"path": "db/schema.sql"}])
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a nit", "path": "db/schema.sql"},
                                        {"severity": "high", "summary": "elsewhere", "path": "App/Other.swift"}])
@@ -899,11 +901,13 @@ class LandTests(LandCase):
     def test_without_a_fixer_no_retro_log_and_no_ticket_is_written(self):
         """D-004, narrowed to production: a prototype keeps every finding on the pull request."""
         self.pr()
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift"},
                                                        {"severity": "high", "summary": "elsewhere", "path": "App/Parser.swift"}])
         done = self.script("land.py", "auto", "7")
-        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertNotIn("gh issue create", done.stdout)
         self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
         self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
@@ -3578,6 +3582,8 @@ class TraceTests(LandCase):
 
 
 class VerdictTests(LandCase):
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
+
     def test_a_pass_cannot_carry_a_blocking_finding(self):
         (self.fake / "f.json").write_text(json.dumps([{"severity": "high", "summary": "unchecked input"}]))
         done = self.script("verdict.py", "record", "--lens", "security", "--verdict", "pass", "--confidence", "high", "--findings", str(self.fake / "f.json"))
@@ -4410,6 +4416,7 @@ class LaterRoundTests(LandCase):
 class FixRoundTests(LandCase):
     """D-096: while findings are fixed the pull request is a draft and CI runs the fast loop alone; the area suites run once,
     on the head that may merge."""
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
     DRAFTS = "on: {pull_request: {types: [ready_for_review]}}\njobs: {studio-gate: {}}\n"
     DRAFT_RUN = [{"name": "fast", "status": "COMPLETED", "conclusion": "SUCCESS"},
                  {"name": "studio-gate, draft (fast loop only)", "status": "COMPLETED", "conclusion": "SUCCESS"}]

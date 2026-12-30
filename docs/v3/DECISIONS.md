@@ -1528,6 +1528,7 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Against agent-skills 0.6.21, shown and approved with the plan:** its build skill runs the full suite for each task. Its CI skill recommends path filters over ten minutes. The full suite still runs before anything is released.
 - **Limit:** the areas are the builder's claim about what a file can break. A break across two areas shows at the checkpoint or the promotion, not at the landing.
 - **CI:** the template `studio-gate.yml` runs the fast loop on every push and each touched area's suite in a job of its own, picked by `land.py suites` before any code of the pull request runs. `studio-gate` stays the one required check: red unless the fast loop passed and every area passed or none was touched. `ci-gate` never edits a workflow, so a project that has one keeps it, and copies the job `area` and the job `studio-gate` when it sets areas.
+- **The builder's additions (2026-12-30), after one CI step of that project took 4,502 seconds on every push:** a new push cancels the older run of the same pull request, and no run of a branch is ever cancelled (3.10.0 cancelled the integration branch's older run). A skipped area is named in the log of the pick step with its paths, so a wrong list shows. An area may carry `"shards"`, 1 to 20: CI runs it on that many machines and its command reads `$SHARD` and `$SHARDS`; everywhere else both are 1.
 
 ## D-097 3.11.0 item 2: the test loops have a time budget (2026-12-30)
 

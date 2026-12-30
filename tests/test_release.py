@@ -475,6 +475,8 @@ class ProjectGateTest(unittest.TestCase):
         self.assertEqual(re.findall(r"^  ([a-z-]+):$", text.split("\njobs:\n")[1], re.M), ["fast", "area", "studio-gate"])
         self.assertLess(text.index("id: pick"), text.index('bash -ec "$build"'), "picked before the pull request's code runs")
         self.assertIn("needs: [fast, area]\n    if: always()", text)
+        self.assertIn("group: studio-gate-${{ github.event.pull_request.number || github.run_id }}\n  cancel-in-progress: true", text, "a branch's run is never cancelled")
+        self.assertIn("SHARDS: ${{ matrix.suite.shards }}", text)
         step = textwrap.dedent(text.rsplit("run: |\n", 1)[1])
         for fast, area, code in (("success", "success", 0), ("success", "skipped", 0), ("success", "failure", 1), ("failure", "skipped", 1),
                                  ("success", "cancelled", 1), ("cancelled", "skipped", 1)):

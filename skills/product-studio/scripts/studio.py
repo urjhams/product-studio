@@ -345,11 +345,12 @@ def check_areas(areas: Any) -> None:
     """Refuse a list of test areas a landing or a CI job could not run: a bad one would test nothing and say so nowhere."""
     text = lambda value: isinstance(value, str) and value.strip()  # noqa: E731
     if not isinstance(areas, list) or not all(
-            isinstance(item, dict) and set(item) == {"name", "paths", "cmd"} and text(item["cmd"])
+            isinstance(item, dict) and set(item) - {"shards"} == {"name", "paths", "cmd"} and text(item["cmd"])
+            and type(item.get("shards", 1)) is int and 1 <= item.get("shards", 1) <= 20 and item["name"] != "full"
             and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(item["name"])) and isinstance(item["paths"], list) and item["paths"]
             and all(text(path) for path in item["paths"]) for item in areas):
         raise ValueError('invalid testing.areas (expected a list of {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}; '
-                         "a name is lower-case letters, digits and hyphens)")
+                         "a name is lower-case letters, digits and hyphens, and not full; an optional \"shards\", 1 to 20, splits it over that many CI jobs)")
     names = [item["name"] for item in areas]
     if len(set(names)) != len(names):
         raise ValueError("invalid testing.areas: two areas have the same name")

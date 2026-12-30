@@ -1582,3 +1582,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Seen in a project:** a builder's web project worked for days on a plan whose checkpoints had all passed, with product folders no lane owned, and `team_check.py` said it was fine.
 - **Built:** `team_check.py` warns, and still exits 0, about tracked product files that no lane owns, by folder, and about a plan whose checkpoints all lie in the past. Files in the root, documents, `docs/`, dot folders and `scripts/studio/` are the lead's and are not counted.
 - **Limit:** a checkpoint is dated only when its row holds a date. The template asks for one now; a plan with clock times alone gets no such warning.
+
+## D-102 Version 3.11.0 (2026-12-30)
+
+- **What is in it:** D-093 to D-101, the nine items of the builder's order "less waiting".
+- **Why a minor version:** new commands (`land.py verify` and `suites`, `studio.py heavy` and `measure`), new settings under `profile.testing`, and new rules. A 3.10.0 project file loads unchanged and keeps what it sets.
+- **What a project meets without asking for it:** a slow fast loop is a doubt in production, where `fast_cmd` is set; a fix round is a draft where the new workflow is in place; the default effort of the lead is `medium`. Areas, the contract pull request and the new workflow are turned on by hand. A project that does not run the install again stays on its 3.10.0 copies.
+- **Reviews:** a security review of the waiting list (D-095) reported two ways round it, and one release review of the whole range reported seven faults, none high or critical. All nine are fixed, each with a test. No review of the fixes of the release review ran.
+- **What still gets past:** the limits named in each decision. No real session, no Actions run and no real simulator has shown any of it yet (`results.md`).

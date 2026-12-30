@@ -317,6 +317,12 @@ def completion_problems(text: str, first_value: float | None = None, launch: boo
     if "BH-012" not in {row[0] for row in rows} | set(reasons):
         problems.append("completion-bar.md has no BH-012, the Win state: given the user finishes the hero flow, when the result arrives, "
                         "then a visible success state with the next step; add the row, or list BH-012 under Not applicable with a reason")
+    if "<!-- Bar 3.13.0:" in text:  # a bar locked before 3.13.0 has no such line and keeps its rows (D-105)
+        for bid, state, when in (("BH-013", "Comes back", "the app is closed, killed or updated, then opened again"),
+                                 ("BH-014", "Twice or interrupted", "an action is pressed twice, sent to the background or loses its connection"),
+                                 ("BH-015", "Someone else's data", "one account asks for another's item by its id")):
+            if bid not in {row[0] for row in rows} | set(reasons):
+                problems.append(f"completion-bar.md has no {bid}, {state} ({when}): add the row, or list {bid} under Not applicable with a reason")
     marked = {row[0] for row in rows if any("not applicable" in cell.lower() for cell in row)}
     for bid in sorted(marked | set(reasons)):
         if blank(reasons.get(bid, "")):

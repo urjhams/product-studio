@@ -281,6 +281,54 @@ def split_first(diff_text: str, merge_rules: dict[str, Any]) -> str:
             "behaviour with its test, and lands on its own") if size > limit else ""
 
 
+def near(item: dict[str, Any], other: dict[str, Any]) -> bool:
+    """The same place: the same file, and lines a fix can have moved. A finding with no line is the whole file."""
+    lines = [found.get("line") for found in (item, other)]
+    return bool(item.get("path")) and finding_path(item["path"]) == finding_path(other.get("path") or "") \
+        and (not all(type(line) is int for line in lines) or abs(lines[0] - lines[1]) <= 10)
+
+
+def in_the_fix(item: dict[str, Any], fix_lines: dict[str, Any]) -> bool:
+    """Whether the finding points at what the fixes changed. One that names no file is taken as theirs: it may block."""
+    if not item.get("path"):
+        return True
+    spans = fix_lines.get(finding_path(item["path"]))
+    return spans is not None and (type(item.get("line")) is not int or any(start - 3 <= item["line"] <= end + 3 for start, end in spans))
+
+
+def after_round_one(facts: dict[str, Any], blocking: list[Any]) -> tuple[list[Any], list[Any], list[dict[str, Any]], list[Any]]:
+    """(what blocks, what of it no second reader has read, what becomes a fix slice, what failed twice in one place) (D-105).
+    Answers: in a builder's web project about nine in ten findings after the first round were medium, and one pull request took
+    twelve rounds. A high security finding blocks at once, always. land.py gives `earlier` (each lens's findings of the rounds
+    before) and `fix_lines`; without them, or for a lens that had not read this change, everything blocks as in round 1."""
+    earlier, lines = facts.get("earlier"), facts.get("fix_lines")
+    if not isinstance(earlier, dict) or not isinstance(lines, dict):
+        return blocking, [], [], []
+    blocks, unread, later, twice = [], [], [], []
+    for found in blocking:
+        lens, _, item = found
+        before = [other for other in earlier.get(lens, []) if near(item, other)]
+        same = any(other["summary"] == item["summary"] for other in earlier.get(lens, []))  # said again, flag or no flag
+        high, why = item.get("severity") in ("high", "critical"), ""
+        if (lens == "security" and high) or lens not in earlier or same or (item.get("open") is True and before):
+            pass
+        elif not str(item.get("steps") or "").strip():
+            why = "found after round 1, with no input or steps that show it"
+        elif not high and not in_the_fix(item, lines):
+            why = "medium, found after round 1 in code round 1 had read"
+        elif item.get("second") == "pass":
+            why = "a second reader followed the steps and did not see it"
+        elif item.get("second") != "fail":
+            unread.append(found)
+        if why:
+            later.append({"lens": lens, **item, "why": why})
+            continue
+        blocks.append(found)
+        if before:
+            twice.append(found)
+    return blocks, unread, later, twice
+
+
 def required_lenses(profile: dict[str, Any], files: list[str], grant: Any = None) -> list[str]:
     """The profile's lenses, taste only when a file is UI. Under a live grant the tests lens counts too: nothing is
     rewritten, so the project's own list is back when the grant ends."""
@@ -1218,6 +1266,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     inside = lambda lens, item: not routed or lens == "taste" or not item.get("path") or finding_path(item["path"]) in files  # noqa: E731
     tickets = [{"lens": lens, **item} for lens, _, item in every if item.get("severity") in BLOCKING_SEVERITIES and not inside(lens, item)]
     blocking = [(lens, index, item) for lens, index, item in every if item.get("severity") in BLOCKING_SEVERITIES and inside(lens, item)]
+    blocking, unread, later, twice = after_round_one(facts, blocking)
     for lens in list(failed):  # a lens whose every finding of medium or higher lies outside the diff no longer fails
         if any(name == lens for name, _, item in every if item.get("severity") in BLOCKING_SEVERITIES) and lens not in {name for name, _, _ in blocking}:
             failed.remove(lens)
@@ -1229,7 +1278,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         lens_doubt.append(f"lens did not pass: {', '.join(failed)}")
     if findings:
         lens_doubt.append(f"{len(findings)} open finding(s) of medium severity or higher")
+    if twice:
+        lens_doubt.append("failed twice in one place, so no third patch: " + ", ".join(sorted({str(item["path"]) for _, _, item in twice}))
+                          + ". A fresh agent gets that finding alone, or the part comes out and becomes a fix slice")
     doubt += lens_doubt
+    notes += [f"not blocking, a fix slice: {item['lens']}: {item['summary']} ({item['why']})" for item in later]
+    # A high security finding, or any other that blocks already, does not wait for the second reader.
+    second = "no second reader has looked at " + "; ".join(f"{lens} finding {index + 1} ({item['summary']})" for lens, index, item in unread) \
+        + ": start another lens agent than the one that found it" if unread and len(unread) == len(blocking) else ""
     # 3.10.0: under a live grant the product code must be pinned by a test (facts["drill"], land.py's own run).
     granted = bool(facts.get("grant")) and facts.get("base_kind", "integration") == "integration" \
         and not facts.get("diff_missing") and not facts.get("files_missing")
@@ -1313,8 +1369,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         if size > limit:
             doubt.append(f"the diff is {size} lines, over the limit of {limit}")
         doubt += weakened(diff_text)
+        settled = {item["lens"] for item in later} - set(failed)
         confident = [lens for lens, verdict in verdicts.items()
-                     if verdict.get("verdict") == "pass" and verdict.get("confidence") == "high"]
+                     if (verdict.get("verdict") == "pass" or lens in settled) and verdict.get("confidence") == "high"]
         needed = int(merge.get("min_high_confidence", 2))
         if len(confident) < needed:
             doubt.append(f"{len(confident)} lens(es) report high confidence, {needed} needed")
@@ -1330,7 +1387,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 "class": change, "messages": spine_messages(facts) if change == "spine" else [], "mutation": mutation,
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if taste and decision == "merge" else "",
-                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets, "cleared": list(waived)}
+                "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets, "cleared": list(waived),
+                **({"slices": later} if later and decision in ("merge", "stack", "hold") else {})}
 
     if policy not in POLICIES:
         return answer("hold", [f"unknown merge_policy: {policy}"])
@@ -1338,6 +1396,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", ["merge_policy is never: merging is a person's call"])
     if checks == "pending" and not floor:
         # Review does not wait for CI (3.11.0): a finding goes to the fixer now. Everything else needs both.
+        if second and not facts.get("approved_by_person"):
+            return answer("wait", [second])
         early = decide({**facts, "checks": "green"}, profile) if lens_doubt and not unpinned else {}
         return early if early.get("decision") == "fix" else answer("wait", ["checks are still running"])
     # The label counts only on the commit that was stacked: a later push is a new change to look at.
@@ -1354,6 +1414,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         return answer("hold", ["labelled needs-human: it waits for a person"] + doubt)
     if not verdicts and not facts.get("fix_rounds") and policy != "auto_on_approve" and product_lines(diff_text) > int(merge.get("max_diff_lines", 400)):
         return answer("hold", [split_first(diff_text, merge)])
+    if second:
+        return answer("wait", [second])
     if policy == "ask":
         # Asking is this script's job, not a permission setting's: nothing lands without a person's go.
         return answer("hold", (doubt or ["every condition holds"]) + ["merge_policy is ask: it lands when a person says so"])
@@ -1372,13 +1434,13 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         left = [item for lens, item in findings if lens == "taste"] or [{"severity": "medium", "summary": "the taste lens failed this change"}]
         left += [{"lens": "tests", "severity": "medium", "summary": asked}] if unpinned else []
         return {**answer("hold", doubt + [f"the fixer used {used} of {limit} round(s) and the taste finding remains: it becomes "
-                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left}
+                                          "a fix slice and the run goes on, with nothing to wait for"]), "slices": left + later}
     # An unpinned change goes back to the test agent as a fix slice, never to the builder, with the tests lens's findings.
     absent = [f"no verdict on this commit from: {', '.join(missing)}"] if missing == ["tests"] else []
     if unpinned and kind != "spine" and set(failed) <= {"tests"} and all(lens == "tests" for lens, _ in findings) \
             and set(doubt) <= {unpinned, *lens_doubt, *absent}:
         slices = [{"lens": "tests", "severity": "medium", "summary": asked}, *[{"lens": lens, **item} for lens, item in findings]]
-        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices}
+        return {**answer("hold", doubt + ["it becomes a fix slice for the test agent and the run goes on"]), "slices": slices + later}
     if policy in STACKING and change != "spine" and not taste_doubt and fixer_route(review) and set(doubt) <= set(lens_doubt):
         used, limit = int(facts.get("fix_rounds", 0)), round_limit(review)
         if used >= limit:

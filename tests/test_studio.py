@@ -1336,6 +1336,7 @@ class DelegateTests(unittest.TestCase):
         (self.root / "scripts/studio").mkdir(parents=True, exist_ok=True)
         for name in studio.PROOF_SCRIPTS:  # what the review-loop install puts there
             (self.root / name).write_text("# installed\n")
+        shutil.copy(ROOT / "skills/review-loop/templates/scripts/land.py", self.root / studio.LAND_SCRIPT)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "setup")
         self.git("push", "-q", "origin", "main")
@@ -1363,7 +1364,7 @@ class DelegateTests(unittest.TestCase):
                          [".product-studio/project.json", "docs/agent/DECISIONS.md"])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/dev"))
         self.assertEqual(self.doc()["profile"]["delegate"], {"until": self.UNTIL, "paid_cap_usd": 20.0,
-                         "packages": ["zod", "@types/node"], "domains": ["api.example.com"]})
+                         "packages": ["zod", "@types/node"], "domains": ["api.example.com"], "scope": "integration"})
         self.assertIn("## D-001", (self.root / "docs/agent/DECISIONS.md").read_text())
         self.assertIn(f"grant is on until {self.UNTIL}", run("card", cwd=self.root).stdout)
         self.assertIn(self.UNTIL, studio.render_pin(self.doc(), studio.granted(self.root, self.doc())))
@@ -1442,6 +1443,36 @@ class DelegateTests(unittest.TestCase):
                 self.git("push", "-q", "origin", "dev")
         self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
 
+    def test_a_narrow_grant_is_refused_while_origins_land_py_would_promote_anyway(self):
+        (self.root / studio.LAND_SCRIPT).write_text("# 3.11.0: every live grant promotes\n")
+        self.git("commit", "-q", "-am", "an old land.py")
+        self.git("push", "-q", "origin", "dev")
+        self.refused(*self.ON, says="run the review-loop install again")
+        self.refused(*self.ON, "--scope", "integration", says="land.py")
+        done = run(*self.ON, "--scope", "release", cwd=self.root)
+        self.assertEqual(done.returncode, 0, "the old copy does what this scope says: " + done.stdout)
+
+    def test_the_scope_is_what_the_builder_types_for_and_what_the_log_card_and_pin_say(self):
+        doc = self.doc()
+        studio.set_value(doc, "state", "event")
+        studio.recompile(doc)
+        studio.save(self.root, doc)
+        self.git("commit", "-q", "-am", "an event")
+        self.git("push", "-q", "origin", "dev")
+        waits, moves = "`main` waits for you", "`land.py checkpoint` promotes to `main`"
+        for args, says, other in (((), waits, moves), (("--scope", "release"), moves, waits)):
+            with self.subTest(args):
+                done = run(*self.ON, *args, cwd=self.root)  # the terminal's own output: what is read before the word
+                self.assertEqual(done.returncode, 0, done.stdout)
+                self.assertEqual("judges open `main`" in done.stdout, not args)
+                for text in (done.stdout, (self.root / "docs/agent/DECISIONS.md").read_text().rsplit("## D-", 1)[1]):
+                    self.assertIn(says, text)
+                    self.assertNotIn(other, text)
+        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        for text in (run("card", cwd=self.root).stdout, studio.render_pin(self.doc(), studio.granted(self.root, self.doc()))):
+            self.assertIn("It covers the integration branch only: `land.py checkpoint` never moves the default branch.", text)
+            self.assertNotIn("checkpoint` promotes", text)
+
     def test_delegate_on_needs_a_terminal_and_the_typed_word(self):
         head = self.git("rev-parse", "HEAD")
         argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(self.root), *self.ON]
@@ -1470,7 +1501,7 @@ class DelegateTests(unittest.TestCase):
         count = self.root / ".git/studio/live-failures"
         count.parent.mkdir(exist_ok=True)
         count.write_text("2\n")
-        self.assertEqual(run(*self.ON, cwd=self.root).returncode, 0)
+        self.assertEqual(run(*self.ON, "--scope", "release", cwd=self.root).returncode, 0)
         self.assertFalse(count.exists())
         grant = studio.granted(self.root, self.doc())
         says = "The grant is the builder's approval for the default branch: `land.py checkpoint` promotes."
@@ -1503,6 +1534,7 @@ class DelegateTests(unittest.TestCase):
         import merge_policy
         cases = [("event", grant, True), ("prototype", grant, True), ("production", grant, False),
                  ("event", {**grant, "until": "2000-01-01T00:00:00Z"}, False), ("event", {**grant, "until": "2099-01-01T00:00:00"}, False),
+                 *(("event", {**grant, "scope": scope}, scope in ("integration", "release")) for scope in ("integration", "release", "all", None, [])),
                  ("event", {**grant, "paid_cap_usd": True}, False), ("event", {**grant, "packages": "zod"}, False), ("event", None, False)]
         for state, found, live in cases:
             for function in (studio.live_grant, merge_policy.live_grant):
@@ -1670,7 +1702,7 @@ class PreflightTests(unittest.TestCase):
         self.ready()
         code, out = self.preflight()
         self.assertEqual(code, 0, out)
-        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so nothing is promoted until it is", out)
+        self.assertIn("docs/agent/mutants.json is not on origin/dev yet, so no promotion is recommended until it is", out)
         self.commit({"docs/agent/mutants.json": "{}"})
         self.assertNotIn("is not on origin/dev yet", self.preflight()[1])
 
@@ -1680,6 +1712,22 @@ class PreflightTests(unittest.TestCase):
         code, out = self.preflight()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL integration.mode is trunk", out)
+
+    def test_a_narrow_grant_leaves_promotion_out_of_the_run_and_out_of_its_goal(self):
+        self.ready()
+        code, out = self.preflight()
+        self.assertEqual(code, 0, out)
+        prompt, goal = out.split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertIn("Never run `land.py promote`", prompt)
+        self.assertIn("the app run from the integration branch", prompt)
+        for never in ("and promote with", "After each promotion", "public address"):
+            self.assertNotIn(never, prompt)
+        self.assertNotIn("promoted", goal.split("\n\n")[0], "a goal the run cannot reach never ends")
+        self.assertEqual(run(*DelegateTests.ON, "--scope", "release", cwd=self.root).returncode, 0)
+        prompt, goal = self.preflight()[1].split("\nPaste this as the run prompt:\n\n")[1].split("\n/goal ")
+        self.assertIn("After each promotion", prompt)
+        self.assertNotIn("Never run", prompt)
+        self.assertIn("the integration branch was promoted", goal)
 
     def test_the_run_prompt_says_what_is_exempt_from_test_first(self):
         prompt = studio.run_prompt({"until": DelegateTests.UNTIL, "paid_cap_usd": 0, "packages": [], "domains": []})

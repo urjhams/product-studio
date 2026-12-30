@@ -2,7 +2,7 @@
 
 Five skills that take one builder from "I have a hackathon or an MVP to build" to a product that demos itself, on a codebase that was reviewed and merged, with as little waiting on the builder as possible.
 
-It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.11.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
+It was built from one lost hackathon. The product worked and was measured carefully, and it still did not win: the track fit was weak, the value was invisible, nothing was borrowed, and the demo story got two hours at the end. Version 2 turns those lessons into steps a script can check. Version 3 (3.0.0, now 3.12.0) adds a project state for a prototype, trunk mode for fast states, a spine and leaf split so the builder rules only on what matters, isolation rules, and a run trace. [docs/v3/results.md](docs/v3/results.md) says what each layer was tested on and what was not verified.
 
 ## The path
 
@@ -22,7 +22,7 @@ What is different from "ask an agent to brainstorm and build":
 - **A field expert on demand.** Name the field, and the skill writes an agent with that profession's working life to research it and give a sourced verdict.
 - **The demo is the spec.** The lock is a live demo script and a completion bar for one hero flow. Slides are not the pitch.
 - **Your taste is a checkable bar.** A taste board of yes or no statements that a review lens holds every UI change against.
-- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve, and a delegate grant you turn on is that approval ([Delegate mode](#delegate-mode-event-and-prototype)).
+- **The merge is decided by a script.** What passes every condition lands on the integration branch. What does not is stacked, labelled `needs-human`, and summarised once. The default branch moves only when you approve, and a delegate grant with `--scope release` is that approval ([Delegate mode](#delegate-mode-event-and-prototype)).
 - **Usage is a budget.** A plan profile caps how many agents run at once and which model tier each role gets. Nothing assumes the large plan.
 
 ## Install
@@ -84,10 +84,10 @@ The state says how much rigor a project carries. It is set before any brainstorm
 | UI proof (`review.ui_proof`): a screenshot or recording under `docs/agent/proof/<BH-id>/` for a UI flow, judged by the taste lens | off | `hero`: only behaviors marked hero in BEHAVIORS.md | `on`: a taste change with no proof is a doubt, "no UI proof for BH-012", and never lands alone |
 | Leaf doubt (a lens finding on a change no spine path touches) | a fix slice for the next slice | a fix slice for the next slice | the fixer; no person |
 | Spine change (an intent file such as `BEHAVIORS.md` or `CONTRACTS.md`, a `BH-` tagged test, or an irreversible class: a schema, a migration, auth, payments) | a pull request you rule on at the checkpoint | a pull request you rule on at the checkpoint | stacked, one finding per message, plus the revert-and-rerun status; a dependency manifest (a new package) is spine too |
-| Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint; under a delegate grant a new screen is promoted only with its high-confidence pass | lands; the taste lens judges it at the checkpoint; under a delegate grant as in `event` | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
+| Taste change (UI, no spine) | lands; the taste lens judges it at the checkpoint; under a delegate grant a new screen without its high-confidence pass is never promoted by the checkpoint, and is named in the question to you | lands; the taste lens judges it at the checkpoint; under a delegate grant as in `event` | lands when the taste lens passes, before and after shown in the report; a fail or a new screen waits for you |
 | Review lenses | demo impact, correctness, security; taste on UI | correctness, security; taste on UI | correctness, tests, security, scope, taste (five; demo impact is event only) |
 | Smoke test (`gates.smoke_cmd`) | the demo path | the hero flow | none by default |
-| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting; by the checkpoint under a delegate grant | when you approve, asked at every checkpoint, so testers install from it; by the checkpoint under a delegate grant | when you approve |
+| Promotion to the default branch | when you approve, asked at every checkpoint and before submitting; by the checkpoint under a delegate grant with `--scope release` | when you approve, asked at every checkpoint, so testers install from it; by the checkpoint under a delegate grant with `--scope release` | when you approve |
 | Lint ratchet and hazard bans | off | off | on |
 | Isolation | secret deny rules; the Bash sandbox on, with the partner domains of the track brief in its allowlist; it warns and continues when it cannot start | secret deny rules; the Bash sandbox on and a network allowlist, required once real user data is collected | secret deny rules; the Bash sandbox and a network allowlist required, and the scaffold stops when it cannot start |
 | Paid calls (`studio.py spend`, `profile.budget.paid_cap_usd`) | allowed up to the cap, each in `budget_ledger.md`; cap 0 asks every time | same as an event | the same, and `guard_paid_run` denies a script labelled `# studio:paid` without the builder's marker |
@@ -156,7 +156,7 @@ Never, in any state: a force push to a shared branch, work on the default branch
 
 ## Delegate mode (event and prototype)
 
-You approve one bounded grant, then leave. Production never gets it.
+You approve one bounded grant, then leave. Production never gets it. By default it covers the integration branch only: work lands and checkpoints run while you are away, and the default branch waits for you.
 
 ```sh
 scripts/studio/studio.py delegate on --until 2027-01-10T18:00+01:00 --paid-cap 20 --packages zod,date-fns --domains api.example.com
@@ -164,18 +164,19 @@ scripts/studio/studio.py preflight      # fails until everything only you can do
 scripts/studio/studio.py delegate off
 ```
 
-- **The grant** is one commit of `project.json` and a `D-` entry, pushed to the integration branch: run it there, on a clean tree that matches origin. Running it is your approval: `delegate on` asks you to type `delegate`, so run it in your own terminal. It is read from the integration branch on origin, never from the checkout, and reads as off after `--until`. All four options are required; an empty list is `""`. `--domains` records what `preflight` checks; it does not open the sandbox (`profile.isolation.allowed_domains` does).
+- **The grant** is one commit of `project.json` and a `D-` entry, pushed to the integration branch: run it there, on a clean tree that matches origin. Running it is your approval: `delegate on` asks you to type `delegate`, so run it in your own terminal. It is read from the integration branch on origin, never from the checkout, and reads as off after `--until`. The four options above are required; an empty list is `""`. `--domains` records what `preflight` checks; it does not open the sandbox (`profile.isolation.allowed_domains` does).
+- **The scope:** `--scope integration` (the default) never moves the default branch. Each checkpoint reviews what landed since the last one, tags it and asks "Promote checkpoint-N?", and the run goes on without an answer. The question names what every checkpoint since your last promotion left open: high findings, uncleared screens, and a failed proof until a later checkpoint passes it. A finding that the same lens later confirms as fixed no longer advises "no"; it is named as confirmed fixed. You promote with `scripts/studio/land.py promote`, which then runs `profile.gates.live_cmd`; when that fails it says how to go back and moves nothing. **At an event, judges see the old version until you do.** `--scope release` lets the checkpoint promote by itself, as below.
 - **What it clears** (the table is in [merge-policy.md](skills/review-loop/references/merge-policy.md), "The delegate grant"): an npm dependency change (other ecosystems stay held), `CONTRACTS.md` and `BEHAVIORS.md` with a passing correctness lens and a cited `D-` entry, a new `BH-` test, an edited one with a passing tests lens and no code beside it, a schema file with no real user data. The paid cap replaces `budget.paid_cap_usd`.
 - **What it never clears:** `scripts/studio/**`, `.claude/**`, `.product-studio/**` (your taste board and `reference/` design are in it), `.github/**`, `lock.md`, `CONSTRAINTS.md`, agent instruction files, `team.json`, auth, payment and secret paths. A change to one of them is held though nothing else doubts it; in the completion bar only a row's Status and Evidence cells are the run's to change. A failing check never merges, and no `needs-human` label is removed.
-- **New screens** are promoted with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
+- **New screens** are cleared with no person when the taste lens passes them with high confidence against your taste board and the reference design in `.product-studio/reference/`, both on the integration branch. A taste finding goes to the fixer or becomes a fix slice.
 - **Tests prove themselves** while the grant is live: the `tests` lens counts, product code lands only when a test fails with it reverted and also fails with each new function stubbed to throw (Python, JS, TS and Swift), one run for each, and a checkpoint runs the suite twice and the planted bugs of `docs/agent/mutants.json`.
 - **A changed `lock.md`** is printed at the next checkpoint with its old and new lines. The run goes on; only you edit the lock.
-- **Promotion:** `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
+- **Promotion** (`--scope release` only): `land.py checkpoint` promotes by itself when the smoke test is set and passes, no finding is high or critical, every new screen is cleared, the suite passes twice in a row and every planted bug is caught. Then it runs `profile.gates.live_cmd` against the public address; on a failure it restores the previous version, and after two failures in a row it stops promoting until you run `delegate on` again.
 - **The run:** `preflight` checks `gh`, the branches, the grant, the names in `env.example`, a test browser for a web project, the domains, the packages, the paid cap, `smoke_cmd`, that the integration mode is `trunk`, that `test_cmd` is set and the fast loop passes in a fresh worktree of the integration branch (name what such a worktree needs in `profile.gates.setup_cmd`: empty means `npm ci`, so pnpm, yarn or a Python `.venv` need it), and, for a project with interface files, a filled taste board on the integration branch. It also checks the session: Claude Code 2.1.284 or newer, automatic continue at a usage limit not turned off, and no step of a slice that the starting permission mode or a deny or ask rule would stop. That last one reads your settings files and runs nothing, so it does not see hooks, auto mode's classifier, server policy or a command an agent words differently. On success it prints how to start the session, then two things to paste: a run prompt and a `/goal` condition that ends with the grant. You type them yourself.
 - **The lead:** `profile.lead` holds its model (`fable`, or `opus`), its effort (`medium`) and Ultracode (on). The printed start is `claude --model fable --effort medium`, then `/effort ultracode`; for the plan and the contract pull request type `/effort high`. The prompt asks for one workflow per lane or per check, not one for the run.
 - **Several days:** Claude Code waits for a usage limit to reset and goes on by itself, so the bundle builds no wait. It does this in an interactive session on a claude.ai subscription, at most three times in a row and never for a reset more than 24 hours away: keep the computer awake, and write any line if automatic continue has stopped.
 
-Three parts of the run are text in that prompt, held by nothing: the attempts at a failing gate, the stranger agent that walks the demo after a promotion, and the default an agent takes on a question.
+Three parts of the run are text in that prompt, held by nothing: the attempts at a failing gate, the stranger agent that walks the demo (after each checkpoint, or after each promotion with `--scope release`), and the default an agent takes on a question.
 
 ## What a project gets
 
@@ -264,6 +265,28 @@ evals/                          trigger cases, flows, the loop eval and the no-m
 docs/v3/                        the v3 plan, the spec, the open questions and the results
 docs/research/                  what was verified before version 2 was written, with sources
 ```
+
+## Migrating from 3.11.0
+
+Version 3.12.0 lets a delegate grant cover the integration branch only (D-103). A 3.11.0 project file loads unchanged. Update the plugin first (`claude plugin update product-studio@urjhams`). Nothing changes in how production merges.
+
+What is different after step 1:
+
+- **`delegate on` no longer promotes unless you say so.** Its default is `--scope integration`: the default branch waits for `land.py promote`. Add `--scope release` for what 3.11.0 did. At an event, promote before you submit: judges open the default branch.
+- **A grant that is on already keeps promoting** until it ends. To narrow it, run `delegate on` again.
+- **The promotion question remembers**, in trunk mode, with or without a grant: a high finding of any checkpoint since your last promotion stays in the question, and the advice stays "no" until you promote or the same lens confirms that it is fixed.
+- **`land.py promote` runs `profile.gates.live_cmd`** in trunk mode, when it is set. A failure exits 11 and moves nothing back.
+
+In each project, from its root:
+
+1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.11.0 project nobody edited, `git status` then shows `land.py`, `merge_policy.py` and `studio.py` in `scripts/studio`, the hook `guard_merge.py` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
+2. **Land the changed files as one pull request for the builder**, into the integration branch. Until they are there, `delegate on` refuses the narrow scope: the old `land.py` would promote.
+
+If a checkpoint waits for your promotion while you update, read its report first: 3.11.0 kept its high findings but not its uncleared screens or failed proofs, so the new question cannot name those.
+
+**To stay on 3.11.0**, skip both steps; a grant then promotes as before.
+
+Checked in scratch folders: an event and a production project made with the 3.11.0 bundle, step 1, a second install that changes nothing, a narrow grant refused before it and given after it, and refused in production. Step 2 was not run on a real repository.
 
 ## Migrating from 3.10.0
 
@@ -553,7 +576,7 @@ Develop in a worktree and load it with `--plugin-dir`. A skill installed as a li
 
 ### Releasing
 
-A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0 and 3.11.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102), on a branch `release-X.Y.Z` from `dev`:
+A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0 were made (D-060, D-062, D-068, D-071, D-073, D-076, D-086, D-091, D-102, D-104), on a branch `release-X.Y.Z` from `dev`:
 
 1. The version in the three manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json`.
 2. README: a "Migrating from" section for a project on the last release, above the others; the version line "(3.0.0, now X.Y.Z)"; the list of versions that load a version 2 project file.
@@ -570,7 +593,7 @@ A release, as 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0 and 3.11.0
 
 Version 1 (four skills: `product-studio`, `workflow-init`, `engineering-cycle`, `product-recheck`) is kept on the branch `v1`. Version 2 is a rebuild, not an upgrade: it has no migration, and a project started on version 1 is set up again with `product-studio`.
 
-A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0 and 3.11.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
+A project file written by version 2 still loads in 3.0.0, 3.1.0, 3.2.0, 3.3.0, 3.3.1, 3.4.0, 3.4.1, 3.5.0, 3.5.1, 3.6.0, 3.7.0, 3.8.0, 3.8.1, 3.9.0, 3.10.0, 3.11.0 and 3.12.0. The schema id stays `product-studio/v2`, `mvp` is read as `prototype`, and a field added in version 3 gets its default on load.
 
 ## Licence
 

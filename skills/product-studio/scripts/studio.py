@@ -663,6 +663,9 @@ def judges_missing(root: Path) -> bool:
 NPM_NAME = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*")
 
 
+GRANT_SCOPES = ("integration", "release")  # what a grant may move by itself: the integration branch, or the release branch too
+
+
 def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | None:
     """The delegate grant while it holds, else None. merge_policy.py has the same function; a test keeps them equal."""
     grant = profile.get("delegate") if isinstance(profile, dict) else None
@@ -676,7 +679,14 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
         return None
     lists = (grant.get("packages"), grant.get("domains"))
+    if grant.get("scope", "release") not in GRANT_SCOPES:  # a grant from before 3.12.0 names none: it promoted, and still does
+        return None
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
+
+
+def promotes(grant: dict[str, Any] | None) -> bool:
+    """Whether the checkpoint may move the release branch under this grant: only when its scope says so. merge_policy.py has the same."""
+    return bool(grant) and grant.get("scope", "release") == "release"
 
 
 def _call(root: Path, *command: str) -> tuple[bool, str]:
@@ -731,7 +741,7 @@ def granted(root: Path, doc: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
-def grant_from(until: str, paid_cap: float, packages: str, domains: str) -> dict[str, Any]:
+def grant_from(until: str, paid_cap: float, packages: str, domains: str, scope: str) -> dict[str, Any]:
     try:
         end = dt.datetime.fromisoformat(until.strip().replace("Z", "+00:00"))
     except ValueError:
@@ -743,7 +753,7 @@ def grant_from(until: str, paid_cap: float, packages: str, domains: str) -> dict
     if not 0 <= paid_cap < float("inf"):
         raise ValueError("--paid-cap is a number of US dollars, 0 or more")
     lists = {"packages": (packages, NPM_NAME), "domains": (domains, DOMAIN)}
-    grant: dict[str, Any] = {"until": end.isoformat(), "paid_cap_usd": paid_cap}
+    grant: dict[str, Any] = {"until": end.isoformat(), "paid_cap_usd": paid_cap, "scope": scope}
     for key, (raw, shape) in lists.items():
         grant[key] = [item.strip() for item in raw.split(",") if item.strip()]
         bad = [item for item in grant[key] if not shape.fullmatch(item)]
@@ -762,6 +772,8 @@ def differences(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[str]:
 
 # What a grant's proofs run (land.py): revert-and-rerun on every change, planted bugs at each checkpoint.
 PROOF_SCRIPTS = ("scripts/studio/mutation_check.py", "scripts/studio/planted_bugs.py")
+LAND_SCRIPT = "scripts/studio/land.py"
+READS_SCOPE = "merge_policy.promotes("  # a land.py without this call promotes under every live grant (before 3.12.0)
 
 
 def typed_confirmation(text: str) -> None:
@@ -797,22 +809,28 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
         raise ValueError(f"origin/{integration} has no {STATE.as_posix()}: land it there first")
     base = json.loads(text)
     merge = base["profile"]["merge"]
-    release = (merge.get("release_branch")
-               or _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")[1].removeprefix("origin/"))
+    known, head = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")  # a clone made by hand has none
+    release = merge.get("release_branch") or (head.removeprefix("origin/") if known else "main")
     if integration != merge.get("integration_branch") or integration == release:
         raise ValueError("delegate runs only on the integration branch of origin's project file, never on the default branch")
     if grant and base["state"] == "production":
         raise ValueError("delegate mode is for event and prototype only: production never gets it")
     missing = [name for name in PROOF_SCRIPTS if grant and not _git(root, "cat-file", "-e", f"{tip}:{name}")[0]]
+    if grant and not promotes(grant) and READS_SCOPE not in _git(root, "show", f"{tip}:{LAND_SCRIPT}")[1]:
+        missing.append(f"a {LAND_SCRIPT} that reads the grant's scope (an older one promotes under any grant)")
     if missing:  # land.py reads them from origin, and this file alone cannot reach the bundle's copies
         raise ValueError(f"delegate on needs {' and '.join(missing)} on origin/{integration}: run the review-loop install "
                          "again (python3 <the product-studio skill>/scripts/scaffold.py --dest . --module "
                          "<the review-loop skill>/templates), land that, then run this again")
     new = copy.deepcopy(base)
     over = new.setdefault("overrides", {}).setdefault("profile", {})
+    notice = ""
     if grant:
         over["delegate"] = grant
-        text = (f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD, "
+        moves = (f"`land.py checkpoint` promotes to `{release}`" if promotes(grant) else f"`{release}` waits for you, `land.py promote`")
+        if base["state"] == "event" and not promotes(grant):
+            notice = f"\nAt the event judges open `{release}`: promote before you submit."
+        text = (f"Delegate grant until {grant['until']}, scope {grant['scope']} ({moves}): paid cap {grant['paid_cap_usd']:g} USD, "
                 f"packages {', '.join(grant['packages']) or 'none'}, domains {', '.join(grant['domains']) or 'none'}")
     elif over.pop("delegate", None) is not None:
         text = "Delegate grant off"
@@ -826,7 +844,7 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
                          f"{', '.join(other[:8])}. Compile it with any studio.py set (such as the value you mean to keep), "
                          "land that, then run this again")
     if grant and confirm:
-        confirm(text)
+        confirm(text + notice)
     paths = [STATE.as_posix(), DECISIONS.as_posix()]
     before = {path: (root / path).read_bytes() if (root / path).is_file() else None for path in paths}
     log = subprocess.run(["git", "show", f"{tip}:{DECISIONS.as_posix()}"], cwd=root, capture_output=True,
@@ -867,13 +885,14 @@ def delegate(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None,
     return f"{new_id}: {text}. Committed and pushed to {integration}"
 
 
-def grant_note(profile: dict[str, Any]) -> str:
+def grant_note(profile: dict[str, Any], grant: dict[str, Any]) -> str:
     """What a live grant says of the release branch in trunk mode: the pinned rule stays true, the grant is the approval."""
     if profile.get("integration", {}).get("mode") != "trunk":
         return ""
     release = one_line(profile["merge"]["release_branch"])
-    return (f" The grant is the builder's approval for the {f'release branch `{release}`' if release else 'default branch'}:"
-            " `land.py checkpoint` promotes.")
+    branch = f"release branch `{release}`" if release else "default branch"
+    return (f" The grant is the builder's approval for the {branch}: `land.py checkpoint` promotes." if promotes(grant) else
+            f" It covers the integration branch only: `land.py checkpoint` never moves the {branch}.")
 
 
 def _leftovers() -> list[str]:
@@ -925,7 +944,7 @@ def card(root: Path) -> str:
         lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
     grant = granted(root, doc)
     if grant:
-        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"]))
+        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"], grant))
     lines += [one_line(item, 300) + "." for item in _leftovers()]
     repeats = friction(root)
     if repeats:
@@ -1699,7 +1718,7 @@ def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
-        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + grant_note(profile)] if grant else []),
+        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + grant_note(profile, grant)] if grant else []),
         PIN_END,
     ])
 
@@ -2388,19 +2407,23 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
                 check(True, loop_line(root, profile))
         planted = _git(root, "cat-file", "-e", f"refs/remotes/origin/{integration}:{MUTANTS}")[0]
         check(True, f"{MUTANTS} is on origin/{integration}" if planted else
-              f"note: {MUTANTS} is not on origin/{integration} yet, so nothing is promoted until it is there with one "
+              f"note: {MUTANTS} is not on origin/{integration} yet, so {'nothing is promoted' if promotes(grant) else 'no promotion is recommended'} until it is there with one "
               "planted bug for each core flow")
     live = "" if gates.get("live_cmd") else " (live_cmd is empty: nothing checks the public address after a promotion)"
     check(bool(str(gates.get("smoke_cmd", "")).strip()), "gates.smoke_cmd is set" + live,
-          "without it the checkpoint never promotes: `studio.py set profile.gates.smoke_cmd=...`")
+          ("the promotion question then rests on the review alone" if grant and not promotes(grant) else
+           "without it the checkpoint never promotes") + ": `studio.py set profile.gates.smoke_cmd=...`")
     return checks + session_checks(root, profile), grant
 
 
 def run_prompt(grant: dict[str, Any]) -> str:
+    moves = promotes(grant)
     return "\n".join([
         f"Build this project until every state in {COMPLETION_BAR} is verified and the live demo "
-        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and promote "
-        "with `land.py checkpoint`.",
+        "(.product-studio/ideation/live-demo.md) runs. Nobody is watching: plan, build, test, review, fix, land, and "
+        + ("promote with `land.py checkpoint`." if moves else
+           "run `land.py checkpoint`. The release branch waits for the builder. Never run `land.py promote`: a checkpoint's "
+           "question is theirs, so go on with the next slice."),
         f"Delegate grant until {grant['until']}: paid cap {grant['paid_cap_usd']:g} USD; npm packages "
         f"{', '.join(grant['packages']) or 'none'}; domains {', '.join(grant['domains']) or 'none'}.",
         "Never delegated, the grant clears nothing on: scripts/studio/**, .claude/**, .product-studio/**, .github/**, lock.md, "
@@ -2428,7 +2451,8 @@ def run_prompt(grant: dict[str, Any]) -> str:
         "new lines. If it changed, write a D- entry with the old line and the new line, drop or rewrite the slices that no "
         "longer fit, keep the rest and go on without asking. Remove merged work only when the new lock contradicts it. Only "
         "the builder edits lock.md.",
-        "- After each promotion, a stranger agent that sees only the public address and live-demo.md walks every demo step, on "
+        f"- After each {'promotion' if moves else 'checkpoint'}, a stranger agent that sees only "
+        f"{'the public address' if moves else 'the app run from the integration branch'} and live-demo.md walks every demo step, on "
         "desktop and at 380 px. Turn what it finds into fix slices.",
         "- A question inside an agent: take the recommended default, record an A- entry (`studio.py decide --assumption`) and "
         "list it in the report. Interrupt only for money above the cap, a secret, a login, or something published under the "
@@ -2441,7 +2465,9 @@ def goal_condition(root: Path, doc: dict[str, Any], grant: dict[str, Any]) -> st
     path = root / COMPLETION_BAR
     rows = [row for row in table_cells(path.read_text() if path.is_file() else "")
             if len(row) >= 5 and re.fullmatch(r"BH-\d{3}", row[0]) and "not applicable" not in " ".join(row).lower()]
-    start = "/goal All of this holds: " + "; ".join(doc["profile"]["done_bar"]) + "."
+    # A run whose grant leaves the release branch to the builder cannot promote, so its goal does not ask for it.
+    start = "/goal All of this holds: " + "; ".join(
+        item for item in doc["profile"]["done_bar"] if promotes(grant) or "was promoted" not in item) + "."
     start += f" Every applicable state in {COMPLETION_BAR} is verified, with a screenshot path or a test name as evidence"
     end = f". Past the grant end this goal is over: stop and report, done or not. Grant end: {grant['until']}"
     states = "".join(f"; {row[0]} {row[1]}: {row[4]}" for row in rows)
@@ -3260,6 +3286,8 @@ def main(argv: list[str] | None = None) -> int:
     on.add_argument("--paid-cap", type=float, required=True, help="US dollars")
     on.add_argument("--packages", required=True, help="comma-separated npm names")
     on.add_argument("--domains", required=True, help="comma-separated")
+    on.add_argument("--scope", choices=GRANT_SCOPES, default="integration",
+                    help="integration (default): the release branch waits for you; release: the checkpoint promotes too")
     switch.add_parser("off")
     sub.add_parser("preflight", help="before a delegate run: check what only the builder can fix, then print the run prompt and the /goal line")
     p = sub.add_parser("phase", help="record the current phase and the next one")
@@ -3506,7 +3534,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         doc = load(root)
         if args.command == "delegate":
-            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains) if args.action == "on" else None
+            grant = grant_from(args.until, args.paid_cap, args.packages, args.domains, args.scope) if args.action == "on" else None
             print(delegate(root, doc, grant, typed_confirmation))
             return 0
         if args.command == "preflight":

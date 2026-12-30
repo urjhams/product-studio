@@ -1918,7 +1918,7 @@ class MetricsTests(unittest.TestCase):
     def test_the_times_are_n_a_without_data_and_for_a_trace_written_before_they_were_measured(self):
         self.lines("runs.jsonl", {"task": "old", "class": "leaf", "outcome": "landed"})
         text = studio.metrics_text(studio.metrics(self.root, at=self.now))
-        self.assertIn("Time: median from commit to landing n/a; fast loop n/a (last ten n/a); slowest command n/a.", text)
+        self.assertIn("Time (median): commit to landing n/a; review round n/a; fast loop n/a (last ten n/a); slowest command n/a.", text)
 
     def test_measure_runs_the_fast_loop_once_and_says_the_number_against_its_budget(self):
         doc = studio.new_project("Demo", "production", "max")
@@ -1948,6 +1948,14 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual((found["median_minutes_to_landing"], found["fast_loop_s"], found["fast_loop_median_s"]), (20, 25, 10))
         self.assertEqual(found["slowest_command"], {"cmd": "npm test", "s": 130.5}, "the 900 s runs are older than the last ten")
         self.assertIn("fast loop 25 s (last ten 10 s); slowest command `npm test` 130.5 s.", studio.metrics_text(found))
+
+    def test_what_one_review_round_costs(self):
+        # One CI step of a builder's web project took 4,502 s, so every fix cost over an hour and no number said so (D-093).
+        lap = lambda pr, commit, s, cmd, took: {"task": "round", "pr": pr, "commit": commit, "round_s": s, "round_cmd": {"cmd": cmd, "s": took}}  # noqa: E731
+        self.lines("runs.jsonl", lap(7, "a", 60, "fast", 50), lap(7, "a", 4800, "studio-gate", 4502), lap(7, "b", 600, "fast", 500), lap(8, "a", 1200, "fast", 900))
+        found = studio.metrics(self.root, at=self.now)
+        self.assertEqual((found["median_minutes_per_round"], found["round_command"]), (20, {"cmd": "studio-gate", "s": 4502}), "one line per commit, the newest")
+        self.assertIn("review round 20 min (mostly `studio-gate`)", studio.metrics_text(found))
 
     def test_questions_rulings_and_the_last_report_marker(self):
         self.lines("questions.jsonl",

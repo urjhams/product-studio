@@ -660,15 +660,36 @@ def loop_slice(profile: dict[str, Any], head: str, why: str) -> None:
         print(f"It is a fix slice in {FIX_SLICES}.")
 
 
+def check_times(rollup: list[dict[str, Any]]) -> list[tuple[float, float, str]]:
+    """(start, end, name) of each finished check, by GitHub's own clock."""
+    found = []
+    for item in rollup:
+        try:
+            start, end = (dt.datetime.fromisoformat(str(item[key]).replace("Z", "+00:00")).timestamp() for key in ("startedAt", "completedAt"))
+        except (KeyError, ValueError):
+            continue
+        if end >= start > 0:  # a check that has not run carries the year 1
+            found.append((start, end, one_line(str(item.get("name") or item.get("context") or "CI"), 60)))
+    return found
+
+
+def review_round(head: str, rollup: list[dict[str, Any]]) -> dict[str, Any]:
+    """What this fix round cost: seconds from the fix's commit to the end of its last check, or of the tests run here when
+    there is no CI, and what took most of them. The commit's time stands for the push, which GitHub does not report."""
+    times = check_times(rollup)
+    at = git("show", "-s", "--format=%ct", head, "--", check=False)
+    ran = [(item["s"], one_line(str(item["cmd"]), 60)) for item in GATE_TIMES] if not times else [(end - start, name) for start, end, name in times]
+    if not ran or not at.isdigit():
+        return {}
+    spent = round((max(end for _, end, _ in times) if times else time.time()) - int(at))
+    return {"round_s": spent, "round_cmd": {"cmd": max(ran)[1], "s": round(max(ran)[0], 1)}} if spent >= 0 else {}
+
+
 def slow_ci(profile: dict[str, Any], rollup: list[dict[str, Any]]) -> str:
     """A note when this pull request's checks took longer than profile.testing.ci_budget_min, by GitHub's own times. Never a
     doubt, in any state: a project whose CI is slow must still land the change that makes it faster (the builder, 2026-12-30)."""
-    try:
-        times = [[dt.datetime.fromisoformat(str(item[key]).replace("Z", "+00:00")) for key in ("startedAt", "completedAt")]
-                 for item in rollup if item.get("startedAt") and item.get("completedAt")]
-        minutes = (max(end for _, end in times) - min(start for start, _ in times)).total_seconds() / 60 if times else 0
-    except (ValueError, TypeError):
-        return ""
+    times = check_times(rollup)
+    minutes = (max(end for _, end, _ in times) - min(start for start, _, _ in times)) / 60 if times else 0
     budget = profile.get("testing", {}).get("ci_budget_min", 10)
     return (f"CI took {minutes:.0f} minutes, over its budget of {budget:g} (profile.testing.ci_budget_min): this holds nothing. "
             f"{FASTER}") if minutes > budget else ""
@@ -1164,12 +1185,15 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
+    cost = review_round(info["headRefOid"], info.get("statusCheckRollup") or []) if facts["fix_rounds"] and facts["checks"] != "pending" else {}
+    if result["decision"] == "fix" and cost:
+        trace(task="round", pr=info["number"], commit=info["headRefOid"][:12], **cost)
     if result["decision"] in ("merge", "stack"):  # fix, hold and wait are steps of a run that has not ended
         by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
         why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
               rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12],
-              commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why)
+              commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why, **cost)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "

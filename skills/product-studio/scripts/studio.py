@@ -2906,8 +2906,8 @@ def fast_loop(root: Path) -> str:
 
 
 def times(root: Path) -> dict[str, Any]:
-    """Where the waiting is, from the trace land.py writes (D-093): median minutes from last commit to landing, the newest
-    passing fast loop against the median of the ten before it, and the slowest command of the last ten measured runs."""
+    """Where the waiting is, from the trace land.py writes (D-093): median minutes from last commit to landing, the minutes
+    one review round costs (from a fix to the point where the next review or the merge can go on), the newest passing fast loop against the median of the ten before it, and the slowest command of the last ten measured runs."""
     found = runs(root)
     waits = [item["commit_to_landing_s"] / 60 for item in found if isinstance(item.get("commit_to_landing_s"), (int, float))]
     measured = [[gate for gate in item["gates"] if isinstance(gate, dict) and isinstance(gate.get("s"), (int, float))]
@@ -2915,7 +2915,12 @@ def times(root: Path) -> dict[str, Any]:
     command = fast_loop(root)
     loops = [gate["s"] for gates in measured for gate in gates if command and gate.get("cmd") == command and gate.get("ok")]
     slow = max((gate for gates in measured[-10:] for gate in gates), key=lambda gate: gate["s"], default=None)
+    rounds = list({(item.get("pr"), item.get("commit")): item for item in found if isinstance(item.get("round_s"), (int, float))}.values())
+    longest = max((item["round_cmd"] for item in rounds[-10:] if isinstance(item.get("round_cmd"), dict) and isinstance(item["round_cmd"].get("s"), (int, float))),
+                  key=lambda gate: gate["s"], default=None)
     return {"median_minutes_to_landing": statistics.median(waits) if waits else None,
+            "median_minutes_per_round": statistics.median(item["round_s"] / 60 for item in rounds) if rounds else None,
+            "round_command": {"cmd": str(longest.get("cmd", "")), "s": longest["s"]} if longest else None,
             "fast_loop_s": loops[-1] if loops else None,
             "fast_loop_median_s": statistics.median(loops[-11:-1]) if len(loops) > 1 else None,
             "slowest_command": {"cmd": str(slow.get("cmd", "")), "s": slow["s"]} if slow else None}
@@ -2924,16 +2929,18 @@ def times(root: Path) -> dict[str, Any]:
 def metrics_text(found: dict[str, Any]) -> str:
     wait, age, rate = found["median_minutes_to_ruling"], found["oldest_stacked_minutes"], found["auto_land_rate"]
     text = ("Human load: " + "; ".join([
-        f"interrupts since the last report: {found['interrupts_since_report']}",
+        f"interrupts since last report: {found['interrupts_since_report']}",
         f"questions asked: {found['questions_asked']}",
         f"median time to a ruling: {_spoken(wait) if wait is not None else 'n/a'}",
         f"auto-land rate: {f'{rate}%' if rate is not None else 'n/a'} (target above {LEAF_LAND_TARGET}%)",
-        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: under one report cycle)",
+        f"oldest stacked PR: {_spoken(age) if age is not None else 'n/a'} (target: one report cycle)",
         f"open Q- items: {found['open_questions']}"]) + ".")
     land, loop, usual, slow = (found[key] for key in ("median_minutes_to_landing", "fast_loop_s", "fast_loop_median_s", "slowest_command"))
+    lap, long = found["median_minutes_per_round"], found["round_command"]
     slowest = f"`{one_line(slow['cmd'], 60)}` {slow['s']:g} s" if slow else "n/a"
-    text += "\nTime: " + "; ".join([
-        f"median from commit to landing {_spoken(land) if land is not None else 'n/a'}",
+    text += "\nTime (median): " + "; ".join([
+        f"commit to landing {_spoken(land) if land is not None else 'n/a'}",
+        f"review round {_spoken(lap) if lap is not None else 'n/a'}" + (f" (mostly `{one_line(long['cmd'], 60)}`)" if long else ""),
         f"fast loop {f'{loop:g} s' if loop is not None else 'n/a'} (last ten {f'{usual:g} s' if usual is not None else 'n/a'})",
         f"slowest command {slowest}"]) + "."
     if found["below_target"]:

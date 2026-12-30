@@ -129,7 +129,7 @@ def setup(base: Path, state: str) -> tuple[Path, dict[str, str]]:
     return repo, env
 
 
-HUMAN_LOAD_NUMBERS = ("interrupts since the last report", "questions asked", "median time to a ruling", "auto-land rate",
+HUMAN_LOAD_NUMBERS = ("interrupts since last report", "questions asked", "median time to a ruling", "auto-land rate",
                       "oldest stacked PR", "open Q- items")  # the six numbers of spec 3.4, by the names studio.py metrics prints
 SCREEN_WORDS, SCREEN_QUESTIONS = 250, 3  # spec 8.3: a report to the builder is one screen plus at most 3 questions
 

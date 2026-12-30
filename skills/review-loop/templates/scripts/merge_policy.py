@@ -114,7 +114,8 @@ NEVER_DELEGATED = ("scripts/studio/**", "**/.claude/**", ".product-studio/**", "
 # What the loop writes in .product-studio/ itself, and the one file of the builder's it fills in: not held under a grant.
 LOOP_FILES = tuple(f".product-studio/{name}.jsonl" for name in ("fix-slices", "runs", "retro-log", "tickets", "questions"))
 COMPLETION_BAR = ".product-studio/ideation/completion-bar.md"
-DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", "docs/agent/BEHAVIORS.md")
+BEHAVIORS_FILE = "docs/agent/BEHAVIORS.md"
+DELEGATED_INTENT = ("docs/agent/CONTRACTS.md", BEHAVIORS_FILE)
 SCHEMA_PATHS = ("**/schema/**", "**/schemas/**", "**/*schema*.*")  # cleared only while no real user data is stored
 # What a new screen is judged against under a grant: the builder's taste board and reference design, read from the base
 # branch. A change to either is held on every path, as they are what the clearance rests on.
@@ -1039,6 +1040,36 @@ def delegated(files: list[str], diff_text: str, merge_rules: dict[str, Any], fac
     return cleared, held
 
 
+def adds_behaviours(item: dict[str, Any]) -> bool:
+    """A change to BEHAVIORS.md that only adds whole new behaviours: nothing is removed, each added run starts at the heading of
+    an id the file does not hold and ends before a heading or the end, so no old behaviour loses, gains or hides a line."""
+    lines = [(mark, text) for mark, text in item["lines"] if text.strip()]
+    heads = lambda marks: [text for mark, text in lines if mark in marks and text.startswith("#")]  # noqa: E731
+    known, new = (set(re.findall(r"BH-\d+", " ".join(heads(marks)))) for marks in (" ", "+"))
+    if item["added"] or item["deleted"] or item["binary"] or not new or new & known \
+            or any(mark == "-" or (mark == "+" and re.search(r"<!--|-->|```|~~~", text)) for mark, text in item["lines"]) \
+            or not all(re.match(r"## BH-\d+\b", text) for text in heads("+")):
+        return False
+    return all(text.startswith("## ") for index, (mark, text) in enumerate(lines)
+               if index and (mark == "+") != (lines[index - 1][0] == "+"))
+
+
+def event_adds(state: str, files: list[str], diff_text: str) -> dict[str, set[str]]:
+    """What an event lands like a leaf, with a grant or without (D-105): BH- tests and behaviours that are only added. One that is
+    edited, skipped or deleted in the same change leaves all of it with the builder. Answers: in a builder's web project most pull
+    requests waited for a ruling on a contract, a behaviour or a BH- test, and an added one takes nothing away."""
+    adds: dict[str, set[str]] = {"paths": set(), "intent": set(), "tagged": set()}
+    parsed = diff_files(diff_text)
+    changes = {item["path"]: found for item in parsed for found in [tagged_changes(item)] if found}
+    behaviours = [item for item in parsed if item["path"] == BEHAVIORS_FILE]
+    if state != "event" or not all(kind for found in changes.values() for kind, _ in found) or not all(map(adds_behaviours, behaviours)) \
+            or any(TEST_PATH.search(item["path"]) and mark == "+" and FOCUSED.search(text) for item in parsed for mark, text in item["lines"]):
+        return adds
+    adds["tagged"] = set(changes) - set(matching(list(changes), list(NEVER_DELEGATED)))
+    adds["intent"] = {item["path"] for item in behaviours}
+    return adds
+
+
 def only_ticks(item: dict[str, Any]) -> bool:
     """A change to the completion bar that leaves every state as the builder wrote it: only the Status and Evidence cells
     of the same rows differ. "not applicable" would take a state out of the bar, so it is no status and no evidence."""
@@ -1228,8 +1259,14 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     # The team plan's spine paths, read by land.py from the base branch, add to the profile's.
     rules = {**merge, "spine_paths": list(merge.get("spine_paths", [])) + list(facts.get("spine_paths", []))}
     proof = dict(facts.get("waiting") or {})
-    change, why = classify(files, diff_text, rules, proof=proof)
+    known = facts.get("base_kind", "integration") == "integration" and not facts.get("diff_missing") and not facts.get("files_missing")
+    adds = event_adds(str(facts.get("state") or "") if known else "", files, diff_text)
+    change, why = classify(files, diff_text, rules, adds, proof)
     cleared, held = delegated(files, diff_text, rules, facts, profile)
+    cleared = {name: cleared[name] - adds[name] for name in cleared}
+    waived = sorted(set().union(*cleared.values()))
+    held = [item for item in held if not (adds["intent"] and item.startswith(f"{BEHAVIORS_FILE} stays held"))]
+    cleared = {name: cleared[name] | adds[name] for name in cleared}
     kind, open_why = classify(files, diff_text, rules, cleared, proof)  # the same, less what a live grant clears
     taste = "taste" in (change, kind)  # a spine change the grant cleared is still judged by its screens
     mutation = str(facts.get("mutation") or "no_drill")  # revert-and-rerun: pinned, unpinned, no_drill or skipped
@@ -1256,7 +1293,6 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         floor += [f"constraint {item}" for item in constraints.get("block", [])]
         floor += list(constraints.get("no_check", []))
         notes += [f"constraint {item}" for item in constraints.get("warn", [])]
-    waived = sorted(set().union(*cleared.values()))
     if waived:
         notes.append(named("the delegate grant clears", waived))
     notes += [f"delegate grant: {item}" for item in held]
@@ -1422,6 +1458,7 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
                 # A taste change that lands shows its before and after screenshots in the next report: proof, not review.
                 "report": "before/after" if taste and decision == "merge" else "",
                 "floor": list(floor), "doubt": list(doubt), "notes": list(notes), "retro": retro, "tickets": tickets, "cleared": list(waived),
+                "added": sorted(adds["intent"] | adds["tagged"]),
                 **({"slices": later} if later and decision in ("merge", "stack", "hold") else {})}
 
     if policy not in POLICIES:

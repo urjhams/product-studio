@@ -1884,6 +1884,51 @@ def npm_files(name: str) -> dict[str, str]:
     return {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)}
 
 
+class EventLandingTests(LandCase):
+    """D-105: at an event what only adds lands without a pull request and is named, and a late checkpoint is said."""
+    MODE = ()
+
+    def setUp(self):
+        super().setUp()
+        sh(self.repo, "git", "switch", "-q", "dev")
+        path = self.repo / ".product-studio/project.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "state": "event"}))
+        (self.repo / "docs/agent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/agent/BEHAVIORS.md").write_text("# Behaviors\n\n## BH-002 Empty\n\n- Then: a hint\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "an event")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def commit(self, path: str, text: str) -> subprocess.CompletedProcess[str]:
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+        return self.script("land.py", "commit", "-m", "Say when it is late", "--", path)
+
+    def test_an_added_behaviour_and_test_land_named_and_an_edited_one_is_refused(self):
+        old = (self.repo / "docs/agent/BEHAVIORS.md").read_text()
+        done = self.commit("docs/agent/BEHAVIORS.md", old + "\n## BH-040 Late\n\n- Then: it says so\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("it only adds BH- tests or behaviours (docs/agent/BEHAVIORS.md), so it landed like a leaf", done.stdout)
+        self.assertNotIn("delegate grant", done.stdout)
+        self.assertEqual(self.commit("Tests/LateTests.swift", "// BH-040\nfunc testLate() {}\n").returncode, 0)
+        kept = [json.loads(line)["why"] for line in (self.repo / ".git/studio/cleared.jsonl").read_text().splitlines()]
+        self.assertEqual(kept, ["adds in docs/agent/BEHAVIORS.md", "adds in Tests/LateTests.swift"])
+        self.assertNotEqual(self.commit("Tests/LateTests.swift", "// BH-040\nfunc testLate() { skip() }\n").returncode, 0)
+
+    def test_a_late_checkpoint_is_said_at_each_landing_and_in_the_card(self):
+        self.assertNotIn("The checkpoint is late", self.commit("Score.swift", "let score = 5\n").stdout)
+        (self.repo / "Old.swift").write_text("let old = 1\n")
+        sh(self.repo, "git", "add", "-A")
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"{int(time.time()) - 5 * 3600} +0000"}):
+            sh(self.repo, "git", "commit", "-q", "-m", "landed five hours ago")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        said = "has waited 5 hours for its review, and this state asks for one every 3"
+        self.assertIn(said, self.commit("Score.swift", "let score = 6\n").stdout)
+        self.assertIn(said, studio.card(self.repo))
+        sh(self.repo, "git", "tag", "checkpoint-1")
+        self.assertNotIn(said, studio.card(self.repo))
+
+
 class TrunkGrantTests(LandCase):
     """3.10.0: `land.py commit` with a delegate grant on origin/<integration>."""
     MODE = ()

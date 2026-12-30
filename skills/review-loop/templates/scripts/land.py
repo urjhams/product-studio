@@ -1381,6 +1381,34 @@ def note_cleared(title: str, why: str, commit: str, diff: str, integration: str,
     print(text)
 
 
+def note_added(title: str, adds: dict[str, set[str]], commit: str, pr: Any = None) -> None:
+    """Keep a change that only added BH- tests or behaviours at an event: it landed like a leaf, and the next report names it."""
+    paths = sorted(set().union(*adds.values()))
+    if not paths:
+        return
+    path = store() / CLEARED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"commit": commit, "pr": pr, "title": one_line(title, 100), "why": one_line(f"adds in {', '.join(paths)}", 160), "lanes": []}) + "\n")
+    print(f"it only adds BH- tests or behaviours ({', '.join(paths[:3])}), so it landed like a leaf. The next report names it.")
+
+
+def late_checkpoint(project: dict[str, Any], integration: str) -> None:
+    """Say it when the oldest landed work has waited longer for its review than the state allows (D-105; studio.py says the
+    same in the card). Trunk mode only."""
+    every = {"event": 3, "prototype": 24}.get(str(project.get("state")))
+    if not every or not trunk(project):
+        return
+    release = project["profile"].get("merge", {}).get("release_branch") \
+        or git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False).removeprefix("origin/") or "main"
+    base = last_checkpoint()[1] or f"origin/{release}"
+    times = [int(at) for at in git("log", "--format=%ct", f"{base}..origin/{integration}", "--", check=False).split() if at.isdigit()]
+    waited = (dt.datetime.now(dt.timezone.utc).timestamp() - min(times)) / 3600 if times else 0
+    if waited > every:
+        print(f"The checkpoint is late: the oldest landed work has waited {waited:.0f} hours for its review, and this state asks for one "
+              f"every {every}. Run scripts/studio/land.py checkpoint.")
+
+
 def old_contract(files: list[str], head: str, tip: str) -> str:
     """Why this work may not land yet, or empty: it is in a lane that builds on a contract a grant changed, and its branch
     does not hold that change. The lanes and their paths are the integration branch's."""
@@ -1441,7 +1469,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         result = {**result, "decision": "hold", "reasons": [behind_contract]}
     doubts = [one_line(reason, 160) for reason in result["reasons"]]
     if facts["base_kind"] == "default":
-        notes += [f"cleared by a delegate grant, and nobody was asked: {line[2:]}" for line in cleared_lines(info["baseRefName"])]
+        notes += [f"landed without your ruling: {line[2:]}" for line in cleared_lines(info["baseRefName"])]
     result["reasons"] += notes
     print(json.dumps({"pr": info["number"], "head": info["headRefOid"][:12], **result}, indent=2))
     if dry_run:
@@ -1462,12 +1490,15 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         with landing_lock():  # a checkpoint that is promoting or putting a version back is not overtaken
             commits = int(git("rev-list", "--count", f"{tip}..{facts['head']}", check=False) or 1)
             merge(info, project["profile"].get("merge", {}), facts["release_branches"])
-        if result["cleared"] and not approved:
+        late_checkpoint(project, info["baseRefName"])
+        if (result["cleared"] or result["added"]) and not approved:
             landed = (gh_json("pr", "view", str(info["number"]), "--json", "mergeCommit") or {}).get("mergeCommit") or {}
             fetched(info["baseRefName"])
             squashed = project["profile"].get("merge", {}).get("method") == "squash"
-            note_cleared(info["title"], ", ".join(result["cleared"]), landed.get("oid") or facts["head"], facts["diff"] or "",
-                         info["baseRefName"], info["number"], 1 if squashed else commits)
+            if result["cleared"]:
+                note_cleared(info["title"], ", ".join(result["cleared"]), landed.get("oid") or facts["head"], facts["diff"] or "",
+                             info["baseRefName"], info["number"], 1 if squashed else commits)
+            note_added(info["title"], {"added": set(result["added"])}, landed.get("oid") or facts["head"], info["number"])
     elif result["decision"] == "stack":
         stack(info, facts, result, gates, project["profile"].get("merge", {}).get("integration_branch", "dev"))
     cost = review_round(info["headRefOid"], info.get("statusCheckRollup") or []) if facts["fix_rounds"] and facts["checks"] != "pending" else {}
@@ -2072,7 +2103,7 @@ def gate_drift(tip: str) -> list[str]:
 
 
 def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str], grant: dict[str, Any] | None = None,
-            head: str = "", message: str = "", commit: str = "") -> tuple[list[str], str, str]:
+            head: str = "", message: str = "", commit: str = "", state: str = "") -> tuple[list[str], str, str]:
     """The files under the pathspec, their class, and why `commit` refuses them (empty when it does not). `tip` is the
     integration branch's commit on origin; `grant` its live grant; `head` the commit being landed, whose verdicts count,
     empty before there is one. With `commit`, the judged change is that commit against `tip`, the object a push would
@@ -2099,6 +2130,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         facts = {**grant_facts(grant, files, functools.partial(file_at, tip if commit else "HEAD"), after), "head": head,
                  "verdicts": head_verdicts(head), "messages": message}
     cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
+    adds = merge_policy.event_adds(state, files, diff)
+    cleared = {name: cleared[name] | adds[name] for name in cleared}
+    held = [item for item in held if not (adds["intent"] and item.startswith(f"{merge_policy.BEHAVIORS_FILE} stays held"))]
     # Before there is a commit nothing can be proved: the refusal of the commit, which always follows, runs the proof.
     proof = prove_waiting(profile, files, diff, tip, commit) if commit else dict.fromkeys(merge_policy.left_waiting(diff), merge_policy.PROVED)
     change, spine_why = merge_policy.classify(files, diff, rules, cleared, proof)
@@ -2187,7 +2221,8 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             raise SystemExit(f"error: origin/{integration} has commits this checkout cannot fast-forward to: "
                              f"{(done.stderr or done.stdout).strip()}. Nothing was committed")
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
-    files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)
+    state = str(project.get("state"))
+    files, change, refused = refusal(profile, integration, tip, paths, grant, message=message, state=state)
     before = git("rev-parse", "HEAD")
     if not files:
         raise SystemExit(f"error: nothing to commit under: {' '.join(paths)}")
@@ -2200,7 +2235,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
             trace(task=message, outcome="failed", **{"class": change})
             return EXIT["hold"]
         grant = origin_grant(integration)  # read again: the gate may have outlasted the grant
-        files, change, refused = refusal(profile, integration, tip, paths, grant, message=message)  # the gate ran commands: judge what it left
+        files, change, refused = refusal(profile, integration, tip, paths, grant, message=message, state=state)  # the gate ran commands: judge what it left
         refused = refused or secrets_reason(profile.get("gates", {}), files)
     if refused:
         print(f"refused: {refused}. A sensitive, spine or gate-file change is a pull request: git switch -c <task>, commit it there, "
@@ -2217,7 +2252,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
     git(*NO_HOOKS, "commit", "--no-verify", "--quiet", "-m", message, "--", *paths)  # exactly the pathspec: other staged work stays staged
     sha = git("rev-parse", "HEAD")
     # The push publishes everything from origin's commit to this one, so that is what is judged last.
-    landed, _, refused = refusal(profile, integration, tip, paths, grant, message=message, commit=sha)
+    landed, _, refused = refusal(profile, integration, tip, paths, grant, message=message, commit=sha, state=state)
     if landed != files:
         extra = sorted(set(landed) ^ set(files))
         refused = merge_policy.named(f"the commit does not hold exactly the judged files against origin/{integration} "
@@ -2230,7 +2265,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         trace(task=message, outcome="failed", **{"class": change})
         return EXIT["hold"]
     if grant and not refused and not origin_grant(integration):  # the drill takes long too: a grant that ended clears nothing
-        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2]
+        refused = refusal(profile, integration, tip, paths, None, message=message, commit=sha, state=state)[2]
     if refused:
         git("reset", "--soft", before)
         print(f"refused: {refused}. Nothing was pushed, and the changes are kept.")
@@ -2241,14 +2276,16 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
     keep_results(sha, profile)
-    waived = refusal(profile, integration, tip, paths, None, message=message, commit=sha)[2] if grant else ""
+    waived = refusal(profile, integration, tip, paths, None, message=message, commit=sha, state=state)[2] if grant else ""
     if waived:  # what would have stopped it with no grant
         note_cleared(message, waived, sha, landing_diff(tip, paths, sha), integration)
+    note_added(message, merge_policy.event_adds(state, files, landing_diff(tip, paths, sha)), sha)
     slow = slow_loop(profile, loop_seconds(profile))
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
     if slow:
         loop_slice(profile, sha, slow)
+    late_checkpoint(project, integration)
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
@@ -2284,7 +2321,8 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     messages = git("log", "--format=%B", f"{tip}..{head}")
     title = git("log", "-1", "--format=%s", head)
     grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc))
-    judge = functools.partial(refusal, profile, integration, tip, head=head, message=messages)
+    state = str(project.get("state"))
+    judge = functools.partial(refusal, profile, integration, tip, head=head, message=messages, state=state)
     files, change, refused = judge(["."], grant)
     if not files:
         print(f"refused: {branch} changes nothing on origin/{integration}. Nothing was pushed.")
@@ -2343,7 +2381,9 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     waived = judge(files, None, commit=sha)[2] if grant else ""
     if waived:  # what would have stopped it with no grant
         note_cleared(title, waived, sha, diff, integration)
+    note_added(title, merge_policy.event_adds(state, files, diff), sha)
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
+    late_checkpoint(project, integration)
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head),
@@ -2725,7 +2765,7 @@ LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint repo
 LOCK_LINES = 20  # of each side
 OLD_GRANT_SAID = "old-grant-said"  # in the store: the end of the grant with no scope that a checkpoint report named
 CLEARED = "cleared.jsonl"  # in the store: each change a delegate grant cleared, until the release branch holds it
-CLEARED_TITLE = "Cleared by a delegate grant since the last promotion, nobody asked: {count}"
+CLEARED_TITLE = "Landed by a delegate grant or as an addition at an event since the last promotion, nobody asked: {count}"
 
 
 def lock_at(commit: str) -> str:

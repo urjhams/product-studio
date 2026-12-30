@@ -1649,3 +1649,5 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Against agent-skills 0.6.21** (choice 4): it fixes before the merge, because later rarely comes, and allows a deferred finding with a reason. Here the reason is in each slice, and the report counts the open ones.
 - **A missing test** is marked by the lens (`missing_test`), so an unmarked one still blocks. The marker only ever moves a medium finding.
 - **Production keeps 2 rounds.** A project that set `fixer_rounds` itself keeps its number; a compiled 3.12.0 file keeps 2 until it is compiled again.
+- **An event lands what only adds:** `BH-` tests and whole new behaviours, with a grant or without. Refused as an addition: a line inside an old behaviour, a heading that takes an old one's lines, an id used twice, a comment that hides what follows, a new `BEHAVIORS.md`. The waiting list keeps its own rule.
+- **A late checkpoint** is said in the card and at every landing: older than 3 hours at an event, a day in a prototype, counted from the oldest landed commit no checkpoint reviewed. A note, never a stop.

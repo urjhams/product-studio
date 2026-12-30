@@ -477,7 +477,7 @@ def put_back(command: str, setups: tuple[str, ...], gone: tuple[str, ...], fork:
         git(*NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(tree), head)
         try:
             def here(line: str) -> subprocess.CompletedProcess[str]:
-                return timed(["sh", "-c", f"cd {shlex.quote(str(tree))} || exit 1\n{line}"])
+                return timed(["sh", "-c", f"cd {shlex.quote(str(tree))} || exit 1\nexport STUDIO_PROOF=1\n{line}"])  # a listed test runs, whatever the loop skips
             for path in git("diff", "--name-only", "--no-renames", "-z", fork, head).split("\0"):
                 if path and path != merge_policy.WAITING_FILE and (merge_policy.TEST_PATH.search(path) or merge_policy.TEST_SETUP.search(path)):
                     if run("git", "-C", str(tree), "--literal-pathspecs", "checkout", "--quiet", fork, "--", path, check=False).returncode != 0:

@@ -138,7 +138,7 @@ WAITING_ID = re.compile(r"BH-\d{3}")
 # What decides how every test runs, outside or beside the test folders. With an id off the list, a change here is a person's:
 # a fixture or a plugin can stand in for the code that is not there (the security review of 3.11.0).
 TEST_SETUP = re.compile(r"(?:^|/)(?:conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|[^/]*\.(?:config|setup)\.[^/]+"
-                        r"|(?:fixtures|testdata|__mocks__)/.+)$")
+                        r"|[^/]*(?:set-?up[-_.]?tests?|tests?[-_.]?set-?up)[^/]*|(?:fixtures|testdata|__mocks__)/.+)$", re.IGNORECASE)
 PROVED = "proved"
 WAITING_UNPINNED = "{ids} left the waiting list, and revert-and-rerun does not say pinned ({status}): a test must fail without the code"
 TEST_START = re.compile(r"\s*(?:@(?:Parameterized)?Test\b|(?:[\w@]+\s+)*func\s+[Tt]est\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\("

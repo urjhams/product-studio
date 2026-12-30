@@ -10,6 +10,7 @@ permission prompt or failure that repeats and should become a rule. No-op when
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 from pathlib import Path
 
@@ -56,7 +57,7 @@ def equal_failures(root: Path) -> int:
                 continue
             if late.total_seconds() > WITHIN:
                 break
-            count += all(item.get(key) == last.get(key) for key in ("event", "tool", "key", "reason"))
+            count += all(item.get(key) == last.get(key) for key in ("event", "tool", "key", "call", "reason"))
         return count
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return 0
@@ -73,7 +74,10 @@ def main() -> None:
     key = command_key(str(tool_input.get("command") or "")) if tool == "Bash" else file_key(path, root) if path else tool
     event = str(data.get("hook_event_name") or "hook")
     reason = short_reason(data)
-    log_friction(root, event, tool, key, f"{event}: {reason}" if reason else event)
+    # The key is a command's first words: a hash tells `pytest a.py` from `pytest b.py` and stores no more of the command.
+    asked = path or tool_input.get("command") or json.dumps(tool_input, sort_keys=True, default=str)
+    call = hashlib.sha256(str(asked).encode(errors="replace")).hexdigest()[:12]
+    log_friction(root, event, tool, key, f"{event}: {reason}" if reason else event, call)
     count = equal_failures(root) if event == "PostToolUseFailure" else 0
     if count >= SAME:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": ADVICE.format(count=count)}}))

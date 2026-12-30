@@ -1200,15 +1200,17 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     if approved:
         facts["approved_by_person"] = True
     mark = store() / "drafted" / f"{info['number']}.json"
-    ours = bool(facts["draft"]) and mark.is_file() and not approved and not dry_run  # drafted for a fix round, not by a person
+    ours = bool(facts["draft"]) and mark.is_file() and not dry_run  # drafted for a fix round, not by a person
+    if not facts["draft"] and not dry_run:
+        mark.unlink(missing_ok=True)  # taken out by hand: the next draft is the person's own
     if ours:
         facts["draft"] = False
     result = merge_policy.decide(facts, project["profile"])
-    if ours and result["decision"] in ("merge", "stack"):  # the last round is over: the area suites run now, once, on this head
+    if ours and (approved or result["decision"] in ("merge", "stack", "hold")):  # the last round is over: the area suites run once, on this head
         run("gh", "pr", "ready", str(info["number"]))
         mark.unlink()
         print(f"#{info['number']} is out of draft: CI now runs the suite of each area it touches on {info['headRefOid'][:12]}. "
-              f"Nothing merged; run scripts/studio/land.py auto {info['number']} when it has finished")
+              f"Nothing merged; run scripts/studio/land.py {'approved' if approved else 'auto'} {info['number']} when it has finished")
         return EXIT["wait"]
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
         facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))

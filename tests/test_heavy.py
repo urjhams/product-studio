@@ -109,6 +109,32 @@ class HeavyTests(unittest.TestCase):
         self.assertEqual((alive(browser), alive(own.pid)), (False, True))
         self.assertNotIn("leftover", self.start("true").communicate(timeout=60)[0], "said once")
 
+    def test_a_live_run_is_not_ended_from_another_time_zone(self):
+        run = self.start(*self.browser("import time; time.sleep(4)"))
+        browser = self.pid()
+        time.sleep(0.5)
+        subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(HEAVY.parent)!r}); import heavy; print(heavy.leftovers())"],
+                       env={**self.env, "TZ": "Asia/Tokyo"}, timeout=60, check=True)
+        self.assertTrue(alive(browser))
+        self.assertEqual(run.wait(timeout=60), 0)
+        run.stdout.close()
+
+    def test_a_second_ctrl_c_does_not_stop_the_cleaning(self):
+        run = self.start(sys.executable, "-c", "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); " + BROWSER + "import time; time.sleep(300)", str(self.dir / "pid"))
+        browser = self.pid()
+        time.sleep(0.5)
+        for _ in range(2):
+            run.send_signal(signal.SIGINT)
+            time.sleep(1)
+        run.communicate(timeout=60)
+        self.assertFalse(alive(browser))
+        self.assertEqual(list((self.dir / "machine/runs").glob("*")), [])
+
+    def test_land_py_inside_one_string_takes_its_own_turn(self):
+        (self.dir / "land.py").write_text("import os\nprint('held' if os.environ.get('STUDIO_HEAVY') else 'free')\n")
+        for command in ((f"{sys.executable} land.py land x",), (sys.executable, "land.py")):
+            self.assertIn("free", self.start(*command).communicate(timeout=60)[0])
+
     def test_the_start_of_a_session_ends_them_too_and_a_subagents_end_only_reports(self):
         sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
         import studio

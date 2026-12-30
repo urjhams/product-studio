@@ -100,6 +100,10 @@ class FrictionLogTests(unittest.TestCase):
         self.assertIn("failed 3 times", said)
         self.assertIn("foreground", said)
         self.assertIn("failed 4 times", fail("out/result.json"))
+        bash = lambda command: run_hook(hook("friction_log.py"), {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1",  # noqa: E731
+                                        "tool_input": {"command": f"python3 -m pytest {command}"}}, self.repo).stdout
+        self.assertEqual([bash("a.py"), bash("b.py"), bash("c.py")], ["", "", ""], "three commands that start alike are not one call")
+        self.assertEqual((bash("c.py"), "failed 3 times" in bash("c.py")), ("", True))
         self.assertEqual(friction(self.repo)[0]["key"], "out/result.json")
         fail("a/" * 60 + "the-name.json")
         self.assertTrue(friction(self.repo)[-1]["key"].endswith("the-name.json"))

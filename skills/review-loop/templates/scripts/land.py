@@ -2495,7 +2495,7 @@ def checkpoint(project: dict[str, Any]) -> int:
         print("\n".join(changed))
     if last == head:
         at = run("git", "merge-base", "--is-ancestor", last, f"origin/{release}", check=False).returncode == 0
-        if at or not origin_grant(integration):
+        if at or not merge_policy.promotes(origin_grant(integration)):
             print(f"Nothing landed since {CHECKPOINT}{reviewed}. " + (f"{release} is at it." if at else
                   f"{release} is not at it: the builder promotes it with scripts/studio/land.py promote."))
             return 0
@@ -2553,7 +2553,8 @@ def checkpoint(project: dict[str, Any]) -> int:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"tag": tag, "commit": head}) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
-        granted = origin_grant(integration)
+        grant = origin_grant(integration)
+        granted = merge_policy.promotes(grant)  # a grant for the integration branch alone leaves this to the builder
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         screen, fixable = screen_hold(project, release, head, verdicts) if granted and not why else ("", False)
         unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
@@ -2562,7 +2563,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             lines += [f"Tagged {tag}.", *promoted]
         else:
             lines.append(f"Tagged {tag}. {release} has not moved: it moves only with the builder (CV-7).")
-            if why or screen or unproven:
+            if granted and (why or screen or unproven):
                 lines.append(f"Not promoted under the delegate grant: {why or screen or unproven}.")
             # What a fix slice answers waits for no person under a grant: it is the next work.
             if fixable:
@@ -2571,6 +2572,8 @@ def checkpoint(project: dict[str, Any]) -> int:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")
             else:
                 asks.append(promotion_question(tag, release, verdicts, smoke, screen or unproven))
+                if grant and not granted:
+                    lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]

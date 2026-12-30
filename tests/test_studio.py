@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "evals"))
 import studio  # noqa: E402
 from terminal import run_in_terminal  # noqa: E402
 
+EMPTY_TESTING = {"fast_cmd": "", "e2e_trigger": [], "areas": [], "fast_budget_s": 60, "ci_budget_min": 10}
+
 
 def run(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     argv = [sys.executable, str(SCRIPTS / "studio.py"), "--dir", str(cwd), *args]
@@ -452,13 +454,15 @@ class ProfileTests(unittest.TestCase):
     def test_the_two_test_loops_default_empty_and_reject_bad_values(self):
         # D-070: empty fast_cmd falls back to gates.test_cmd, an empty trigger to merge.ui_paths, so no state changes.
         for state in studio.PRESETS:
-            self.assertEqual(studio.compile_profile(state)["testing"], {"fast_cmd": "", "e2e_trigger": [], "areas": []})
+            self.assertEqual(studio.compile_profile(state)["testing"], EMPTY_TESTING)
         old = {"merge_policy": "ask", "review": {"lenses": ["correctness"]}}  # a version 2 file
         self.assertEqual(studio.compile_profile("production", old)["testing"]["fast_cmd"], "")
         area = {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}
-        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"], "areas": [area]}}
+        ok = {"testing": {"fast_cmd": "scripts/test-fast.sh", "e2e_trigger": ["**/*View.swift"], "areas": [area], "fast_budget_s": 45.5,
+                          "ci_budget_min": 90}}
         self.assertEqual(studio.compile_profile("production", ok)["testing"], ok["testing"])
         for bad in ({"fast_cmd": 7}, {"e2e_trigger": "**/*.tsx"}, {"e2e_trigger": [""]}, {"areas": {}}, {"areas": [area, area]},
+                    {"fast_budget_s": 0}, {"fast_budget_s": "60"}, {"ci_budget_min": True}, {"ci_budget_min": -1},
                     *({"areas": [{**area, key: value}]} for key, value in (("name", "Web app"), ("paths", []), ("cmd", " "), ("why", "x")))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 studio.compile_profile("production", {"testing": bad})
@@ -469,7 +473,7 @@ class ProfileTests(unittest.TestCase):
             del doc["profile"]["testing"]
             (root / ".product-studio").mkdir()
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
-            self.assertEqual(studio.load(root)["profile"]["testing"], {"fast_cmd": "", "e2e_trigger": [], "areas": []})
+            self.assertEqual(studio.load(root)["profile"]["testing"], EMPTY_TESTING)
 
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.
@@ -1915,6 +1919,21 @@ class MetricsTests(unittest.TestCase):
         self.lines("runs.jsonl", {"task": "old", "class": "leaf", "outcome": "landed"})
         text = studio.metrics_text(studio.metrics(self.root, at=self.now))
         self.assertIn("Time: median from commit to landing n/a; fast loop n/a (last ten n/a); slowest command n/a.", text)
+
+    def test_measure_runs_the_fast_loop_once_and_says_the_number_against_its_budget(self):
+        doc = studio.new_project("Demo", "production", "max")
+        self.assertEqual(studio.measure(self.root, doc["profile"], once=True), "", "no loop is set")
+        studio.set_value(doc, "profile.testing.fast_cmd", "echo run >> ran")
+        studio.save(self.root, doc)
+        self.assertIn("within its budget of 60 s", studio.measure(self.root, doc["profile"], once=True))
+        self.assertEqual(studio.measure(self.root, doc["profile"], once=True), "", "the trace has it")
+        self.assertIn("within", studio.measure(self.root, doc["profile"], once=False))
+        self.assertEqual((self.root / "ran").read_text(), "run\n" * 2)
+        self.lines("runs.jsonl", {"gates": [{"cmd": "echo run >> ran", "s": 75, "ok": True}]})
+        self.assertIn("takes 75 s, over its budget of 60 s", studio.loop_line(self.root, doc["profile"]))
+        studio.set_value(doc, "profile.testing.fast_cmd", "exit 3")
+        studio.save(self.root, doc)
+        self.assertIn("failed after", studio.measure(self.root, doc["profile"], once=True))
 
     def test_the_times_come_from_the_trace(self):
         # Seen in a builder's web project: CI went from 4 minutes to between 58 and 77 and no number said so (D-093).

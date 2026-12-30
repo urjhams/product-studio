@@ -1527,3 +1527,9 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Against agent-skills 0.6.21, shown and approved with the plan:** its build skill runs the full suite for each task. Its CI skill recommends path filters over ten minutes. The full suite still runs before anything is released.
 - **Limit:** the areas are the builder's claim about what a file can break. A break across two areas shows at the checkpoint or the promotion, not at the landing.
 - **CI:** the template `studio-gate.yml` runs the fast loop on every push and each touched area's suite in a job of its own, picked by `land.py suites` before any code of the pull request runs. `studio-gate` stays the one required check: red unless the fast loop passed and every area passed or none was touched. `ci-gate` never edits a workflow, so a project that has one keeps it, and copies the job `area` and the job `studio-gate` when it sets areas.
+
+## D-097 3.11.0 item 2: the test loops have a time budget (2026-12-30)
+
+- **Seen in a project:** the loops of a builder's web project grew for weeks, to 25 minutes for one commit and up to 77 for CI, and no rule had a number to break.
+- **The numbers:** `profile.testing.fast_budget_s` (60) and `profile.testing.ci_budget_min` (10), the builder's to change. An older project file gets them on load and keeps every value it has.
+- **The first measurement:** the scaffold runs the fast loop once after an install, stops it after five minutes, and says the seconds against the budget. `preflight` says the number of the run it makes anyway. `studio.py measure` runs it on demand.

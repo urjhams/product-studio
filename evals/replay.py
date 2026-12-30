@@ -557,7 +557,7 @@ def event_rounds() -> int:
             record = Path(env["REPLAY_GH"]) / f"prs/{number}.json"
             record.write_text(json.dumps({**json.loads(record.read_text()), "headRefOid": sh(repo, "git", "rev-parse", "HEAD").stdout.strip()}))
             said = script("land.py", "lenses", str(number)).stdout
-            check("Not again: demo-impact" in said and "- correctness: " in said, f"#{number} the second round leaves out the lens that passed", said)
+            check("Not again: demo-impact" in said and "- correctness, git diff " in said, f"#{number} the second round leaves out the lens that passed", said)
             script("verdict.py", "record", "--lens", "security", "--verdict", "pass", "--confidence", "high")
             with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
                 handle.write(json.dumps(found))

@@ -1924,6 +1924,23 @@ class EventLandingTests(LandCase):
         self.assertEqual(kept, ["adds in docs/agent/BEHAVIORS.md", "adds in Tests/LateTests.swift"])
         self.assertNotEqual(self.commit("Tests/LateTests.swift", "// BH-040\nfunc testLate() { skip() }\n").returncode, 0)
 
+    def test_a_landing_runs_the_slow_files_of_what_it_touches_and_the_checkpoint_reads_them(self):
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        doc["profile"]["testing"]["areas"] = [{"name": "web", "paths": ["web/**"], "cmd": "true", "slow": {"files": ["web/e2e/**"], "cmd": "sh {file}"}},
+                                              {"name": "api", "paths": ["api/**"], "cmd": "true"}]
+        path.write_text(json.dumps(doc))
+        (self.repo / "web/e2e").mkdir(parents=True)
+        (self.repo / "web/e2e/menu.sh").write_text('echo run >> "$FAKE_GH/slow"\n')
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "areas")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+        runs = lambda: len((self.fake / "slow").read_text().splitlines()) if (self.fake / "slow").exists() else 0  # noqa: E731
+        for name, count in (("api/list.swift", 0), ("web/menu.swift", 1)):
+            done = self.commit(name, "let a = 1\n")
+            self.assertEqual((done.returncode, runs()), (0, count), done.stdout + done.stderr)
+        self.assertEqual((self.script("land.py", "verify", "--all").returncode, runs()), (0, 1), "the landing's run is stored for its commit")
+
     def test_a_late_checkpoint_is_said_at_each_landing_and_in_the_card(self):
         self.assertNotIn("The checkpoint is late", self.commit("Score.swift", "let score = 5\n").stdout)
         (self.repo / "Old.swift").write_text("let old = 1\n")
@@ -4073,6 +4090,72 @@ class StoredResultTests(LandCase):
         self.reviewed(statusCheckRollup=[])
         self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
         self.assertEqual(self.runs(), 1)
+
+    def slow(self, test: str = "true") -> None:
+        """Two areas; web has one slow browser file. Each run of it leaves a line."""
+        areas = [{"name": "web", "paths": ["web/**"], "cmd": "true", "slow": {"files": ["web/e2e/**"], "cmd": f'sh {{file}} && {test}'}},
+                 {"name": "api", "paths": ["api/**"], "cmd": "true"}]
+        self.change_base_project(lambda doc: doc["profile"]["testing"].update(areas=areas))
+        self.change("web/e2e/menu.sh", 'sleep 1; echo run >> "$FAKE_GH/slow"; echo "4 passed"\n')
+
+    def change(self, path: str, text: str) -> None:
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "a change")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+
+    def slow_runs(self) -> int:
+        path = self.fake / "slow"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def test_a_fixer_a_checker_and_three_lenses_run_one_slow_file_once_for_a_commit(self):
+        self.slow()
+        everyone = [subprocess.Popen([sys.executable, str(self.repo / "scripts/studio/land.py"), "verify"], cwd=self.repo, env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(5)]
+        said = [(process.communicate()[0], process.returncode) for process in everyone]
+        self.assertEqual(self.slow_runs(), 1, said)
+        self.assertLessEqual({code for _, code in said}, {0, 12})
+        self.assertTrue(all("Do not start them again" in text for text, code in said if code == 12), said)
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        (kept,) = [item for item in self.stored() if item.get("file")]
+        self.assertEqual((kept["file"], kept["sha"], kept["passed"], kept["cases_passed"], kept["cases_failed"], kept["runs"]),
+                         ("web/e2e/menu.sh", self.head, True, 4, 0, 1))
+        by_hand = self.script("heavy.py", "--", kept["cmd"])
+        self.assertIn("ran on this commit already: passed", by_hand.stdout)
+        self.assertEqual((by_hand.returncode, self.slow_runs()), (0, 1))
+        self.assertEqual(self.script("heavy.py", "--", "sh", "-c", "exit 3").returncode, 3, "anything else still runs")
+        self.assertIn("Slowest test file: web/e2e/menu.sh", self.script("land.py", "summary").stdout)
+        self.change("web/menu.swift", "let menu = 2\n")
+        self.assertEqual((self.script("land.py", "verify").returncode, self.slow_runs()), (0, 2), "a new commit runs it once more")
+
+    def test_a_stored_failure_of_a_slow_file_is_not_run_again_and_never_a_pass(self):
+        self.slow("false")
+        for _ in range(2):
+            done = self.script("land.py", "verify")
+            self.assertEqual(done.returncode, 11, done.stdout)
+            self.assertIn("slow test files failed", done.stdout)
+        self.assertEqual(self.slow_runs(), 1)
+        self.reviewed()
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual((done.returncode, self.called("pr", "merge")), (11, []), done.stdout)
+
+    def test_a_round_leaves_an_untouched_areas_slow_file_out_and_the_merge_asks_for_the_whole_set(self):
+        self.slow()
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:dev")
+        for path, runs in (("api/list.swift", 0), ("loose.swift", 1)):
+            with self.subTest(path):
+                self.change(path, "let a = 1\n")
+                self.assertEqual(self.script("land.py", "verify", f"{self.head}~1").returncode, 0)
+                self.assertEqual(self.slow_runs(), runs, "a path in no area runs everything")
+        self.change("api/list.swift", "let a = 2\n")
+        self.reviewed()
+        for command in ("auto", "approved"):
+            done = self.script("land.py", command, "7")
+            self.assertEqual((done.returncode, self.called("pr", "merge")), (12, []), done.stdout)
+            self.assertIn("slow test files have not run on this commit: web/e2e/menu.sh", done.stdout)
+        self.assertEqual(self.script("land.py", "verify", "--all").returncode, 0)
+        self.assertEqual((self.script("land.py", "auto", "7").returncode, self.slow_runs()), (0, 2))
 
     def test_a_dirty_checkout_stores_nothing(self):
         for name, text in (("Score.swift", "let score = 2\n"), ("new.txt", "x\n")):

@@ -39,9 +39,10 @@
                                failure, puts the previous version back on the integration and release branches. Under a
                                grant the tests lens reviews too, and it promotes only when the suite passes twice and
                                every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
-  land.py verify [<base>] [--show]
+  land.py verify [<base>] [--show | --all]
                                run the tests this commit needs, once, on a clean checkout, and store the result for the
-                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing
+                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing;
+                               --all runs every slow test file (an area's slow entry) with no result on this commit, before the merge
   land.py suites [<base>]      CI: the suites of the areas HEAD touches since that commit, as JSON; no base, one that is not
                                there, or the release branch: the full suite. "[]" when no areas are set
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
@@ -300,6 +301,7 @@ def review_lines() -> list[str]:
     return lines
 
 
+CASES: dict[str, dict[str, int]] = {}  # what each command's own output says of its passed and failed cases
 GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
 DRILL_TIMES: list[float] = []  # seconds of each revert-and-rerun drill this run made
 
@@ -932,7 +934,7 @@ def unclean(sha: str) -> str:
     return f"it holds changes that are not in the commit: {', '.join(changed[:5])}" if changed else ""
 
 
-def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
+def store_result(sha: str, command: str, passed: bool, seconds: float, **more: Any) -> None:
     """The caller has checked that the tests saw exactly this commit. A failure stays on the record of its commit, so a
     test that passes on a second try shows as flaky."""
     before = stored_result(sha, command)
@@ -940,6 +942,7 @@ def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"sha": sha, "cmd": command, "passed": passed, "s": seconds,
                                 "failures": int(before.get("failures", 0)) + (not passed),
+                                **more, **({"runs": int(before.get("runs", 0)) + 1} if more else {}),
                                 "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
 
 
@@ -969,9 +972,88 @@ def keep_results(sha: str, profile: dict[str, Any]) -> None:
     for item in GATE_TIMES:
         if item["cmd"] in (*loops(profile), *(area["cmd"] for area in profile.get("testing", {}).get("areas") or [])):
             store_result(sha, item["cmd"], item["ok"], item["s"])
+    for name, command in slow_files(profile, sha).items():
+        for item in GATE_TIMES:
+            if item["cmd"] == command:
+                store_result(sha, command, item["ok"], item["s"], file=name, **CASES.get(command, {}))
 
 
-def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
+# --- slow test files, once per commit (D-105) ---------------------------------------
+# Answers: in a builder's web project a browser test file took 5 to 23 minutes and CI ran none of them. The fixer, a checker
+# and each lens started the same files again for the same commit, and one lane waited about an hour.
+
+def cases(output: str) -> dict[str, int]:
+    """Passed and failed cases as the runner's own last lines count them (pytest, Vitest, Jest, Playwright, node, XCTest). Empty: unknown."""
+    done = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", output)
+    if done:
+        return {"cases_passed": int(done[-1][0]) - int(done[-1][1]), "cases_failed": int(done[-1][1])}
+    found = {key: re.findall(rf"\b(\d+) {word}\b|^\W*{short} (\d+)$", output, re.M)
+             for key, word, short in (("cases_passed", "passed", "pass"), ("cases_failed", "failed", "fail"))}
+    return {key: int(next(filter(None, hits[-1]), 0)) if hits else 0 for key, hits in found.items()} if any(found.values()) else {}
+
+
+def slow_files(profile: dict[str, Any], sha: str, changed: list[str] | None = None) -> dict[str, str]:
+    """Each slow test file and its command: the `slow` entry of the areas this change touches, by the same map as their suites.
+    All of them with no `changed`, and when a changed file is in no area."""
+    areas = [area for area in profile.get("testing", {}).get("areas") or [] if area.get("slow")]
+    if not areas:
+        return {}
+    names = {item["name"] for item in suites(profile, changed)} if changed is not None else {"full"}
+    held = git("ls-tree", "-r", "-z", "--name-only", sha).split("\0")
+    return {path: area["slow"]["cmd"].replace("{file}", shlex.quote(path)) for area in areas if names & {"full", area["name"]}
+            for path in merge_policy.matching([item for item in held if item], area["slow"]["files"])}
+
+
+def slow_gaps(sha: str, files: dict[str, str]) -> tuple[list[str], list[str]]:
+    """(files with no result on this commit, files that failed on it or passed only on a second try)."""
+    known = {path: stored_result(sha, command) for path, command in files.items()}
+    return ([path for path, record in known.items() if not record],
+            [path for path, record in known.items() if record and (record.get("passed") is not True or record.get("failures"))])
+
+
+def run_slow(sha: str, files: dict[str, str]) -> tuple[int, str]:
+    """Run each file that has no result on this commit, once, through heavy, by one agent. A stored failure stands: the commit
+    that fixes it is another one."""
+    if not files:
+        return 0, ""
+    path = store() / "results" / f"{sha}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        if slow_gaps(sha, files)[0]:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return EXIT["wait"], (f"another agent runs the slow test files of {sha[:12]} now. Do not start them again: go on with work that "
+                                      "does not need them, then read land.py verify --show")
+        for name in slow_gaps(sha, files)[0]:
+            HEAVY.add(files[name])
+            passed, _ = run_commands([files[name]])
+            why = unclean(sha)
+            if why:
+                return EXIT["hold"], f"{name} ran and is not stored: {why}"
+            store_result(sha, files[name], passed, GATE_TIMES[-1]["s"], file=name, **CASES.get(files[name], {}))
+    failed = slow_gaps(sha, files)[1]
+    if failed:
+        return EXIT["hold"], merge_policy.named(f"slow test files failed on {sha[:12]}; the fix is a new commit", failed)
+    return 0, f"{len(files)} slow test file(s) passed on {sha[:12]}"
+
+
+def slow_lines() -> list[str]:
+    """For the report: the slowest test file, and how often it ran on one commit."""
+    found = []
+    for path in sorted((store() / "results").glob("*/*.json"), key=lambda item: item.stat().st_mtime)[-200:]:
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            record = json.loads(path.read_text())
+            found += [record] if record.get("file") and float(record.get("s")) >= 0 else []
+    if not found:
+        return []
+    top = max(found, key=lambda item: item["s"])
+    runs = max(int(item.get("runs", 1)) for item in found if item["file"] == top["file"])
+    return [f"Slowest test file: {top['file']}, {top['s'] / 60:.1f} min, run at most {runs} time(s) on one commit."
+            + (" Split it, and replace fixed sleeps by waiting until the screen stands still." if top["s"] > 300 else "")]
+
+
+def verify(project: dict[str, Any], show: bool, names: list[str], everything: bool = False) -> int:
     """The tests this commit needs, once: run on a clean checkout and stored for the lenses. --show prints what is stored.
     The change is what the commit adds to `names` (a branch or a checkpoint tag), by default the integration branch."""
     sha = git("rev-parse", "HEAD")
@@ -986,21 +1068,29 @@ def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
     if why:
         print(f"refused: {why}. Commit first: a result belongs to one exact commit.")
         return EXIT["hold"]
+    if everything:
+        code, note = run_slow(sha, slow_files(profile, sha))
+        if GATE_TIMES:
+            trace(task="verify", commit=sha[:12])
+        print(note or "no area names slow test files (profile.testing.areas, slow)")
+        return code
     base = next((name for name in ([f"origin/{names[0]}", names[0]] if names else [tip])
                  if run("git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}", check=False).returncode == 0), "")
     if not base:
         raise SystemExit(f"error: there is no commit named {names[0]}")
-    commands = test_commands(profile, [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path])
+    changed = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path]
+    commands = test_commands(profile, changed)
     if not any(commands):
         print("refused: no test command is set (studio.py set profile.gates.test_cmd=...)")
         return EXIT["hold"]
     passed, note = run_tests(sha, commands, reuse=True)
+    code, slow = run_slow(sha, slow_files(profile, sha, changed)) if passed else (EXIT["hold"], "")
     if GATE_TIMES:
         trace(task="verify", commit=sha[:12])
     left = unclean(sha)
     print(f"{'passed' if passed else 'failed'} on {sha[:12]}: {', '.join(f'`{command}`' for command in commands)}"
-          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else ""))
-    return 0 if passed else EXIT["hold"]
+          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else "") + (f"\n{slow}" if slow else ""))
+    return code
 
 
 def citation_command(gates: dict[str, Any]) -> str:
@@ -1038,6 +1128,7 @@ def run_commands(commands: list[Any]) -> tuple[bool, str]:
                 done = timed(command)
             GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
             SLOWEST[str(command)] = slowest_files(done.stdout)  # a command can be a list
+            CASES[str(command)] = cases(done.stdout + done.stderr)
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -1504,6 +1595,13 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
     behind_contract = old_contract(facts["files"], facts["head"], tip) if result["decision"] == "merge" and not approved else ""
     if behind_contract:
         result = {**result, "decision": "hold", "reasons": [behind_contract]}
+    if result["decision"] == "merge":  # the whole set, once, after the last round: CI runs none of these files
+        absent, bad = slow_gaps(facts["head"], slow_files(project["profile"], facts["head"]))
+        if absent or bad:
+            result = {**result, "decision": "hold" if bad else "wait", "reasons": [
+                merge_policy.named("slow test files failed on this commit; the fix is a new commit", bad) if bad else
+                merge_policy.named("slow test files have not run on this commit", absent)
+                + f". One agent checks out {facts['head'][:12]} and runs scripts/studio/land.py verify --all, then auto again"]}
     doubts = [one_line(reason, 160) for reason in result["reasons"]]
     if facts["base_kind"] == "default":
         notes += [f"landed without your ruling: {line[2:]}" for line in cleared_lines(info["baseRefName"])]
@@ -1892,7 +1990,7 @@ def summary(project: dict[str, Any]) -> int:
             print(f"- {item['id']} {item['question']} (blocks {item['blocks']}). Settle by: {item['settle']}")
     for line in learning(len(shown) - len(spine_questions) + 1 if spine_questions else None):
         print(line)
-    print("\n".join([*review_lines(), human_load(waiting)]))
+    print("\n".join([*review_lines(), *slow_lines(), human_load(waiting)]))
     sampled = run(sys.executable, str(Path(__file__).resolve().parent / "studio.py"), "--dir", str(root()), "trust", "--brief", check=False)
     if sampled.returncode == 0 and sampled.stdout.strip():
         print(sampled.stdout.strip())
@@ -2059,7 +2157,7 @@ def secrets_in(files: list[str]) -> list[str]:
     return found
 
 
-def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
+def free_gate(profile: dict[str, Any], files: list[str], lane: str = "") -> tuple[bool, str]:
     """Format, secrets, build, tests, then the smoke test: all local, all free. The tests are the full suite, or with areas
     set the fast loop and the areas the change touches: the checkpoint runs the full suite then."""
     gates = profile.get("gates", {})
@@ -2077,7 +2175,11 @@ def free_gate(profile: dict[str, Any], files: list[str]) -> tuple[bool, str]:
     if not gates.get("test_cmd"):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
     tests = test_commands(profile, files) if every_suite(profile) else [loops(profile)[1]]
-    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd")])
+    # A slow file of a touched area that passed on the lane's own commit does not hold the landing lock again (D-105).
+    slow = slow_files(profile, "HEAD", files)
+    again = [slow[name] for name in slow if not lane or name in sum(slow_gaps(lane, slow), [])]
+    HEAVY.update(again)
+    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests, gates.get("smoke_cmd"), *again])
 
 
 def changed_paths(paths: list[str]) -> list[str]:
@@ -2372,7 +2474,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
         own = setup_command(profile.get("gates", {}))
         passed, note = run_commands([own] if own else installs(files + ["package.json"]))
         if passed:
-            passed, note = free_gate(profile, files)
+            passed, note = free_gate(profile, files, head)
         if not passed:
             print(f"refused: the free gate failed on {branch} merged into origin/{integration}: {note}\nNothing was pushed.")
             return EXIT["hold"], {"task": title, "outcome": "failed", "class": change}
@@ -2914,13 +3016,16 @@ def checkpoint(project: dict[str, Any]) -> int:
     if smoked and every_suite(profile):  # what each landing left out; a failure stops the tag, so nothing promotes past it
         smoked, smoke_note = run_tests(head, every_suite(profile), reuse=False)  # a stored pass never stands for a release
         failed = "the full suite"
+    if smoked:  # a stored pass counts here: these files run once per commit
+        code, smoke_note = run_slow(head, slow_files(profile, head))
+        smoked, failed = not code, "the slow test files"
     proved = bool(smoked and origin_grant(integration))  # the proof ran, whatever it found
     proof = prove(profile, head, f"origin/{release}") if proved else {}
     added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
         f"{item['id']} ({item['severity']}) {item['summary']}" for item in added) if added else "."))
-    lines += review_lines()
+    lines += [*review_lines(), *slow_lines()]
     if smoked and every_suite(profile):
         lines.append(f"Full suite: `{every_suite(profile)[0]}` passed.")
     lines.append(f"Smoke test: `{smoke}` passed." if smoke and smoked else f"Failed, {failed}: {smoke_note}" if not smoked else
@@ -3182,6 +3287,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("auto", "approved", "status", "lenses", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
     parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
+    parser.add_argument("--all", action="store_true", help="verify: every slow test file (an area's slow entry) that has no result on this commit")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
@@ -3224,7 +3330,7 @@ def main() -> int:
     if args.command == "suites":
         return ci_suites(project["profile"], args.prs, str(project.get("state")))
     if args.command == "verify":
-        return verify(project, args.show, args.prs)
+        return verify(project, args.show, args.prs, args.all)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
     if args.command == "lenses":

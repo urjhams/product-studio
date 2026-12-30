@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,55 @@ class TeamCheckTests(unittest.TestCase):
                     os.chdir(before)
                 self.assertIn("2 product file(s) have no owner: App/Models/ (2).", said.getvalue())
                 self.assertEqual("every checkpoint has passed" in said.getvalue(), warns)
+
+    def test_an_invariant_with_no_test_is_a_note_and_in_production_a_failure(self):
+        docs = self.root / "docs/agent"
+        docs.mkdir(parents=True)
+        (self.root / "test_stock.py").write_text("def test_INV_001_stock():\n    pass\n")
+        (docs / "mutants.json").write_text(json.dumps([{"id": "M1", "invariant": "INV-001", "test": "pytest -k INV_001"}]))
+        for args in (("init", "-q"), ("add", "-A")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True)
+        named = "INV-001: never negative. Test: `test_INV_001_stock`"
+        rows = [(f"- Invariants:\n  - {named}\n- Fixture: x\n  - not one\n", ""), ("- Invariants: none\n", ""), ("- Invariants: <what always holds>\n", ""),
+                ("- Invariants:\n  - INV-001: <what>. Test: `<name>`\n", ""), ("- Invariants: never negative\n", "has no INV- id"),
+                ("- Invariants:\n  - INV-002: never negative\n", "INV-002 (Stock) names no test"),
+                ("- Invariants:\n  - INV-002: never. Test: `test_gone`\n", "no tracked file outside the documents"),
+                ("- Invariants:\n  - INV-002: never. Test: `test_INV_001_stock`\n", "has no planted bug"),
+                (f"- Invariants:\n  - {named}\n  - {named}\n", "used twice")]
+        before = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, before)
+        for state in ("event", "prototype", "production"):
+            (self.root / ".product-studio/project.json").write_text(json.dumps(studio.new_project("Demo", state, "max")))
+            for text, word in rows:
+                with self.subTest(text, state=state), contextlib.redirect_stderr(io.StringIO()) as said:
+                    (docs / "CONTRACTS.md").write_text("# Contracts\n\n## Stock\n\n" + text)
+                    self.assertEqual(team_check.main(["--invariants"]), 1 if word and state == "production" else 0)
+                    self.assertIn(word, said.getvalue())
+                    self.assertEqual(bool(said.getvalue()), bool(word))
+                    self.assertEqual(any(word in item for item in self.problems()), bool(word) and state == "production")
+
+    def test_the_examples_run_and_catch_a_planted_bug(self):
+        text = (ROOT / "skills/team-forge/references/invariants.md").read_text()
+        code = lambda language: text.split(f"```{language}\n")[1].split("\n```")[0] + "\n"  # noqa: E731
+        good, bad = "amount > held", "amount > held + 1"
+        order = 'export const STATES = ["open", "paid"], STEPS = ["pay", "edit"];\nexport const step = (o, name) => name === "pay" ? { ...o, state: "paid" }\n  : o.state === "RULE" ? o : { ...o, total: 9 };\n'
+        rows = [("python", "python3", {"stock.py": f"def take(held, amount):\n    return held if {good} else held - amount\n",
+                                       "t.py": code("python") + "test_INV_001_stock_is_never_negative()\n"}, ["python3", "-B", "t.py"], "stock.py", good, bad),
+                ("js", "node", {"order.mjs": order.replace("RULE", "paid"), "t.mjs": code("js")}, ["node", "--test", "t.mjs"], "order.mjs", '=== "paid"', '=== "gone"'),
+                ("swift", "swiftc", {"main.swift": f"func take(_ held: Int, _ amount: Int) -> Int {{ {good} ? held : held - amount }}\n" + code("swift")
+                                     + "checkStockIsNeverNegative()\n"}, ["sh", "-c", "swiftc main.swift -o t && ./t"], "main.swift", good, bad)]
+        for language, tool, files, command, target, find, plant in rows:
+            if not shutil.which(tool):
+                continue
+            with self.subTest(language), tempfile.TemporaryDirectory() as folder:
+                for name, body in files.items():
+                    (Path(folder) / name).write_text(body)
+                run = lambda: subprocess.run(command, cwd=folder, capture_output=True, text=True)  # noqa: E731
+                done = run()
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                (Path(folder) / target).write_text(files[target].replace(find, plant, 1))
+                self.assertNotEqual(run().returncode, 0)
 
     def test_two_lanes_never_own_the_same_files(self):
         cases = [

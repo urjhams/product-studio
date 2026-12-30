@@ -7,7 +7,8 @@ This file lists the interfaces lanes build against. A model or stack swap stays 
 - Owner lane: <lane>
 - Consumers: <lanes>
 - Shape: <types, signatures or JSON>
-- Invariants: <what always holds>
+- Invariants:
+  - INV-001: <what always holds, in one sentence>. Test: `<the name of the test that checks it>`
 - Fixture or mock: <path>
 - Change log: <D-### and one line each>
 

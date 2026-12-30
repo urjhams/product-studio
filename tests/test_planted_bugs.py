@@ -52,6 +52,19 @@ class PlantedBugsTests(unittest.TestCase):
         self.assertEqual((self.repo / "cart.py").read_text(), before)
         self.assertNotIn("tree", subprocess.run(["git", "worktree", "list"], cwd=self.repo, capture_output=True, text=True).stdout.split("\n", 1)[-1])
 
+    def test_a_bug_for_an_invariant_counts_only_when_its_own_test_fails(self):
+        (self.repo / "test_limit.py").write_text("from cart import LIMIT\nassert LIMIT < 4\n")
+        bug = {"file": "cart.py", "find": "sum(xs)", "replace": "sum(xs) + 1", "invariant": "INV-001"}
+        alone = lambda name: f"{sys.executable} -B {name}"  # noqa: E731
+        (self.repo / "docs/agent/mutants.json").write_text(json.dumps([
+            {**bug, "id": "M01", "test": alone("test_cart.py")}, {**bug, "id": "M02", "test": alone("test_limit.py")},
+            {**bug, "id": "M03", "test": alone("no_such_test.py")}]))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "invariants")
+        self.assertEqual(json.loads(self.run_it().stdout), {"M01": "killed", "M02": "survived", "M03": "broken"})
+        (self.repo / "docs/agent/mutants.json").write_text(json.dumps([{**bug, "id": "M01"}]))
+        self.assertIn("needs test", self.run_it().stderr)
+
     def test_all_killed_exits_zero_and_a_red_suite_refuses(self):
         done = self.run_it("M01")
         self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {"M01": "killed"}))

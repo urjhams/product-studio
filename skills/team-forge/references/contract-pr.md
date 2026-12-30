@@ -4,7 +4,7 @@ One pull request, one ruling: the behaviours, the contracts and the `BH-` tests 
 
 ## What it holds
 
-1. The phase's entries in `docs/agent/BEHAVIORS.md` and what the lanes share in `docs/agent/CONTRACTS.md`.
+1. The phase's entries in `docs/agent/BEHAVIORS.md` and what the lanes share in `docs/agent/CONTRACTS.md`, each invariant with its test and its planted bug (`references/invariants.md`).
 2. One test for each behaviour, with the id in its name (`test_BH_012_empty_state`, `it("BH-012 empty state")`). It asserts the result a person can see. Import what is not built inside the test, so that the file still loads.
 3. `docs/agent/waiting-tests.txt`: the id of each behaviour that is not built, one per line, nothing else.
 4. The reader below, in the first contract pull request of the project.

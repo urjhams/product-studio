@@ -13,6 +13,8 @@ each slice (spec P1-8) is one behaviour with a check, 10 to 40 minutes long, own
 one feature, with one active slice per builder agent.
   Outside an event, a task row in docs/agent/FACTORY.md with an empty answer fails ("not wired", spec P1-17).
   It warns, and still passes, when product files have no owner or every dated checkpoint has passed (D-100).
+  Each invariant in docs/agent/CONTRACTS.md names its test, and has a planted bug (D-105): a warning, a failure in production.
+  team_check.py --invariants       check only that, for CI
   team_check.py --stacked lane=n   also fail a lane that already holds 5 stacked pull requests (the count is
                                    passed in, never fetched)
 Standard library only.
@@ -28,6 +30,7 @@ from pathlib import Path
 
 TEAM, PROJECT, TEAM_DOC = ".product-studio/team.json", ".product-studio/project.json", "docs/agent/TEAM.md"
 FACTORY_DOC = "docs/agent/FACTORY.md"
+CONTRACTS, MUTANTS = "docs/agent/CONTRACTS.md", "docs/agent/mutants.json"
 FACTORY_TASKS = ("implement", "review", "triage", "retro", "lesson")
 FACTORY_QUESTIONS = ("trigger", "reads and writes", "triggers next", "builder re-enters", "stops two runs doing the same work")
 MECHANISMS = ("inline", "subagent", "workflow", "session", "person")
@@ -184,6 +187,50 @@ def stale_warnings(root: Path, team: dict) -> list[str]:
     return warnings
 
 
+def invariant_gaps(root: Path) -> list[str]:
+    """Each invariant of CONTRACTS.md that no test checks, or whose test no planted bug has tried. Answers: a sentence such as
+    "the total is never negative" that everybody read and nothing ran. A name in the text is not enough: a tracked file
+    outside the documents must hold it."""
+    try:
+        text = re.sub(r"<!--.*?-->", "", (root / CONTRACTS).read_text(), flags=re.DOTALL)
+    except OSError:
+        return []
+    try:
+        data = json.loads((root / MUTANTS).read_text())
+        planted = {item.get("invariant") for item in (data["mutants"] if isinstance(data, dict) else data) if str(item.get("test") or "").strip()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        planted = set()
+    gaps, section, inside, seen = [], "", False, set()
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section, inside = line[3:].strip(), False
+        head = re.match(r"- Invariants:(.*)", line)
+        if head:
+            inside, item = True, head[1].strip()
+        elif inside and re.match(r"\s+[-*] ", line):
+            item = line.strip()[2:].strip()
+        else:
+            inside = inside and (not line.strip() or line[:1].isspace())
+            continue
+        if not item or item.startswith("<") or re.match(r"INV-\d{3}: <", item) or item.lower().rstrip(".") == "none":
+            continue
+        found = re.match(r"(INV-\d{3})\b", item)
+        if not found:
+            gaps.append(f"{CONTRACTS}, {section}: \"{item[:80]}\" has no INV- id, so no test is named for it")
+            continue
+        name = re.search(r"Test: `([^`<>]+)`", item)
+        if found[1] in seen:
+            gaps.append(f"{found[1]} is used twice in {CONTRACTS}")
+        elif not name:
+            gaps.append(f"{found[1]} ({section}) names no test: add Test: `<its name>`")
+        elif subprocess.run(["git", "-C", str(root), "grep", "-qF", "-e", name[1], "--", ".", ":!docs", ":!*.md"], capture_output=True).returncode:
+            gaps.append(f"{found[1]} ({section}) names the test `{name[1]}`, and no tracked file outside the documents holds that name")
+        elif found[1] not in planted:
+            gaps.append(f"{found[1]} ({section}) has no planted bug: add one to {MUTANTS} with \"invariant\": \"{found[1]}\" and \"test\"")
+        seen.add(found[1])
+    return gaps
+
+
 def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str], dict]:
     team = read(root / TEAM)
     if not team:
@@ -260,6 +307,8 @@ def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str],
     if listed is not None and listed != set(names):
         problems.append(f"{TEAM_DOC} lists lanes {sorted(listed)}, the plan has {sorted(names)}")
     problems += check_slices(team, lanes, stacked or {})
+    if read(root / PROJECT).get("state") == "production":
+        problems += invariant_gaps(root)
     if read(root / PROJECT).get("state") != "event":  # an event project does not need the factory document
         try:
             problems += factory_problems((root / FACTORY_DOC).read_text())
@@ -271,6 +320,12 @@ def check(root: Path, stacked: dict[str, int] | None = None) -> tuple[list[str],
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     fan_out = "--fan-out" in args
+    production = read(Path.cwd() / PROJECT).get("state") == "production"
+    if args == ["--invariants"]:
+        gaps = invariant_gaps(Path.cwd())
+        for gap in gaps:
+            print(f"invariants: {'' if production else 'warning: '}{gap}", file=sys.stderr)
+        return 1 if gaps and production else 0
     stacked: dict[str, int] = {}
     unknown = []
     index = 0
@@ -287,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__)
         return 2
     problems, team = check(Path.cwd(), stacked)
-    for warning in slice_warnings(team) + stale_warnings(Path.cwd(), team):
+    for warning in slice_warnings(team) + stale_warnings(Path.cwd(), team) + ([] if production else invariant_gaps(Path.cwd())):
         print(f"team plan: warning: {warning}", file=sys.stderr)
     for problem in problems:
         print(f"team plan: {problem}", file=sys.stderr)

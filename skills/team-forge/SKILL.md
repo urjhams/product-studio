@@ -37,7 +37,7 @@ The full text is in `references/protocols.md`. The short form:
 
 - **Decision log.** Each decision is written once: `studio.py decide`. A change is a new entry, "D-012 supersedes D-007, affected lanes: ui, core", made with `--supersedes D-007 --lanes ui,core` and broadcast at the next checkpoint. Nothing is decided again without new data.
 - **Change by blast radius.** Local: the lane continues. Contract: pause the affected lanes, update `CONTRACTS.md`, resume. Foundation (stack or model): stop all lanes, and the lead re-plans.
-- **Rules before results.** A test result becomes a planned branch when the rule was written first. They live in `CONTRACTS.md`.
+- **Rules before results.** A test result becomes a planned branch when the rule was written first. They live in `CONTRACTS.md`. Each invariant there names its test: `references/invariants.md`, read when you write one.
 - **Fan-out gate.** Before more than the spike lanes run: `python3 scripts/studio/team_check.py --fan-out`. It fails until the spike is marked passed in the plan.
 
 ## Handoff

@@ -2274,6 +2274,58 @@ class GrantPromoteTests(LandCase):
         self.slice("Fourth.swift")
         self.assertIn("Promote checkpoint-4 to main? Recommended: yes", self.checkpoint().stdout, "the builder saw it and promoted")
 
+    def test_a_failed_proof_stays_in_the_question_until_a_later_checkpoint_proves_the_state(self):
+        self.grant(scope="integration")
+        good = (self.repo / MUTANTS).read_text()
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.slice("Score.swift")
+        self.checkpoint()
+        says = "checkpoint-1: the planted-bugs check did not pass"
+        self.assertIn(says, self.script("land.py", "checkpoint").stdout, "run again with nothing landed")
+        self.grant(scope="integration", until="2000-01-01T00:00:00Z")  # the morning after: no grant, so no proof runs
+        self.slice("Other.swift")
+        done = self.checkpoint()
+        self.assertIn(f"Recommended: no, not before you have checked that this is fixed: {says}", done.stdout)
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: good})
+        self.slice("Third.swift")
+        self.assertIn("Promote checkpoint-3 to main? Recommended: yes", self.checkpoint().stdout, "proved again, whole")
+
+    def test_a_grant_widened_during_a_checkpoint_promotes_nothing_that_only_a_narrow_range_reviewed(self):
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.checkpoint([{"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}])
+        main = self.remote("main")
+        other = self.repo.parent / "other"
+        sh(self.repo.parent, "git", "clone", "-q", "-b", "dev", str(self.repo.parent / "origin.git"), str(other))
+        widen = (f"cd '{other}' && git pull -q && sed -i.bak 's/\"scope\": \"integration\"/\"scope\": \"release\"/g' .product-studio/project.json && "
+                 "git -c user.name=o -c user.email=o@example.com commit -qam widened && git push -q origin dev")
+        self.gates(smoke_cmd=f"test ! -e .git/widen || {{ rm .git/widen; ({widen}); }}")
+        self.slice("Other.swift")
+        (self.repo / ".git/widen").touch()
+        done = self.checkpoint()
+        self.assertEqual(self.remote("main"), main, done.stdout)
+        self.assertIn('"scope": "release"', sh(self.repo, "git", "show", "origin/dev:.product-studio/project.json"), "it was widened")
+        self.assertIn("checkpoint-1: security: the score leaks (high)", done.stdout)
+
+    def test_a_screen_nobody_cleared_is_kept_though_the_promotion_was_held_for_another_reason(self):
+        self.gates(smoke_cmd="")
+        done = self.screen(confidence="medium")
+        self.assertIn("Not promoted under the delegate grant: no smoke test is set", done.stdout)
+        self.assertIn("Recommended: no, not before you have seen it: a new screen since main is not cleared", done.stdout)
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.assertIn("checkpoint-1: a new screen since main is not cleared", self.checkpoint().stdout)
+
+    def test_a_checkpoint_recorded_before_3_12_is_read_from_its_verdicts(self):
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.checkpoint([{"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}])
+        record = self.repo / ".git/studio/checkpoints/checkpoint-1.json"
+        old = json.loads(record.read_text())
+        record.write_text(json.dumps({"tag": old["tag"], "commit": old["commit"]}))
+        self.assertIn("checkpoint-1: security: the score leaks (high)", self.script("land.py", "checkpoint").stdout)
+
     def test_the_builders_own_promotion_runs_the_live_check_and_a_failure_moves_nothing_back(self):
         self.grant(scope="integration")
         self.slice("Score.swift")
@@ -2289,6 +2341,7 @@ class GrantPromoteTests(LandCase):
         self.assertIn("Live check failed", done.stdout)
         self.assertIn(f"main stays at checkpoint-2. The version before was {good[:12]}", done.stdout)
         self.assertEqual((self.remote("main"), self.count()), (self.remote("dev"), "0"), "nothing moves back without the builder")
+        self.assertNotIn("The version before was", self.script("land.py", "promote").stdout, "run again, it is the same version")
 
     def test_under_a_narrow_grant_an_unbuilt_behaviour_is_in_the_question_because_promote_would_refuse(self):
         self.grant(scope="integration")

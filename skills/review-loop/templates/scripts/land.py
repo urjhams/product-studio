@@ -2258,7 +2258,8 @@ def promote_checkpoint(project: dict[str, Any]) -> int:
         print(f"Live check: `{live}` passed.")
         return 0
     # Going back would move the release branch, and that is the builder's (D-103): say how, do nothing.
-    print(f"Live check failed: {note}\n{release} stays at {tag}. The version before was {previous[:12]}. To go back: revert what "
+    before = f" The version before was {previous[:12]}." if previous != sha else ""  # run again: nothing moved this time
+    print(f"Live check failed: {note}\n{release} stays at {tag}.{before} To go back: revert what "
           f"broke it on a lane branch, land it, run the checkpoint and promote again.")
     return EXIT["hold"]
 
@@ -2290,17 +2291,27 @@ def severe_findings(verdicts: dict[str, dict[str, Any]]) -> list[str]:
             for item in verdict.get("findings", []) if item.get("severity") in ("high", "critical")]
 
 
-def still_open(release: str, but: str = "") -> list[str]:
-    """What the checkpoints the release branch does not hold left open, `but` left out. A later checkpoint reviews a later range, so it
-    says nothing of these: the person promotes them all with one word, and hears of each until then."""
-    found = []
+def verdicts_at(commit: str) -> dict[str, dict[str, Any]]:
+    """The recorded verdicts of exactly this commit, by lens."""
+    folder = store() / "verdicts" / commit
+    return {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
+            if item.get("sha") == commit} if folder.is_dir() else {}
+
+
+def still_open(release: str, but: str = "", proved: bool = False) -> list[str]:
+    """What the checkpoints the release branch does not hold left open, `but` left out. A later checkpoint reviews a later
+    range, so it says nothing of these: the person promotes them all with one word, and hears of each until then. A proof is
+    of the whole state, so a failed one is over once a later checkpoint proved it again (`proved`: the one that asks)."""
+    found, failed = [], ""
     for number in range(1, last_checkpoint(recorded=True)[0] + 1):
         tag = f"{CHECKPOINT}{number}"
         commit = checkpoint_record(tag)
         if commit and tag != but and run("git", "merge-base", "--is-ancestor", commit, f"origin/{release}", check=False).returncode != 0:
-            held = json.loads((store() / "checkpoints" / f"{tag}.json").read_text()).get("open", [])
-            found += [f"{tag}: {item}" for item in held]
-    return found
+            record = json.loads((store() / "checkpoints" / f"{tag}.json").read_text())
+            # Before 3.12.0 a record named only its commit: the verdicts are still in the store.
+            found += [f"{tag}: {item}" for item in record.get("open", severe_findings(verdicts_at(commit)))]
+            failed = f"{tag}: {record['unproven']}" if record.get("unproven") else "" if record.get("proved") else failed
+    return found + ([failed] if failed and not proved else [])
 
 
 def first_three(items: list[str]) -> str:
@@ -2549,9 +2560,7 @@ def checkpoint(project: dict[str, Any]) -> int:
     files = [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0") if path]
     commits = git("rev-list", "--count", f"{base}..{head}")
     lenses = merge_policy.required_lenses(profile, files, live)
-    folder = store() / "verdicts" / head
-    verdicts = {item["lens"]: item for item in (json.loads(path.read_text()) for path in sorted(folder.glob("*.json")))
-                if item.get("sha") == head} if folder.is_dir() else {}
+    verdicts = verdicts_at(head)
     missing = [lens for lens in lenses if lens not in verdicts]
     if missing:
         print(f"Checkpoint {number + 1}: {commits} commit(s) and {len(files)} file(s) since {base}.")
@@ -2567,7 +2576,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     if smoked and every_suite(profile):  # what each landing left out; a failure stops the tag, so nothing promotes past it
         smoked, smoke_note = run_tests(head, every_suite(profile), reuse=False)  # a stored pass never stands for a release
         failed = "the full suite"
-    proof = prove(profile, head, f"origin/{release}") if smoked and origin_grant(integration) else {}
+    proved = bool(smoked and origin_grant(integration))  # the proof ran, whatever it found
+    proof = prove(profile, head, f"origin/{release}") if proved else {}
     added += record_fix_slices(tag, head, proof)
     lines = [f"Checkpoint {number + 1} at {head[:12]}: {commits} commit(s), {len(files)} file(s), reviewed by {', '.join(lenses)}."]
     lines.append(f"Fix slices: {len(added)} new in {FIX_SLICES}" + (": " + "; ".join(
@@ -2589,17 +2599,20 @@ def checkpoint(project: dict[str, Any]) -> int:
         record = store() / "checkpoints" / f"{tag}.json"  # promote trusts only a tag with this record
         record.parent.mkdir(parents=True, exist_ok=True)
         # A range that starts at a checkpoint leaves out what the ones before it found.
-        earlier = still_open(release, tag) if base.startswith(CHECKPOINT) else []
-        record.write_text(json.dumps({"tag": tag, "commit": head, "open": severe_findings(verdicts)}) + "\n")
+        earlier = still_open(release, tag, proved) if base.startswith(CHECKPOINT) else []
+        unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
+        kept = {"tag": tag, "commit": head, "open": severe_findings(verdicts), "proved": proved, "unproven": unproven}
+        record.write_text(json.dumps(kept) + "\n")
         run("git", "push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
         grant = origin_grant(integration)
-        granted = merge_policy.promotes(grant)  # a grant for the integration branch alone leaves this to the builder
+        # A grant for the integration branch alone leaves this to the builder, and so does one widened since this checkpoint
+        # began: the range was the narrow one, and what an earlier checkpoint found was not reviewed again.
+        granted = merge_policy.promotes(grant) and merge_policy.promotes(live)
         why = held_back(project, integration, tag, head, verdicts, smoke) if granted else ""
         since = (release, fetched(release)) if granted else (base, git("rev-parse", base))
-        screen, fixable = screen_hold(project, *since, head, verdicts) if grant and not why else ("", False)
+        screen, fixable = screen_hold(project, *since, head, verdicts) if grant else ("", False)
         if screen:
-            record.write_text(json.dumps({"tag": tag, "commit": head, "open": [*severe_findings(verdicts), screen]}) + "\n")
-        unproven = f"the {' and the '.join(proof)} check did not pass" if proof else ""
+            record.write_text(json.dumps({**kept, "open": [*kept["open"], screen]}) + "\n")
         if granted and not why and not screen and not unproven:
             promoted, code = promote_granted(gates, release, integration, tag, head)
             lines += [f"Tagged {tag}.", *promoted]
@@ -2608,7 +2621,7 @@ def checkpoint(project: dict[str, Any]) -> int:
             if granted and (why or screen or unproven):
                 lines.append(f"Not promoted under the delegate grant: {why or screen or unproven}.")
             # What a fix slice answers waits for no person under a grant: it is the next work.
-            if granted and fixable:
+            if granted and fixable and not why:
                 lines.append("The run goes on: the taste findings are fix slices, and the next checkpoint looks again.")
             elif granted and unproven and not why and not screen:
                 lines.append("The run goes on: these are fix slices, and the next checkpoint looks again.")

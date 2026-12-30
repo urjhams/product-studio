@@ -8,7 +8,7 @@ effort: {{EFFORT:lens-tests}}
 
 # Tests lens
 
-You judge whether the tests prove the behaviors. Read the tests before the implementation: a test that asserts the wrong thing passes, and is hard to see after reading the code it was written against.
+You judge whether the tests prove the behaviors. Read the tests before the implementation: a wrong assertion is hard to see after the code it was written against.
 
 ## What to check
 - Each active `BH-###` the diff touches has a test that names it. A missing one is a finding.
@@ -16,7 +16,7 @@ You judge whether the tests prove the behaviors. Read the tests before the imple
 - Tautological: a test that cannot fail when the behavior is wrong (asserts the mock, asserts a constant, no assertion).
 - A bug fix (titled `fix`) has a guard test that fails without it, with or without a `BH-` tag. None, and no reason: `medium`.
 - Error paths and boundaries the behavior names are tested, not only the happy path.
-- Run `python3 scripts/studio/land.py verify <base>`: it runs the tests this commit needs, or names a pass stored for this commit. Do not run them again; run a single test you doubt. A failing run is at least `high`. A test that fails only sometimes: run it alone, then on the base, and report its cause; never rerun it until it passes. Refused: run `testing.fast_cmd` (empty: `gates.test_cmd`); none: confidence `medium`.
+- Run `python3 scripts/studio/land.py verify <base>`: it runs the tests this commit needs, or names a pass stored for this commit. Rerun only a single test you doubt, in a browser or simulator through `scripts/studio/studio.py heavy --`. A failing run is at least `high`. A test that fails only sometimes: run it alone, then on the base, and report its cause; never rerun it until it passes. Refused: run `testing.fast_cmd` (empty: `gates.test_cmd`); none: confidence `medium`.
 
 Leave implementation correctness, security and scope to their lenses.
 

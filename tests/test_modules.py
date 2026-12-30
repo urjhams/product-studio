@@ -185,12 +185,14 @@ class InstallTests(ModuleCase):
         for state, expected in (("event", "sonnet"), ("prototype", "sonnet"), ("production", None)):
             dest = self.project(state)
             self.install(dest, REVIEW)
+            self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(studio.SUBAGENT_EFFORT), expected and "medium", state)
             self.assertEqual(json.loads((dest / ".claude/settings.json").read_text()).get("env", {}).get(key), expected, state)
         dest = self.project()
         (dest / ".claude").mkdir()
-        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku"}}))
+        (dest / ".claude/settings.json").write_text(json.dumps({"env": {key: "haiku", studio.SUBAGENT_EFFORT: "low"}}))
         for _ in range(2):
             self.assertEqual(self.install(dest, REVIEW)[0], 0)
+        self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][studio.SUBAGENT_EFFORT], "low")
         self.assertEqual(json.loads((dest / ".claude/settings.json").read_text())["env"][key], "haiku")
         with redirect_stdout(io.StringIO()):
             scaffold.uninstall(dest, "review-loop")

@@ -597,6 +597,21 @@ def gate_state(info: dict[str, Any], head: str) -> str:
     return state
 
 
+def current(rollup: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Without the cancelled checks of a workflow run that a newer run of the same workflow replaced on this commit: a push or a
+    pull request taken out of draft cancels the older run (D-096). A cancelled newest run stays, and counts as failing."""
+    def run_id(item: dict[str, Any]) -> int:
+        found = re.search(r"/actions/runs/(\d+)", str(item.get("detailsUrl") or ""))
+        return int(found.group(1)) if found else 0
+
+    newest: dict[str, int] = {}
+    for item in rollup:
+        name = str(item.get("workflowName") or "")
+        newest[name] = max(newest.get(name, 0), run_id(item))
+    return [item for item in rollup if str(item.get("conclusion") or "").upper() != "CANCELLED" or not run_id(item)
+            or run_id(item) == newest[str(item.get("workflowName") or "")]]
+
+
 def checks_state(rollup: list[dict[str, Any]]) -> str:
     if not rollup:
         return "none"
@@ -1015,6 +1030,7 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
                    "number,title,url,body,state,headRefOid,headRefName,baseRefName,isDraft,labels,files,changedFiles,additions,deletions,statusCheckRollup")
     if info.get("state") != "OPEN":
         raise SystemExit(f"error: pull request {pr} is {str(info.get('state')).lower()}, not open")
+    info["statusCheckRollup"] = current(info.get("statusCheckRollup") or [])
     head, base = info["headRefOid"], info["baseRefName"]
     tip = fetched(base)  # this commit, not the ref: local_verify below runs the branch's own tests, which may move it
     project = base_project(tip, base)

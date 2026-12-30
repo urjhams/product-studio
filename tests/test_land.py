@@ -2274,6 +2274,51 @@ class GrantPromoteTests(LandCase):
         self.slice("Fourth.swift")
         self.assertIn("Promote checkpoint-4 to main? Recommended: yes", self.checkpoint().stdout, "the builder saw it and promoted")
 
+    def confirm(self, lens: str, ids: str, confidence: str = "high") -> None:
+        done = self.script("verdict.py", "record", "--lens", lens, "--verdict", "pass", "--confidence", confidence, "--fixed", ids)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_finding_its_own_lens_confirms_as_fixed_leaves_the_advice_and_is_still_named(self):
+        self.grant(scope="integration")
+        self.slice("Score.swift")
+        self.checkpoint([{"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}])
+        self.slice("Score.swift", "let x = 2\n")
+        asked = self.script("land.py", "checkpoint").stdout
+        self.assertIn("lens security: checkpoint-1.1 the score leaks (high)", asked)
+        self.assertIn("--fixed", asked)
+        self.record("correctness", "tests", "security")
+        still = "Recommended: no, not before you have checked that this is fixed: checkpoint-1: security: the score leaks (high)"
+        cases = (("another lens", "correctness", "checkpoint-1.1", "high", False), ("not sure", "security", "checkpoint-1.1", "medium", False),
+                 ("no such finding", "security", "checkpoint-1.2", "high", False), ("its own lens", "security", "checkpoint-1.1", "high", True))
+        tags, records = [], self.repo / ".git/studio/checkpoints"
+        for name, lens, ids, confidence, clears in cases:
+            with self.subTest(name):
+                self.record("correctness", "security")
+                self.confirm(lens, ids, confidence)
+                out = self.script("land.py", "checkpoint").stdout
+                self.assertEqual((still in out, "Recommended: yes" in out), (not clears, clears), out)
+                if not clears:  # the same checkpoint again, with another answer
+                    sh(self.repo, "git", "tag", "-d", "checkpoint-2")
+                    sh(self.repo, "git", "push", "-q", "origin", ":refs/tags/checkpoint-2")
+                    (records / "checkpoint-2.json").unlink()
+        says = "Found earlier, confirmed fixed by the same lens: checkpoint-1: security: the score leaks (high)"
+        self.assertIn(says, out)
+        self.slice("Third.swift")
+        self.assertIn(says, self.checkpoint().stdout, "the builder hears of it until the promotion")
+
+    def test_a_screen_is_confirmed_only_by_the_rule_that_clears_one_and_a_failed_proof_by_no_lens(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {MUTANTS: "not json"})
+        self.screen(confidence="medium", basis=None)
+        self.slice("Views/CardView.swift", "struct CardView { let wraps = true }\n")
+        asked = self.script("land.py", "checkpoint").stdout
+        self.assertIn("lens taste: checkpoint-1.1 a new screen since origin/main is not cleared", asked)
+        self.assertNotIn("planted-bugs", asked)
+        self.record("correctness", "security", "tests")
+        self.confirm("taste", "checkpoint-1.1")
+        self.assertIn("Open since earlier: checkpoint-1: a new screen since origin/main", self.script("land.py", "checkpoint").stdout,
+                      "no taste board on origin: nothing to judge it by")
+
     def test_a_failed_proof_stays_in_the_question_until_a_later_checkpoint_proves_the_state(self):
         self.grant(scope="integration")
         good = (self.repo / MUTANTS).read_text()

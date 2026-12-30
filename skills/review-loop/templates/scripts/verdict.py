@@ -6,7 +6,7 @@ keyed by the commit it was earned on. A new commit has no verdicts: the lenses r
 again. The lens that did the review records its own verdict; nobody records one for
 a commit they did not review.
 
-  verdict.py record --lens tests --verdict pass --confidence high [--findings - < the JSON list]
+  verdict.py record --lens tests --verdict pass --confidence high [--findings - < the JSON list] [--fixed checkpoint-1.2]
   verdict.py show [--sha <sha>]
   verdict.py round --pr 12        # counts fixer rounds; exits 1 when the limit is used up
 """
@@ -84,6 +84,8 @@ def main() -> int:
     p.add_argument("--verdict", required=True, choices=("pass", "fail"))
     p.add_argument("--confidence", required=True, choices=("high", "medium", "low"))
     p.add_argument("--findings", help="a JSON file holding a list of findings, or - for stdin")
+    p.add_argument("--fixed", default="", help="comma-separated: findings of earlier checkpoints that you checked in the code at "
+                   "this commit and that are fixed, by the ids land.py checkpoint printed for your lens")
     p = sub.add_parser("show")
     p.add_argument("--sha")
     p = sub.add_parser("round")
@@ -105,12 +107,15 @@ def main() -> int:
         blocking = [item for item in findings if item["severity"] in ("medium", "high", "critical")]
         if args.verdict == "pass" and blocking:
             raise SystemExit("error: a pass cannot carry a finding of medium severity or higher")
+        fixed = [item.strip() for item in args.fixed.split(",") if item.strip()]
+        if not all(re.fullmatch(r"checkpoint-[1-9][0-9]*\.[1-9][0-9]*", item) for item in fixed):
+            raise SystemExit("error: --fixed takes ids as land.py checkpoint prints them, such as checkpoint-1.2")
         sha = git("rev-parse", "HEAD")
         target = store() / "verdicts" / sha / f"{args.lens}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps({
             "lens": args.lens, "sha": sha, "verdict": args.verdict, "confidence": args.confidence,
-            "findings": findings, "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+            "findings": findings, "fixed": fixed, "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         }, indent=2) + "\n")
         print(f"{args.lens}: {args.verdict} ({args.confidence}) on {sha[:12]}")
         return 0

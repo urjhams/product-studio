@@ -3707,6 +3707,30 @@ class TestLoopTests(unittest.TestCase):
         self.assertEqual(land.test_commands(rules, ["README.md"]), ["full"], "no fast loop: never nothing at all")
 
 
+class CiSuitesTests(LandCase):
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web"}]'), ("profile.gates.test_cmd", "full"))
+
+    def suites(self, *args: str) -> list[str]:
+        done = self.script("land.py", "suites", *args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [item["name"] for item in json.loads(done.stdout)]
+
+    def test_ci_picks_the_touched_areas_and_the_full_suite_when_it_cannot_tell(self):
+        self.assertEqual(self.suites("origin/dev"), ["full"], "Score.swift is in no area")
+        (self.repo / "web").mkdir()
+        (self.repo / "web/a.ts").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "web")
+        self.assertEqual(self.suites("HEAD~1"), ["web"])
+        self.assertEqual(self.suites("HEAD"), [])
+        self.assertEqual((self.suites(), self.suites("0" * 40)), (["full"], ["full"]))
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.merge.release_branch", "live"), commit=False)
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/live", "HEAD~1")
+        self.assertEqual(self.suites("origin/live"), ["full"], "a release runs all")
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", "[]"), commit=False)
+        self.assertEqual(self.suites("HEAD~1"), [])
+
+
 class AreaTests(LandCase):
     """D-096 in trunk mode: a landing runs its area, the checkpoint runs the full suite before anything is promoted."""
     MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web >> \\"$FAKE_GH/ran\\""}]'),

@@ -3006,7 +3006,11 @@ def ci_gate(root: Path, doc: dict[str, Any], template: Path) -> str:
         return (f"ci-gate: {seen}. Nothing written and nothing edited: .github is a sensitive path.\n"
                 f"Add these steps as the first steps of a job, indented under its `steps:`, in a workflow that runs on pull_request and on a push to {branch}. "
                 f"The first step is the checkout: skip it if the job already checks out the pull request, with credentials kept so that git fetch works. "
-                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n" + text.split("    steps:\n", 1)[1])
+                f"{carry}Then ask the builder to make that check required for {branch} in the repository settings.\n"
+                + ("profile.testing.areas is set: the steps below only pick the suites. Copy the job `area` and the job `studio-gate` "
+                   f"from {template} too, with the outputs of the job `fast`, or no area's suite runs in CI.\n"
+                   if doc["profile"]["testing"].get("areas") else "")
+                + text.split("    steps:\n", 1)[1].split("\n\n  ", 1)[0] + "\n")
     try:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "studio-gate.yml").write_text(text)

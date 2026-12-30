@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -437,10 +438,12 @@ class ProjectGateTest(unittest.TestCase):
         self.assertEqual(self.studio(root, "set", f"profile.gates.test_cmd={checkout_test_cmd}").returncode, 0)
         self.assertEqual(self.studio(root, "set", "profile.licences=silent").returncode, 0)
         text = (root / WRITTEN).read_text()
-        steps = {s.split("\n", 1)[0]: textwrap.dedent(s.split("run: |\n", 1)[1]) for s in text.split("- name: ")[1:] if "run: |\n" in s}
-        for name in ("Fetch the integration branch", "The project gate"):
+        first = text.split("\n\n  area:")[0]  # the job `fast`
+        steps = {s.split("\n", 1)[0]: textwrap.dedent(s.split("run: |\n", 1)[1]) for s in first.split("- name: ")[1:] if "run: |\n" in s}
+        for name in ("Fetch the integration branch", "Pick the suites", "The project gate"):
             step = next(v for k, v in steps.items() if k.startswith(name))
-            done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True)
+            done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True,
+                                  env={**os.environ, "GITHUB_OUTPUT": str(root / "output"), "BASE": "dev", "DEFAULT": "main", "BEFORE": ""})
             if name == "Fetch the integration branch" and done.returncode == 0:
                 # licences reads the same file: the checkout's silent is gone, the branch's own value is back.
                 self.assertNotEqual(self.studio(root, "show", "profile.licences").stdout.strip(), "silent")
@@ -466,6 +469,17 @@ class ProjectGateTest(unittest.TestCase):
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("show profile.testing.fast_cmd 2>/dev/null || true", text)
         self.assertIn('then bash -ec "$tests"; else bash -ec "${fast:-$tests}"; fi', text)
+
+    def test_each_touched_area_has_its_own_job_and_studio_gate_is_red_unless_all_passed(self):
+        text = TEMPLATE.read_text()
+        self.assertEqual(re.findall(r"^  ([a-z-]+):$", text.split("\njobs:\n")[1], re.M), ["fast", "area", "studio-gate"])
+        self.assertLess(text.index("id: pick"), text.index('bash -ec "$build"'), "picked before the pull request's code runs")
+        self.assertIn("needs: [fast, area]\n    if: always()", text)
+        step = textwrap.dedent(text.rsplit("run: |\n", 1)[1])
+        for fast, area, code in (("success", "success", 0), ("success", "skipped", 0), ("success", "failure", 1), ("failure", "skipped", 1),
+                                 ("success", "cancelled", 1), ("cancelled", "skipped", 1)):
+            done = subprocess.run(["bash", "-e", "-c", step], env={**os.environ, "FAST": fast, "AREA": area}, capture_output=True)
+            self.assertEqual(done.returncode, code, (fast, area))
 
     def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
         root = self.project()

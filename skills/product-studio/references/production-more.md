@@ -7,6 +7,7 @@ Read the part that applies: the table rows before a release, a retro, a model ch
 | Field | Value |
 |---|---|
 | Test loops (`testing.fast_cmd`, `testing.e2e_trigger`) | the everyday loop is `fast_cmd` (empty: `gates.test_cmd`); `gates.test_cmd`, the full suite, also runs when the diff matches `e2e_trigger` (empty: `merge.ui_paths`) and before a release. `studio.py set profile.testing.fast_cmd=<command>` |
+| Suites by area (`testing.areas`) | empty: as above. A list of `{"name", "paths", "cmd"}`: a change runs the fast loop and the suites of the areas it touches, in every state; a file no area covers (documents aside) runs `gates.test_cmd`, and so do a checkpoint and a pull request into the release branch. `studio.py set 'profile.testing.areas=[{"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}]'` |
 | Revert-and-rerun (`review.mutation`) | `required`: `scripts/studio/mutation_check.py` runs on every spine change |
 | Citation check (`gates.citations`) | `all`: `scripts/studio/citation_check.py` fails the gate on a `(D-###)`, `(A-###)`, `(BH-###)` or `(Q-###)` in a tracked file that `docs/agent/DECISIONS.md`, `BEHAVIORS.md` or `OPEN_QUESTIONS.md` does not hold; the message names the file and the id (`studio.py decide ...`, or fix the id) |
 | Doubt pass (`review.doubt`) | `spine`: before a spine slice is built, the session that builds it spawns `lens-doubt` (fresh, read-only, at most 3 cycles); its surviving objections go into the plan, never to a builder agent |

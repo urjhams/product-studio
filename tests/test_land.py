@@ -3689,6 +3689,52 @@ class TestLoopTests(unittest.TestCase):
         self.assertEqual(land.test_commands({"gates": {"test_cmd": "full"}}, ["a.py"]), ["full"], "a 3.6.0 profile")
         self.assertEqual(land.test_commands({"gates": {"test_cmd": ""}}, ["a.py"]), [""])
 
+    def test_with_areas_a_change_runs_the_suites_it_touches_and_an_uncovered_file_runs_them_all(self):
+        """D-096. Seen in a builder's web project: the E2E suite ran for every pull request, whatever it changed."""
+        sys.path.insert(0, str(SCRIPTS))
+        import land  # noqa: E402
+        areas = [{"name": "web", "paths": ["web/**"], "cmd": "web"}, {"name": "api", "paths": ["api/**", "shared/**"], "cmd": "api"},
+                 {"name": "both", "paths": ["shared/**"], "cmd": "both"}]
+        rules = {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", "e2e_trigger": ["**/*.tsx"], "areas": areas}}
+        for files, expected in ((["web/a.tsx"], ["fast", "web"]), (["shared/a.ts", "README.md"], ["fast", "api", "both"]),
+                                (["web/a.ts", "tools/x.py"], ["fast", "full"]), (["package.json"], ["fast", "full"]),
+                                (["docs/agent/BEHAVIORS.md", ".product-studio/runs.jsonl"], ["fast"]), (["docs/build.py"], ["fast", "full"])):
+            with self.subTest(files):
+                self.assertEqual(land.test_commands(rules, files), expected)
+        self.assertEqual(land.test_commands(rules, ["web/a.ts"], everything=True), ["fast", "full"])
+        rules["testing"]["fast_cmd"] = ""
+        self.assertEqual(land.test_commands(rules, ["web/a.ts"]), ["web"])
+        self.assertEqual(land.test_commands(rules, ["README.md"]), ["full"], "no fast loop: never nothing at all")
+
+
+class AreaTests(LandCase):
+    """D-096 in trunk mode: a landing runs its area, the checkpoint runs the full suite before anything is promoted."""
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web >> \\"$FAKE_GH/ran\\""}]'),
+            ("profile.testing.fast_cmd", 'echo fast >> "$FAKE_GH/ran"'), ("profile.gates.test_cmd", 'echo full >> "$FAKE_GH/ran"; test ! -e broken'))
+
+    def ran(self) -> list[str]:
+        path = self.fake / "ran"
+        lines = path.read_text().split() if path.exists() else []
+        path.write_text("")
+        return lines
+
+    def test_a_landing_runs_its_area_and_the_checkpoint_the_full_suite(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        (self.repo / "web").mkdir()
+        for path, expected in (("other.ts", ["fast", "full"]), ("web/a.ts", ["fast", "web"])):
+            (self.repo / path).write_text("x\n")
+            done = self.script("land.py", "commit", "-m", "a slice", "--", path)
+            self.assertEqual((done.returncode, self.ran()), (0, expected), done.stdout + done.stderr)
+        self.record("correctness", "tests", "security", "scope")
+        (self.repo / "broken").write_text("")  # untracked: only the suite sees it
+        done = self.script("land.py", "checkpoint")
+        self.assertEqual((done.returncode, self.ran()), (11, ["full"]), done.stdout + done.stderr)
+        self.assertIn("Not tagged", done.stdout)
+        (self.repo / "broken").unlink()
+        done = self.script("land.py", "checkpoint")
+        self.assertIn("Tagged checkpoint-1", done.stdout + done.stderr)
+        self.assertEqual(self.ran(), ["full"])
+
 
 if __name__ == "__main__":
     unittest.main()

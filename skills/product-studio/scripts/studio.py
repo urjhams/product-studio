@@ -174,7 +174,9 @@ def _preset(*, merge_policy: str, lenses: tuple[str, ...], ci_required: bool, gu
         # The two test loops (D-070): fast_cmd is the everyday loop, headless, under about a minute; empty means
         # gates.test_cmd. The full suite (gates.test_cmd, UI tests included) also runs when the diff matches
         # e2e_trigger (empty means merge.ui_paths) and before a release. Seen in Miseo: 46 minutes to 14 seconds.
-        "testing": {"fast_cmd": "", "e2e_trigger": []},
+        # areas (D-096): [{"name", "paths", "cmd"}]. With a list, a change runs the suites of the areas it touches in place of
+        # the full suite; a file no area covers runs the full suite, and so do a checkpoint and a promotion. Empty: as before.
+        "testing": {"fast_cmd": "", "e2e_trigger": [], "areas": []},
         # The lead session of a delegate run (3.10.0): its model, fable or opus, its effort, and whether Ultracode is on.
         "lead": {"model": "fable", "effort": "high", "ultracode": True},
         # smoke_cmd: the demo-path smoke test (event) or the hero-flow smoke test (prototype). live_cmd: checks the public
@@ -337,6 +339,20 @@ def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     return base
 
 
+def check_areas(areas: Any) -> None:
+    """Refuse a list of test areas a landing or a CI job could not run: a bad one would test nothing and say so nowhere."""
+    text = lambda value: isinstance(value, str) and value.strip()  # noqa: E731
+    if not isinstance(areas, list) or not all(
+            isinstance(item, dict) and set(item) == {"name", "paths", "cmd"} and text(item["cmd"])
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(item["name"])) and isinstance(item["paths"], list) and item["paths"]
+            and all(text(path) for path in item["paths"]) for item in areas):
+        raise ValueError('invalid testing.areas (expected a list of {"name": "web", "paths": ["web/**"], "cmd": "npm test -w web"}; '
+                         "a name is lower-case letters, digits and hyphens)")
+    names = [item["name"] for item in areas]
+    if len(set(names)) != len(names):
+        raise ValueError("invalid testing.areas: two areas have the same name")
+
+
 def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     name = STATE_ALIASES.get(name, name)
     if name not in PRESETS:
@@ -395,6 +411,7 @@ def compile_profile(name: str, overrides: dict[str, Any] | None = None) -> dict[
     trigger = testing.get("e2e_trigger")
     if not isinstance(trigger, list) or not all(isinstance(p, str) and p for p in trigger):
         raise ValueError(f"invalid testing.e2e_trigger: {trigger!r} (expected a list of path globs)")
+    check_areas(testing.get("areas"))
     if profile["merge_policy"] not in MERGE_POLICIES:
         raise ValueError(f"invalid merge_policy: {profile['merge_policy']} (expected one of {', '.join(MERGE_POLICIES)})")
     lenses = profile["review"]["lenses"]
@@ -576,7 +593,7 @@ def load(root: Path) -> dict[str, Any]:
           or "retro" not in doc["profile"] or "budget" not in doc["profile"] or "private_paths" not in doc["profile"]["merge"]
           or "private_guard" not in doc["profile"]["isolation"] or set(OLD_REVIEW_KEYS) & set(doc["profile"].get("review", {}))
           or "doubt" not in doc["profile"].get("review", {})  # review.doubt was removed in 3.6.0 PR 3 and restored as safety
-          or "testing" not in doc["profile"]  # D-070: a 3.6.0 file gets the two empty test-loop fields
+          or "areas" not in doc["profile"].get("testing", {})  # D-070, D-096: an older file gets the empty test fields
           or {"live_cmd", "setup_cmd"} - set(doc["profile"].get("gates", {}))  # a 3.9.0 file gets them empty
           or "lead" not in doc["profile"]  # a 3.9.0 file gets the defaults
           or "release_branch" not in doc["profile"]["merge"]  # D-072: a 3.7.0 file gets it empty
@@ -2116,7 +2133,7 @@ def slice_commands(profile: dict[str, Any]) -> list[str]:
     """The Bash commands a slice runs: the project's own, then the bundle's, as the skills word them."""
     gates = profile["gates"]
     own = [str(gates.get("format_cmd", "")).replace("{file}", "file"), gates.get("build_cmd", ""), gates.get("test_cmd", ""),
-           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", "")]
+           profile["testing"].get("fast_cmd", ""), gates.get("smoke_cmd", ""), *(area["cmd"] for area in profile["testing"].get("areas", []))]
     land = (["scripts/studio/land.py land branch", "scripts/studio/land.py commit -m message -- file",
              "scripts/studio/land.py checkpoint"] if profile["integration"]["mode"] == "trunk" else
             ["git switch -c branch", "git push -u origin branch", "gh pr create --fill", "scripts/studio/land.py auto 1"])

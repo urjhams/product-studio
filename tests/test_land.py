@@ -2259,12 +2259,35 @@ class GrantPromoteTests(LandCase):
         self.assertIn("main is at checkpoint-4", self.checkpoint().stdout)
         self.assertIn("of the range origin/main...", self.range)
 
+    def test_a_high_finding_stays_in_every_question_until_the_builder_promotes(self):
+        self.grant(scope="integration")
+        finding = {"severity": "high", "summary": "the score leaks", "path": "Score.swift", "line": 1}
+        self.slice("Score.swift")
+        self.assertIn("Recommended: no, a finding is high or critical: security: the score leaks", self.checkpoint([finding]).stdout)
+        for number, path in ((2, "Other.swift"), (3, "Third.swift")):
+            self.slice(path)
+            done = self.checkpoint()
+            self.assertIn(f"Promote checkpoint-{number} to main? Recommended: no, not before you have checked that this is fixed: "
+                          "checkpoint-1: security: the score leaks (high)", done.stdout)
+        self.assertIn("checkpoint-1: security: the score leaks (high)", self.script("land.py", "checkpoint").stdout, "nothing new landed")
+        self.assertEqual(self.script("land.py", "promote").returncode, 0)
+        self.slice("Fourth.swift")
+        self.assertIn("Promote checkpoint-4 to main? Recommended: yes", self.checkpoint().stdout, "the builder saw it and promoted")
+
+    def test_under_a_narrow_grant_an_unbuilt_behaviour_is_in_the_question_because_promote_would_refuse(self):
+        self.grant(scope="integration")
+        self.person(lambda doc: None, {"docs/agent/waiting-tests.txt": "BH-009\n"})
+        self.slice("Score.swift")
+        self.assertIn("Recommended: no, 1 approved behaviour(s) are not built yet", self.checkpoint().stdout)
+
     def test_under_a_narrow_grant_a_new_screen_is_judged_at_the_checkpoint_that_saw_it(self):
         self.grant(scope="integration")
         done = self.screen(confidence="medium")
         self.assertIn("Recommended: no, not before you have seen it: a new screen since origin/main is not cleared", done.stdout)
         self.slice("Score.swift")  # no interface file: no taste lens, and the screen is not judged by an absent verdict
-        self.assertNotIn("a new screen since checkpoint-1", self.checkpoint().stdout)
+        done = self.checkpoint()
+        self.assertNotIn("a new screen since checkpoint-1", done.stdout)
+        self.assertIn("checkpoint-1: a new screen since origin/main is not cleared", done.stdout, "the builder has not seen it yet")
 
     def test_under_a_narrow_grant_a_failed_proof_is_in_the_question(self):
         self.grant(scope="integration")

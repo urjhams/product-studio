@@ -2559,6 +2559,16 @@ class LandBranchTests(LandCase):
                          [("slice one", "landed"), ("slice three", "landed"), ("slice two", "failed")])
         self.assertIn("nothing to land", self.land("one")[1])
 
+    def test_land_and_commit_store_their_own_run(self):
+        self.lane("one", {"One.swift": "let one = 1\n"})
+        self.assertEqual(self.land("one")[0], 0)
+        shown = lambda: json.loads(self.script("land.py", "verify", "--show").stdout)  # noqa: E731
+        self.assertEqual([(item["cmd"], item["passed"]) for item in shown()], [("true", True)])
+        (self.repo / "Two.swift").write_text("let two = 2\n")
+        (self.repo / "half.txt").write_text("another agent's file\n")
+        self.assertEqual(self.script("land.py", "commit", "-m", "two", "--", "Two.swift").returncode, 0)
+        self.assertEqual(shown(), [], "the checkout held a file the commit does not")
+
     def test_a_conflict_is_refused_with_the_file_and_leaves_no_worktree(self):
         self.lane("one", {"Same.swift": "let x = 1\n"})
         self.lane("two", {"Same.swift": "let x = 2\n"})
@@ -3478,6 +3488,88 @@ class ProtectionTests(LandCase):
     def test_auto_never_fails_on_a_network_error(self):
         done = self.auto({REPO: {"err": "error connecting to api.github.com", "code": 1}})
         self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
+
+
+class StoredResultTests(LandCase):
+    """D-094: one test result per commit and command, stored only for a clean checkout of exactly that commit."""
+    COUNT = 'echo run >> "$FAKE_GH/runs" && true'
+    MODE = LandCase.MODE + (("profile.gates.test_cmd", COUNT),)
+
+    def runs(self) -> int:
+        path = self.fake / "runs"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def stored(self) -> list[dict]:
+        return json.loads(self.script("land.py", "verify", "--show").stdout)
+
+    def reviewed(self, **changes) -> None:
+        self.pr(**changes)
+        self.record("correctness", "tests", "security", "scope")
+
+    def test_verify_runs_once_and_the_landing_and_the_lenses_read_it(self):
+        self.assertEqual(self.stored(), [])
+        for _ in range(2):
+            done = self.script("land.py", "verify")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("not run again", done.stdout)
+        (item,) = self.stored()
+        self.assertEqual((item["sha"], item["cmd"], item["passed"], item["failures"]), (self.head, self.COUNT, True, 0))
+        self.reviewed(statusCheckRollup=[])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_dirty_checkout_stores_nothing(self):
+        for name, text in (("Score.swift", "let score = 2\n"), ("new.txt", "x\n")):
+            with self.subTest(name):
+                (self.repo / name).write_text(text)
+                done = self.script("land.py", "verify")
+                self.assertEqual(done.returncode, 11, done.stdout)
+                self.assertIn(name, done.stdout)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+        self.assertEqual((self.stored(), self.runs()), ([], 0))
+
+    def test_a_run_that_changes_the_checkout_is_not_stored(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "touch left.txt"))
+        self.assertIn("Not stored", self.script("land.py", "verify").stdout)
+        self.assertEqual(self.stored(), [])
+
+    def test_another_commit_or_another_command_has_no_result(self):
+        self.script("land.py", "verify")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", self.COUNT + " "))
+        self.assertEqual(self.stored(), [], "a new commit starts empty")
+        self.script("land.py", "verify")
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_failure_stays_on_the_record_and_a_later_pass_is_run_again(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", 'test -e "$FAKE_GH/ok"'))
+        self.assertEqual(self.script("land.py", "verify").returncode, 11)
+        (self.fake / "ok").touch()
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.assertEqual((self.stored()[0]["passed"], self.stored()[0]["failures"]), (True, 1))
+        self.assertNotIn("not run again", self.script("land.py", "verify").stdout)
+
+    def test_a_stored_pass_never_lands_a_change_whose_ci_is_red_or_missing_in_production(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.ci_required", "true"))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.reviewed(statusCheckRollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        self.reviewed(statusCheckRollup=[])
+        self.script("land.py", "status", "7")
+        self.assertEqual(self.runs(), 2, "with no CI the tests ran again, whatever is stored")
+
+    def test_a_base_names_the_change_that_is_tested(self):
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.testing.fast_cmd", "true"),
+                                              studio.set_value(doc, "profile.testing.e2e_trigger", '["Score.swift"]')))
+        self.script("land.py", "verify", "task")
+        self.assertEqual([item["cmd"] for item in self.stored()], ["true"], "nothing changed since task")
+        self.script("land.py", "verify", "dev")
+        self.assertEqual(sorted(item["cmd"] for item in self.stored()), sorted(["true", self.COUNT]))
+        self.assertEqual(self.script("land.py", "verify", "nowhere").returncode, 1)
+
+    def test_the_landing_command_is_the_base_branchs_not_this_branchs(self):
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "true"), commit=True)
+        self.script("land.py", "verify")
+        self.assertEqual([item["cmd"] for item in self.stored()], [self.COUNT])
 
 
 class TestLoopTests(unittest.TestCase):

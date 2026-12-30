@@ -38,6 +38,9 @@
                                failure, puts the previous version back on the integration and release branches. Under a
                                grant the tests lens reviews too, and it promotes only when the suite passes twice and
                                every planted bug in docs/agent/mutants.json is caught; what is not is a fix slice
+  land.py verify [<base>] [--show]
+                               run the tests this commit needs, once, on a clean checkout, and store the result for the
+                               lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -62,6 +65,7 @@ import difflib
 import datetime as dt
 import fcntl
 import functools
+import hashlib
 import io
 import json
 import os
@@ -534,7 +538,105 @@ def local_verify(head: str, profile: dict[str, Any], files: list[str]) -> tuple[
     tests = test_commands(profile, files)
     if not any(tests):
         return False, "no test command is set (studio.py set profile.gates.test_cmd=...)"
-    return run_commands([citation_command(gates), gates.get("build_cmd"), *tests])
+    passed, note = run_commands([citation_command(gates), gates.get("build_cmd")])
+    # Where CI is required (production) a merge never rests on a stored result: the tests run again here.
+    return run_tests(head, tests, reuse=not gates.get("ci_required", True)) if passed else (passed, note)
+
+
+# --- one test result per commit (D-094) ---------------------------------------------
+# Answers: for one commit the builder agent, a lens, land.py and CI each ran the same loop (seen in a builder's web project).
+
+def result_file(sha: str, command: str) -> Path:
+    return store() / "results" / sha / f"{hashlib.sha256(command.encode()).hexdigest()[:16]}.json"
+
+
+def stored_result(sha: str, command: str) -> dict[str, Any]:
+    """What this command said on this commit, or empty. The record names both, so a file under another name says nothing."""
+    try:
+        record = json.loads(result_file(sha, command).read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) and (record.get("sha"), record.get("cmd")) == (sha, command) else {}
+
+
+def unclean(sha: str) -> str:
+    """Why this checkout is not exactly that commit; empty when it is. Git-ignored files (installed packages) are allowed."""
+    if git("rev-parse", "HEAD") != sha:
+        return "this checkout is on another commit"
+    changed = [line[3:] for line in run("git", "status", "--porcelain", "--untracked-files=all").stdout.splitlines()]
+    changed = [path for path in changed if path not in (FIX_SLICES, RUNS_FILE)]  # this script writes both itself
+    return f"it holds changes that are not in the commit: {', '.join(changed[:5])}" if changed else ""
+
+
+def store_result(sha: str, command: str, passed: bool, seconds: float) -> None:
+    """The caller has checked that the tests saw exactly this commit. A failure stays on the record of its commit, so a
+    test that passes on a second try shows as flaky."""
+    before = stored_result(sha, command)
+    path = result_file(sha, command)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"sha": sha, "cmd": command, "passed": passed, "s": seconds,
+                                "failures": int(before.get("failures", 0)) + (not passed),
+                                "at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()}) + "\n")
+
+
+def run_tests(sha: str, commands: list[str], reuse: bool) -> tuple[bool, str]:
+    """The test commands on this commit, each result stored when the checkout is exactly it, before and after the run.
+    With `reuse`, a pass stored for this commit and command, with no failure beside it, stands."""
+    notes = []
+    for command in filter(None, commands):
+        known = stored_result(sha, command)
+        if reuse and known.get("passed") is True and not known.get("failures"):
+            notes.append(f"`{command}` passed on this commit already ({known.get('s')} s, {known.get('at')}): not run again")
+            continue
+        exact = not unclean(sha)
+        passed, note = run_commands([command])
+        if exact and not unclean(sha):
+            store_result(sha, command, passed, GATE_TIMES[-1]["s"])
+        if not passed:
+            return False, note
+    return True, "; ".join(notes)
+
+
+def keep_results(sha: str, profile: dict[str, Any]) -> None:
+    """After `commit` or `land`: the gate's own test runs, stored for the commit they made when the working tree is that commit."""
+    left = [*git("diff", "--name-only", sha).splitlines(), *git("ls-files", "--others", "--exclude-standard").splitlines()]
+    if set(left) - {FIX_SLICES, RUNS_FILE}:
+        return
+    for item in GATE_TIMES:
+        if item["cmd"] in loops(profile):
+            store_result(sha, item["cmd"], item["ok"], item["s"])
+
+
+def verify(project: dict[str, Any], show: bool, names: list[str]) -> int:
+    """The tests this commit needs, once: run on a clean checkout and stored for the lenses. --show prints what is stored.
+    The change is what the commit adds to `names` (a branch or a checkpoint tag), by default the integration branch."""
+    sha = git("rev-parse", "HEAD")
+    if show:
+        folder = store() / "results" / sha
+        print(json.dumps([json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else [], indent=2))
+        return 0
+    integration = project["profile"].get("merge", {}).get("integration_branch", "dev")
+    tip = fetched(integration)
+    profile = (base_project(tip, integration) or project)["profile"]  # the commands a landing uses, not this branch's
+    why = unclean(sha)
+    if why:
+        print(f"refused: {why}. Commit first: a result belongs to one exact commit.")
+        return EXIT["hold"]
+    base = next((name for name in ([f"origin/{names[0]}", names[0]] if names else [tip])
+                 if run("git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}", check=False).returncode == 0), "")
+    if not base:
+        raise SystemExit(f"error: there is no commit named {names[0]}")
+    commands = test_commands(profile, [path for path in git("diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}").split("\0") if path])
+    if not any(commands):
+        print("refused: no test command is set (studio.py set profile.gates.test_cmd=...)")
+        return EXIT["hold"]
+    passed, note = run_tests(sha, commands, reuse=True)
+    if GATE_TIMES:
+        trace(task="verify", commit=sha[:12])
+    left = unclean(sha)
+    print(f"{'passed' if passed else 'failed'} on {sha[:12]}: {', '.join(f'`{command}`' for command in commands)}"
+          + (f"\n{note}" if note else "") + (f"\nNot stored: {left}." if left else ""))
+    return 0 if passed else EXIT["hold"]
 
 
 def citation_command(gates: dict[str, Any]) -> str:
@@ -1617,6 +1719,7 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         git("reset", "--soft", before)
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
+    keep_results(sha, profile)
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
@@ -1709,6 +1812,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     if pushed.returncode != 0:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "Nothing landed: run land.py land again")
+    keep_results(sha, profile)
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
@@ -2350,7 +2454,8 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify"))
+    parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
     parser.add_argument("--apply", action="store_true", help="labels: create the labels instead of printing the commands")
@@ -2389,6 +2494,8 @@ def main() -> int:
             return land(project, args.prs) if args.command == "land" else checkpoint(project)
     if args.command == "protection":
         return protection(project)
+    if args.command == "verify":
+        return verify(project, args.show, args.prs)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
     if args.command == "auto":

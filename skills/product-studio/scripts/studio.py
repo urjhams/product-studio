@@ -238,6 +238,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         done_bar=(
             "every change lands through review-loop",
             "CI is green on the default branch",
+            "a fresh checkout builds and starts with the commands of the README",
             "each architectural decision has an ADR",
             "scripts/check.sh passes: lint, hazard bans, and a debt ratchet that only falls",
             "a change to the test setup carries before and after timings; a UI test is deleted only after a planted bug proves its journey test catches it",

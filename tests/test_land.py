@@ -133,7 +133,7 @@ class LandCase(unittest.TestCase):
         (self.repo / ".product-studio").mkdir()
         (self.repo / ".product-studio/project.json").write_text(json.dumps(doc))
         (self.repo / "scripts/studio").mkdir(parents=True)
-        for name in ("land.py", "merge_policy.py", "verdict.py", "mutation_check.py", "planted_bugs.py"):
+        for name in ("land.py", "heavy.py", "merge_policy.py", "verdict.py", "mutation_check.py", "planted_bugs.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
         (self.repo / "scripts/studio/studio.py").write_text((ROOT / "skills/product-studio/scripts/studio.py").read_text())  # land.py summary asks it for the numbers
         (self.repo / ".claude/hooks/studio").mkdir(parents=True)
@@ -2821,8 +2821,9 @@ class ReviewFixTests(LandCase):
         started = time.monotonic()
         with mock.patch.object(land, "GATE_TIMEOUT", 5), mock.patch.object(land, "root", return_value=self.repo):
             passed, note = land.run_commands([[sys.executable, "-c", code]])
-        self.addCleanup(os.kill, int(pid.read_text()), 9)
         self.assertLess(time.monotonic() - started, 25)
+        with self.assertRaises(ProcessLookupError, msg="what left the group ends too (D-101)"):
+            os.kill(int(pid.read_text()), 0)
         self.assertFalse(passed)
         self.assertIn("timed out after 5 seconds", note)
 

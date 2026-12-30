@@ -35,7 +35,7 @@ class LocalLoopTests(unittest.TestCase):
         studio.set_value(doc, "profile.merge_policy", "stack_on_doubt")
         studio.save(self.repo, doc)
         (self.repo / "scripts/studio").mkdir(parents=True)
-        for name in ("land.py", "merge_policy.py", "verdict.py"):
+        for name in ("land.py", "heavy.py", "merge_policy.py", "verdict.py"):
             (self.repo / "scripts/studio" / name).write_text((SCRIPTS / name).read_text())
         (self.repo / "calc.py").write_text("def add(a, b):\n    return a + b\n")
         (self.repo / ".gitignore").write_text("__pycache__/\n")

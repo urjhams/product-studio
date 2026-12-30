@@ -1543,3 +1543,12 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **No fast loop set:** a production project whose everyday loop is still `gates.test_cmd` gets the note, never the doubt, so an upgrade from 3.10.0 does not hold its pull requests.
 - **Limit:** in production the seconds come from `land.py verify` or a run `auto` made itself. With neither there is no number and no doubt.
 - **The advice has an order,** the builder's: do not run what the change cannot affect; profile the code under test once; split the slowest files; move the wide grid of cases to the full suite; more machines last. In a builder's web project half of the time was waste in the product code, which nobody had profiled, and one file kept three of four cores idle.
+
+## D-101 3.11.0 item 9: what a run starts, it ends (2026-12-30)
+
+- **Order:** the builder's addition to the plan, 2026-12-30, with the D-067 freeze lifted for it, and their yes to its design.
+- **Seen in a project:** after browser tests of a builder's web project headless Chrome and its node process stayed alive for hours and slowed the machine. A written rule asked for the opposite; the helper ended Chrome only when the test reached its last line.
+- **Built:** `heavy.py`, one wrapper: `studio.py heavy [--timeout s] -- <command>` by hand, and the same two parts inside `land.py`, the revert-and-rerun drill and the planted bugs. `turn()` is the machine's lock: one full suite, area suite, drill or browser run at a time, in every project of this user. A fast loop of its own waits for nothing. Waiting is over before a clock starts, so it counts in no timeout and no measured number. `session()` starts the command in a process group of its own, notes what ran before, watches what the run starts, and ends that after a pass, a failure, a timeout, Ctrl-C, SIGTERM and SIGHUP.
+- **Never by name:** a process is known by its id and start time, as a child of the run, a member of its group, or by the run's mark in its environment. What ran before is never ended.
+- **The guards read the command inside:** `studio.py heavy -- gh pr merge 7` is refused as `gh pr merge 7` is. No allow rule names the wrapper.
+- **Limits:** a process that leaves its parent within the first moments, before the wrapper has looked, is found on Linux by its environment and on macOS not always. Where `ps` does not answer (a sandbox can refuse it), only the process group is ended. Without a turn after two hours a run goes on beside the other and says so.

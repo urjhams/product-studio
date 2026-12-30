@@ -711,4 +711,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        import heavy
+    except ImportError:  # land.py runs this file alone, from a temporary folder, inside its own turn and session
+        sys.exit(main())
+    with heavy.turn("revert-and-rerun"), heavy.session("revert-and-rerun"):
+        sys.exit(main())

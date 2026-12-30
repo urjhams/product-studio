@@ -21,7 +21,8 @@ Production replay (spec P0-5, eval item 2): every slice is a pull request, and t
   `mutation` status `no_drill`: only a test changed, so there is nothing to revert;
 - a taste change the taste lens passes lands, with `report: before/after`;
 - a spine change whose revert-and-rerun says `unpinned` asks the builder in its stack message;
-- a spine change a test pins stacks with the status `pinned`. mutation_check.py runs for real, as in production.
+- a spine change a test pins stacks with the status `pinned`. mutation_check.py runs for real, as in production;
+- an id that leaves the waiting list with the code that builds it lands, and an added id stacks (D-095).
 
   run.py replay production
 
@@ -475,6 +476,24 @@ def production() -> int:
         print(f"--- #5 a schema change and the test that pins it\n{done.stdout.strip()}")
         check(done.returncode == 10 and '"class": "spine"' in done.stdout and '"mutation": "pinned"' in done.stdout
               and "nothing pins it" not in done.stdout and not calls("pr", "merge", number=5), "#5 a pinned spine change stacks with the status pinned")
+        # One approval for a phase (D-095): dev holds the tests of BH-002 and BH-003 and both ids on the waiting list.
+        waits = "docs/agent/waiting-tests.txt"
+        runner = "#!/bin/sh\nfor t in tests/bh_*.sh; do id=BH-${t#tests/bh_}; id=${id%.sh}\n" \
+                 f"if grep -qx $id {waits}; then sh $t && echo $id passes and is listed && exit 1; else sh $t || exit 1; fi\ndone\nexit 0\n"
+        sh(repo, "git", "switch", "-q", "dev")
+        for path, text in {waits: "BH-002\nBH-003\n", "tests/schema.sh": runner, "tests/bh_002.sh": "# BH-002\ntest -f app/two.txt\n",
+                           "tests/bh_003.sh": "# BH-003\ntest -f app/three.txt\n"}.items():
+            (repo / path).write_text(text)
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-q", "-m", "the contract of the phase, which the builder approved")
+        sh(repo, "git", "push", "-q", "origin", "dev")
+        done, _ = pull_request(6, "build-two", "app/two.txt", "two\n", clean, also={waits: "BH-003\n"})
+        print(f"--- #6 a waiting behaviour is built\n{done.stdout.strip()}")
+        check(done.returncode == 0 and '"class": "leaf"' in done.stdout and '"mutation": "pinned"' in done.stdout
+              and calls("pr", "merge", number=6), "#6 an id that leaves the waiting list with its code lands without the builder")
+        done, _ = pull_request(7, "wait-more", "app/four.txt", "four\n", clean, also={waits: "BH-002\nBH-003\nBH-004\n"})
+        print(f"--- #7 an id is added to the waiting list\n{done.stdout.strip()}")
+        check(done.returncode == 10 and '"class": "spine"' in done.stdout and not calls("pr", "merge", number=7), "#7 an added id stacks")
         (fake / "waiting.json").write_text(json.dumps([  # the two stacked pull requests wait for the builder
             {"number": n, "title": f"Spine change {n}", "url": f"https://example.test/pr/{n}", "headRefName": f"b{n}", "baseRefName": "dev",
              "createdAt": "2026-11-30T00:00:00Z"} for n in (2, 4)]))

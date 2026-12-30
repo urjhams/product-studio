@@ -347,10 +347,11 @@ def constraints_facts(head: str, profile: dict[str, Any]) -> dict[str, Any] | No
             "no_check": [r["detail"] for r in rows if r["status"] == "no_check"]}
 
 
-def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any]) -> str:
-    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit. Off the spine: skipped."""
+def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[str, Any], waited: bool = False) -> str:
+    """Where the profile requires revert-and-rerun (spec P1-6): run it once per spine commit, and once per commit that takes
+    an id off the waiting list. Off the spine: skipped."""
     head = info["headRefOid"]
-    if result.get("class") != "spine":
+    if result.get("class") != "spine" and not waited:
         return "skipped"
     script = Path(__file__).resolve().parent / "mutation_check.py"
     if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
@@ -408,7 +409,7 @@ def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -
     diff = diff_text(f"{base}...{head}", "--") or ""
     code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
     if not code:
-        return "", ""
+        return ("no_drill", "an id left the waiting list and no product code changed") if merge_policy.left_waiting(diff) else ("", "")
     started = time.monotonic()
     done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
                                                   *fresh_setups(profile, head, files), *(f"--only={path}" for path in code)])
@@ -437,6 +438,74 @@ def unpinned(profile: dict[str, Any], files: list[str], base: str, head: str) ->
     if status == "pinned" and reason:
         print(f"note: revert-and-rerun: {reason}")
     return "" if status in ("", "pinned") else f"{merge_policy.DRILL.format(status=status)}. {reason}"
+
+
+# --- the waiting list (D-095) -------------------------------------------------------
+# Answers: every BH- test of a phase waited for its own ruling (seen in a builder's web project). A person approves the
+# phase once; an id then leaves the list with the code that builds it, and this run says whether that is so.
+
+def waiting_ids(commit: str) -> list[str]:
+    return (file_at(commit, merge_policy.WAITING_FILE) or "").split()
+
+
+def names_test(commit: str, item: str) -> bool:
+    found = run("git", "grep", "-lE", f"BH[-_]?{item[3:]}([^0-9]|$)", commit, "--", check=False).stdout.splitlines()
+    return any(merge_policy.TEST_PATH.search(line.partition(":")[2]) for line in found)
+
+
+@functools.lru_cache(maxsize=None)
+def put_back(command: str, setups: tuple[str, ...], gone: tuple[str, ...], fork: str, head: str) -> dict[str, str]:
+    """In a temporary worktree at this commit, with the tests as they were before the change: the loop passes, and with one
+    id back on the list it fails and names it. The change's own tests stay out, because any of them, a dummy one included,
+    could stand in for the code. One id at a time, so that another test's failure does not speak for it."""
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="studio-waiting-") as folder:
+        tree = Path(folder).resolve() / "tree"
+        git(*NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(tree), head)
+        try:
+            def here(line: str) -> subprocess.CompletedProcess[str]:
+                return timed(["sh", "-c", f"cd {shlex.quote(str(tree))} || exit 1\n{line}"])
+            for path in git("diff", "--name-only", "--no-renames", "-z", fork, head).split("\0"):
+                if path and path != merge_policy.WAITING_FILE and (merge_policy.TEST_PATH.search(path) or merge_policy.TEST_SETUP.search(path)):
+                    if run("git", "-C", str(tree), "--literal-pathspecs", "checkout", "--quiet", fork, "--", path, check=False).returncode != 0:
+                        (tree / path).unlink()  # the change adds it
+            failed = next((line for line in (*setups, command) if here(line).returncode != 0), "")
+            if failed:
+                return dict.fromkeys(gone, f"`{failed}` fails in a fresh worktree at {head[:12]} with the tests as they were approved")
+            listed, proof = tree / merge_policy.WAITING_FILE, {}
+            before = listed.read_text()
+            for item in gone:
+                listed.write_text(f"{before.rstrip()}\n{item}\n".lstrip())
+                done = here(command)
+                proof[item] = (f"`{command}` still passes with {item} back on the list" if done.returncode == 0 else
+                               merge_policy.PROVED if item[3:] in merge_policy.BH_TAG.findall(done.stdout + done.stderr) else
+                               f"`{command}` fails with {item} back on the list and does not name it")
+            return proof
+        finally:
+            git("worktree", "remove", "--force", str(tree), check=False)
+            DRILL_TIMES.append(time.monotonic() - started)
+
+
+def prove_waiting(profile: dict[str, Any], files: list[str], diff: str, base: str, head: str) -> dict[str, str]:
+    """For each id this commit takes off the waiting list: `proved`, or why it is not. Read from the two commits, never
+    from the working tree. Nothing runs for a change to the list that is spine whatever the run would say."""
+    gone = merge_policy.left_waiting(diff)
+    if not gone or merge_policy.waiting_change(files, diff, dict.fromkeys(gone, merge_policy.PROVED)):
+        return {}
+    absent = [item for item in gone if not (names_test(base, item) and names_test(head, item))]
+    if absent:
+        return dict.fromkeys(gone, f"no test names {', '.join(absent)} on both sides of the change")
+    command = loops(profile)[0]
+    if not command:
+        return dict.fromkeys(gone, "no test command is set")
+    return put_back(command, tuple(item.partition("=")[2] for item in fresh_setups(profile, head, files)), tuple(gone),
+                    git("merge-base", base, head), head)
+
+
+def still_waiting(commit: str) -> str:
+    """Why nothing is promoted while an id waits: no test is skipped before a release. Empty when none does."""
+    left = waiting_ids(commit)
+    return merge_policy.named(f"{len(left)} approved behaviour(s) are not built yet ({merge_policy.WAITING_FILE})", left) if left else ""
 
 
 def send_back(head: str, why: str) -> None:
@@ -813,6 +882,10 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
                 facts["drill_reason"] = reason
             if reason:
                 notes.append(f"revert-and-rerun: {reason}")
+    if not facts["diff_missing"] and facts["checks"] != "pending":
+        facts["waiting"] = prove_waiting(profile, files, facts["diff"], tip, head)
+    if facts["base_kind"] == "default" and base != integration:
+        facts["still_waiting"] = still_waiting(head)
     if PROJECT_FILE in files:  # under auto_on_approve it lands only when every changed key is routine state (D-029)
         facts["project_file"] = project_versions(tip, head)
     # UI proof (spec P1-21): the UI flows this change touches, each with whether a proof file changed in the range.
@@ -942,7 +1015,7 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         facts["approved_by_person"] = True
     result = merge_policy.decide(facts, project["profile"])
     if project["profile"].get("review", {}).get("mutation") == "required" and not approved and not dry_run:
-        facts["mutation"] = mutation_drill(info, result, project["profile"])
+        facts["mutation"] = mutation_drill(info, result, project["profile"], bool(facts.get("waiting")))
         result = merge_policy.decide(facts, project["profile"])
     # The tests above take long: a grant that ended or was turned off meanwhile clears nothing.
     if facts.get("grant") and not origin_grant(info["baseRefName"]):
@@ -1014,6 +1087,9 @@ def promote(project: dict[str, Any]) -> int:
     landed = (base_project(tip, integration) if tip else None) or project
     if trunk(landed):  # the mode on origin decides, as for commit and checkpoint
         return promote_checkpoint(trunk_project(project, "promote")[0])
+    if tip and still_waiting(tip):
+        print(f"Not promoted: {still_waiting(tip)}.")
+        return EXIT["hold"]
     release, _ = branches(landed, on_origin=True)  # and so does the release branch there
     count = behind(release, integration)
     if not count:
@@ -1282,6 +1358,8 @@ def summary(project: dict[str, Any]) -> int:
         step = "checkpoint" if trunk(project) else "promote"
         print(f"{release} is {count} commit(s) behind {integration}: run scripts/studio/land.py {step} "
               "before a submission or a release.")
+    if still_waiting(f"origin/{integration}"):
+        print(merge_policy.named("Approved, not built", waiting_ids(f"origin/{integration}")) + ".")
     if not waiting:
         print("Nothing is waiting for a person.")
     else:
@@ -1580,7 +1658,9 @@ def refusal(profile: dict[str, Any], integration: str, tip: str, paths: list[str
         facts = {**grant_facts(grant, files, functools.partial(file_at, tip if commit else "HEAD"), after), "head": head,
                  "verdicts": head_verdicts(head), "messages": message}
     cleared, held = merge_policy.delegated(files, diff, rules, facts, profile)
-    change, spine_why = merge_policy.classify(files, diff, rules, cleared)
+    # Before there is a commit nothing can be proved: the refusal of the commit, which always follows, runs the proof.
+    proof = prove_waiting(profile, files, diff, tip, commit) if commit else dict.fromkeys(merge_policy.left_waiting(diff), merge_policy.PROVED)
+    change, spine_why = merge_policy.classify(files, diff, rules, cleared, proof)
     reasons = []
     drift = gate_drift(tip)
     if commit:
@@ -1938,7 +2018,7 @@ def promote_checkpoint(project: dict[str, Any]) -> int:
         print(f"Not promoted: {tag} at {sha[:12]} was not made by land.py checkpoint here, or origin does not hold it at that commit. "
               f"Run scripts/studio/land.py checkpoint: {release} moves only to a tag the checkpoint made and pushed.")
         return EXIT["hold"]
-    problem = fast_forward(release, sha)
+    problem = still_waiting(sha) or fast_forward(release, sha)
     if problem:
         print(f"Not promoted: {problem}.")
         return EXIT["hold"]
@@ -2020,6 +2100,8 @@ def held_back(project: dict[str, Any], integration: str, tag: str, head: str,
         return merge_policy.named(f"gate files differ from origin/{integration}", drift)
     if tag_on_origin(tag) != head:
         return f"origin does not hold {tag} at this commit"
+    if still_waiting(head):
+        return still_waiting(head)
     return "the release gate is not met" if release_gate(project) is not None else ""
 
 

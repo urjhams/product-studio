@@ -2861,9 +2861,9 @@ def metrics_text(found: dict[str, Any]) -> str:
     land, loop, usual, slow = (found[key] for key in ("median_minutes_to_landing", "fast_loop_s", "fast_loop_median_s", "slowest_command"))
     slowest = f"`{one_line(slow['cmd'], 60)}` {slow['s']:g} s" if slow else "n/a"
     text += "\nTime: " + "; ".join([
-        f"median from last commit to landing: {_spoken(land) if land is not None else 'n/a'}",
-        f"fast loop: {f'{loop:g} s' if loop is not None else 'n/a'} (median of the last ten: {f'{usual:g} s' if usual is not None else 'n/a'})",
-        f"slowest command: {slowest}"]) + "."
+        f"median from commit to landing {_spoken(land) if land is not None else 'n/a'}",
+        f"fast loop {f'{loop:g} s' if loop is not None else 'n/a'} (last ten {f'{usual:g} s' if usual is not None else 'n/a'})",
+        f"slowest command {slowest}"]) + "."
     if found["below_target"]:
         text += f"\nBelow target: {'; '.join(found['below_target'])}. The retro must name why."
     return text

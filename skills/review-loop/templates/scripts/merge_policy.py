@@ -1087,6 +1087,9 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     elif checks == "none" and not facts.get("local_verify"):
         floor.append("no CI check exists and the tests did not pass on this exact commit")
 
+    if facts.get("still_waiting"):  # a release skips no test, whoever approves it
+        floor.append(str(facts["still_waiting"]))
+
     notes: list[str] = []
     constraints = facts.get("constraints") if profile.get("constraints", "none") != "none" else None
     if constraints:

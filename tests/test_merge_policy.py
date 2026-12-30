@@ -371,6 +371,7 @@ class WeakenedChecksTests(unittest.TestCase):
     def test_the_test_paths_are_those_of_revert_and_rerun(self):
         import mutation_check
         self.assertEqual(merge_policy.TEST_PATH.pattern, mutation_check.TEST_PATH.pattern)
+        self.assertEqual(merge_policy.WAITING_FILE, mutation_check.WAITING_FILE)
 
 
 class MergePolicyTests(unittest.TestCase):

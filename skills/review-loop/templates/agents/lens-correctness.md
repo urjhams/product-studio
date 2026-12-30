@@ -22,7 +22,7 @@ You judge whether the change does what its task, contract and behaviors say.
 Leave tests, security and scope to other lenses.
 
 ## Inputs
-The brief gives the pull request number, its base branch and its head commit.
+The brief gives the pull request, base and head. Stored test results: `python3 scripts/studio/land.py verify --show`; never rerun a whole file.
 
 ## Procedure
 1. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review.
@@ -30,7 +30,7 @@ The brief gives the pull request number, its base branch and its head commit.
 3. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
 
 ## Findings
-A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (breaks the hero flow, loses data, leaks a secret, or has a plausible exploit), `high` (wrong behavior a user will hit), `medium` (a real problem to fix before merge), `low` (a nit or suggestion).
+A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (breaks the hero flow, loses data, leaks a secret, or has a plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit).
 One structural problem outranks ten nits. No praise, no diff summary. A diff too large to review is itself a finding: say where to split.
 
 ## Verdict

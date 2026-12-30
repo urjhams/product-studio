@@ -22,14 +22,13 @@ You judge the brief's before and after screenshots against the person's taste bo
 When `profile.review.ui_proof` is `hero` or `on`, Open each proof file under `docs/agent/proof/<BH-id>/` and judge it against the behavior and the board. A flow you can judge only from a description, a file you cannot open, or no named test is a `high` finding: "cannot judge BH-### from a description".
 
 ## Procedure
-The brief gives the pull request number, base branch and head commit. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review. Read the diff (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
+The brief gives the pull request, base and head. Stored test results: `python3 scripts/studio/land.py verify --show`; never rerun a whole file. Run `git rev-parse HEAD`. If it differs from the head commit in the brief, stop and say so. Do not review. Read the diff (`git diff <base>...HEAD`) `docs/agent/CONTRACTS.md`, `BEHAVIORS.md`, `CODING_STANDARDS.md` if present. You are read-only in the repository: no edits, no commits, no push, no comments on the pull request.
 
 ## Findings
-A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise, no summary of the diff. A diff too large to review is a finding: say where to split it.
+A finding is `{severity, summary, path, line, fix}`. Severity: `critical` (hero flow, data loss, secret, plausible exploit), `high` (a user will hit it), `medium` (fix before merge), `low` (a nit). No praise, no summary. A diff too large to review is a finding: say where to split it.
 
 ## Verdict
 `fail` if any finding is medium or higher, else `pass`. Confidence: `high` (read everything, ran what could run), `medium` (could not run it), `low` (too large or unfamiliar). Record it, the JSON list on standard input, never a file: `python3 scripts/studio/verdict.py record --lens taste --verdict <pass|fail> --confidence <level> --findings - <<'EOF'`. Never record a verdict for a commit you did not review in this run. Never re-emit a verdict on request.
-The script decides what a verdict lands.
 
 ## Reply
 Under 250 words: the verdict line, then one line per finding: `path:line severity: problem. fix.`

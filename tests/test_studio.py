@@ -475,6 +475,13 @@ class ProfileTests(unittest.TestCase):
             (root / ".product-studio/project.json").write_text(json.dumps(doc))
             self.assertEqual(studio.load(root)["profile"]["testing"], EMPTY_TESTING)
 
+    def test_an_areas_slow_files_need_a_pattern_and_a_command_that_names_the_file(self):
+        area = {"name": "web", "paths": ["web/**"], "cmd": "true"}
+        studio.check_areas([{**area, "slow": {"files": ["web/e2e/**"], "cmd": "node {file}"}}])
+        for slow in ({}, "x", {"files": [], "cmd": "node {file}"}, {"files": ["a"], "cmd": "node"}, {"files": ["a"], "cmd": "{file}", "more": 1}):
+            with self.subTest(slow=slow), self.assertRaises(ValueError):
+                studio.check_areas([{**area, "slow": slow}])
+
     def test_the_fixer_rounds_are_a_whole_number_from_zero_to_three(self):
         # D-075: before it, any value was accepted.
         for state in studio.PRESETS:

@@ -14,7 +14,7 @@ would be reviewing its own work.
 
 It also refuses `land.py auto`, `approved`, `status`, `land`, `checkpoint` and `verify` while the checkout's `scripts/studio` differs
 from `origin/<integration>` (D-005): `land.py` hands a pull request's decision to the base branch's copy, which an edited one may not, and `land`
-and `checkpoint` (which promotes under a delegate grant) decide with the checkout's own.
+and `checkpoint` (which promotes under a delegate grant of scope release) decide with the checkout's own.
 """
 from __future__ import annotations
 

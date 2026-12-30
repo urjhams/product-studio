@@ -1852,7 +1852,7 @@ class TrunkTests(LandCase):
         self.assertEqual(self.remote("main"), main)
 
 
-GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": []}
+GRANT = {"until": "2999-01-01T00:00:00+00:00", "paid_cap_usd": 0, "packages": ["left-pad"], "domains": [], "scope": "release"}
 BASIS = {".product-studio/taste-board.md": "- [ ] the route name is readable at arm's length\n",
          ".product-studio/reference/README.md": "- home: the list of routes\n",
          ".product-studio/reference/home-phone.png": "phone\n", ".product-studio/reference/home-desktop.png": "desktop\n"}
@@ -2246,6 +2246,23 @@ class GrantPromoteTests(LandCase):
         self.assertEqual(self.remote("main"), main)
         self.assertEqual(self.script("land.py", "promote").returncode, 0)  # the builder's click
         self.assertEqual(self.remote("main"), self.remote("dev"))
+
+    def test_a_grant_that_names_no_scope_leaves_the_release_branch_to_the_builder_and_says_so_once(self):
+        def unscoped(doc: dict) -> None:
+            for profile in (doc["profile"], doc["overrides"]["profile"]):
+                del profile["delegate"]["scope"]  # as before 3.12.0, when every grant promoted
+        self.person(unscoped)
+        main = self.remote("main")
+        self.slice("Score.swift")
+        done = self.checkpoint()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Tagged checkpoint-1. main has not moved", done.stdout)
+        self.assertIn("Promote checkpoint-1 to main? Recommended: yes", done.stdout)
+        self.assertIn("This grant names no scope", done.stdout)
+        self.assertIn("delegate on --until 2999-01-01T00:00:00+00:00 --paid-cap 0 --packages left-pad --domains '' --scope release", done.stdout)
+        self.slice("Other.swift")
+        self.assertNotIn("names no scope", self.checkpoint().stdout, "said once")
+        self.assertEqual(self.remote("main"), main)
 
     def test_under_a_narrow_grant_each_checkpoint_reviews_only_what_landed_since_the_last(self):
         self.grant(scope="integration")

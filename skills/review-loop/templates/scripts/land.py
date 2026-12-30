@@ -2496,6 +2496,7 @@ def promote_granted(gates: dict[str, Any], release: str, integration: str, tag: 
 LOCK_FILE = ".product-studio/ideation/lock.md"
 LOCK_READ = "lock-read.md"  # in the store: the version the last checkpoint report showed
 LOCK_LINES = 20  # of each side
+OLD_GRANT_SAID = "old-grant-said"  # in the store: the end of the grant with no scope that a checkpoint report named
 
 
 def lock_at(commit: str) -> str:
@@ -2667,6 +2668,10 @@ def checkpoint(project: dict[str, Any]) -> int:
                 asks.append(promotion_question(tag, release, verdicts, smoke, "; ".join(filter(None, [screen, unproven])), earlier, still_waiting(head), fixed))
                 if grant and not granted:
                     lines.append("The run goes on: only the builder promotes, and the question below stops nothing.")
+    named = store() / OLD_GRANT_SAID
+    old = merge_policy.old_grant(live, str(project.get("state")), release) if live else ""
+    if old and not (named.is_file() and named.read_text() == live["until"]):
+        lines.append(old)
     waiting = gh_json("pr", "list", "--label", merge_policy.NEEDS_HUMAN, "--state", "open", "--json", "number,title,url") or []
     asks += [f"Land #{item['number']} {item['title']}? " + ("A spine change: your ruling. " if stacked(item["number"]).get("class") == "spine" else "")
              + f"It waits for you: {item['url']}" for item in sorted(waiting, key=lambda entry: entry["number"])]
@@ -2677,6 +2682,8 @@ def checkpoint(project: dict[str, Any]) -> int:
     spine = [index for index, text in enumerate(asks[:MAX_QUESTIONS], 1) if "A spine change" in text]
     lines += learning(spine[0] if spine else None)
     print("\n".join(lines))
+    if old:
+        named.write_text(live["until"])
     lock_was_read(head)
     return code
 

@@ -19,6 +19,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -679,14 +680,26 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
         return None
     lists = (grant.get("packages"), grant.get("domains"))
-    if grant.get("scope", "release") not in GRANT_SCOPES:  # a grant from before 3.12.0 names none: it promoted, and still does
+    if grant.get("scope", "integration") not in GRANT_SCOPES:
         return None
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
 def promotes(grant: dict[str, Any] | None) -> bool:
     """Whether the checkpoint may move the release branch under this grant: only when its scope says so. merge_policy.py has the same."""
-    return bool(grant) and grant.get("scope", "release") == "release"
+    return bool(grant) and grant.get("scope", "integration") == "release"
+
+
+def old_grant(grant: dict[str, Any], state: str, release: str) -> str:
+    """What to say, once, of a grant that names no scope (given before 3.12.0): it promoted, and since 3.13.0 it does
+    not (D-105). Empty for any other. merge_policy.py has the same function; a test keeps them equal."""
+    if "scope" in grant:
+        return ""
+    wide = shlex.join(["delegate", "on", "--until", str(grant["until"]), "--paid-cap", f"{grant['paid_cap_usd']:g}",
+                       "--packages", ",".join(grant["packages"]), "--domains", ",".join(grant["domains"]), "--scope", "release"])
+    return (f"This grant names no scope: before 3.13.0 it moved `{release}`, and now `{release}` waits for you, `land.py promote`. "
+            f"To give that back: `python3 scripts/studio/studio.py {wide}`."
+            + (f" Judges open `{release}`: promote before you submit." if state == "event" else ""))
 
 
 def _call(root: Path, *command: str) -> tuple[bool, str]:
@@ -773,7 +786,24 @@ def differences(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[str]:
 # What a grant's proofs run (land.py): revert-and-rerun on every change, planted bugs at each checkpoint.
 PROOF_SCRIPTS = ("scripts/studio/mutation_check.py", "scripts/studio/planted_bugs.py")
 LAND_SCRIPT = "scripts/studio/land.py"
+POLICY_SCRIPT = "scripts/studio/merge_policy.py"
 READS_SCOPE = "merge_policy.promotes("  # a land.py without this call promotes under every live grant (before 3.12.0)
+NO_SCOPE_WAITS = 'grant.get("scope", "integration") == "release"'  # a merge_policy.py without it promotes when no scope is named (before 3.13.0)
+
+
+def still_moves(root: Path, doc: dict[str, Any], grant: dict[str, Any] | None) -> str:
+    """The warning when the scripts on origin would promote under a grant that says the release branch waits, or empty.
+    They decide, not this file: a project's scripts are as old as its last review-loop install (D-105)."""
+    if not grant or promotes(grant) or doc["profile"].get("integration", {}).get("mode") != "trunk":
+        return ""
+    integration = doc["profile"]["merge"]["integration_branch"]
+    there, land = _git(root, "show", f"refs/remotes/origin/{integration}:{LAND_SCRIPT}")
+    policy = _git(root, "show", f"refs/remotes/origin/{integration}:{POLICY_SCRIPT}")[1]
+    if not there or READS_SCOPE in land and ("scope" in grant or NO_SCOPE_WAITS in policy):
+        return ""
+    return (f"`{one_line(unpromoted(root, doc)[1])}` can still move by itself: a delegate grant is live and the scripts on "
+            f"origin/{one_line(integration)} are older than its rule that it waits for you. Start no delegate run. Either end the grant "
+            "now (`python3 scripts/studio/studio.py delegate off`), or land the new scripts (run the review-loop install again).")
 
 
 def typed_confirmation(text: str) -> None:
@@ -928,6 +958,17 @@ def _long_chain(root: Path, repeats: list[dict[str, Any]]) -> list[str]:
             f"`{one_line(worst['key'], 80)}`. Say how to wait in its brief (`docs/agent/TEAM.md`, How to wait)."]
 
 
+def _old_grant_once(root: Path, doc: dict[str, Any], grant: dict[str, Any]) -> list[str]:
+    said, found = old_grant(grant, doc["state"], unpromoted(root, doc)[1]), _retro_state(root)
+    if not said or found.get("old_grant_said") == grant["until"]:
+        return []
+    try:
+        _retro_write(root, {**found, "old_grant_said": grant["until"]})
+    except OSError:
+        pass
+    return [one_line(said, 600)]
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -944,7 +985,12 @@ def card(root: Path) -> str:
         lines.append("The next phase, graduate, is started by the builder: ask them to type `/product-studio:graduate`.")
     grant = granted(root, doc)
     if grant:
-        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"], grant))
+        warning = still_moves(root, doc, grant)
+        lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + ("" if warning else grant_note(doc["profile"], grant)))
+        if warning:
+            lines.insert(0, warning)
+        else:
+            lines += _old_grant_once(root, doc, grant)
     lines += [one_line(item, 300) + "." for item in _leftovers()]
     repeats = friction(root)
     if repeats:
@@ -1692,8 +1738,9 @@ def landing(profile: dict[str, Any]) -> str:
     return text.replace("default branch", f"release branch `{release}`") if release else text
 
 
-def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
+def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None, warning: str = "") -> str:
     profile, caps = doc["profile"], doc["capabilities"]
+    note = (" " + warning if warning else grant_note(profile, grant)) if grant else ""
     budget, research = caps["budget"], caps["research"]
     state, rubric = one_line(doc["state"]), one_line(profile["rubric"])
     # What says only the default is not rendered (D-057): the Search line for built-in search, "Design tool: none".
@@ -1718,7 +1765,7 @@ def render_pin(doc: dict[str, Any], grant: dict[str, Any] | None = None) -> str:
         "- Never install, download or add an MCP server without asking.",
         "- When, outside graduate, the builder asks for a judgment, plan or ADRs after the event or prototype, put `/product-studio:graduate` in the answer's first line and stop there: graduate gathers evidence before any verdict.",
         landing(profile),
-        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + grant_note(profile, grant)] if grant else []),
+        *([f"- A delegate grant is on until {one_line(grant['until'])}; after that it is off." + note] if grant else []),
         PIN_END,
     ])
 
@@ -1728,14 +1775,16 @@ def pin(root: Path, doc: dict[str, Any], *, remove: bool = False) -> str:
     agents = root / "AGENTS.md"
     text = agents.read_text() if agents.is_file() else ""
     has = PIN_START in text and PIN_END in text
+    grant = None if remove else granted(root, doc)
+    block = "" if remove else render_pin(doc, grant, still_moves(root, doc, grant))
     if has and text.index(PIN_END) < text.index(PIN_START):
         raise ValueError("the Product Studio block in AGENTS.md is damaged (its end marker comes before its start): fix it by hand, nothing was changed")
     if has:
         head, rest = text.split(PIN_START, 1)
         tail = rest.split(PIN_END, 1)[1]
-        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + ("" if remove else render_pin(doc, granted(root, doc))) + tail
+        text = head.rstrip("\n") + ("\n\n" if head.strip() else "") + block + tail
     elif not remove:
-        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + render_pin(doc, granted(root, doc)) + "\n"
+        text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + block + "\n"
     if text.strip():
         agents.write_text(text.strip("\n") + "\n")
     elif agents.is_file():
@@ -2347,6 +2396,9 @@ def preflight(root: Path, doc: dict[str, Any]) -> tuple[list[tuple[bool, str]], 
     except ValueError:  # also a lock.md that is not text
         pass
     grant = granted(root, doc)
+    warning = still_moves(root, doc, grant)
+    if warning:
+        checks.insert(0, (False, warning))
     check(bool(grant), f"a delegate grant is live on origin/{integration}",
           "production never gets one" if doc["state"] == "production" else
           "run `studio.py delegate on` in your terminal; the grant's domains, packages and paid cap were not checked")

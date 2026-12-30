@@ -1616,3 +1616,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **Why a minor version:** a new option with a new default. `delegate on` without `--scope` no longer promotes; a grant that is on keeps what it was given for. A 3.11.0 project file loads unchanged.
 - **What a project meets without a grant:** the promotion question keeps the high findings of earlier checkpoints until a promotion, and `land.py promote` runs `gates.live_cmd` where it is set. Production merges as before.
 - **Review:** one release review, its findings in D-103. No review of the fixes.
+
+## D-105 3.13.0: a grant in production, and an old grant never moves the release branch (2026-12-30)
+
+- **Order:** the builder, 2026-12-30: "Plan 3.13.0 of Product Studio: four items", then "Start the plan" to the written plan, its four choices included. The D-067 freeze is lifted for exactly those items.
+- **Supersedes** "Production never gets a grant" (D-090, D-103) and "a grant given before 3.12.0 names no scope and keeps what was approved: it promotes" (D-103).
+- **Reason, word for word:** "in every state nothing reaches users before I approve the release branch. So in production I want to be on the loop, not in it, for changes that can be taken back. What cannot be taken back keeps waiting for me."
+- **An old grant never moves the release branch.** A grant with no scope reads as `integration` in every state; only one that says `release` promotes. The builder: "Making it narrower takes nothing from me that I need at night, and leaving it wide moves main while I think it cannot." The session card and the next checkpoint report each say it once for each clone, with the command that gives the wide scope back.
+- **The scripts on origin decide, not the plugin.** Those of 3.11.0 promote under any grant, and those of 3.12.0 under one with no scope (found while planning, the order named only the first). In both cases the card says so in its first line and `preflight` fails, so it prints no run prompt. **Limit:** a session started by hand is not stopped.

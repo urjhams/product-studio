@@ -47,6 +47,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shlex
 import sys
 import unicodedata
 from collections import Counter
@@ -204,14 +205,26 @@ def live_grant(state: str, profile: Any, now: dt.datetime) -> dict[str, Any] | N
     if until.tzinfo is None or until <= now or type(cap) not in (int, float) or not 0 <= cap < float("inf"):
         return None
     lists = (grant.get("packages"), grant.get("domains"))
-    if grant.get("scope", "release") not in GRANT_SCOPES:  # a grant from before 3.12.0 names none: it promoted, and still does
+    if grant.get("scope", "integration") not in GRANT_SCOPES:
         return None
     return grant if all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists) else None
 
 
 def promotes(grant: dict[str, Any] | None) -> bool:
     """Whether the checkpoint may move the release branch under this grant: only when its scope says so (3.12.0)."""
-    return bool(grant) and grant.get("scope", "release") == "release"
+    return bool(grant) and grant.get("scope", "integration") == "release"
+
+
+def old_grant(grant: dict[str, Any], state: str, release: str) -> str:
+    """What to say, once, of a grant that names no scope (given before 3.12.0): it promoted, and since 3.13.0 it does
+    not (D-105). Empty for any other. studio.py has the same function; a test keeps them equal."""
+    if "scope" in grant:
+        return ""
+    wide = shlex.join(["delegate", "on", "--until", str(grant["until"]), "--paid-cap", f"{grant['paid_cap_usd']:g}",
+                       "--packages", ",".join(grant["packages"]), "--domains", ",".join(grant["domains"]), "--scope", "release"])
+    return (f"This grant names no scope: before 3.13.0 it moved `{release}`, and now `{release}` waits for you, `land.py promote`. "
+            f"To give that back: `python3 scripts/studio/studio.py {wide}`."
+            + (f" Judges open `{release}`: promote before you submit." if state == "event" else ""))
 
 
 def glob_match(path: str, pattern: str) -> bool:

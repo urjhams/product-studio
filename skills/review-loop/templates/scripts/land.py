@@ -41,6 +41,8 @@
   land.py verify [<base>] [--show]
                                run the tests this commit needs, once, on a clean checkout, and store the result for the
                                lenses; <base>: the branch or tag it changes (the integration branch); --show prints what is stored for this commit and runs nothing
+  land.py suites [<base>]      CI: the suites of the areas HEAD touches since that commit, as JSON; no base, one that is not
+                               there, or the release branch: the full suite. "[]" when no areas are set
   land.py protection           read only (gh api GET): admins may not bypass the rules on the integration, release and
                                default branches, and the token is not a classic token that can change them. Exit 0 OK,
                                1 not, with the steps for the builder, 2 could not check (gh failed, or the token
@@ -607,6 +609,21 @@ def test_commands(profile: dict[str, Any], files: list[str], everything: bool = 
     slow = [full] if everything and profile["testing"].get("areas") else [item["cmd"] for item in suites(profile, files)]
     own = [fast] if fast != full else []
     return list(dict.fromkeys(own + slow)) or [full]
+
+
+def ci_suites(profile: dict[str, Any], names: list[str]) -> int:
+    """What the CI template's area jobs run beside the fast loop. A range it cannot read runs the full suite."""
+    base, full = names[0] if names else "", {"name": "full", "cmd": loops(profile)[1]}
+    release = profile.get("merge", {}).get("release_branch")
+    found = run("git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", check=False) if base else None
+    if not every_suite(profile):
+        picked = []
+    elif found is None or found.returncode != 0 or (release and base == f"origin/{release}"):
+        picked = [full]
+    else:
+        picked = suites(profile, [path for path in found.stdout.split("\0") if path])
+    print(json.dumps(picked))
+    return 0
 
 
 def every_suite(profile: dict[str, Any]) -> list[str]:
@@ -2565,7 +2582,7 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
     parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
@@ -2605,6 +2622,8 @@ def main() -> int:
             return land(project, args.prs) if args.command == "land" else checkpoint(project)
     if args.command == "protection":
         return protection(project)
+    if args.command == "suites":
+        return ci_suites(project["profile"], args.prs)
     if args.command == "verify":
         return verify(project, args.show, args.prs)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):

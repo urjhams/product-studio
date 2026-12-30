@@ -3,8 +3,10 @@
 # It blocks a merge once the builder makes the check studio-gate required for {{INTEGRATION_BRANCH}} in the repository settings.
 name: studio-gate
 
-# Pull requests and pushes run the fast loop (profile.testing.fast_cmd, D-070); a manual run runs the full suite,
-# UI tests included. For a nightly full run add: schedule: [{cron: "0 3 * * *"}].
+# Pull requests and pushes run the fast loop (profile.testing.fast_cmd, D-070) and, with profile.testing.areas set, the suite
+# of each area they touch, each in a job of its own (D-096). A manual run runs the full suite, UI tests included, and so
+# does a pull request into the release branch when areas are set. For a nightly full run add: schedule: [{cron: "0 3 * * *"}].
+# What the tests need installed goes into both jobs, fast and area. The one required check is studio-gate.
 on:
   pull_request:
   push:
@@ -19,10 +21,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  studio-gate:
+  fast:
     runs-on: {{RUNS_ON}}
     # Set from a measured run of the full suite plus a margin, not guessed (D-070).
     timeout-minutes: 30
+    outputs:
+      suites: ${{ steps.pick.outputs.suites }}
+      build: ${{ steps.pick.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The project file is taken from the fetched branch and replaces the checkout's, so licences and the gate never read one a pull request can edit (D-027).
@@ -34,7 +39,28 @@ jobs:
       # Licences runs before any code of the pull request (the test command), which could move the fetched ref or replace studio.py.
       - name: Licences, against the fetched branch
         run: python3 scripts/studio/studio.py licences
+      # Before any code of the pull request too, so that it cannot choose its own suites. An older land.py has no areas.
+      - name: Pick the suites of the areas this change touches
+        id: pick
+        env:
+          BASE: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          suites='[]'
+          areas=$(python3 scripts/studio/studio.py show profile.testing.areas 2>/dev/null || true)
+          if [ -n "$areas" ] && [ "$areas" != '[]' ]; then
+            git fetch --quiet --no-tags --filter=blob:none --unshallow origin 2>/dev/null || true
+            from=$BEFORE
+            if [ -n "$BASE" ]; then git fetch --quiet --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"; from="origin/$BASE"; fi
+            if [ "$BASE" = "$DEFAULT" ] && [ "$BASE" != "{{INTEGRATION_BRANCH}}" ]; then from=; fi
+            suites=$(python3 scripts/studio/land.py suites $from)
+          fi
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+          echo "build=$(python3 scripts/studio/studio.py show profile.gates.build_cmd)" >> "$GITHUB_OUTPUT"
       - name: The project gate, as land.py runs it without CI (citations, build, tests)
+        env:
+          SUITES: ${{ steps.pick.outputs.suites }}
         run: |
           studio=scripts/studio/studio.py
           build=$(python3 $studio show profile.gates.build_cmd)
@@ -45,4 +71,40 @@ jobs:
           fi
           [ -n "$tests" ] || { echo "no test command is set: studio.py set profile.gates.test_cmd=<command>"; exit 1; }
           [ -z "$build" ] || bash -ec "$build"
+          if [ "${SUITES:-[]}" != '[]' ]; then [ -z "$fast" ] || bash -ec "$fast"; exit; fi  # the area jobs run the rest
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then bash -ec "$tests"; else bash -ec "${fast:-$tests}"; fi
+
+  area:
+    needs: fast
+    if: needs.fast.outputs.suites != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.fast.outputs.suites) }}
+    name: area ${{ matrix.suite.name }}
+    runs-on: {{RUNS_ON}}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, then the suite of this area
+        env:
+          BUILD: ${{ needs.fast.outputs.build }}
+          SUITE: ${{ matrix.suite.cmd }}
+        run: |
+          [ -z "$BUILD" ] || bash -ec "$BUILD"
+          bash -ec "$SUITE"
+
+  # The one check to make required. It is red unless the fast loop passed and every area passed or none was touched.
+  studio-gate:
+    needs: [fast, area]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          FAST: ${{ needs.fast.result }}
+          AREA: ${{ needs.area.result }}
+        run: |
+          echo "fast: $FAST, areas: $AREA"
+          [ "$FAST" = success ] && { [ "$AREA" = success ] || [ "$AREA" = skipped ]; }

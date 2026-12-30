@@ -1069,6 +1069,8 @@ class MutationTests(LandCase):
         done = self.script("land.py", "auto", "7")
         self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
         self.assertEqual(self.status_of(done), "pinned")
+        trace = json.loads((self.repo / ".product-studio/runs.jsonl").read_text())
+        self.assertGreater(trace["drill_s"], 0)
         self.assertNotIn("A question for you", self.called("pr", "edit")[0]["body"])
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no"), "", "the drill never touches the working tree")
         self.assertTrue((self.repo / "db/schema.sql").is_file())
@@ -3000,6 +3002,44 @@ class TraceTests(LandCase):
         self.assertEqual(entry["verdicts"]["tests"], "pass")
         self.assertNotIn("tokens", entry, "a field land.py does not know is absent")
         self.assertNotIn("models", entry)
+
+    def test_a_landing_carries_the_seconds_of_each_gate_command_and_since_its_last_commit(self):
+        # Seen in a builder's web project: 98 trace lines, none with a duration (D-093).
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.gates.build_cmd", "true"),
+                                              studio.set_value(doc, "profile.gates.test_cmd", "sleep 0.3")))
+        sh(self.repo, "git", "commit", "-q", "--amend", "--no-edit", "--date", "2026-01-01T00:00:00Z")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(statusCheckRollup=[])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 0)
+        entry = self.lines()[0]
+        self.assertEqual([(item["cmd"], item["ok"]) for item in entry["gates"]], [("true", True), ("sleep 0.3", True)])
+        self.assertGreaterEqual(entry["gates"][1]["s"], 0.3)
+        self.assertLess(entry["commit_to_landing_s"], 600, "from the committer date, not the author's")
+        self.assertNotIn("drill_s", entry, "no drill ran")
+
+    def test_a_stack_has_no_landing_time_and_a_failed_gate_is_marked(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.gates.test_cmd", "false"))
+        self.pr(statusCheckRollup=[])
+        self.record("correctness", "tests", "security", "scope")
+        self.assertEqual(self.script("land.py", "auto", "7").returncode, 10)
+        entry = self.lines()[0]
+        self.assertEqual([(item["cmd"], item["ok"]) for item in entry["gates"]], [("false", False)])
+        self.assertNotIn("commit_to_landing_s", entry)
+
+    def test_a_lane_worktree_writes_the_trace_of_the_main_checkout_and_reads_it(self):
+        lane = self.repo.parent / "lane"
+        sh(self.repo, "git", "switch", "-q", "dev")
+        sh(self.repo, "git", "worktree", "add", "-q", str(lane), "task")
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        for lens in ("correctness", "tests", "security", "scope"):
+            sh(lane, sys.executable, str(lane / "scripts/studio/verdict.py"), "record", "--lens", lens, "--verdict", "pass", "--confidence", "high")
+        done = subprocess.run([sys.executable, str(lane / "scripts/studio/land.py"), "auto", "7"], cwd=lane, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertFalse((lane / ".product-studio/runs.jsonl").exists())
+        self.assertEqual(len(studio.runs(lane)), 1)
 
     def test_a_stack_is_traced_as_stacked_and_a_dry_run_or_a_wait_writes_nothing(self):
         self.pr(files=[{"path": ".github/workflows/ci.yml"}])

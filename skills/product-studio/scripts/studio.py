@@ -1303,7 +1303,7 @@ def failure_count(root: Path, failure: str) -> int:
         return 0
     total = 0
     for name in (FRICTION, RUNS):
-        path = root / name
+        path = runs_file(root) if name == RUNS else root / name
         total += sum(all(word in line.lower() for word in needle) for line in (path.read_text().splitlines() if path.is_file() else []))
     return total
 
@@ -2602,6 +2602,13 @@ def friction(root: Path) -> list[dict[str, Any]]:
 
 # --- run trace --------------------------------------------------------------------
 
+def runs_file(root: Path) -> Path:
+    """The trace of the clone's main checkout, whichever worktree asks: land.py writes there, so a lane's lines outlive it."""
+    listed, text = _git(root, "worktree", "list", "--porcelain")
+    main = Path(text.splitlines()[0].split(" ", 1)[1]) if listed and text else root
+    return (main if (main / STATE).is_file() else root) / RUNS
+
+
 def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str], tokens: int | None,
                duration: float | None, outcome: str | None) -> dict[str, Any]:
     """Append what only the session knows. A field nobody gave is absent, never guessed; land.py writes the rest."""
@@ -2618,7 +2625,7 @@ def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str]
     entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "task": task.strip(), "slice": slice_id,
              "models": roles, "tokens": tokens, "duration_s": duration, "outcome": outcome}
     entry = {key: value for key, value in entry.items() if value not in (None, "", {})}
-    path = root / RUNS
+    path = runs_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -2626,7 +2633,7 @@ def record_run(root: Path, task: str, *, slice_id: str | None, models: list[str]
 
 
 def runs(root: Path, last: int | None = None) -> list[dict[str, Any]]:
-    path = root / RUNS
+    path = runs_file(root)
     found = []
     for line in path.read_text().splitlines() if path.is_file() else []:
         try:
@@ -2868,7 +2875,7 @@ def escaped_defect(root: Path, pr: str, kind: str) -> str:
     if not number.isdigit() or not kind:
         raise ValueError("--escaped needs a pull request number and --type needs a task type")
     entry = {"time": now(), "task": f"escaped defect traced to #{number}", "pr": number, "type": kind, "escaped": True}
-    path = root / RUNS
+    path = runs_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(json.dumps(entry) + "\n")

@@ -71,6 +71,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -189,14 +190,39 @@ def fix_rounds(number: Any) -> int:
         return 0
 
 
+GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
+DRILL_TIMES: list[float] = []  # seconds of each revert-and-rerun drill this run made
+
+
+def main_checkout() -> Path:
+    """The checkout every worktree of this clone shares: a trace written in a lane's worktree goes when the lane does."""
+    first = git("worktree", "list", "--porcelain", check=False).splitlines()[:1]
+    path = Path(first[0].split(" ", 1)[1]) if first else root()
+    return path if (path / PROJECT_FILE).is_file() else root()
+
+
+def since_commit(head: str) -> int | None:
+    """Seconds from this commit to now; None when git cannot say or a clock is wrong."""
+    at = git("show", "-s", "--format=%ct", head, "--", check=False)
+    waited = round(dt.datetime.now(dt.timezone.utc).timestamp()) - int(at) if at.isdigit() else -1
+    return waited if waited >= 0 else None
+
+
 def trace(**fields: Any) -> None:
-    """Append one line to the run trace with what this script knows. A field it does not know is left out, never guessed."""
+    """Append one line to the run trace with what this script knows, the seconds it measured included. A field it does not
+    know is left out, never guessed."""
+    fields = {**fields, "gates": GATE_TIMES, "drill_s": round(sum(DRILL_TIMES), 1) if DRILL_TIMES else None}
     entry = {"time": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-             **{key: value for key, value in fields.items() if value not in (None, "", {})}}
-    path = root() / RUNS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
-        handle.write(json.dumps(entry) + "\n")
+             **{key: value for key, value in fields.items() if value not in (None, "", {}, [])}}
+    for home in dict.fromkeys((main_checkout(), root())):
+        path = home / RUNS_FILE
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a") as handle:
+                handle.write(json.dumps(entry) + "\n")
+            return
+        except OSError:  # a sandbox may keep a lane out of the main checkout
+            continue
 
 
 def approval(number: Any, head: str) -> dict[str, Any]:
@@ -325,8 +351,10 @@ def mutation_drill(info: dict[str, Any], result: dict[str, Any], profile: dict[s
     script = Path(__file__).resolve().parent / "mutation_check.py"
     if script.is_file() and not (store() / "mutation" / f"{head}.json").is_file():
         print(f"revert-and-rerun on {head[:12]}: the tests run with the change outside the tests reverted")
+        started = time.monotonic()
         run(sys.executable, str(script), "--base", f"origin/{info['baseRefName']}", "--head", head,
             "--test-cmd", str(profile.get("testing", {}).get("fast_cmd") or profile.get("gates", {}).get("test_cmd") or ""), check=False)
+        DRILL_TIMES.append(time.monotonic() - started)
     return mutation_status(head)
 
 
@@ -377,8 +405,10 @@ def pin_drill(profile: dict[str, Any], files: list[str], base: str, head: str) -
     code = merge_policy.drill_files(files, diff, profile.get("merge", {}).get("ui_paths", []))
     if not code:
         return "", ""
+    started = time.monotonic()
     done = gate_script(base, "mutation_check.py", ["--base", base, "--head", head, "--test-cmd", loops(profile)[0], "--baseline",
                                                   *fresh_setups(profile, head, files), *(f"--only={path}" for path in code)])
+    DRILL_TIMES.append(time.monotonic() - started)
     if done is None:
         return "no_drill", "origin has no scripts/studio/mutation_check.py: run the review-loop install again and land it"
     try:
@@ -538,10 +568,12 @@ def timed(command: str | list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def run_commands(commands: list[Any]) -> tuple[bool, str]:
-    """Each set command in the project root; the first failure ends it, with the tail of its output."""
+    """Each set command in the project root, timed for the trace; the first failure ends it, with the tail of its output."""
     for command in commands:
         if command:
+            started = time.monotonic()
             done = timed(command)
+            GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -840,7 +872,8 @@ def act(pr: str, project: dict[str, Any], *, approved: bool, dry_run: bool) -> i
         by_label = merge_policy.HUMAN_APPROVED in facts["labels"] and facts["stacked_head"] == facts["head"]  # as decide() reads it
         why = {"doubts": doubts} if result["decision"] == "stack" else approval(info["number"], facts["head"]) if approved or by_label else {}
         trace(task=info.get("title"), pr=info["number"], type=task_type(facts["labels"]), verdicts=verdict_map(facts["verdicts"]), outcome="landed" if result["decision"] == "merge" else "stacked",
-              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12], **{"class": result.get("class")}, **why)
+              rework_rounds=facts["fix_rounds"], commit=info["headRefOid"][:12],
+              commit_to_landing_s=since_commit(info["headRefOid"]) if result["decision"] == "merge" else None, **{"class": result.get("class")}, **why)
     elif result["decision"] == "fix":
         print(f"next: the fixer fixes the findings "
               f"(python3 scripts/studio/verdict.py round --pr {info['number']} counts the round), the lenses review "
@@ -1679,7 +1712,7 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
-    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change}
+    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head)}
 
 
 def waiting_for_person(integration: str, tip: str, branch: str, head: str) -> str:

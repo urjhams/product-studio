@@ -1152,6 +1152,8 @@ def decide(facts: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     if facts.get("grant") and TEAM_FILE in files:
         doubt.append(f"{TEAM_FILE} changes, and the delegate grant never covers it")
     never = never_covered(files, diff_text) if facts.get("grant") else []
+    if facts.get("slow_loop"):  # production (D-097): a slow loop makes every later change wait, so a person says it may
+        doubt.append(str(facts["slow_loop"]))
     if never:
         doubt.append(named("never delegated, so the grant does not cover it", never))
     if change == "spine":

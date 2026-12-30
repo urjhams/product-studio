@@ -9,12 +9,15 @@ condition, a wrong threshold):
   {"broken": "<optional regex: output that means the mutant did not build>",
    "mutants": [{"id": "M01", "file": "src/cart.ts", "find": "total > 0", "replace": "total >= 0"}]}
 
+A bug planted for an invariant of docs/agent/CONTRACTS.md also has "invariant": "INV-001" and "test": the command that
+runs that invariant's test alone. Then only that command counts: another test that fails proves nothing about it.
+
 In a temporary worktree at HEAD (the working tree is never touched), the command first runs on the
 unmutated code and must pass: a red suite kills every mutant and proves nothing. Then, for each mutant:
 
   killed    the command fails: a fast test caught it
   survived  the command passes: add the assertion, commit it, then run again (HEAD is what runs)
-  broken    the output matches "broken": the mutant did not build, which proves nothing
+  broken    the output matches "broken": the mutant did not build, which proves nothing; or its own "test" fails unmutated
   stale     "find" is not in the file exactly once: a refactor moved it; update the mutant
 
 The file is restored after each run. The command defaults to profile.testing.fast_cmd, else
@@ -75,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         for m in mutants:
             if not all(isinstance(m.get(key), str) for key in ("id", "file", "find", "replace")):
                 raise ValueError(f"a mutant needs id, file, find and replace as text: {m}")
+            if "invariant" in m and not (isinstance(m.get("test"), str) and m["test"].strip()):
+                raise ValueError(f"a mutant for an invariant needs test, the command that runs its test alone: {m}")
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"error: cannot read {args.mutants}: {error}", file=sys.stderr)
         return 2
@@ -102,16 +107,23 @@ def main(argv: list[str] | None = None) -> int:
                       " (a command that needs ignored folders, such as node_modules or Pods, must install them itself):\n"
                       + output[-2000:], file=sys.stderr)
                 return 1
+            alone: dict[str, bool] = {}  # an invariant's own test must pass before its bug is planted
             for m in mutants:
+                own = m["test"] if "invariant" in m else ""
+                if own and own not in alone:
+                    alone[own] = run(own, tree)[0] == 0
                 path = (tree / m["file"]).resolve()
                 inside = tree.resolve() in path.parents
                 text = path.read_text() if inside and path.is_file() else ""
                 if text.count(m["find"]) != 1:
                     results[m["id"]] = "stale"
                     continue
+                if own and not alone[own]:
+                    results[m["id"]] = "broken"
+                    continue
                 path.write_text(text.replace(m["find"], m["replace"]))
                 try:
-                    results[m["id"]] = status(*run(cmd, tree), data.get("broken", ""))
+                    results[m["id"]] = status(*run(own or cmd, tree), data.get("broken", ""))
                 finally:
                     path.write_text(text)
         finally:

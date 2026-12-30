@@ -23,6 +23,7 @@ The dependency manifests and lock files (`Package.swift`, `Package.resolved`, `p
 
 - Every change lands through `review-loop`.
 - CI is green on the default branch.
+- A fresh checkout builds and starts with the commands of the README.
 - Each architectural decision has an ADR.
 - `scripts/check.sh` passes.
 - A change to the test setup carries before and after timings, in the pull request body and a `D-`.

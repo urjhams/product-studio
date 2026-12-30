@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills/ideation-lab/scripts/ideation.py"
 TEMPLATES = ROOT / "skills/ideation-lab/templates"
 sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
+sys.path.insert(0, str(ROOT / "skills/ideation-lab/scripts"))
+import ideation  # noqa: E402
 import studio  # noqa: E402
 
 IDEAS = ".product-studio/ideation/ideas"
@@ -393,7 +395,18 @@ class CheckTests(IdeationCase):
         self.assertNotIn("\n- Genre:", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL))
 
     def test_the_template_carries_the_win_row(self):
-        self.assertIn("| BH-012 | Win |", (TEMPLATES / "completion-bar.md").read_text())
+        template = (TEMPLATES / "completion-bar.md").read_text()
+        self.assertIn("| BH-012 | Win |", template)
+        self.assertIn("<!-- Bar 3.13.0:", template)
+        for bid, state in (("BH-013", "Comes back"), ("BH-014", "Twice or interrupted"), ("BH-015", "Someone else's data")):
+            row = next(line for line in template.splitlines() if line.startswith(f"| {bid} | {state} |"))
+            self.assertNotRegex(row.lower(), r"browser|page|tab|url|reload|refresh|cookie|click", "the bar is for every platform")
+            without = template.replace(row + "\n", "")
+            self.assertTrue(any(f"no {bid}, {state}" in item for item in ideation.completion_problems(without)))
+            listed = without.replace("| <BH-###> |", f"| {bid} | it has no accounts |\n| <BH-###> |")
+            self.assertFalse(any(f"no {bid}, {state}" in item for item in ideation.completion_problems(listed)))
+            locked = without.replace("<!-- Bar 3.13.0:", "<!--")
+            self.assertFalse(any(bid in item for item in ideation.completion_problems(locked)), "a bar locked before keeps its rows")
 
     def test_a_reference_row_needs_what_we_take_tokens_and_a_date(self):
         board = "# Taste board\n\n## App 1: Things\n\n- [ ] the list keeps its place\n\n## References\n\n| source | what we take | tokens (colour, type, radius, motion) | verified on |\n|---|---|---|---|\n"

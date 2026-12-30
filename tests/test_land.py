@@ -821,7 +821,7 @@ class LandTests(LandCase):
 
     def leaf_doubt_goes_to_the_fixer(self) -> None:
         """Production's setting on the base branch, where the policy is read."""
-        self.change_base_project(lambda doc: doc["profile"]["review"].update(leaf_doubt="fixer"))
+        self.change_base_project(lambda doc: (doc.update(state="production"), doc["profile"]["review"].update(leaf_doubt="fixer", fixer_rounds=2)))
         self.pr()
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "medium", "summary": "an unrelated rename"}])
@@ -867,6 +867,8 @@ class LandTests(LandCase):
     def test_a_spine_change_posts_a_low_finding_and_one_outside_the_diff(self):
         """D-004: on a spine change no filter applies; every finding reaches the builder, one per message."""
         self.pr(files=[{"path": "db/schema.sql"}])
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a nit", "path": "db/schema.sql"},
                                        {"severity": "high", "summary": "elsewhere", "path": "App/Other.swift"}])
@@ -899,11 +901,13 @@ class LandTests(LandCase):
     def test_without_a_fixer_no_retro_log_and_no_ticket_is_written(self):
         """D-004, narrowed to production: a prototype keeps every finding on the pull request."""
         self.pr()
+        (self.repo / ".git/studio/rounds").mkdir(parents=True)
+        (self.repo / ".git/studio/rounds/7.json").write_text('{"used": 1}')  # its one fixer round (D-105)
         self.record("correctness", "tests", "security")
         self.record("scope", verdict="fail", findings=[{"severity": "low", "summary": "a long name", "path": "Score.swift"},
                                                        {"severity": "high", "summary": "elsewhere", "path": "App/Parser.swift"}])
         done = self.script("land.py", "auto", "7")
-        self.assertEqual(done.returncode, 10, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
         self.assertNotIn("gh issue create", done.stdout)
         self.assertFalse((self.repo / ".product-studio/retro-log.jsonl").exists())
         self.assertFalse((self.repo / ".product-studio/tickets.jsonl").exists())
@@ -3519,6 +3523,8 @@ class TraceTests(LandCase):
 
 
 class VerdictTests(LandCase):
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
+
     def test_a_pass_cannot_carry_a_blocking_finding(self):
         (self.fake / "f.json").write_text(json.dumps([{"severity": "high", "summary": "unchecked input"}]))
         done = self.script("verdict.py", "record", "--lens", "security", "--verdict", "pass", "--confidence", "high", "--findings", str(self.fake / "f.json"))
@@ -4306,6 +4312,31 @@ class LaterRoundTests(LandCase):
         self.assertEqual([(item["summary"], "round 1" in item["why"] or "second reader" in item["why"]) for item in slices],
                          [("a30 is wrong", True), ("a35 is odd", True)])
 
+    def test_at_an_event_the_medium_findings_left_land_as_slices_once_the_smoke_test_passed(self):
+        def event(doc: dict, smoke: str) -> None:
+            doc.update(state="event")
+            doc["profile"]["review"].update(fixer_rounds=1)
+            doc["profile"]["gates"].update(smoke_cmd=smoke)
+        left = [{"severity": "medium", "path": "Score.swift", "line": 1, "summary": "a slow path", "open": True}]
+        for smoke, code, said in (("", 11, "the hero smoke test is not set"), ("false", 11, "the hero smoke test failed"), ("true", 0, "merged #7")):
+            with self.subTest(smoke):
+                (self.repo / ".git/studio/rounds/7.json").unlink(missing_ok=True)
+                sh(self.repo, "git", "checkout", "-q", "--", ".")  # the slices of the pass before
+                self.change_base_project(lambda doc: event(doc, smoke))  # noqa: B023
+                self.pr()
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                self.assertEqual(self.script("land.py", "auto", "7").returncode, 13)
+                self.assertEqual(self.script("verdict.py", "round", "--pr", "7").returncode, 0)
+                self.push({"Score.swift": f"let score = {len(smoke)}\n"})
+                self.record("tests", "security", "scope")
+                self.record("correctness", verdict="fail", findings=left)
+                done = self.script("land.py", "auto", "7")
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertIn("open after the last fixer round", slices[-1]["why"])
+
     def test_a_change_over_the_limit_is_split_before_the_first_lens(self):
         self.change_base_project(lambda doc: studio.set_value(doc, "profile.merge.max_diff_lines", "20"))
         big = "".join(f"let a{n} = {n}\n" for n in range(25))
@@ -4323,6 +4354,7 @@ class LaterRoundTests(LandCase):
 class FixRoundTests(LandCase):
     """D-096: while findings are fixed the pull request is a draft and CI runs the fast loop alone; the area suites run once,
     on the head that may merge."""
+    MODE = LandCase.MODE + (("profile.review.fixer_rounds", "2"),)
     DRAFTS = "on: {pull_request: {types: [ready_for_review]}}\njobs: {studio-gate: {}}\n"
     DRAFT_RUN = [{"name": "fast", "status": "COMPLETED", "conclusion": "SUCCESS"},
                  {"name": "studio-gate, draft (fast loop only)", "status": "COMPLETED", "conclusion": "SUCCESS"}]

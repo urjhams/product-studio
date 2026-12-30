@@ -3707,6 +3707,82 @@ class TestLoopTests(unittest.TestCase):
         self.assertEqual(land.test_commands(rules, ["README.md"]), ["full"], "no fast loop: never nothing at all")
 
 
+class OverBudgetTests(LandCase):
+    """D-097: a slow fast loop is a note and one fix slice, and in production a doubt; slow CI is a note everywhere."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(SCRIPTS))
+        import land
+        self.land = land
+        self.addCleanup(land.SLOWEST.clear)
+
+    def rules(self, **testing) -> dict:
+        return {"gates": {"test_cmd": "full"}, "testing": {"fast_cmd": "fast", **testing}}
+
+    def test_the_slowest_files_of_four_runners(self):
+        for text, expected in (("  3.20s call     tests/test_a.py::test_x\n0.50s setup tests/test_a.py::test_x\n1.00s call tests/test_b.py::T::y\n",
+                                "tests/test_a.py 3.7 s, tests/test_b.py 1.0 s"),
+                               (" \x1b[32m✓\x1b[39m src/a.test.ts (2 tests) 1500ms\n ❯ src/b.test.ts (2 tests | 1 failed) 2s\n", "src/b.test.ts 2.0 s, src/a.test.ts 1.5 s"),
+                               ("PASS src/a.test.js (5.2 s)\nPASS src/b.test.js\n", "src/a.test.js 5.2 s"),
+                               ("ok  \texample.com/a\t1.234s\nok  \texample.com/b\t(cached)\n", "example.com/a 1.2 s"), ("Ran 3 tests\n", "")):
+            self.assertEqual(self.land.slowest_files(text), expected)
+
+    def test_both_sides_of_the_budget_and_of_twice_the_median(self):
+        for seconds, earlier, word in ((60, [], ""), (60.1, [], "over its budget"), (31, [15, 15, 15], "twice its usual 15 s"),
+                                       (30, [15, 15, 15], ""), (31, [15, 15], ""), (9, [1, 1, 1], ""), (None, [], "")):
+            trace = [{"gates": [{"cmd": "fast", "s": item, "ok": True}, {"cmd": "full", "s": 900, "ok": True}]} for item in earlier]
+            with self.subTest(seconds), mock.patch.object(self.land, "read_jsonl", lambda _: trace):
+                found = self.land.slow_loop(self.rules(), seconds)
+                self.assertTrue(word in found if word else found == "", found)
+
+    def checks(self, minutes: int) -> list[dict]:
+        return [{"status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-30T10:00:00Z", "completedAt": f"2026-12-30T{10 + minutes // 60}:{minutes % 60:02d}:00Z"}]
+
+    def test_ci_over_its_budget_is_a_note_and_a_production_pull_request_still_lands(self):
+        self.assertEqual(self.land.slow_ci({}, self.checks(10)), "")
+        self.assertEqual(self.land.slow_ci({}, [{"conclusion": "SUCCESS"}]), "", "no times, no claim")
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.leaf_doubt", "fixer"))
+        self.pr(statusCheckRollup=self.checks(77))
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("CI took 77 minutes, over its budget of 10", done.stdout)
+        self.assertIn("more machines last", done.stdout)
+
+    def test_in_production_a_slow_fast_loop_is_a_doubt_and_without_one_a_note(self):
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.review.leaf_doubt", "fixer"), studio.set_value(doc, "profile.testing.fast_budget_s", "0.001"),
+                                              studio.set_value(doc, "profile.testing.fast_cmd", "sleep 0.2")))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 10, done.stdout)
+        self.assertIn("over its budget of 0.001 s", done.stdout)
+        self.assertEqual(self.script("land.py", "approved", "7").returncode, 0, "a person can waive it")
+        self.change_base_project(lambda doc: (studio.set_value(doc, "profile.testing.fast_cmd", ""), studio.set_value(doc, "profile.gates.test_cmd", "sleep 0.2")))
+        self.assertEqual(self.script("land.py", "verify").returncode, 0)
+        self.pr()
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("over its budget", done.stdout)
+
+
+class OverBudgetTrunkTests(LandCase):
+    MODE = (("profile.testing.fast_budget_s", "0.001"), ("profile.gates.test_cmd", "sleep 0.1"))
+
+    def test_a_slow_loop_lands_with_a_note_and_one_open_fix_slice(self):
+        sh(self.repo, "git", "switch", "-q", "dev")
+        for name in ("A.swift", "B.swift"):
+            (self.repo / name).write_text("let a = 1\n")
+            done = self.script("land.py", "commit", "-m", "a slice", "--", name)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("note: the fast loop", done.stdout)
+        slices = [json.loads(line) for line in (self.repo / ".product-studio/fix-slices.jsonl").read_text().splitlines()]
+        self.assertEqual([item["lens"] for item in slices], ["fast-loop"])
+
+
 class CiSuitesTests(LandCase):
     MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web"}]'), ("profile.gates.test_cmd", "full"))
 

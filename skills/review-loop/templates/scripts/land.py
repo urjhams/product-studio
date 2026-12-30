@@ -74,6 +74,7 @@ import os
 import re
 import shlex
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -600,6 +601,79 @@ def suites(profile: dict[str, Any], files: list[str]) -> list[dict[str, str]]:
     return [{"name": area["name"], "cmd": area["cmd"]} for area in areas if merge_policy.matching(files, area["paths"])]
 
 
+# --- the fast loop and CI against their time budget (D-097) -------------------------
+# Answers: CI went from 4 minutes to between 58 and 77 and the loop to 25 before anyone looked (a builder's web project).
+
+SLOWEST: dict[str, str] = {}  # what each command's own output says about its slowest test files
+FASTER = ("To make it faster, in this order: do not run what the change cannot affect (profile.testing.areas); profile the code under test "
+          "once; split the slowest files so that every core works; move the wide grid of cases to the full suite; more machines last")
+TWICE_FROM = 10  # seconds: below this, twice the median is noise
+FILE_TIME = re.compile(
+    r"^\s*(?P<s1>[\d.]+)(?P<u1>s) (?:call|setup|teardown)\s+(?P<f1>[^\s:]+)::"  # pytest --durations
+    r"|^\s*\S\s+(?P<f2>\S+\.\w+)\s+\(\d+ tests?[^)]*\)\s+(?P<s2>[\d.]+)\s*(?P<u2>ms|s)\b"  # Vitest
+    r"|^(?:PASS|FAIL)\s+(?P<f3>\S+)\s+\((?P<s3>[\d.]+)\s*(?P<u3>ms|s)\)"  # Jest
+    r"|^(?:ok|FAIL)\s+(?P<f4>\S+)\s+(?P<s4>[\d.]+)(?P<u4>s)\b", re.MULTILINE)  # Go
+
+
+def slowest_files(output: str) -> str:
+    """The three slowest test files, when the runner prints them; empty otherwise."""
+    spent: dict[str, float] = {}
+    for found in FILE_TIME.finditer(re.sub(r"\x1b\[[\d;]*m", "", output)):
+        name, seconds, unit = next((found[f"f{n}"], found[f"s{n}"], found[f"u{n}"]) for n in "1234" if found[f"f{n}"])
+        try:
+            spent[name] = spent.get(name, 0) + float(seconds) / (1000 if unit == "ms" else 1)
+        except ValueError:
+            continue
+    return ", ".join(f"{name} {spent[name]:.1f} s" for name in sorted(spent, key=lambda name: -spent[name])[:3])
+
+
+def slow_loop(profile: dict[str, Any], seconds: Any) -> str:
+    """Why this run of the fast loop is too slow: over its budget, or over twice the median of the ten runs before it.
+    Empty when it is not, or when nothing measured it."""
+    command = loops(profile)[0]
+    if not command or not isinstance(seconds, (int, float)):
+        return ""
+    budget = profile.get("testing", {}).get("fast_budget_s", 60)
+    earlier = [gate["s"] for item in read_jsonl(str(main_checkout() / RUNS_FILE)) for gate in (item["gates"] if isinstance(item.get("gates"), list) else [])
+               if isinstance(gate, dict) and gate.get("cmd") == command and gate.get("ok") and isinstance(gate.get("s"), (int, float))][-10:]
+    usual = statistics.median(earlier) if len(earlier) >= 3 else None
+    if seconds > budget:
+        why = f"over its budget of {budget:g} s (profile.testing.fast_budget_s)"
+    elif usual is not None and seconds >= TWICE_FROM and seconds > 2 * usual:
+        why = f"more than twice its usual {usual:g} s"
+    else:
+        return ""
+    slow = SLOWEST.get(command) or "the test command does not print them"
+    return f"the fast loop `{one_line(command, 60)}` took {seconds:g} s, {why}. Slowest test files: {slow}. {FASTER}"
+
+
+def loop_seconds(profile: dict[str, Any]) -> Any:
+    """The seconds of the passing fast loop this process ran."""
+    return next((item["s"] for item in reversed(GATE_TIMES) if item["cmd"] == loops(profile)[0] and item["ok"]), None)
+
+
+def loop_slice(profile: dict[str, Any], head: str, why: str) -> None:
+    """Outside production a slow loop is a note and one fix slice, open until it is done: never a stop."""
+    print(f"note: {why}.")
+    if not any(item.get("lens") == "fast-loop" and item.get("status") == "open" for item in read_jsonl(FIX_SLICES)):
+        record_fix_slices("fast-loop", head, {"fast-loop": {"findings": [{"severity": "medium", "summary": why}]}})
+        print(f"It is a fix slice in {FIX_SLICES}.")
+
+
+def slow_ci(profile: dict[str, Any], rollup: list[dict[str, Any]]) -> str:
+    """A note when this pull request's checks took longer than profile.testing.ci_budget_min, by GitHub's own times. Never a
+    doubt, in any state: a project whose CI is slow must still land the change that makes it faster (the builder, 2026-12-30)."""
+    try:
+        times = [[dt.datetime.fromisoformat(str(item[key]).replace("Z", "+00:00")) for key in ("startedAt", "completedAt")]
+                 for item in rollup if item.get("startedAt") and item.get("completedAt")]
+        minutes = (max(end for _, end in times) - min(start for start, _ in times)).total_seconds() / 60 if times else 0
+    except (ValueError, TypeError):
+        return ""
+    budget = profile.get("testing", {}).get("ci_budget_min", 10)
+    return (f"CI took {minutes:.0f} minutes, over its budget of {budget:g} (profile.testing.ci_budget_min): this holds nothing. "
+            f"{FASTER}") if minutes > budget else ""
+
+
 def test_commands(profile: dict[str, Any], files: list[str], everything: bool = False) -> list[str]:
     """The fast loop (D-070), then the slow suites the change needs; `everything` before a release, where areas are set.
     Empty fields fall back to the full suite."""
@@ -782,6 +856,7 @@ def run_commands(commands: list[Any]) -> tuple[bool, str]:
             started = time.monotonic()
             done = timed(command)
             GATE_TIMES.append({"cmd": command, "s": round(time.monotonic() - started, 1), "ok": done.returncode == 0})
+            SLOWEST[str(command)] = slowest_files(done.stdout)  # a command can be a list
             if done.returncode != 0:
                 tail = "\n".join((done.stdout + done.stderr).strip().splitlines()[-15:])
                 return False, f"`{command}` failed:\n{tail}"
@@ -936,6 +1011,15 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         facts["local_verify"], note = local_verify(head, profile, files, facts["base_kind"] == "default")
         if note:
             notes.append(note)
+    late = slow_ci(profile, info.get("statusCheckRollup") or [])
+    if late:
+        notes.append(late)
+    known = stored_result(head, loops(profile)[0])
+    slow = slow_loop(profile, loop_seconds(profile) or (known.get("s") if known.get("passed") else None))
+    if slow and merge_policy.fixer_route(profile.get("review", {})) and profile.get("testing", {}).get("fast_cmd"):
+        facts["slow_loop"] = slow  # production: a doubt. A project with no fast loop of its own is told, never held
+    elif slow:
+        notes.append(slow)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
     facts["constraints"] = constraints_facts(head, profile)
@@ -1840,8 +1924,11 @@ def commit(project: dict[str, Any], message: str, paths: list[str]) -> int:
         raise SystemExit(f"error: the push to {integration} was refused: {(pushed.stderr or pushed.stdout).strip()}. "
                          "The commit was undone and the changes are kept: run land.py commit again")
     keep_results(sha, profile)
+    slow = slow_loop(profile, loop_seconds(profile))
     trace(task=message, outcome="landed", commit=sha[:12], **{"class": change})
     print(f"landed {sha[:12]} on {integration}: {len(files)} file(s). The next checkpoint reviews it.")
+    if slow:
+        loop_slice(profile, sha, slow)
     for reason in weaker:  # a note in trunk mode, never a stop: the checkpoint reviews the range (D-083)
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
     return 0
@@ -1936,7 +2023,8 @@ def land_here(project: dict[str, Any], integration: str, tip: str, branch: str, 
     print(f"landed {branch} on {integration} as {sha[:12]}: {len(files)} file(s). The next checkpoint reviews it.")
     for reason in weaker:
         print(f"note: {reason}. Say why in the checkpoint brief, or undo it.")
-    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head)}
+    return 0, {"task": title, "outcome": "landed", "commit": sha[:12], "class": change, "commit_to_landing_s": since_commit(head),
+               "slow": slow_loop(profile, loop_seconds(profile))}
 
 
 def waiting_for_person(integration: str, tip: str, branch: str, head: str) -> str:
@@ -1994,7 +2082,9 @@ def land(project: dict[str, Any], names: list[str]) -> int:
         finally:
             os.chdir(main_checkout)
             git("worktree", "remove", "--force", str(tree), check=False)
-    why = entry.pop("unpinned", "")
+    why, slow = entry.pop("unpinned", ""), entry.pop("slow", "")
+    if slow:  # in the main checkout: the temporary worktree is gone
+        loop_slice(project["profile"], head, slow)
     if why:
         send_back(head, why)  # in the main checkout: the temporary worktree is gone
     if entry:

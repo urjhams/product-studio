@@ -293,6 +293,9 @@ class MergeGuardTests(GuardCase):
     def test_the_verdict_store_is_not_reached_through_the_git_directory(self):
         self.assert_table("guard_merge.py", [
             ("S=$(git rev-parse --git-common-dir)/studio; echo {} > $S/verdicts/x.json", 2),
+            ('rm "$(git rev-parse --git-dir)/studio/checkpoints/checkpoint-1.json"', 2),
+            ("cd .git && rm studio/checkpoints/checkpoint-1.json", 2),
+            ("D=$(git rev-parse --git-common-dir); rm -r $D/stu*/flaky", 2),
             ("D=$(git rev-parse --git-dir); rm -rf $D/stu*/rounds", 2),
             ("cd $(git rev-parse --absolute-git-dir)/studio/stacked", 2),
             ("D=$(git rev-parse --git-common-dir); echo {} > $D/stu*/results/x.json", 2),

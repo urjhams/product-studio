@@ -282,6 +282,8 @@ In each project, from its root:
 1. **Run the review-loop install again**: `python3 <the product-studio skill's directory>/scripts/scaffold.py --dest . --module <the review-loop skill's directory>/templates`. In a 3.11.0 project nobody edited, `git status` then shows `land.py`, `merge_policy.py` and `studio.py` in `scripts/studio`, the hook `guard_merge.py` and `.product-studio/scaffold.json`. An edited file is kept: merge the bundle's copy into it by hand.
 2. **Land the changed files as one pull request for the builder**, into the integration branch. Until they are there, `delegate on` refuses the narrow scope: the old `land.py` would promote.
 
+If a checkpoint waits for your promotion while you update, read its report first: 3.11.0 kept its high findings but not its uncleared screens or failed proofs, so the new question cannot name those.
+
 **To stay on 3.11.0**, skip both steps; a grant then promotes as before.
 
 Checked in scratch folders: an event and a production project made with the 3.11.0 bundle, step 1, a second install that changes nothing, a narrow grant refused before it and given after it, and refused in production. Step 2 was not run on a real repository.

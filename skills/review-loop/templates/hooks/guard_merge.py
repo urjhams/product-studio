@@ -27,9 +27,9 @@ from _common import (STDIN_SHELL_REASON, api_call, block, command_key, gh_args, 
 
 HUMAN_LABELS = ("needs-human", "human-approved")
 READERS = ("git", "grep", "rg", "cat", "ls", "head", "tail", "wc", "diff", "cd")  # they run no script named in their words
-STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked|results|mutation)\b")
+STORE = re.compile(r"\.git/studio\b|studio/(verdicts|rounds|stacked|results|mutation|checkpoints|flaky)\b")
 GIT_DIR_ASKED = re.compile(r"--(git-common-dir|git-dir|absolute-git-dir)\b")
-STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked|results|mutation)(?![\w.-])")
+STORE_PART = re.compile(r"(?<![\w.-])(verdicts|rounds|stacked|results|mutation|checkpoints|flaky)(?![\w.-])")
 WRITING_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
 READ_ONLY = ("gh api is read-only for an agent: it reads through the API (a GET with no fields) and changes "
              "pull requests only through gh pr commands and scripts/studio/land.py")
@@ -141,7 +141,7 @@ def main() -> None:
     inside = tool in WRITING_TOOLS and git(hook_cwd(data), "rev-parse", "--is-inside-git-dir") == "true"
     hidden = "sh" in command and reads_stdin_shell(command)
     if not (inside or hidden) and not any(key in (command + target).lower()
-                                          for key in ("gh", "verd", "studio", "merge", "rounds", "stacked", "results", "mutation", "delegate")):
+                                          for key in ("gh", "verd", "studio", "merge", "rounds", "stacked", "results", "mutation", "checkpoints", "flaky", "delegate")):
         return
     root = project_root(data)
     parsed = segments(command)

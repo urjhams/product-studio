@@ -876,6 +876,24 @@ def grant_note(profile: dict[str, Any]) -> str:
             " `land.py checkpoint` promotes.")
 
 
+def _leftovers() -> list[str]:
+    """What a heavy run that was killed left behind, ended now (D-101). The wrapper beside this script or the bundle's own,
+    never one from the folder the session opens in: this runs at the start of every session."""
+    import importlib.util
+
+    here = Path(__file__).resolve().parent
+    for path in (here / "heavy.py", here.parents[1] / "review-loop/templates/scripts/heavy.py"):
+        if path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("studio_heavy", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return module.leftovers()
+            except Exception:  # noqa: BLE001  the card is said whatever this finds
+                return []
+    return []
+
+
 def card(root: Path) -> str:
     """A few lines for the start of a session. Empty when this is not a studio project."""
     try:
@@ -893,6 +911,7 @@ def card(root: Path) -> str:
     grant = granted(root, doc)
     if grant:
         lines.append(f"A delegate grant is on until {one_line(grant['until'])}." + grant_note(doc["profile"]))
+    lines += [one_line(item, 300) + "." for item in _leftovers()]
     repeats = friction(root)
     if repeats:
         lines.append(f"{len(repeats)} block(s) happened more than once. Run `python3 scripts/studio/studio.py friction` and fix the cause.")

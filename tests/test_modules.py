@@ -103,9 +103,9 @@ class InstallTests(ModuleCase):
         self.assertGreaterEqual(len(commands), 8)
         for command in commands:
             with self.subTest(command):
-                script = Path(command.replace('python3 "$CLAUDE_PROJECT_DIR"', str(dest)))
+                script = Path(command.replace('python3 "$CLAUDE_PROJECT_DIR"', str(dest)).split(" --")[0])
                 self.assertTrue(script.is_file(), command)
-                done = subprocess.run([sys.executable, str(script)], input=json.dumps({"cwd": str(dest), "tool_name": "Bash",
+                done = subprocess.run([sys.executable, str(script), *command.split(" ")[2:]], input=json.dumps({"cwd": str(dest), "tool_name": "Bash",
                                       "tool_input": {"command": "ls"}}), capture_output=True, text=True)
                 self.assertEqual(done.returncode, 0, done.stderr)
         blocked = subprocess.run([sys.executable, str(dest / ".claude/hooks/studio/guard_merge.py")], capture_output=True, text=True,

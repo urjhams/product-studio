@@ -87,6 +87,95 @@ class HeavyTests(unittest.TestCase):
             if alive(int(pid)):
                 os.kill(int(pid), signal.SIGKILL)
 
+    def killed(self) -> int:
+        """A run whose wrapper was killed hard: the browser it started lives on."""
+        run = self.start(*self.browser("import time; time.sleep(300)"))
+        browser = self.pid()
+        self.addCleanup(lambda: alive(browser) and os.kill(browser, signal.SIGKILL))
+        time.sleep(1.5)
+        run.kill()
+        run.wait(timeout=60)
+        run.stdout.close()
+        self.assertTrue(alive(browser))
+        return browser
+
+    def test_the_next_heavy_run_ends_what_a_killed_one_left_and_says_so(self):
+        own = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(own.wait)
+        self.addCleanup(own.kill)
+        browser = self.killed()
+        said = self.start("true").communicate(timeout=60)[0]
+        self.assertIn("leftover(s) of", said)
+        self.assertEqual((alive(browser), alive(own.pid)), (False, True))
+        self.assertNotIn("leftover", self.start("true").communicate(timeout=60)[0], "said once")
+
+    def test_the_start_of_a_session_ends_them_too_and_a_subagents_end_only_reports(self):
+        sys.path.insert(0, str(ROOT / "skills/product-studio/scripts"))
+        import studio
+        browser = self.killed()
+        report = lambda **data: subprocess.run([sys.executable, str(HEAVY), "--report"], input=json.dumps(data), env=self.env, capture_output=True, text=True).stdout  # noqa: E731
+        self.assertIn("Still running", json.loads(report())["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(report(stop_hook_active=True), "", "said once")
+        self.assertTrue(alive(browser))
+        studio.save(self.dir, studio.new_project("Demo", "event", "max"))
+        card = [sys.executable, str(ROOT / "skills/product-studio/scripts/studio.py"), "card"]
+        said = subprocess.run(card, cwd=self.dir, env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("leftover(s) of", said)
+        self.assertFalse(alive(browser))
+        self.assertEqual(report(), "")
+
+    def test_an_id_that_belongs_to_another_process_now_is_not_ended(self):
+        for name, change, said in (("another start time", {"start": "Mon Jan  1 00:00:00 2024"}, ""), ("another command", {"command": "node server.js"}, "not ended")):
+            with self.subTest(name):
+                own = subprocess.Popen(["sleep", "300"])
+                self.addCleanup(own.wait)
+                self.addCleanup(own.kill)
+                sys.path.insert(0, str(HEAVY.parent))
+                import heavy
+                item = {**heavy.processes()[own.pid], **change}
+                runs = self.dir / "machine/runs"
+                runs.mkdir(parents=True, exist_ok=True)
+                (runs / "old.json").write_text(json.dumps({"run": "feedfacefeedface", "what": "npm run e2e", "host": heavy.platform.node(), "pid": 999999,
+                                                           "start": "Mon Jan  1 00:00:00 2024", "processes": {str(own.pid): item}}))
+                text = self.start("true").communicate(timeout=60)[0]
+                self.assertTrue(alive(own.pid))
+                self.assertEqual(said in text if said else "leftover" not in text, True, text)
+
+    def test_only_the_device_the_command_names_and_the_runs_own_container_are_ended(self):
+        # Stand-ins: each "on" device is a line in a file; the run turns three simulators-or-containers on.
+        tools = self.dir / "bin"
+        tools.mkdir()
+        (self.dir / "sims").write_text("OWN-1 mine\n")
+        (self.dir / "boxes").write_text("")
+        xcrun = f"""#!{sys.executable}
+import json, sys
+path = {str(self.dir / 'sims')!r}
+rows = [line.split() for line in open(path)]
+if sys.argv[2] == "list":
+    print(json.dumps({{"devices": {{"iOS": [{{"udid": row[0], "name": row[1]}} for row in rows]}}}}))
+else:
+    open(path, "w").writelines(" ".join(row) + "\\n" for row in rows if row[0] != sys.argv[3])
+"""
+        docker = f"""#!{sys.executable}
+import sys
+path = {str(self.dir / 'boxes')!r}
+rows = [line.split() for line in open(path)]
+if sys.argv[1] == "ps":
+    print("\\n".join("\\t".join((row + [""])[:3]) for row in rows))
+else:
+    open(path, "w").writelines(" ".join(row) + "\\n" for row in rows if row[0] != sys.argv[2])
+"""
+        for name, text in (("xcrun", xcrun), ("docker", docker)):
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
+        (self.dir / "e2e.sh").write_text("echo 'AAAA-1 phone' >> sims; echo 'BBBB-2 tablet' >> sims; echo \"c1 db $STUDIO_RUN\" >> boxes; echo 'c2 other' >> boxes\n")
+        run = self.start("sh", "e2e.sh", "-destination", "id=AAAA-1")
+        said = run.communicate(timeout=60)[0]
+        self.assertEqual((self.dir / "sims").read_text().split("\n")[:2], ["OWN-1 mine", "BBBB-2 tablet"], said)
+        self.assertEqual((self.dir / "boxes").read_text().split(), ["c2", "other"], said)
+        self.assertIn("still on, not ended", said)
+
     def test_two_runs_do_not_overlap_and_a_run_inside_a_run_does_not_wait_for_itself(self):
         line = f"echo in >> log; {sys.executable} {HEAVY} -- true; sleep 1; echo out >> log"
         runs = [self.start(line) for _ in range(2)]

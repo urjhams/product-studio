@@ -717,7 +717,14 @@ def ci_suites(profile: dict[str, Any], names: list[str]) -> int:
         picked = [full]
     else:
         picked = suites(profile, [path for path in found.stdout.split("\0") if path])
-    print(json.dumps(picked))
+    if every_suite(profile):
+        names = [item["name"] for item in picked]
+        for area in profile["testing"]["areas"]:  # a wrong path list shows here; stdout is the job matrix alone
+            why = "in the full suite" if names == ["full"] else "runs" if area["name"] in names else "skipped, no changed file is in"
+            print(f"area {area['name']}: {why} ({', '.join(area['paths'])})", file=sys.stderr)
+    shards = {area["name"]: area.get("shards", 1) for area in profile.get("testing", {}).get("areas") or []}
+    print(json.dumps([{**item, "name": item["name"] + (f" {part}/{total}" if total > 1 else ""), "shard": part, "shards": total}
+                      for item in picked for total in [shards.get(item["name"], 1)] for part in range(1, total + 1)]))
     return 0
 
 
@@ -2709,6 +2716,7 @@ def main() -> int:
     tail = argv[argv.index("--") + 1:] if "--" in argv else []
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     args.prs = args.prs + tail
+    os.environ.update(SHARD="1", SHARDS="1")  # an area's command may name them for CI; here it runs whole
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # a refs/replace entry would show other content under origin's commit id
     if args.command in ("auto", "approved", "status") and args.prs:
         code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all

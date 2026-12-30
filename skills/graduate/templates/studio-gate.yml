@@ -16,8 +16,9 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the older run of the same pull request. A run of a branch is in no group with another, so none is ever cancelled.
 concurrency:
-  group: studio-gate-${{ github.event_name }}-${{ github.ref }}
+  group: studio-gate-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -90,6 +91,8 @@ jobs:
         env:
           BUILD: ${{ needs.fast.outputs.build }}
           SUITE: ${{ matrix.suite.cmd }}
+          SHARD: ${{ matrix.suite.shard }}  # an area with "shards": 3 has three jobs; its command reads both, as in --shard=$SHARD/$SHARDS
+          SHARDS: ${{ matrix.suite.shards }}
         run: |
           [ -z "$BUILD" ] || bash -ec "$BUILD"
           bash -ec "$SUITE"

@@ -3819,6 +3819,11 @@ class CiSuitesTests(LandCase):
         self.assertEqual(self.suites("HEAD~1"), ["web"])
         self.assertEqual(self.suites("HEAD"), [])
         self.assertEqual((self.suites(), self.suites("0" * 40)), (["full"], ["full"]))
+        said = self.script("land.py", "suites", "HEAD").stderr
+        self.assertIn("area web: skipped, no changed file is in (web/**)", said, "a wrong path list can be seen")
+        self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "web", "shards": 2}]'), commit=False)
+        self.assertEqual(self.suites("HEAD~1"), ["web 1/2", "web 2/2"])
+        self.assertIn('"shard": 2, "shards": 2', self.script("land.py", "suites", "HEAD~1").stdout)
         self.edit_checkout_project(lambda doc: studio.set_value(doc, "profile.merge.release_branch", "live"), commit=False)
         sh(self.repo, "git", "update-ref", "refs/remotes/origin/live", "HEAD~1")
         self.assertEqual(self.suites("origin/live"), ["full"], "a release runs all")
@@ -3828,7 +3833,7 @@ class CiSuitesTests(LandCase):
 
 class AreaTests(LandCase):
     """D-096 in trunk mode: a landing runs its area, the checkpoint runs the full suite before anything is promoted."""
-    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web >> \\"$FAKE_GH/ran\\""}]'),
+    MODE = (("profile.testing.areas", '[{"name": "web", "paths": ["web/**"], "cmd": "echo web$SHARD/$SHARDS >> \\"$FAKE_GH/ran\\"", "shards": 3}]'),
             ("profile.testing.fast_cmd", 'echo fast >> "$FAKE_GH/ran"'), ("profile.gates.test_cmd", 'echo full >> "$FAKE_GH/ran"; test ! -e broken'))
 
     def ran(self) -> list[str]:
@@ -3840,7 +3845,7 @@ class AreaTests(LandCase):
     def test_a_landing_runs_its_area_and_the_checkpoint_the_full_suite(self):
         sh(self.repo, "git", "switch", "-q", "dev")
         (self.repo / "web").mkdir()
-        for path, expected in (("other.ts", ["fast", "full"]), ("web/a.ts", ["fast", "web"])):
+        for path, expected in (("other.ts", ["fast", "full"]), ("web/a.ts", ["fast", "web1/1"])):
             (self.repo / path).write_text("x\n")
             done = self.script("land.py", "commit", "-m", "a slice", "--", path)
             self.assertEqual((done.returncode, self.ran()), (0, expected), done.stdout + done.stderr)

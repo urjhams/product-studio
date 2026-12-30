@@ -3490,6 +3490,109 @@ class ProtectionTests(LandCase):
         self.assertIn("protection: could not check (error connecting to api.github.com)", done.stderr)
 
 
+# A test runner with the strict reader of the waiting list: a listed test must fail, any other must pass.
+WAITING_RUNNER = """for t in tests/t_*.sh; do
+  id=$(sed -n 's/^# \\(BH-[0-9]*\\).*/\\1/p' "$t")
+  if grep -qx "${id:-none}" docs/agent/waiting-tests.txt; then ! sh "$t" || { echo "$id passes and is listed"; exit 1; }
+  else sh "$t" || { echo "$t fails"; exit 1; }; fi
+done
+"""
+
+
+class WaitingListTests(LandCase):
+    """D-095: an id leaves the waiting list with its code, and land.py proves it by putting the id back."""
+    LIST = "docs/agent/waiting-tests.txt"
+    PHASE = {LIST: "BH-001\nBH-002\n", "tests/run.sh": WAITING_RUNNER, "tests/t_one.sh": "# BH-001 one\ntest -f one.txt\n",
+             "tests/t_two.sh": "# BH-002 two\ngrep -q 2 two.txt 2>/dev/null\n", "tests/t_free.sh": "true\n"}
+    BUILT = {LIST: "BH-001\n", "two.txt": "2\n"}
+
+    def write(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+
+    def phase(self, **files) -> None:
+        """The contract pull request of a phase has landed on dev."""
+        sh(self.repo, "git", "switch", "-q", "dev")
+        self.write({**self.PHASE, **files})
+        path = self.repo / ".product-studio/project.json"
+        doc = json.loads(path.read_text())
+        studio.set_value(doc, "profile.gates.test_cmd", "sh tests/run.sh")
+        path.write_text(json.dumps(doc))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "the contract of the phase")
+        sh(self.repo, "git", "push", "-q", "origin", "dev")
+
+    def auto(self, files: dict[str, str]) -> tuple[int, dict]:
+        sh(self.repo, "git", "switch", "-q", "-C", "task", "dev")
+        self.write(files)
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-q", "-m", "build two")
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(files=[{"path": name} for name in files])
+        self.record("correctness", "tests", "security", "scope")
+        done = self.script("land.py", "auto", "7")
+        return done.returncode, json.loads(done.stdout[done.stdout.index("{"):done.stdout.index("\n}") + 2])
+
+    def test_a_built_id_leaves_the_list_and_lands_without_a_person(self):
+        self.phase()
+        code, result = self.auto(self.BUILT)
+        self.assertEqual((code, result["class"]), (0, "leaf"), result)
+        self.assertEqual(sh(self.repo, "git", "worktree", "list").count("\n"), 0, "no worktree is left")
+
+    def test_what_the_put_back_run_does_not_prove_is_a_spine_change(self):
+        cases = [("a hollow reader", {"tests/run.sh": "# waiting-tests\ntrue\n"}, self.BUILT, "still passes with BH-002 back"),
+                 ("a runner that names no test", {"tests/run.sh": WAITING_RUNNER.replace("$id passes", "one passes")}, self.BUILT, "does not name it"),
+                 ("no test on the base", {"tests/t_two.sh": "true\n"}, self.BUILT, "no test names BH-002"),
+                 ("not built", {}, {self.LIST: "BH-001\n", "two.txt": "3\n"}, "fails in a fresh worktree"),
+                 ("a new test fakes the code", {}, {self.LIST: "BH-001\n", "tests/t_a.sh": "echo 2 > two.txt\n: <<X\ndef test_a():\nX\n"}, "as they were approved")]
+        for name, base, change, word in cases:
+            with self.subTest(name):
+                self.phase(**base)
+                code, result = self.auto(change)
+                self.assertEqual((code, result["class"]), (10, "spine"), result)
+                self.assertIn(word, " ".join(result["reasons"]))
+
+    def test_where_the_drill_is_required_the_list_is_not_reverted_with_the_code(self):
+        self.change_base_project(lambda doc: studio.set_value(doc, "profile.review.mutation", "required"))
+        self.phase()
+        code, result = self.auto(self.BUILT)
+        self.assertEqual((code, result["class"], result["mutation"]), (0, "leaf", "pinned"), result)
+
+    def test_the_release_branch_does_not_move_while_an_id_waits(self):
+        self.phase()
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout + done.stderr)
+        self.assertIn("2 approved behaviour(s) are not built yet", done.stdout)
+        self.assertIn("Approved, not built: BH-001, BH-002.", self.script("land.py", "summary").stdout)
+        self.head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.pr(baseRefName="main", headRefName="dev")
+        self.assertNotEqual(self.script("land.py", "approved", "7").returncode, 0)
+        self.assertEqual(self.called("pr", "merge"), [], "a person's approval does not waive it")
+
+
+class WaitingListTrunkTests(WaitingListTests):
+    """The same in trunk mode, where the change lands with `commit`."""
+    MODE = ()
+    test_where_the_drill_is_required_the_list_is_not_reverted_with_the_code = None
+
+    def auto(self, files: dict[str, str]) -> tuple[int, dict]:
+        self.write(files)
+        done = self.script("land.py", "commit", "-m", "build two", "--", *files)
+        sh(self.repo, "git", "reset", "-q", "--hard")
+        sh(self.repo, "git", "clean", "-fdq")  # a refused change must not be in the next case's base
+        return {0: 0, 11: 10}[done.returncode], {"class": "leaf" if done.returncode == 0 else "spine", "reasons": [done.stdout.replace("the free gate failed", "fails in a fresh worktree")]}
+
+    def test_the_release_branch_does_not_move_while_an_id_waits(self):
+        self.phase()
+        self.record("correctness", "security")
+        report = self.script("land.py", "checkpoint").stdout
+        self.assertIn("Tagged", report)
+        done = self.script("land.py", "promote")
+        self.assertEqual(done.returncode, 11, done.stdout)
+        self.assertIn("are not built yet", done.stdout)
+
+
 class StoredResultTests(LandCase):
     """D-094: one test result per commit and command, stored only for a clean checkout of exactly that commit."""
     COUNT = 'echo run >> "$FAKE_GH/runs" && true'

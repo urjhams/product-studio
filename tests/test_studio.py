@@ -1912,7 +1912,7 @@ class MetricsTests(unittest.TestCase):
     def test_the_times_are_n_a_without_data_and_for_a_trace_written_before_they_were_measured(self):
         self.lines("runs.jsonl", {"task": "old", "class": "leaf", "outcome": "landed"})
         text = studio.metrics_text(studio.metrics(self.root, at=self.now))
-        self.assertIn("Time: median from last commit to landing: n/a; fast loop: n/a (median of the last ten: n/a); slowest command: n/a.", text)
+        self.assertIn("Time: median from commit to landing n/a; fast loop n/a (last ten n/a); slowest command n/a.", text)
 
     def test_the_times_come_from_the_trace(self):
         # Seen in a builder's web project: CI went from 4 minutes to between 58 and 77 and no number said so (D-093).
@@ -1926,7 +1926,7 @@ class MetricsTests(unittest.TestCase):
         found = studio.metrics(self.root, at=self.now)
         self.assertEqual((found["median_minutes_to_landing"], found["fast_loop_s"], found["fast_loop_median_s"]), (20, 25, 10))
         self.assertEqual(found["slowest_command"], {"cmd": "npm test", "s": 130.5}, "the 900 s runs are older than the last ten")
-        self.assertIn("fast loop: 25 s (median of the last ten: 10 s); slowest command: `npm test` 130.5 s.", studio.metrics_text(found))
+        self.assertIn("fast loop 25 s (last ten 10 s); slowest command `npm test` 130.5 s.", studio.metrics_text(found))
 
     def test_questions_rulings_and_the_last_report_marker(self):
         self.lines("questions.jsonl",

@@ -1080,11 +1080,31 @@ def card(root: Path) -> str:
                      "where it is written and who reads it, give them the line \"- Measured by: ...\" for `lock.md`, then run "
                      "`ideation.py check --lock`.")
     behind, release, integration = unpromoted(root, doc)
+    late = late_checkpoint(root, doc, release, integration)
+    if late:
+        lines.append(late)
     if behind and doc["state"] == "event":
         # Judges open the release branch. Work that only reached the integration branch is invisible to them.
         lines.append(f"{one_line(release)} is {behind} commit(s) behind {one_line(integration)}. Before submitting, promote it: "
                      "`scripts/studio/land.py promote`, then the builder approves.")
     return "\n".join(lines)
+
+
+def late_checkpoint(root: Path, doc: dict[str, Any], release: str, integration: str) -> str:
+    """The card's line when the oldest landed work waited too long for its review; land.py says the same at each landing (D-105)."""
+    every = {"event": 3, "prototype": 24}.get(doc["state"])
+    if not every or doc["profile"]["integration"]["mode"] != "trunk":
+        return ""
+    try:
+        git = lambda *args: subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10).stdout.split()  # noqa: E731
+        numbers = [int(name[11:]) for name in git("tag", "--list", "checkpoint-*") if re.fullmatch(r"checkpoint-[1-9][0-9]*", name)]
+        base = f"checkpoint-{max(numbers)}" if numbers else f"origin/{release}"
+        times = [int(at) for at in git("log", "--format=%ct", f"{base}..origin/{integration}", "--") if at.isdigit()]
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    waited = (dt.datetime.now(dt.timezone.utc).timestamp() - min(times)) / 3600 if times else 0
+    return (f"The checkpoint is late: the oldest landed work has waited {waited:.0f} hours for its review, and this state asks for one "
+            f"every {every}. Run `scripts/studio/land.py checkpoint` before new work.") if waited > every else ""
 
 
 def unpromoted(root: Path, doc: dict[str, Any]) -> tuple[int, str, str]:

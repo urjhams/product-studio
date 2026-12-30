@@ -1704,6 +1704,37 @@ class LightStateTests(unittest.TestCase):
                 self.assertEqual(result["decision"], decision, result["reasons"])
                 self.assertEqual("slices" in result, decision == "merge")
 
+    BEHAVIORS = "docs/agent/BEHAVIORS.md"
+    HEAD = "diff --git a/docs/agent/BEHAVIORS.md b/docs/agent/BEHAVIORS.md\n--- a/docs/agent/BEHAVIORS.md\n+++ b/docs/agent/BEHAVIORS.md\n@@ -1,4 +1,9 @@\n"
+    OLD = " ## BH-002 Empty\n \n - Then: a hint\n"
+
+    def test_an_added_behaviour_or_bh_test_lands_like_a_leaf_at_an_event_only(self):
+        new = "+\n+## BH-040 Late\n+\n+- Then: it says so\n"
+        test = ("diff --git a/Tests/LateTests.swift b/Tests/LateTests.swift\nnew file mode 100644\n--- /dev/null\n+++ b/Tests/LateTests.swift\n"
+                "@@ -0,0 +1,2 @@\n+// BH-040\n+func testLate() {}\n")
+        edited = ("diff --git a/Tests/OldTests.swift b/Tests/OldTests.swift\n--- a/Tests/OldTests.swift\n+++ b/Tests/OldTests.swift\n"
+                  "@@ -1,3 +1,3 @@\n // BH-002\n func testOld() {\n-  check(1)\n+  check(2)\n }\n")
+        third = " \n ## BH-003 Next\n"
+        for name, diff, state, lands in (
+                ("a behaviour at the end", self.HEAD + self.OLD + new, "event", True),
+                ("a behaviour in between", self.HEAD + self.OLD + new + third, "event", True),
+                ("a behaviour and its test", self.HEAD + self.OLD + new + test, "event", True),
+                ("a prototype", self.HEAD + self.OLD + new, "prototype", False),
+                ("production", test, "production", False),
+                ("a line in an old behaviour", self.HEAD + self.OLD + "+- Hero: no\n", "event", False),
+                ("a heading that takes an old behaviour's lines", self.HEAD + " ## BH-002 Empty\n+## BH-040 Late\n - Then: a hint\n", "event", False),
+                ("the same id again", self.HEAD + self.OLD + "+## BH-002 Other\n+- Then: nothing\n", "event", False),
+                ("a comment that hides the rest", self.HEAD + self.OLD + "+## BH-040 Late\n+<!--\n" + third, "event", False),
+                ("a removed line", self.HEAD + self.OLD.replace(" - Then", "-- Then") + new, "event", False),
+                ("a rule", self.HEAD + self.OLD + "+## Rules\n+- none\n", "event", False),
+                ("an edited BH- test beside it", self.HEAD + self.OLD + new + edited, "event", False)):
+            with self.subTest(name):
+                files = [item["path"] for item in merge_policy.diff_files(diff)]
+                result = merge_policy.decide(facts(state=state, files=files, diff=diff, verdicts=[*CLEAN_VERDICTS, verdict("demo-impact")]), profile(state))
+                self.assertEqual((result["decision"], result["class"]), ("merge", "leaf") if lands else ("stack", "spine"), result["reasons"])
+                self.assertEqual(result["added"], sorted(files) if lands else [])
+                self.assertEqual(result["cleared"], [])
+
     def test_a_project_that_set_its_own_rounds_keeps_them(self):
         self.assertEqual([studio.compile_profile(state)["review"]["fixer_rounds"] for state in ("event", "prototype", "production")], [1, 1, 2])
         self.assertEqual(studio.compile_profile("event", {"review": {"fixer_rounds": 3}})["review"]["fixer_rounds"], 3)

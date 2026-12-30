@@ -3528,7 +3528,7 @@ class WaitingListTests(LandCase):
         studio.set_value(doc, "profile.gates.test_cmd", "sh tests/run.sh")
         path.write_text(json.dumps(doc))
         sh(self.repo, "git", "add", "-A")
-        sh(self.repo, "git", "commit", "-q", "-m", "the contract of the phase")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "the contract of the phase")  # two cases can share a base
         sh(self.repo, "git", "push", "-q", "origin", "dev")
 
     def auto(self, files: dict[str, str]) -> tuple[int, dict]:

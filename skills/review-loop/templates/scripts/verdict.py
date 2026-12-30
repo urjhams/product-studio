@@ -8,7 +8,7 @@ a commit they did not review.
 
   verdict.py record --lens tests --verdict pass --confidence high [--findings - < the JSON list] [--fixed checkpoint-1.2]
   verdict.py show [--sha <sha>]
-  verdict.py round --pr 12        # counts fixer rounds; exits 1 when the limit is used up
+  verdict.py round --pr 12        # counts fixer rounds, one per head commit; exits 1 when the limit is used up
 """
 from __future__ import annotations
 
@@ -51,6 +51,15 @@ def project_limit() -> int:
     except (OSError, KeyError, ValueError, TypeError):
         return 2
     return min(value, 3) if type(value) is int and value >= 0 else 2
+
+
+def pull_head(number: int) -> str:
+    """The head commit of the pull request: the session and the fixer ask from different checkouts. HEAD when gh cannot say."""
+    try:
+        done = subprocess.run(["gh", "pr", "view", str(number), "--json", "headRefOid"], capture_output=True, text=True)
+        return json.loads(done.stdout)["headRefOid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return git("rev-parse", "HEAD")
 
 
 def draft(number: int) -> None:
@@ -129,12 +138,17 @@ def main() -> int:
     if args.limit is not None:  # the session whose rounds are counted runs this, so it may only lower the limit (D-075)
         limit = min(limit, args.limit)
     counter = store() / "rounds" / f"{args.pr}.json"
-    used = json.loads(counter.read_text())["used"] if counter.is_file() else 0
+    kept = json.loads(counter.read_text()) if counter.is_file() else {}
+    used, heads, head = kept.get("used", 0), kept.get("heads", []), pull_head(args.pr)
+    if used and heads and heads[-1] == head:  # the session and the fixer both ask: one round, counted once (D-105)
+        print(f"fixer round {used} of {limit}")
+        draft(args.pr)
+        return 0
     if used >= limit:
         print(f"fixer rounds used up ({used} of {limit}): stop fixing, let land.py stack or hold it")
         return 1
     counter.parent.mkdir(parents=True, exist_ok=True)
-    counter.write_text(json.dumps({"used": used + 1}) + "\n")
+    counter.write_text(json.dumps({"used": used + 1, "heads": [*heads, head]}) + "\n")
     print(f"fixer round {used + 1} of {limit}")
     draft(args.pr)
     return 0

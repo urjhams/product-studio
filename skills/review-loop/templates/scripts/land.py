@@ -4,6 +4,7 @@
   land.py auto <pr>            ask the merge policy; merge, stack, hold or wait
   land.py approved <pr>...     a person approved these in the conversation; bottom-up
   land.py status <pr>          print the decision, change nothing
+  land.py lenses <pr>          the lenses of this round, what each reads and answers; or: split it first
   land.py summary              the report: PASS / ISSUES / BLOCKED, quoted proof, at most 3 questions, the
                                six human-load numbers
   land.py inbox                read the builder's comments on needs-human pull requests and issues and
@@ -197,6 +198,40 @@ def fix_rounds(number: Any) -> int:
         return int(json.loads((store() / "rounds" / f"{number}.json").read_text())["used"])
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return 0
+
+
+def round_heads(number: Any) -> list[str]:
+    """The commit each fixer round started from, oldest first."""
+    try:
+        found = json.loads((store() / "rounds" / f"{number}.json").read_text()).get("heads", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [head for head in found if isinstance(head, str)] if isinstance(found, list) else []
+
+
+def last_verdicts(heads: list[str]) -> dict[str, dict[str, Any]]:
+    """The newest verdict of each lens over these commits."""
+    return {lens: verdict for head in heads for lens, verdict in verdicts_at(head).items()}
+
+
+def carried(number: Any, files: list[str], head: str, tip: str, rules: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The passes of earlier rounds that still say something of this head (D-105): the fix changed only files that lens had
+    read, and nothing sensitive or spine. The security lens reads every fix, so its pass is never carried."""
+    heads = [item for item in round_heads(number) if item != head]
+    found = {}
+    for lens, verdict in last_verdicts(heads).items():
+        since = verdict["sha"]
+        if verdict["verdict"] != "pass" or lens == "security" or run("git", "cat-file", "-e", f"{since}^{{commit}}", check=False).returncode:
+            continue
+        read = set(changed_between(git("merge-base", tip, since), since))
+        fixed = [path for path in sorted(read | set(files)) if git("rev-parse", "-q", "--verify", f"{since}:{path}", check=False)
+                 != git("rev-parse", "-q", "--verify", f"{head}:{path}", check=False)]
+        text = diff_text(since, head, "--", *fixed) if fixed else ""
+        if text is None or not set(fixed) <= read or merge_policy.matching(fixed, [*rules.get("sensitive_paths", []), *merge_policy.SELF_PATCH]) \
+                or merge_policy.classify(fixed, text, rules)[0] == "spine":
+            continue
+        found[lens] = {**verdict, "sha": head, "carried": since}
+    return found
 
 
 GATE_TIMES: list[dict[str, Any]] = []  # what this run measured, for its line in the trace: one item per gate command
@@ -1103,6 +1138,12 @@ def gather(pr: str, local: dict[str, Any]) -> tuple[dict[str, Any], dict[str, An
         notes.append(slow)
     folder = store() / "verdicts" / head
     facts["verdicts"] = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+    have = {item["lens"] for item in facts["verdicts"]}
+    kept = {lens: item for lens, item in carried(info["number"], files, head, tip, {**rules, "spine_paths": [*rules.get("spine_paths", []), *facts["spine_paths"]]}).items()
+            if lens not in have}
+    if kept:
+        facts["verdicts"] += kept.values()
+        notes.append("passes carried over, the fix stays in what these lenses read: " + ", ".join(sorted(kept)))
     facts["constraints"] = constraints_facts(head, profile)
     facts["gates_intact"] = run("git", "diff", "--quiet", tip, "--", *GATE_PATHS, check=False).returncode == 0
     if not facts["gates_intact"] and profile.get("merge_policy") == "auto_on_approve":
@@ -1209,6 +1250,49 @@ def merge(info: dict[str, Any], rules: dict[str, Any], releases: list[str]) -> N
         print(f"deleted branch {branch}")
     else:
         print(f"could not delete branch {branch}: {done.stderr.strip()}. The merge is done: delete it by hand with: git push origin --delete {branch}")
+
+
+# --- the lenses of a round (D-105) ---------------------------------------------------
+# Answers: every push started every lens again on the whole diff. In a builder's web project the median pull request took
+# three rounds, and one took twelve.
+
+def lenses(pr: str, local: dict[str, Any]) -> int:
+    """Which lenses read this head, what each reads and answers. Prints only: a lens records its own verdict."""
+    info = gh_json("pr", "view", pr, "--json", "number,headRefOid,headRefName,baseRefName,files,changedFiles")
+    head, base = info["headRefOid"], info["baseRefName"]
+    tip = fetched(base)
+    project = base_project(tip, base) or local
+    profile = project["profile"]
+    files, _ = changed_files(info, tip)
+    spine = team_spine(file_at(tip, TEAM_FILE))
+    rules = {**profile.get("merge", {}), "spine_paths": [*profile.get("merge", {}).get("spine_paths", []), *spine]}
+    grant = merge_policy.live_grant(project.get("state"), profile, dt.datetime.now(dt.timezone.utc)) if base == rules.get("integration_branch", "dev") else None
+    required = merge_policy.required_lenses(profile, files, grant)
+    heads = [item for item in round_heads(info["number"]) if item != head]
+    if not heads:
+        large = merge_policy.split_first(diff_text(f"{tip}...{head}", "--") or "", rules) if not verdicts_at(head) else ""
+        if large:
+            print(f"No lens yet: {large}.")
+            return EXIT["hold"]
+        todo = [lens for lens in required if lens not in verdicts_at(head)]
+        print(f"Round 1 of #{info['number']} at {head[:12]}: {', '.join(todo) or 'every lens has read it'}. Each reads the whole change, "
+              f"git diff {tip[:12]}...{head[:12]}.")
+        return 0
+    before, start = last_verdicts(heads), heads[-1]
+    kept = carried(info["number"], files, head, tip, rules)
+    done = verdicts_at(head)
+    todo = [lens for lens in required if lens not in done and lens not in kept]
+    print(f"Round {len(heads) + 1} of #{info['number']} at {head[:12]}: {', '.join(todo) or 'nothing left to read'}.")
+    if kept:
+        print(f"Not again: {', '.join(sorted(kept))}. The fix stays in the files they read, so their pass is carried over.")
+    if todo:
+        print(f"Each reads only the fix, git diff {start[:12]}..{head[:12]}, and answers two questions: is each finding below closed, "
+              "and did the fix break something?")
+    for lens in todo:
+        open_ = [item for item in before.get(lens, {}).get("findings", []) if item.get("severity") in merge_policy.BLOCKING_SEVERITIES]
+        print(f"- {lens}: " + ("; ".join(f"{item['severity']} {item.get('path', '')}:{item.get('line', '')} {item['summary']}" for item in open_)
+                              or "no finding of its own is open, so only the second question"))
+    return 0
 
 
 # --- what a grant cleared (D-105) ---------------------------------------------------
@@ -2967,7 +3051,7 @@ def protection_note(project: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("auto", "approved", "status", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
+    parser.add_argument("command", choices=("auto", "approved", "status", "lenses", "summary", "inbox", "labels", "ready-for-human", "promote", "release", "commit", "land", "checkpoint", "protection", "verify", "suites"))
     parser.add_argument("--show", action="store_true", help="verify: print the stored results of this commit, run nothing")
     parser.add_argument("--stage", type=int, help="release: the stage the release is at")
     parser.add_argument("--crash-free", type=float, help="release: crash-free sessions at this stage, in percent")
@@ -2982,7 +3066,7 @@ def main() -> int:
     args.prs = args.prs + tail
     os.environ.update(SHARD="1", SHARDS="1")  # an area's command may name them for CI; here it runs whole
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # a refs/replace entry would show other content under origin's commit id
-    if args.command in ("auto", "approved", "status") and args.prs:
+    if args.command in ("auto", "approved", "status", "lenses") and args.prs:
         code = from_base(sys.argv[1:], args.prs[0])  # approved: the bottom pull request's base decides for all
         if code is not None:
             return code
@@ -3014,6 +3098,8 @@ def main() -> int:
         return verify(project, args.show, args.prs)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):
         parser.error(f"{args.command} needs a pull request number")
+    if args.command == "lenses":
+        return lenses(args.prs[0], project)
     if args.command == "auto":
         protection_note(project)  # D-033: once, before deciding; it only reports
     code = 0

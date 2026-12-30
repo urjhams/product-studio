@@ -41,7 +41,9 @@ A verdict is `fail` if any finding is medium or higher, else `pass`. A finding i
 A verdict says "this exact code is fine". Any new commit makes it say nothing about the new code. So each verdict records the head commit it reviewed, and `land.py` ignores a verdict whose commit is not the current head. Consequences:
 
 - The lens checks `git rev-parse HEAD` against the brief before it reviews.
-- A fixer round pushes new commits, so the lenses run again on the new head.
+- A fixer round pushes new commits. Round 1 is every lens on the whole diff. A later round (D-105) is only the lenses that failed, and `security`, on the fix alone, with two questions: is each finding closed, and did the fix break something? `land.py lenses <n>` prints it.
+- A pass of an earlier round is carried over while the fix changed only files that lens had read, and nothing sensitive or spine. Otherwise that lens reads the fix too. A push that no round started is new work: every lens reads it.
+- A change with more product lines than `profile.merge.max_diff_lines` is split before the first lens. Tests, documents and lock files do not count there; the merge decision still counts every line.
 - Nobody asks a lens to re-emit an old verdict, and no lens does.
 - The round limit (2 by default, at most 3) stops a fix and review loop that does not converge. When it is hit, the pull request is stacked or held for a person.
 

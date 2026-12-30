@@ -483,6 +483,15 @@ class ProjectGateTest(unittest.TestCase):
             done = subprocess.run(["bash", "-e", "-c", step], env={**os.environ, "FAST": fast, "AREA": area}, capture_output=True)
             self.assertEqual(done.returncode, code, (fast, area))
 
+    def test_a_remembered_pass_is_an_exact_hit_and_is_saved_only_after_the_suite_passed(self):
+        area = TEMPLATE.read_text().split("\n  area:\n")[1].split("\n  studio-gate:\n")[0]
+        self.assertNotIn("restore-keys", area)
+        self.assertEqual(area.count("key: studio-pass-${{ matrix.suite.key }}-${{ steps.image.outputs.name }}"), 2)
+        suite, save = area.index('bash -ec "$SUITE"'), area.index("actions/cache/save@")
+        self.assertTrue(area.index("actions/cache/restore@") < suite < area.index("> .studio-pass") < save)
+        self.assertNotRegex(area, r"always\(\)|failure\(\)|continue-on-error", "a failed suite ends the job before the save")
+        self.assertEqual(area.count("steps.passed.outputs.cache-hit != 'true'"), 2)
+
     def test_the_printed_steps_keep_licences_before_the_pull_requests_own_commands(self):
         root = self.project()
         (root / ".github/workflows").mkdir(parents=True)

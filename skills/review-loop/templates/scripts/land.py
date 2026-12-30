@@ -706,8 +706,24 @@ def test_commands(profile: dict[str, Any], files: list[str], everything: bool = 
     return list(dict.fromkeys(own + slow)) or [full]
 
 
-def ci_suites(profile: dict[str, Any], names: list[str]) -> int:
-    """What the CI template's area jobs run beside the fast loop. A range it cannot read runs the full suite."""
+# What an area's tests rest on beside its own files: locks, the versions of the tools, and the workflow. The runner's image,
+# which holds the tools themselves, is added to the key by the workflow.
+RESTS_ON = re.compile(r"(?:^|/)(?:[^/]*\.lock|[^/]*lock\.(?:json|yaml)|bun\.lockb|go\.sum|Package\.resolved|requirements[^/]*\.txt|\.tool-versions"
+                      r"|\.(?:nvmrc|node-version|python-version|ruby-version|xcode-version)|rust-toolchain(?:\.toml)?)$|^\.github/workflows/")
+
+
+def pass_key(profile: dict[str, Any], area: dict[str, Any], shard: str) -> str:
+    """The name of a remembered pass (D-096): the same area files, locks, tool versions, workflow and commands. One byte of any
+    of them is another name."""
+    held = [line.partition("\t")[::2] for line in git("ls-tree", "-r", "-z", "HEAD").split("\0") if line]
+    mine = set(merge_policy.matching([path for _, path in held], area["paths"]))
+    rests = [f"{entry} {path}" for entry, path in held if path in mine or RESTS_ON.search(path)]
+    return hashlib.sha256("\0".join([area["cmd"], str(profile.get("gates", {}).get("build_cmd")), shard, *rests]).encode()).hexdigest()
+
+
+def ci_suites(profile: dict[str, Any], names: list[str], state: str) -> int:
+    """What the CI template's area jobs run beside the fast loop. A range it cannot read runs the full suite. An area gets the
+    key of a remembered pass only outside production, and never the full suite, which is what a release and a promotion run."""
     base, full = names[0] if names else "", {"name": "full", "cmd": loops(profile)[1]}
     release = profile.get("merge", {}).get("release_branch")
     found = run("git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", check=False) if base else None
@@ -723,7 +739,9 @@ def ci_suites(profile: dict[str, Any], names: list[str]) -> int:
             why = "in the full suite" if names == ["full"] else "runs" if area["name"] in names else "skipped, no changed file is in"
             print(f"area {area['name']}: {why} ({', '.join(area['paths'])})", file=sys.stderr)
     shards = {area["name"]: area.get("shards", 1) for area in profile.get("testing", {}).get("areas") or []}
-    print(json.dumps([{**item, "name": item["name"] + (f" {part}/{total}" if total > 1 else ""), "shard": part, "shards": total}
+    areas = {area["name"]: area for area in profile.get("testing", {}).get("areas") or []} if state in ("event", "prototype") else {}
+    print(json.dumps([{**item, "name": item["name"] + (f" {part}/{total}" if total > 1 else ""), "shard": part, "shards": total,
+                       "key": pass_key(profile, areas[item["name"]], f"{part}/{total}") if item["name"] in areas else ""}
                       for item in picked for total in [shards.get(item["name"], 1)] for part in range(1, total + 1)]))
     return 0
 
@@ -2745,7 +2763,7 @@ def main() -> int:
     if args.command == "protection":
         return protection(project)
     if args.command == "suites":
-        return ci_suites(project["profile"], args.prs)
+        return ci_suites(project["profile"], args.prs, str(project.get("state")))
     if args.command == "verify":
         return verify(project, args.show, args.prs)
     if not args.prs or (args.command != "approved" and len(args.prs) != 1):

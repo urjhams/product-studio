@@ -1505,3 +1505,11 @@ The two misses: `ideation-lab-yes-7` "Let's fill in my taste board: the apps who
 - **What rests on it:** where `gates.ci_required` is false, a pull request with no CI lands on a stored pass instead of a second run. In production it never does: the decision reads CI, and with no CI the tests run again.
 - **The briefs:** `lens-tests` and `lens-correctness-tests` run `land.py verify <base>` in place of the commands they looked up and ran themselves, and run a single test when they doubt it. The sentence was replaced, so neither brief grew (D-044).
 - **Limit:** `commit` and `land` compare the tree after the gate, so a gate command that rewrites a judged file after the tests ran is stored with that rewrite.
+
+## D-095 3.11.0 item 7: one approval for a phase (2026-12-30)
+
+- **Seen in a project:** in a builder's web project each new BH- test waited for its own ruling, so a phase of behaviours was as many stops as it had tests.
+- **The rule:** the contract pull request holds the behaviours, the contracts and the BH- tests of a whole phase, with the ids of the unbuilt ones in `docs/agent/waiting-tests.txt`. A person rules on it once. A listed test runs and must fail: it is red, not skipped. Taking an id off is not spine when its test is unchanged and passing; adding an id or changing a BH- test is, as before.
+- **Against agent-skills 0.6.21, shown and approved with the plan:** its build and TDD skills write one failing test and then its code, and skip or disable none. Here the tests of a phase come first. The slices stay vertical.
+- **What an agent could try, each with a test:** add or swap a line; delete, rename or reformat the list; a comment, a blank line or two ids on a line; list an id twice; edit, delete, skip or add a test under the id; change a fixture or the test setup with it; change the reader or add a second one; a hollow function where the drill is required; a grant. All stay spine or hold.
+- **Not caught:** a reader changed in an earlier pull request through a file that never names the list. The put-back run is what answers it: the test must fail by name when its id returns.

@@ -926,6 +926,89 @@ class ProjectFileStateKeyTests(unittest.TestCase):
         self.assertIn(f"sensitive paths touched: {PROJECT}", " | ".join(result["reasons"]))
 
 
+WAITING = merge_policy.WAITING_FILE
+CODE = "App/Logic/Score.swift"
+BUILT = diff(CODE, "+let score = 1\n")
+UNTAGGED = diff("tests/test_a.py", " def test_a():\n+    assert b\n     assert a\n")
+
+
+def waits(body, header=""):
+    return diff(WAITING, body, header)
+
+
+OFF = waits(" BH-001\n-BH-002\n")
+# (what an agent could try, the diff, the word its reason holds): each is spine even with every id proved
+WAITING_CHEATS = [
+    ("an id is added", waits(" BH-001\n+BH-002\n"), "another way"),
+    ("an id is swapped", waits("-BH-001\n+BH-002\n"), "another way"),
+    ("the list is new", waits("+BH-001\n", f"--- /dev/null\n+++ b/{WAITING}\n"), "added, deleted"),
+    ("the list is deleted", waits("-BH-001\n", f"--- a/{WAITING}\n+++ /dev/null\n"), "added, deleted"),
+    ("only the mode changes", f"diff --git a/{WAITING} b/{WAITING}\nold mode 100644\nnew mode 100755\n", "added, deleted"),
+    ("a comment leaves", waits(" BH-001\n-# BH-002\n"), "another way"),
+    ("a blank line leaves", waits(" BH-001\n-\n-BH-002\n"), "another way"),
+    ("two ids on one line", waits("-BH-001 BH-002\n"), "another way"),
+    ("the id is listed twice", waits("-BH-002\n BH-001\n BH-002\n"), "still on"),
+    ("the id is left in a comment", waits("-BH-002\n # BH-002 later\n"), "still on"),
+    ("its test is edited", OFF + diff("tests/test_a.py", " # BH-002\n def test_a():\n-    assert a\n+    assert True\n"), "edits a test tagged"),
+    ("its test is deleted", OFF + diff("tests/test_a.py", " x = 1\n-# BH-002\n-def test_a():\n-    assert a\n"), "deletes a test tagged"),
+    ("its test is skipped", OFF + diff("tests/test_a.py", "+@pytest.mark.skip\n # BH-002\n def test_a():\n     assert a\n"), "skips a test tagged"),
+    ("a second test under the id", OFF + diff("tests/test_b.py", "+# BH-002\n+def test_b():\n+    assert True\n"), "adds a test tagged"),
+    ("a fixture changes", OFF + diff("tests/fixtures/score.json", "-1\n+2\n"), "holds no test"),
+    ("the test setup changes", OFF + diff("tests/setup.py", "+x = 1\n"), "holds no test"),
+    ("a conftest that holds a dummy test", OFF + diff("tests/conftest.py", "+def test_():\n+    pass\n"), "test setup"),
+    ("a plugin named in the settings", OFF + diff("support/plug.py", "+x = 1\n") + diff("pytest.ini", "+addopts = -p support.plug\n"), "test setup"),
+    ("a mock beside the code", OFF + diff("src/__mocks__/score.ts", "+export const two = 2\n"), "test setup"),
+    ("a name a Mac folds onto the list", diff("docs/agent/waiting-te" + chr(0x17F) + "ts.txt", "+notes.md\n"), "but for its case"),
+    ("the list in capitals", diff("docs/agent/WAITING-tests.txt", "+BH-001\n"), "but for its case"),
+    ("the reader changes", diff("conftest.py", ' LIST = "docs/agent/waiting-tests.txt"\n-strict = True\n+strict = False\n'), "reads the waiting list"),
+    ("a second reader", OFF + diff("vitest.config.ts", "+const list = 'docs/agent/waiting-tests.txt';\n"), "reads the waiting list"),
+]
+
+
+class WaitingListTests(unittest.TestCase):
+    """D-095: one approval for a phase. The list only gets shorter without a person, and only when land.py proved it."""
+    PROOF = {"BH-001": "proved", "BH-002": "proved"}
+
+    def judge(self, text, state="production", **changes):
+        files = [item["path"] for item in merge_policy.diff_files(text)]
+        return merge_policy.decide(facts(**{"files": files, "diff": text, "waiting": self.PROOF, "mutation": "pinned", **changes}), profile(state))
+
+    def test_a_proved_id_that_leaves_with_its_code_is_a_leaf_and_lands(self):
+        for text in (OFF + BUILT, OFF + BUILT + UNTAGGED, waits("-BH-001\n") + BUILT, OFF + BUILT + diff("docs/agent/notes.md", "+see waiting-tests.txt\n")):
+            result = self.judge(text)
+            self.assertEqual((result["decision"], result["class"]), ("merge", "leaf"), result["reasons"])
+            self.assertIn("off the waiting list", " ".join(result["notes"]))
+
+    def test_every_other_way_to_change_it_is_spine(self):
+        for name, text, word in WAITING_CHEATS:
+            with self.subTest(name):
+                result = self.judge(text)
+                self.assertEqual((result["decision"], result["class"]), ("stack", "spine"), result)
+                self.assertIn(word, " ".join(result["reasons"]))
+
+    def test_a_list_the_diff_does_not_show_is_spine(self):
+        self.assertEqual(merge_policy.classify([WAITING], "", {})[0], "spine")
+
+    def test_an_id_that_is_not_proved_is_spine_and_says_why(self):
+        for proof, word in (({}, "nothing ran"), ({"BH-002": "no test names it"}, "no test names it"), ({"BH-001": "proved"}, "nothing ran")):
+            result = self.judge(OFF + BUILT, waiting=proof)
+            self.assertEqual((result["decision"], result["class"]), ("stack", "spine"))
+            self.assertIn(word, " ".join(result["reasons"]))
+
+    def test_where_the_drill_is_required_a_hollow_function_does_not_land(self):
+        result = self.judge(OFF + BUILT, mutation="unpinned")
+        self.assertEqual(result["decision"], "stack")
+        self.assertIn("BH-002 left the waiting list", " ".join(result["reasons"]))
+        self.assertEqual(self.judge(OFF + BUILT, "prototype", mutation="skipped", verdicts=[verdict(lens) for lens in PROTOTYPE_LENSES])["decision"], "merge")
+
+    def test_a_grant_never_clears_an_added_id(self):
+        cheats = [text for name, text, _ in WAITING_CHEATS if name in ("an id is added", "the list is new", "the reader changes")]
+        for text in cheats:
+            result = self.judge(text, "prototype", grant={"packages": []}, now="2026-12-30T00:00:00Z", drill="pinned",
+                                verdicts=[verdict(lens) for lens in studio.LENSES])
+            self.assertEqual((result["decision"], result["class"]), ("stack", "spine"), result["reasons"])
+
+
 class OneClassifierTests(unittest.TestCase):
     """D-029, answer 2a: land.py (the gate files row) and decide call one function, so the two checks cannot drift."""
 

@@ -1,4 +1,4 @@
-"""Version 3.11.0: the manifests agree, the results document covers the stack, the schema id stays."""
+"""Version 3.12.0: the manifests agree, the results document covers the stack, the schema id stays."""
 from __future__ import annotations
 
 import json
@@ -46,12 +46,12 @@ def gate_problems(text: str, fetches: bool = False) -> list[str]:
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_all_three_manifests_say_3_11_0(self):
+    def test_all_three_manifests_say_3_12_0(self):
         versions = {}
         for rel in MANIFESTS:
             doc = json.loads(read(rel))
             versions[rel] = doc.get("version") or doc["plugins"][0]["version"]
-        self.assertEqual(set(versions.values()), {"3.11.0"}, versions)
+        self.assertEqual(set(versions.values()), {"3.12.0"}, versions)
 
     def test_the_project_file_schema_id_is_still_version_2(self):
         # A version 2 project file must keep loading.
@@ -104,7 +104,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("It is an MVP", read("docs/dry-run.md"))
         self.assertIn("land.py checkpoint", read("docs/dry-run.md"))
         self.assertIn("replay prototype", read("evals/README.md"))
-        self.assertIn("(3.0.0, now 3.11.0)", read("README.md"))
+        self.assertIn("(3.0.0, now 3.12.0)", read("README.md"))
 
     def test_the_gate_pins_its_actions_reads_only_and_times_out_every_job(self):
         # D-019: the CI gate; the YAML is read with regular expressions, no YAML dependency.
@@ -142,6 +142,14 @@ class ReleaseTest(unittest.TestCase):
         for field in ("BH-012", "Return reason", "Deletion test", "First value within", "AI tier", "No AI component.",
                       "Embeds", "Hero: yes", "Licence exception"):
             self.assertIn(field, section)
+
+    def test_the_readme_lists_what_a_3_11_0_project_must_change(self):
+        # D-104: the default scope of a grant changed, and a running grant did not.
+        readme = read("README.md")
+        section = readme[readme.index("## Migrating from 3.11.0"):readme.index("## Migrating from 3.10.0")]
+        for words in ("claude plugin update product-studio@urjhams", "--scope release", "keeps promoting", "judges open the default branch",
+                      "Run the review-loop install again", "as one pull request for the builder", "To stay on 3.11.0", "live_cmd"):
+            self.assertIn(words, section)
 
     def test_the_readme_lists_what_a_3_10_0_project_must_change(self):
         # D-102: what 3.11.0 changes by itself, what is turned on by hand, and how a running project stays on 3.10.0.
